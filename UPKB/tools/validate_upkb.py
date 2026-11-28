@@ -182,21 +182,23 @@ for i, record in enumerate(research_records):
         continue
     source = f"RESEARCH_INDEX.records[{i}]"
     sources = record.get("sources", [])
-    source_ids = {item.get("source_id") for item in sources if isinstance(item, dict)}
-    seen_source_ids = [item.get("source_id") for item in sources if isinstance(item, dict)]
-    if len(seen_source_ids) != len(set(seen_source_ids)):
+    source_ids_list = [item.get("source_id") for item in sources if isinstance(item, dict)]
+    source_ids = {value for value in source_ids_list if isinstance(value, str)}
+    if len(source_ids_list) != len(set(value for value in source_ids_list if isinstance(value, str))):
         ERRORS.append(f"{source}: duplicate source_id")
     claims = record.get("claims", [])
-    seen_claim_ids = [item.get("claim_id") for item in claims if isinstance(item, dict)]
-    if len(seen_claim_ids) != len(set(seen_claim_ids)):
+    claim_ids = [item.get("claim_id") for item in claims if isinstance(item, dict)]
+    if len(claim_ids) != len(set(value for value in claim_ids if isinstance(value, str))):
         ERRORS.append(f"{source}: duplicate claim_id")
     for j, claim in enumerate(claims):
         if not isinstance(claim, dict):
             continue
         claim_source = f"{source}.claims[{j}]"
-        missing_refs = set(claim.get("evidence_refs", [])) - source_ids
-        if missing_refs:
-            ERRORS.append(f"{claim_source}: unknown evidence_refs {sorted(missing_refs)!r}")
+        evidence_refs = claim.get("evidence_refs", [])
+        if isinstance(evidence_refs, list):
+            missing_refs = {value for value in evidence_refs if isinstance(value, str)} - source_ids
+            if missing_refs:
+                ERRORS.append(f"{claim_source}: unknown evidence_refs {sorted(missing_refs)!r}")
         if claim.get("verifier_status") == "independent_pass":
             verifier_id = claim.get("verifier_id")
             analyst_id = claim.get("analyst_id")
