@@ -382,7 +382,31 @@
             "null"
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verifier_status": {
+                "const": "independent_pass"
+              }
+            },
+            "required": [
+              "verifier_status"
+            ]
+          },
+          "then": {
+            "required": [
+              "verifier_id"
+            ],
+            "properties": {
+              "evidence_refs": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }
