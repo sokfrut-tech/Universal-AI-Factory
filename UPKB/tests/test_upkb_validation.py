@@ -282,6 +282,23 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
         self.assertTrue(list(validator.iter_errors(record)))
 
 
+
+    def test_independent_pass_requires_verifier_and_evidence(self):
+        validator = load_schema("research")
+        record = {
+            "research_id": "RES-VERIFIER-1", "project_id": "P1",
+            "title": "Verifier gate", "source": "https://example.org",
+            "source_date": "2026-11-28", "project_scope": ["P1"],
+            "summary": "Independent verification requires evidence.",
+            "adoption_status": "under-review", "verification_status": "REPORTED",
+            "claims": [{
+                "claim_id": "CLM-1", "statement": "A testable claim.",
+                "importance": "critical", "evidence_refs": [],
+                "confidence": "high", "verifier_status": "independent_pass",
+            }],
+        }
+        self.assertTrue(list(validator.iter_errors(record)))
+
     def _run_validator_with_index_changes(self, mutate):
         with tempfile.TemporaryDirectory() as tmp:
             copied = Path(tmp) / "UPKB"
