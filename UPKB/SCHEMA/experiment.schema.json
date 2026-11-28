@@ -252,7 +252,13 @@
       "then": {
         "required": [
           "started_at"
-        ]
+        ],
+        "properties": {
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     },
     {
@@ -274,7 +280,13 @@
       "then": {
         "required": [
           "finished_at"
-        ]
+        ],
+        "properties": {
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   ]
