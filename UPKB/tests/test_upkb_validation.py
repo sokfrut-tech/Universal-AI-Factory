@@ -1,5 +1,7 @@
 """Negative and positive contract tests for the UPKB JSON Schemas."""
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -278,6 +280,86 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
             "artifacts": [{"uri": "https://example.org/result.json", "sha256": "invalid"}],
         }
         self.assertTrue(list(validator.iter_errors(record)))
+
+
+    def _run_validator_with_index_changes(self, mutate):
+        with tempfile.TemporaryDirectory() as tmp:
+            copied = Path(tmp) / "UPKB"
+            shutil.copytree(ROOT, copied)
+            mutate(copied / "INDEX")
+            result = subprocess.run(
+                [sys.executable, str(copied / "tools" / "validate_upkb.py")],
+                capture_output=True, text=True, check=False,
+            )
+            return result
+
+    def test_validator_rejects_experiment_with_unknown_research_id(self):
+        def mutate(index_dir):
+            path = index_dir / "EXPERIMENT_INDEX.json"
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["records"] = [{
+                "experiment_id": "EXP-UNKNOWN-1", "research_id": "RES-MISSING",
+                "project_id": "UNIVERSAL_AI_FACTORY", "hypothesis": "Check a candidate.",
+                "baseline": "baseline@1", "source_revisions": [
+                    {"component": "model", "revision": "v1", "kind": "model_revision"}
+                ],
+                "environment_id": None, "status": "PLANNED",
+                "planned_at": "2026-11-28T10:00:00Z", "owner": "test",
+                "metrics": [], "repetitions": 1, "artifacts": [],
+            }]
+            path.write_text(json.dumps(document), encoding="utf-8")
+        result = self._run_validator_with_index_changes(mutate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("unknown research_id", result.stdout)
+
+    def test_validator_rejects_claim_with_unknown_source_reference(self):
+        def mutate(index_dir):
+            path = index_dir / "RESEARCH_INDEX.json"
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["records"] = [{
+                "research_id": "RES-SOURCE-1", "project_id": "UNIVERSAL_AI_FACTORY",
+                "title": "Evidence linkage test", "source": "https://example.org/project",
+                "source_date": "2026-11-28", "project_scope": ["UNIVERSAL_AI_FACTORY"],
+                "summary": "A claim references a source that is not registered.",
+                "adoption_status": "under-review", "verification_status": "REPORTED",
+                "sources": [],
+                "claims": [{
+                    "claim_id": "CLM-1", "statement": "A claim requiring evidence.",
+                    "importance": "high", "evidence_refs": ["SRC-MISSING"],
+                    "confidence": "unverified", "verifier_status": "pending",
+                }],
+            }]
+            path.write_text(json.dumps(document), encoding="utf-8")
+        result = self._run_validator_with_index_changes(mutate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("unknown evidence_refs", result.stdout)
+
+    def test_validator_rejects_same_agent_as_independent_verifier(self):
+        def mutate(index_dir):
+            path = index_dir / "RESEARCH_INDEX.json"
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["records"] = [{
+                "research_id": "RES-SELF-1", "project_id": "UNIVERSAL_AI_FACTORY",
+                "title": "Independence test", "source": "https://example.org/project",
+                "source_date": "2026-11-28", "project_scope": ["UNIVERSAL_AI_FACTORY"],
+                "summary": "Verifier identity must be distinct.",
+                "adoption_status": "under-review", "verification_status": "REPORTED",
+                "sources": [{
+                    "source_id": "SRC-1", "uri": "https://example.org/docs",
+                    "source_type": "official_documentation",
+                }],
+                "claims": [{
+                    "claim_id": "CLM-1", "statement": "Claim under review.",
+                    "importance": "high", "evidence_refs": ["SRC-1"],
+                    "confidence": "high", "verifier_status": "independent_pass",
+                    "analyst_id": "AGENT-A", "verifier_id": "AGENT-A",
+                }],
+            }]
+            path.write_text(json.dumps(document), encoding="utf-8")
+        result = self._run_validator_with_index_changes(mutate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("distinct verifier_id", result.stdout)
+
 
 
 
