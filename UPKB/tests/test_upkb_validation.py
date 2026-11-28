@@ -198,5 +198,88 @@ class SchemaContractTests(unittest.TestCase):
                 )
 
 
+class ResearchEngineSchemaContractTests(unittest.TestCase):
+    def test_legacy_research_record_remains_valid(self):
+        validator = load_schema("research")
+        record = {
+            "research_id": "RES-LEGACY-1", "project_id": "P1",
+            "title": "Legacy research", "source": "https://example.org/project",
+            "source_date": "2026-11-24", "project_scope": ["P1"],
+            "summary": "Existing format remains accepted.",
+            "adoption_status": "under-review", "verification_status": "REPORTED",
+            "evidence": ["https://example.org/evidence"],
+        }
+        self.assertEqual([], list(validator.iter_errors(record)))
+
+    def test_research_record_accepts_claim_level_sources(self):
+        validator = load_schema("research")
+        record = {
+            "research_id": "RES-CLAIMS-1", "project_id": "P1",
+            "title": "Claim-level research", "source": "https://example.org/project",
+            "source_date": "2026-11-28", "project_scope": ["P1"],
+            "summary": "Claims are linked to typed sources.",
+            "adoption_status": "under-review", "verification_status": "REPORTED",
+            "record_version": "1.1.0", "lifecycle_status": "VERIFICATION_PENDING",
+            "sources": [{
+                "source_id": "SRC-1", "uri": "https://example.org/docs",
+                "source_type": "official_documentation", "accessed_at": "2026-11-28T10:00:00Z",
+                "version_ref": "v1.2.0",
+            }],
+            "claims": [{
+                "claim_id": "CLM-1", "statement": "The library supports offline mode.",
+                "importance": "high", "evidence_refs": ["SRC-1"],
+                "confidence": "medium", "verifier_status": "pending",
+                "analyst_id": "LOCAL_QWEN",
+            }],
+        }
+        self.assertEqual([], list(validator.iter_errors(record)))
+
+    def test_research_schema_rejects_malformed_content_hash_and_unknown_lifecycle(self):
+        validator = load_schema("research")
+        record = {
+            "research_id": "RES-BAD-1", "project_id": "P1",
+            "title": "Bad research", "source": "https://example.org",
+            "source_date": "2026-11-28", "project_scope": ["P1"],
+            "summary": "Invalid fields.", "adoption_status": "unknown",
+            "verification_status": "UNKNOWN", "lifecycle_status": "DONE",
+            "sources": [{
+                "source_id": "SRC-1", "uri": "https://example.org/docs",
+                "source_type": "official_documentation", "content_sha256": "not-a-hash",
+            }],
+        }
+        self.assertTrue(list(validator.iter_errors(record)))
+
+    def test_experiment_schema_accepts_planned_record(self):
+        validator = load_schema("experiment")
+        record = {
+            "experiment_id": "EXP-1", "research_id": "RES-1", "project_id": "P1",
+            "hypothesis": "Candidate reduces latency versus baseline.",
+            "baseline": "baseline-runtime@1.0",
+            "success_criteria": ["p95 latency improves by at least 10%"],
+            "source_revisions": [
+                {"component": "model", "revision": "sha256:abc", "kind": "model_revision"},
+                {"component": "runtime", "revision": "1.0.0", "kind": "runtime_version"},
+            ],
+            "environment_id": None, "status": "PLANNED",
+            "planned_at": "2026-11-28T10:00:00Z", "owner": "Factory",
+            "metrics": [], "repetitions": 3, "artifacts": [],
+        }
+        self.assertEqual([], list(validator.iter_errors(record)))
+
+    def test_experiment_schema_rejects_bad_hash_and_missing_finish_time(self):
+        validator = load_schema("experiment")
+        record = {
+            "experiment_id": "EXP-2", "research_id": "RES-1", "project_id": "P1",
+            "hypothesis": "Check repeatability.", "baseline": "baseline@1",
+            "source_revisions": [{"component": "code", "revision": "a" * 40, "kind": "source_commit"}],
+            "environment_id": None, "status": "PASSED",
+            "planned_at": "2026-11-28T10:00:00Z", "owner": "Factory",
+            "metrics": [], "repetitions": 1,
+            "artifacts": [{"uri": "https://example.org/result.json", "sha256": "invalid"}],
+        }
+        self.assertTrue(list(validator.iter_errors(record)))
+
+
+
 if __name__ == "__main__":
     unittest.main()
