@@ -39,7 +39,7 @@ def require_array(document: dict | None, key: str, source: str) -> list:
     return document[key]
 
 
-SCHEMA_NAMES = ("document", "checkpoint", "environment", "task", "research", "agent", "pull_request", "agent_report")
+SCHEMA_NAMES = ("document", "checkpoint", "environment", "task", "research", "experiment", "agent", "pull_request", "agent_report")
 SCHEMAS: dict[str, dict] = {}
 for name in SCHEMA_NAMES:
     schema = load(f"SCHEMA/{name}.schema.json")
@@ -59,6 +59,7 @@ indexes = {
     "DOCUMENT_INDEX": load("INDEX/DOCUMENT_INDEX.json"),
     "TASK_INDEX": load("INDEX/TASK_INDEX.json"),
     "RESEARCH_INDEX": load("INDEX/RESEARCH_INDEX.json"),
+    "EXPERIMENT_INDEX": load("INDEX/EXPERIMENT_INDEX.json"),
     "ENVIRONMENT_INDEX": load("INDEX/ENVIRONMENT_INDEX.json"),
     "CHECKPOINT_INDEX": load("INDEX/CHECKPOINT_INDEX.json"),
     "PULL_REQUEST_INDEX": load("INDEX/PULL_REQUEST_INDEX.json"),
@@ -89,7 +90,7 @@ if isinstance(master, dict):
     if not isinstance(repositories, dict) or not isinstance(repositories.get("observed_repositories"), list):
         ERRORS.append("MASTER_INDEX: repositories.observed_repositories must be an array")
     for key in ("projects_index", "documents_index", "tasks_index", "research_index",
-                "agents_index", "environments_index", "checkpoints_index", "pull_request_index"):
+                "agents_index", "environments_index", "checkpoints_index", "pull_request_index", "experiments_index"):
         path = master.get(key)
         if not isinstance(path, str) or not (ROOT / "INDEX" / path).is_file():
             ERRORS.append(f"MASTER_INDEX: {key} must reference an existing INDEX file")
@@ -115,6 +116,7 @@ for name, document in indexes.items():
         "DOCUMENT_INDEX": "document_id",
         "TASK_INDEX": "task_id",
         "RESEARCH_INDEX": "research_id",
+        "EXPERIMENT_INDEX": "experiment_id",
         "ENVIRONMENT_INDEX": "environment_id",
         "CHECKPOINT_INDEX": "checkpoint_id",
         "PULL_REQUEST_INDEX": None,
@@ -149,6 +151,8 @@ for name, document in indexes.items():
             validate_record("task", record, source)
         elif name == "RESEARCH_INDEX":
             validate_record("research", record, source)
+        elif name == "EXPERIMENT_INDEX":
+            validate_record("experiment", record, source)
         elif name == "PULL_REQUEST_INDEX":
             validate_record("pull_request", record, source)
         elif name == "ENVIRONMENT_INDEX":
@@ -165,6 +169,56 @@ for name, document in indexes.items():
                         ERRORS.append(f"{source}: checkpoint_id does not match {checkpoint_path}")
                     if checkpoint.get("project_id") != project_id:
                         ERRORS.append(f"{source}: project_id does not match {checkpoint_path}")
+
+# Validate research claim/source links and experiment foreign keys after all indexes load.
+research_records = indexes.get("RESEARCH_INDEX", {}).get("records", []) if isinstance(indexes.get("RESEARCH_INDEX"), dict) else []
+experiment_records = indexes.get("EXPERIMENT_INDEX", {}).get("records", []) if isinstance(indexes.get("EXPERIMENT_INDEX"), dict) else []
+environment_records = indexes.get("ENVIRONMENT_INDEX", {}).get("records", []) if isinstance(indexes.get("ENVIRONMENT_INDEX"), dict) else []
+research_by_id = {r.get("research_id"): r for r in research_records if isinstance(r, dict) and isinstance(r.get("research_id"), str)}
+environment_by_id = {r.get("environment_id"): r for r in environment_records if isinstance(r, dict) and isinstance(r.get("environment_id"), str)}
+
+for i, record in enumerate(research_records):
+    if not isinstance(record, dict):
+        continue
+    source = f"RESEARCH_INDEX.records[{i}]"
+    sources = record.get("sources", [])
+    source_ids = {item.get("source_id") for item in sources if isinstance(item, dict)}
+    seen_source_ids = [item.get("source_id") for item in sources if isinstance(item, dict)]
+    if len(seen_source_ids) != len(set(seen_source_ids)):
+        ERRORS.append(f"{source}: duplicate source_id")
+    claims = record.get("claims", [])
+    seen_claim_ids = [item.get("claim_id") for item in claims if isinstance(item, dict)]
+    if len(seen_claim_ids) != len(set(seen_claim_ids)):
+        ERRORS.append(f"{source}: duplicate claim_id")
+    for j, claim in enumerate(claims):
+        if not isinstance(claim, dict):
+            continue
+        claim_source = f"{source}.claims[{j}]"
+        missing_refs = set(claim.get("evidence_refs", [])) - source_ids
+        if missing_refs:
+            ERRORS.append(f"{claim_source}: unknown evidence_refs {sorted(missing_refs)!r}")
+        if claim.get("verifier_status") == "independent_pass":
+            verifier_id = claim.get("verifier_id")
+            analyst_id = claim.get("analyst_id")
+            if not verifier_id or (analyst_id and verifier_id == analyst_id):
+                ERRORS.append(f"{claim_source}: independent_pass requires a distinct verifier_id")
+
+for i, record in enumerate(experiment_records):
+    if not isinstance(record, dict):
+        continue
+    source = f"EXPERIMENT_INDEX.records[{i}]"
+    research = research_by_id.get(record.get("research_id"))
+    if research is None:
+        ERRORS.append(f"{source}: unknown research_id {record.get('research_id')!r}")
+    elif research.get("project_id") != record.get("project_id"):
+        ERRORS.append(f"{source}: project_id does not match research record")
+    environment_id = record.get("environment_id")
+    if environment_id:
+        environment = environment_by_id.get(environment_id)
+        if environment is None:
+            ERRORS.append(f"{source}: unknown environment_id {environment_id!r}")
+        elif environment.get("project_id") != record.get("project_id"):
+            ERRORS.append(f"{source}: project_id does not match environment record")
 
 if ERRORS:
     print("\n".join(f"ERROR: {error}" for error in ERRORS))
