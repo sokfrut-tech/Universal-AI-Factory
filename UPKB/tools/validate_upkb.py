@@ -204,6 +204,14 @@ for i, record in enumerate(research_records):
             analyst_id = claim.get("analyst_id")
             if not verifier_id or (analyst_id and verifier_id == analyst_id):
                 ERRORS.append(f"{claim_source}: independent_pass requires a distinct verifier_id")
+            if not evidence_refs:
+                ERRORS.append(f"{claim_source}: independent_pass requires at least one evidence_ref")
+    if record.get("lifecycle_status") == "VERIFIED":
+        if not claims:
+            ERRORS.append(f"{source}: VERIFIED lifecycle requires claim-level evidence")
+        for j, claim in enumerate(claims):
+            if isinstance(claim, dict) and claim.get("verifier_status") != "independent_pass":
+                ERRORS.append(f"{source}.claims[{j}]: VERIFIED lifecycle requires independent_pass")
 
 for i, record in enumerate(experiment_records):
     if not isinstance(record, dict):
