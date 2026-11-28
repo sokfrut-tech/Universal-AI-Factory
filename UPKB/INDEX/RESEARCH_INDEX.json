@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "schema_version": "1.1.0",
+  "updated_at": "2026-11-28",
   "records": [],
-  "note": "Research records must include source, date, project scope, license/provenance where relevant, and adoption status."
+  "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
 }
