@@ -2,6 +2,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -126,7 +127,69 @@ class EvidenceGateTests(unittest.TestCase):
             "ARTIFACTS/RESEARCH_VERIFICATION/../escape.json"
         )
         result = verify_claim(self.record, self.record["claims"][0], self.root)
-        self.assertEqual("BLOCKED", result["status"])
+        self.assertEqual("FAIL", result["status"])
+
+    def _run_validator(self, research_record, report_bytes=None, report_path=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            copied = Path(tmp) / "UPKB"
+            shutil.copytree(Path(__file__).resolve().parents[1], copied)
+            index_path = copied / "INDEX" / "RESEARCH_INDEX.json"
+            index_doc = json.loads(index_path.read_text(encoding="utf-8"))
+            index_doc["records"] = [research_record]
+            index_path.write_text(json.dumps(index_doc), encoding="utf-8")
+            if report_bytes is not None and report_path is not None:
+                destination = copied / report_path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(report_bytes)
+            return subprocess.run(
+                [sys.executable, str(copied / "tools" / "validate_upkb.py")],
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_upkb_validator_blocks_verified_claim_without_report_artifact(self):
+        record = {
+            "research_id": "RES-GATE-1", "project_id": "UNIVERSAL_AI_FACTORY",
+            "title": "Evidence gate integration", "source": "https://example.org",
+            "source_date": "2026-11-29", "project_scope": ["UNIVERSAL_AI_FACTORY"],
+            "summary": "A verified claim must resolve to a report artifact.",
+            "adoption_status": "under-review", "verification_status": "VERIFIED",
+            "lifecycle_status": "VERIFIED", "sources": [SOURCE],
+            "claims": [{
+                "claim_id": "CLM-1", "statement": "A claim with a missing report.",
+                "importance": "critical", "evidence_refs": ["SRC-1"],
+                "confidence": "high", "verifier_status": "independent_pass",
+                "analyst_id": "ANALYST-A", "verifier_id": "VERIFIER-B",
+                "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-MISSING.json",
+                "verification_report_sha256": "a" * 64,
+            }],
+        }
+        result = self._run_validator(record)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Evidence Gate BLOCKED", result.stdout)
+
+    def test_upkb_validator_accepts_complete_verified_report_artifact(self):
+        report_bytes = (json.dumps(self.report, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+        report_hash = hashlib.sha256(report_bytes).hexdigest()
+        record = {
+            "research_id": "RES-1", "project_id": "UNIVERSAL_AI_FACTORY",
+            "title": "Evidence gate integration", "source": "https://example.org",
+            "source_date": "2026-11-29", "project_scope": ["UNIVERSAL_AI_FACTORY"],
+            "summary": "A complete report artifact is linked to the claim.",
+            "adoption_status": "under-review", "verification_status": "VERIFIED",
+            "lifecycle_status": "VERIFIED", "sources": [SOURCE],
+            "claims": [{
+                "claim_id": "CLM-1", "statement": "A claim with a complete report.",
+                "importance": "critical", "evidence_refs": ["SRC-1"],
+                "confidence": "high", "verifier_status": "independent_pass",
+                "analyst_id": "ANALYST-A", "verifier_id": "VERIFIER-B",
+                "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json",
+                "verification_report_sha256": report_hash,
+            }],
+        }
+        result = self._run_validator(
+            record, report_bytes, Path("ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json")
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
