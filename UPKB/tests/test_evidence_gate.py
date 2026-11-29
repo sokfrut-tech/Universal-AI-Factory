@@ -1,0 +1,131 @@
+"""Contract tests for the offline Research Evidence Gate."""
+import hashlib
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from evidence_gate import evaluate_research_record, verify_claim
+
+SOURCE = {
+    "source_id": "SRC-1",
+    "uri": "https://example.org/spec",
+    "source_type": "official_documentation",
+}
+
+
+class EvidenceGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "SCHEMA").mkdir()
+        (self.root / "ARTIFACTS" / "RESEARCH_VERIFICATION").mkdir(parents=True)
+        schema_source = Path(__file__).resolve().parents[1] / "SCHEMA" / "verification_report.schema.json"
+        shutil.copy2(schema_source, self.root / "SCHEMA" / schema_source.name)
+        self.report = {
+            "report_id": "VRPT-1",
+            "research_id": "RES-1",
+            "claim_id": "CLM-1",
+            "project_id": "P1",
+            "analyst_id": "ANALYST-A",
+            "verifier_id": "VERIFIER-B",
+            "upkb_commit": "a" * 40,
+            "generated_at": "2026-11-29T04:00:00Z",
+            "method": "primary_source_review",
+            "outcome": "PASS",
+            "execution_status": "completed",
+            "reviewed_source_ids": ["SRC-1"],
+            "evidence": ["Reviewed official specification section 4."],
+            "unverified": [],
+        }
+        self.report_path = self.root / "ARTIFACTS" / "RESEARCH_VERIFICATION" / "VRPT-1.json"
+        self.write_report()
+        self.record = {
+            "research_id": "RES-1",
+            "project_id": "P1",
+            "sources": [SOURCE],
+            "claims": [{
+                "claim_id": "CLM-1",
+                "statement": "The component supports offline operation.",
+                "importance": "high",
+                "evidence_refs": ["SRC-1"],
+                "confidence": "high",
+                "verifier_status": "independent_pass",
+                "analyst_id": "ANALYST-A",
+                "verifier_id": "VERIFIER-B",
+                "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json",
+                "verification_report_sha256": self.digest(),
+            }],
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_report(self):
+        self.report_path.write_text(json.dumps(self.report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+    def digest(self):
+        return hashlib.sha256(self.report_path.read_bytes()).hexdigest()
+
+    def test_valid_independent_verification_passes(self):
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("PASS", result["status"], result["reasons"])
+
+    def test_report_hash_mismatch_fails_closed(self):
+        self.record["claims"][0]["verification_report_sha256"] = "0" * 64
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("SHA-256 mismatch", result["reasons"][0])
+
+    def test_report_identity_mismatch_fails_closed(self):
+        self.report["verifier_id"] = "SOMEONE-ELSE"
+        self.write_report()
+        self.record["claims"][0]["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("metadata mismatch", result["reasons"][0])
+
+    def test_report_must_cover_every_claim_source(self):
+        self.report["reviewed_source_ids"] = ["SRC-OTHER"]
+        self.write_report()
+        self.record["claims"][0]["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("did not review source IDs", result["reasons"][0])
+
+    def test_same_analyst_and_verifier_is_blocked(self):
+        self.record["claims"][0]["verifier_id"] = "ANALYST-A"
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("identities are identical", result["reasons"][0])
+
+    def test_missing_report_is_blocked(self):
+        self.report_path.unlink()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("does not exist", result["reasons"][0])
+
+    def test_non_independent_claim_cannot_pass(self):
+        self.record["claims"][0]["verifier_status"] = "self_review"
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+
+    def test_verified_lifecycle_requires_top_level_verified_status(self):
+        self.record["lifecycle_status"] = "VERIFIED"
+        self.record["verification_status"] = "REPORTED"
+        result = evaluate_research_record(self.record, self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertTrue(any("top-level verification_status VERIFIED" in reason
+                            for item in result["claims"] for reason in item["reasons"]))
+
+    def test_unsafe_report_path_is_rejected(self):
+        self.record["claims"][0]["verification_report_ref"] = (
+            "ARTIFACTS/RESEARCH_VERIFICATION/../escape.json"
+        )
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()
