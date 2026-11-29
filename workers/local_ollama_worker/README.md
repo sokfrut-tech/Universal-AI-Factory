@@ -32,13 +32,13 @@ Dry-run is read-only: it does not reconcile or write the ledger. It reports the 
 ## Example
 
 ```powershell
-.workerslocal_ollama_workerun_local_worker.ps1 -Channel qwen -Once
+./workers/local_ollama_worker/run_local_worker.ps1 -Channel qwen -Once
 ```
 
 If the previous attempt is recorded as `OUTCOME_UNKNOWN`, inspect its ledger record and local Ollama state first. Only then, if duplicate work is acceptable:
 
 ```powershell
-.workerslocal_ollama_workerun_local_worker.ps1 -Channel qwen -Once -RetryUnknown
+./workers/local_ollama_worker/run_local_worker.ps1 -Channel qwen -Once -RetryUnknown
 ```
 
 All report outputs remain drafts. This worker does not create independent verification reports and cannot mark research claims VERIFIED.
