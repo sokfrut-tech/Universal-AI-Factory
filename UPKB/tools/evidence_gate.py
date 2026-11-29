@@ -12,6 +12,7 @@ import json
 from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.exceptions import SchemaError
 from critic_gate import verify_critique
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,23 +78,28 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
             or not relative.name.endswith(".json")):
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["unsafe verification report path"]}
-    root = root.resolve()
-    report_path = (root / Path(*relative.parts)).resolve()
-    if root not in report_path.parents:
-        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["verification report resolves outside UPKB"]}
-    if not report_path.is_file():
+    try:
+        root = root.resolve()
+        report_path = (root / Path(*relative.parts)).resolve()
+        if root not in report_path.parents:
+            return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                    "reasons": ["verification report resolves outside UPKB"]}
+        if not report_path.is_file():
+            return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
+                    "reasons": ["verification report file does not exist"]}
+        report_bytes = report_path.read_bytes()
+    except (OSError, RuntimeError, ValueError) as exc:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["verification report file does not exist"]}
+                "reasons": [f"verification report path or read failed: {exc}"]}
 
-    actual_hash = hashlib.sha256(report_path.read_bytes()).hexdigest()
+    actual_hash = hashlib.sha256(report_bytes).hexdigest()
     if actual_hash.lower() != expected_hash.lower():
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["verification report SHA-256 mismatch"]}
     try:
         report = json.loads(report_path.read_text(encoding="utf-8"))
         schema = _load_report_schema(root)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, SchemaError) as exc:
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": [f"verification report cannot be loaded: {exc}"]}
 
