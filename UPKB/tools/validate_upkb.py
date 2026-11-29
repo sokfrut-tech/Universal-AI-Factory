@@ -20,7 +20,7 @@ def load(relative: str):
             ERRORS.append(f"{relative}: path resolves outside UPKB")
             return None
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RuntimeError) as exc:
         ERRORS.append(f"{relative}: cannot load JSON: {exc}")
         return None
 
@@ -84,7 +84,8 @@ for i, record in enumerate(project_records):
         if project_id in project_ids:
             ERRORS.append(f"{source}: duplicate project_id {project_id!r}")
         project_ids.add(project_id)
-    if record.get("status") not in {"VERIFIED", "REPORTED", "PLANNED", "UNKNOWN"}:
+    status = record.get("status")
+    if not isinstance(status, str) or status not in {"VERIFIED", "REPORTED", "PLANNED", "UNKNOWN"}:
         ERRORS.append(f"{source}: invalid evidence status {record.get('status')!r}")
 
 if isinstance(master, dict):
@@ -96,8 +97,17 @@ if isinstance(master, dict):
     for key in ("projects_index", "documents_index", "tasks_index", "research_index",
                 "agents_index", "environments_index", "checkpoints_index", "pull_request_index", "experiments_index"):
         path = master.get(key)
-        if not isinstance(path, str) or not (ROOT / "INDEX" / path).is_file():
+        if not isinstance(path, str):
             ERRORS.append(f"MASTER_INDEX: {key} must reference an existing INDEX file")
+            continue
+        try:
+            target = (ROOT / "INDEX" / path).resolve()
+            if ROOT.resolve() not in target.parents or not target.is_file():
+                ERRORS.append(f"MASTER_INDEX: {key} must reference an existing INDEX file inside UPKB")
+        except (OSError, RuntimeError, ValueError) as exc:
+            ERRORS.append(f"MASTER_INDEX: invalid path for {key}: {exc}")
+else:
+    ERRORS.append("MASTER_INDEX: expected a JSON object")
 
 if isinstance(agents_doc, dict):
     agents = require_array(agents_doc, "agents", "AGENT_INDEX")
@@ -110,11 +120,16 @@ if isinstance(agents_doc, dict):
             ERRORS.append(f"AGENT_INDEX.agents[{i}]: duplicate agent_id {agent['agent_id']!r}")
         seen_agents.add(agent["agent_id"])
         validate_record("agent", agent, f"AGENT_INDEX.agents[{i}]")
+else:
+    ERRORS.append("AGENT_INDEX: expected a JSON object")
 
-invalid_research_records: set[str] = set()\ninvalid_experiment_records: set[str] = set()
+invalid_research_records: set[str] = set()
+invalid_experiment_records: set[str] = set()
+invalid_environment_records: set[str] = set()
 
 for name, document in indexes.items():
     if not isinstance(document, dict):
+        ERRORS.append(f"{name}: expected a JSON object")
         continue
     records = require_array(document, "records", name)
     seen: set[str] = set()
@@ -169,7 +184,10 @@ for name, document in indexes.items():
         elif name == "PULL_REQUEST_INDEX":
             validate_record("pull_request", record, source)
         elif name == "ENVIRONMENT_INDEX":
+            errors_before = len(ERRORS)
             validate_record("environment", record, source)
+            if len(ERRORS) > errors_before:
+                invalid_environment_records.add(source)
         elif name == "CHECKPOINT_INDEX":
             checkpoint_path = record.get("path")
             if not isinstance(checkpoint_path, str):
@@ -190,8 +208,20 @@ for name, document in indexes.items():
 research_records = indexes.get("RESEARCH_INDEX", {}).get("records", []) if isinstance(indexes.get("RESEARCH_INDEX"), dict) else []
 experiment_records = indexes.get("EXPERIMENT_INDEX", {}).get("records", []) if isinstance(indexes.get("EXPERIMENT_INDEX"), dict) else []
 environment_records = indexes.get("ENVIRONMENT_INDEX", {}).get("records", []) if isinstance(indexes.get("ENVIRONMENT_INDEX"), dict) else []
-research_by_id = {r.get("research_id"): r for r in research_records if isinstance(r, dict) and isinstance(r.get("research_id"), str)}
-environment_by_id = {r.get("environment_id"): r for r in environment_records if isinstance(r, dict) and isinstance(r.get("environment_id"), str)}
+research_by_id = {
+    r.get("research_id"): r
+    for i, r in enumerate(research_records)
+    if isinstance(r, dict)
+    and isinstance(r.get("research_id"), str)
+    and f"RESEARCH_INDEX.records[{i}]" not in invalid_research_records
+}
+environment_by_id = {
+    r.get("environment_id"): r
+    for i, r in enumerate(environment_records)
+    if isinstance(r, dict)
+    and isinstance(r.get("environment_id"), str)
+    and f"ENVIRONMENT_INDEX.records[{i}]" not in invalid_environment_records
+}
 
 for i, record in enumerate(research_records):
     if not isinstance(record, dict):
