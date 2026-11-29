@@ -79,3 +79,17 @@ Implemented on this branch after static audit:
 Code commits in this follow-up: 8e92c88f982a9798b5f409f337855ead6e8ab93a, 2eb75b2114a0640a3edfa19a925e23ff3c56e2d4, afc6d690227368bc0181550f5dfd681055e3966c, 6e2cac4a5dd2899c44d4a9c96ac4ce264f223887.
 
 Verification status: source writes were accepted by GitHub and inspected through repository reads. No Python tests, UPKB validator, CI, PR, merge, model or device operation was run. Status remains IMPLEMENTED / UNVERIFIED. Path edge cases and malformed-record behavior still require runtime regression tests.
+
+
+## Validator robustness follow-up — malformed indexes and checkpoint containment (2026-11-29)
+
+Further source review found malformed secondary-index values could still cause runtime exceptions even after Research schema failures were skipped. Hardened the validator:
+- Schema-invalid Experiment records are now excluded from foreign-key lookups, preventing unhashable/wrong-type research_id values from reaching dict lookup.
+- project_id is only checked against the project ID set when it is a string; malformed values are left to the JSON Schema diagnostic.
+- Pull request identity now requires a non-empty string repository and a true integer number (booleans excluded).
+- Agent records require a non-empty string agent_id before duplicate detection.
+- Checkpoint file reads resolve paths and reject any path outside UPKB, including traversal and symlink escapes; loaded checkpoint JSON must be an object before field access.
+
+Code commits: 86bd618db51e490a499b77bf06e3019194b4bfde and d8419aec491b454088d54bcd0eba005287038b06.
+
+No tests or validator execution performed. This is static hardening only; status remains IMPLEMENTED / UNVERIFIED. Next verification should include malformed arrays/objects in agent, pull-request, experiment, checkpoint and research indexes, plus checkpoint traversal/symlink tests.
