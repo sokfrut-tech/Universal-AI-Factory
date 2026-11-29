@@ -5,7 +5,7 @@ on:
     branches: [main, "feature/upkb-knowledge-base-bootstrap"]
     paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
-    paths: ["UPKB/**"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
   workflow_dispatch:
 
 permissions:
