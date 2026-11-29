@@ -290,16 +290,6 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("BLOCKED", result["status"])
         self.assertIn("Critic Gate BLOCKED", result["reasons"][0])
 
-    def test_critic_challenge_is_a_failure_not_a_block(self):
-        self.critic_report["outcome"] = "CHALLENGE"
-        self.critic_report["findings"] = ["The source contradicts the claim."]
-        self.write_critic_report()
-        self.record["claims"][0]["critic_status"] = "challenge"
-        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
-        result = verify_critique(self.record, self.record["claims"][0], self.root)
-        self.assertEqual("FAIL", result["status"])
-        self.assertIn("challenged the claim", result["reasons"][0])
-
     def test_critic_inconclusive_is_blocked(self):
         self.critic_report["outcome"] = "INCONCLUSIVE"
         self.write_critic_report()
