@@ -438,7 +438,7 @@
           "if": {
             "properties": {
               "verifier_status": {
-                "const": "independent_pass"
+                "enum": ["independent_pass", "failed"]
               }
             },
             "required": [
