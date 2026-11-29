@@ -67,3 +67,8 @@ Critic Gate проверяет схему, digest, metadata, различие an
 - Исследование показывает challenge до запуска/завершения verifier; CLI разделяет failed и blocked records.
 
 Добавлены regression tests для этих переходов и агрегации. Изменения находятся в ветке `feat/research-engine-critic-contract-2026-11-29`, commit `99229084133b58a50513b2cd6075be1a4273bb5a`. Исходники повторно прочитаны через GitHub после записи. **Тесты и validator не запускались; CI не запускался. Статус IMPLEMENTED / UNVERIFIED.**
+
+
+### 2026-11-29 — verifier FAIL must be artifact-backed
+
+Static review found that a claim-level `verifier_status: failed` could previously return FAIL before the verifier artifact was loaded. Fixed on the Critic branch: both `independent_pass` and `failed` now require a verifier report reference, digest, valid schema, identity/project/snapshot binding, and complete evidence-source coverage. A completed report outcome must match the claim status. Missing report or missing source coverage is BLOCKED; digest/schema/metadata/outcome mismatch is FAIL. The research schema now requires analyst/verifier IDs and both Critic/verifier artifact references and digests for either completed verifier status. Six regression tests were added. Source was re-fetched for static confirmation only; no tests/validator/CI were run. Keep status IMPLEMENTED / UNVERIFIED until runtime tests pass.
