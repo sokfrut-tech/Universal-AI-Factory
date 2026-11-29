@@ -1,7 +1,7 @@
 # Research Engine Phase 4 — Critic Contract and Implementation Plan
 
 Date: 2026-11-29  
-Status: DESIGN CHECKPOINT — implementation and tests not yet performed  
+Status: IMPLEMENTATION CHECKPOINT — code and contract tests added; tests not executed  
 Working branch: `feat/research-engine-critic-contract-2026-11-29`  
 Base branch: `docs/research-engine-v1-spec-2026-11-28`
 
@@ -139,3 +139,28 @@ The current `.github/workflows/upkb-validation.yml` runs on every pull-request u
 This design checkpoint is kept on a separate working branch without a pull request. Its branch name is not included in the workflow's push branch filters, and no workflow dispatch was requested or performed. No tests, builds, Ollama requests, external model calls, Android operations, or deployments were performed for this checkpoint.
 
 Before merging this work into PR #32, obtain explicit authorization for the resulting pull-request CI run.
+
+
+## 10. Implementation status — 2026-11-29
+
+Implemented on this separate branch:
+
+- `UPKB/SCHEMA/critic_report.schema.json`
+- Additive Critic fields and the independent-pass condition in `UPKB/SCHEMA/research.schema.json`
+- Offline `UPKB/tools/critic_gate.py`
+- Critic-before-verifier integration in `UPKB/tools/evidence_gate.py`
+- Critic schema registration in `UPKB/tools/validate_upkb.py`
+- Positive/negative Critic and Evidence Gate contract cases in `UPKB/tests/test_evidence_gate.py`
+- Phase 4 implementation note in `UPKB/README.md`
+
+The independent verifier report is now required to bind to the same `reviewed_upkb_commit` as the Critic report. This closes a snapshot mismatch where the Critic and verifier could otherwise attest to different versions of the claim.
+
+### Verification status
+
+No tests, validator, build, model, Ollama request, or external API call was run for this implementation. The code and tests were written through GitHub repository file operations and reviewed by fetching the resulting files. This is source inspection only, not runtime verification. No CI workflow run was triggered; this branch has no PR and is not included in the UPKB workflow's push branch filters.
+
+Known trust limitation remains: analyst/critic/verifier IDs are asserted metadata, not authenticated identities. Commit binding establishes consistent declared snapshot references, not a cryptographic proof that a named agent actually reviewed that commit.
+
+### Next safe step
+
+Run the focused `UPKB/tests/test_evidence_gate.py` and `python UPKB/tools/validate_upkb.py` in a controlled local environment after explicit approval. Then run the complete UPKB test suite. Do not open a PR or merge until the user authorizes the automatic GitHub Actions run.
