@@ -77,3 +77,6 @@ Static review found that a claim-level `verifier_status: failed` could previousl
 ### Validator robustness note — 2026-11-29
 
 The Critic branch includes fail-closed handling for malformed index documents and records. validate_upkb.py reports malformed master/agent/secondary indexes, constrains MASTER_INDEX paths to files inside UPKB, excludes schema-invalid Research and Environment records from dependent lookups, and handles invalid path/Unicode/JSON loading errors without silently treating them as valid data. A static audit also fixed a Python syntax defect in the validator and added a syntax-compilation regression test. **These changes have not been runtime-tested; status remains IMPLEMENTED / UNVERIFIED until local tests and the validator are executed.**
+
+
+MASTER_INDEX references are additionally constrained to existing files inside UPKB/INDEX; a path resolving elsewhere under UPKB is rejected. This is source-level hardening and remains unverified until local execution.
