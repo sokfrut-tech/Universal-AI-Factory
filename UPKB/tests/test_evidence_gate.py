@@ -164,7 +164,8 @@ class EvidenceGateTests(unittest.TestCase):
         result = verify_claim(self.record, self.record["claims"][0], self.root)
         self.assertEqual("FAIL", result["status"])
 
-    def _run_validator(self, research_record, report_bytes=None, report_path=None):
+    def _run_validator(self, research_record, report_bytes=None, report_path=None,
+                       critic_report_bytes=None, critic_report_path=None):
         with tempfile.TemporaryDirectory() as tmp:
             copied = Path(tmp) / "UPKB"
             shutil.copytree(Path(__file__).resolve().parents[1], copied)
@@ -176,6 +177,10 @@ class EvidenceGateTests(unittest.TestCase):
                 destination = copied / report_path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(report_bytes)
+            if critic_report_bytes is not None and critic_report_path is not None:
+                destination = copied / critic_report_path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(critic_report_bytes)
             return subprocess.run(
                 [sys.executable, str(copied / "tools" / "validate_upkb.py")],
                 capture_output=True, text=True, check=False,
@@ -219,12 +224,18 @@ class EvidenceGateTests(unittest.TestCase):
                 "importance": "critical", "evidence_refs": ["SRC-1"],
                 "confidence": "high", "verifier_status": "independent_pass",
                 "analyst_id": "ANALYST-A", "verifier_id": "VERIFIER-B",
+                "critic_status": "no_issue_found", "critic_id": "CRITIC-C",
+                "critic_report_ref": "ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json",
+                "critic_report_sha256": critic_hash, "reviewed_upkb_commit": "b" * 40,
                 "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json",
                 "verification_report_sha256": report_hash,
             }],
         }
+        critic_bytes = (json.dumps(self.critic_report, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        critic_hash = hashlib.sha256(critic_bytes).hexdigest()
         result = self._run_validator(
-            record, report_bytes, Path("ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json")
+            record, report_bytes, Path("ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json"),
+            critic_bytes, Path("ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json")
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
