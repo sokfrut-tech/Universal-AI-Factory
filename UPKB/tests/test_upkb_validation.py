@@ -333,6 +333,16 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("unknown research_id", result.stdout)
 
+    def test_validator_rejects_master_index_path_traversal(self):
+        def mutate(index_dir):
+            path = index_dir / "MASTER_INDEX.json"
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["projects_index"] = "../INDEX/PROJECT_INDEX.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+        result = self._run_validator_with_index_changes(mutate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("MASTER_INDEX: projects_index contains an unsafe index path", result.stdout)
+
     def test_validator_excludes_research_with_unknown_project_from_foreign_keys(self):
         def mutate(index_dir):
             research_path = index_dir / "RESEARCH_INDEX.json"
