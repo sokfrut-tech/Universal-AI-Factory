@@ -280,15 +280,21 @@ class EvidenceGateTests(unittest.TestCase):
         valid_report["project_id"] = "UNIVERSAL_AI_FACTORY"
         report_bytes = (json.dumps(valid_report, sort_keys=True, indent=2) + "\n").encode("utf-8")
         report_hash = hashlib.sha256(report_bytes).hexdigest()
+
+        valid_critic = dict(self.critic_report)
+        valid_critic["project_id"] = "UNIVERSAL_AI_FACTORY"
+        critic_bytes = (json.dumps(valid_critic, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        critic_hash = hashlib.sha256(critic_bytes).hexdigest()
+
         record = {
             "research_id": "RES-1", "project_id": "UNIVERSAL_AI_FACTORY",
             "title": "Evidence gate integration", "source": "https://example.org",
             "source_date": "2026-11-29", "project_scope": ["UNIVERSAL_AI_FACTORY"],
-            "summary": "A complete report artifact is linked to the claim.",
+            "summary": "A complete Critic and verifier report pair is linked to the claim.",
             "adoption_status": "under-review", "verification_status": "VERIFIED",
             "lifecycle_status": "VERIFIED", "sources": [SOURCE],
             "claims": [{
-                "claim_id": "CLM-1", "statement": "A claim with a complete report.",
+                "claim_id": "CLM-1", "statement": "A claim with complete reports.",
                 "importance": "critical", "evidence_refs": ["SRC-1"],
                 "confidence": "high", "verifier_status": "independent_pass",
                 "analyst_id": "ANALYST-A", "verifier_id": "VERIFIER-B",
@@ -299,8 +305,6 @@ class EvidenceGateTests(unittest.TestCase):
                 "verification_report_sha256": report_hash,
             }],
         }
-        critic_bytes = (json.dumps(self.critic_report, sort_keys=True, indent=2) + "\n").encode("utf-8")
-        critic_hash = hashlib.sha256(critic_bytes).hexdigest()
         result = self._run_validator(
             record, report_bytes, Path("ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json"),
             critic_bytes, Path("ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json")
