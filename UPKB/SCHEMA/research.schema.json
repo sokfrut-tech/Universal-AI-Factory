@@ -458,6 +458,18 @@
               "reviewed_upkb_commit"
             ],
             "properties": {
+              "analyst_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "verifier_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "critic_id": {
+                "type": "string",
+                "minLength": 1
+              },
               "evidence_refs": {
                 "minItems": 1
               },
