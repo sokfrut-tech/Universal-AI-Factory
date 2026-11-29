@@ -24,8 +24,32 @@ class EvidenceGateTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / "SCHEMA").mkdir()
         (self.root / "ARTIFACTS" / "RESEARCH_VERIFICATION").mkdir(parents=True)
-        schema_source = Path(__file__).resolve().parents[1] / "SCHEMA" / "verification_report.schema.json"
-        shutil.copy2(schema_source, self.root / "SCHEMA" / schema_source.name)
+        (self.root / "ARTIFACTS" / "RESEARCH_CRITIQUE").mkdir(parents=True)
+        schema_root = Path(__file__).resolve().parents[1] / "SCHEMA"
+        for schema_name in ("verification_report.schema.json", "critic_report.schema.json"):
+            shutil.copy2(schema_root / schema_name, self.root / "SCHEMA" / schema_name)
+        self.critic_report = {
+            "critic_report_id": "CRIT-1",
+            "research_id": "RES-1",
+            "claim_id": "CLM-1",
+            "project_id": "P1",
+            "analyst_id": "ANALYST-A",
+            "critic_id": "CRITIC-C",
+            "upkb_commit": "b" * 40,
+            "generated_at": "2026-11-29T04:00:00Z",
+            "method": "primary_source_challenge",
+            "outcome": "NO_ISSUE_FOUND",
+            "reviewed_source_ids": ["SRC-1"],
+            "findings": [],
+            "alternatives": [],
+            "missing_assumptions": [],
+            "counterexamples": [],
+            "risks": [],
+            "unresolved": [],
+            "abstentions": [],
+        }
+        self.critic_path = self.root / "ARTIFACTS" / "RESEARCH_CRITIQUE" / "CRIT-1.json"
+        self.write_critic_report()
         self.report = {
             "report_id": "VRPT-1",
             "research_id": "RES-1",
@@ -56,6 +80,11 @@ class EvidenceGateTests(unittest.TestCase):
                 "confidence": "high",
                 "verifier_status": "independent_pass",
                 "analyst_id": "ANALYST-A",
+                "critic_status": "no_issue_found",
+                "critic_id": "CRITIC-C",
+                "critic_report_ref": "ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json",
+                "critic_report_sha256": self.critic_digest(),
+                "reviewed_upkb_commit": "b" * 40,
                 "verifier_id": "VERIFIER-B",
                 "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json",
                 "verification_report_sha256": self.digest(),
@@ -67,6 +96,12 @@ class EvidenceGateTests(unittest.TestCase):
 
     def write_report(self):
         self.report_path.write_text(json.dumps(self.report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+    def write_critic_report(self):
+        self.critic_path.write_text(json.dumps(self.critic_report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+    def critic_digest(self):
+        return hashlib.sha256(self.critic_path.read_bytes()).hexdigest()
 
     def digest(self):
         return hashlib.sha256(self.report_path.read_bytes()).hexdigest()
