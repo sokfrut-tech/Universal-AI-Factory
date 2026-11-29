@@ -416,7 +416,7 @@
             "string",
             "null"
           ],
-          "pattern": "^ARTIFACTS/RESEARCH_CRITIQUE/[A-Z0-9][A-Z0-9._:-]*\\\\.json$"
+          "pattern": "^ARTIFACTS/RESEARCH_CRITIQUE/[A-Z0-9][A-Z0-9._:-]*\\.json$"
         },
         "critic_report_sha256": {
           "type": [
