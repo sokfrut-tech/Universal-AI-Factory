@@ -1,7 +1,8 @@
 # Research Engine — Universal Continuation Handoff
 **Updated:** 2026-11-29  
 **Repository:** sokfrut-tech/Universal-AI-Factory  
-**Working branch:** docs/research-engine-v1-spec-2026-11-28  
+**Current Critic implementation branch:** feat/research-engine-critic-contract-2026-11-29
+**Foundation branch / PR #32 head:** docs/research-engine-v1-spec-2026-11-28  
 **Pull request:** [#32 — Research Engine evidence and experiment foundation](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32)  
 **Status:** open draft; not merged. main remains unchanged.
 
@@ -172,7 +173,12 @@ Do not conflate lifecycle with task execution status or evidence confidence. Pre
 
 ## 8. Prioritized continuation plan
 
-### Phase 4 — current package in progress
+### Phase 4 — Critic contract implementation
+- [x] Added Critic report schema, claim-level bindings, deterministic Critic Gate and Evidence Gate integration on a separate branch.
+- [x] Added Critic positive/negative contract tests, including snapshot binding and symlink escape.
+- [ ] Run focused tests and UPKB validation after explicit approval.
+
+### Previous worker hardening — verification pending
 - [x] Re-inspected the current branch head, PR #32 and UPKB start/security protocol.
 - [x] Confirmed the ledger path-traversal issue in both startup reconciliation and terminal-report existence checks.
 - [x] Added repository-contained report-path resolution and regression tests for traversal, absolute paths, malformed locations and symlink escape.
@@ -181,16 +187,14 @@ Do not conflate lifecycle with task execution status or evidence confidence. Pre
 - [ ] Implement Critic report schema, deterministic gate and tests. The Critic must never grant VERIFIED; NO_ISSUE_FOUND means only that the review found no challenge under its declared method.
 - [ ] Integrate Critic report integrity and unresolved challenges with Evidence Gate.
 
-### Next package — Phase 4 contracts and deterministic tests
+### Next package — verify Critic and worker contracts
 1. Re-fetch current PR head and inspect the full current diff.
 2. Review the path-hardening diff and run the focused worker regression tests when the user authorizes CI or a safe local test environment.
-3. Add Critic report schema and deterministic gate, preserving legacy compatibility.
-4. Bind each Critic report to exact research ID, claim ID, project ID, analyst ID, critic ID and UPKB commit.
-5. Require source coverage for the claim's evidence refs; reject unknown source IDs and same analyst/critic identity.
-6. Treat CHALLENGE as a hard block; treat NO_ISSUE_FOUND as review-only, never as verification.
-7. Add positive/negative tests for wrong claim/project/commit, missing source refs, same analyst/critic identity, unresolved challenge, hash mismatch and report substitution.
-8. Update Evidence Gate and documentation in one bundled commit. No model calls.
-9. Stop before CI/dispatch unless explicitly authorized; report exact commands not run.
+3. Review the current Critic schema, gate, Evidence Gate integration and test fixture updates.
+4. Run focused `python -m unittest UPKB.tests.test_evidence_gate -v` and `python UPKB/tools/validate_upkb.py` only after explicit approval in a safe local environment.
+5. Fix any failures, then run the full UPKB contract suite.
+6. If local verification passes, ask before opening/updating a PR because UPKB changes on PR trigger GitHub Actions.
+7. No model calls, no agent dispatch, no Ollama.
 
 ### Later packages
 - Phase 5: experiment trace/metrics/repeated-trial aggregation and recovery states.
@@ -209,3 +213,21 @@ A phase is complete only when code/schema/docs are on the intended branch; legac
 
 ---
 **Integrity note:** this document is a continuation map, not proof that Phase 4 or later phases are implemented. External candidates and unexecuted tests remain explicitly marked as such.
+
+
+## 11. Addendum — Critic Gate implementation branch (2026-11-29)
+
+The active implementation branch is now `feat/research-engine-critic-contract-2026-11-29`, created from the Research Engine foundation branch. It has no pull request. PR #32 remains open as a separate draft on `docs/research-engine-v1-spec-2026-11-28`; neither PR #32 nor `main` was changed by the Critic work.
+
+Phase 4 code is present but unverified:
+- `UPKB/SCHEMA/critic_report.schema.json`
+- additive claim-level Critic fields in `UPKB/SCHEMA/research.schema.json`
+- `UPKB/tools/critic_gate.py`
+- Critic-before-verifier integration in `UPKB/tools/evidence_gate.py`
+- schema registration in `UPKB/tools/validate_upkb.py`
+- positive/negative cases in `UPKB/tests/test_evidence_gate.py`
+- README and detailed plan in `UPKB/README.md` and `docs/RESEARCH_ENGINE_CRITIC_PHASE4_IMPLEMENTATION_PLAN_2026-11-29.md`
+
+The verifier report is now bound to the same `reviewed_upkb_commit` as the Critic report. This is a declared snapshot-consistency check, not authenticated proof of agent identity or execution.
+
+No tests, validator, CI, build, model, Ollama or device operation was run for this branch. Before any PR is opened or updated, obtain explicit user authorization because the UPKB workflow runs on PR updates. Do not treat source inspection as runtime verification.
