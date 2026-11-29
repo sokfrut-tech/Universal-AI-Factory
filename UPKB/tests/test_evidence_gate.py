@@ -318,6 +318,66 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("FAIL", result["status"])
         self.assertEqual("FAIL", result["claims"][0]["status"])
 
+    def test_failed_claim_without_verifier_report_is_blocked(self):
+        claim = self.record["claims"][0]
+        claim["verifier_status"] = "failed"
+        self.report_path.unlink()
+        result = verify_claim(self.record, claim, self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("does not exist", result["reasons"][0])
+
+    def test_failed_claim_requires_report_backed_completed_fail(self):
+        claim = self.record["claims"][0]
+        claim["verifier_status"] = "failed"
+        self.report["outcome"] = "FAIL"
+        self.write_report()
+        claim["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, claim, self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("rejected the claim", result["reasons"][0])
+
+    def test_failed_claim_with_bad_report_digest_fails_integrity_check(self):
+        claim = self.record["claims"][0]
+        claim["verifier_status"] = "failed"
+        self.report["outcome"] = "FAIL"
+        self.write_report()
+        claim["verification_report_sha256"] = "0" * 64
+        result = verify_claim(self.record, claim, self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("SHA-256 mismatch", result["reasons"][0])
+
+    def test_failed_claim_with_report_metadata_mismatch_fails(self):
+        claim = self.record["claims"][0]
+        claim["verifier_status"] = "failed"
+        self.report["outcome"] = "FAIL"
+        self.report["verifier_id"] = "UNRELATED-VERIFIER"
+        self.write_report()
+        claim["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, claim, self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("metadata mismatch", result["reasons"][0])
+
+    def test_failed_claim_with_pass_report_is_a_mismatch(self):
+        claim = self.record["claims"][0]
+        claim["verifier_status"] = "failed"
+        self.report["outcome"] = "PASS"
+        self.write_report()
+        claim["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, claim, self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("does not match", result["reasons"][0])
+
+    def test_failed_claim_report_must_cover_claim_sources(self):
+        claim = self.record["claims"][0]
+        claim["verifier_status"] = "failed"
+        self.report["outcome"] = "FAIL"
+        self.report["reviewed_source_ids"] = []
+        self.write_report()
+        claim["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, claim, self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("did not review source IDs", result["reasons"][0])
+
     def _run_validator(self, research_record, report_bytes=None, report_path=None,
                        critic_report_bytes=None, critic_report_path=None):
         with tempfile.TemporaryDirectory() as tmp:
