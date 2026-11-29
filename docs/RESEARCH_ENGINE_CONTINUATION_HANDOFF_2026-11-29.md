@@ -285,3 +285,14 @@ Commits: 878217c57a27d095dcfd67165171993061dda8ad and 58c07449cbb853c8a2fed8c472
 **Verification is still pending.** The updated validator and test source were re-fetched and inspected, but no Python tests, validator, context builder or CI were executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. No PR was opened, no merge occurred, and main was not changed. Next step: run the focused UPKB test suite and validator in a local checkout only; do not use GitHub Actions as a substitute.
 
 A further path review tightened MASTER_INDEX validation: every configured index path must resolve to an existing file inside UPKB/INDEX (not just anywhere inside UPKB). Commit: e87c85ed2be176083e0810265a4247226b19f0f7. No tests or CI were run.
+
+
+## 15. Addendum — Critic abstention and schema/filesystem failure handling (2026-11-29)
+
+Critic Gate now blocks a NO_ISSUE_FOUND report if its abstentions array is non-empty. This prevents a reviewer from acknowledging unverified portions and nevertheless allowing the claim to proceed. Evidence Gate and Critic Gate also catch path resolution/read failures and invalid JSON Schema definitions (jsonschema SchemaError) and return explicit closed statuses rather than unhandled exceptions.
+
+New tests cover Critic abstentions and invalid Critic/verifier schemas. A duplicate CHALLENGE test was removed.
+
+Commits: fc4eb40877ef2090fc0d6705740f9fa3fb04aa19, 301cc0b0210f0ea650d7fbfd283c79e2649a85a8, f241e7bca1453600f4f1927b6d48f1bf70836a70, 7a79724731802203b5bc5c22dc3bfc824be21fe4.
+
+The source/test files were re-fetched and inspected. No tests, UPKB validator, context builder, model execution or CI were run. Runtime status remains IMPLEMENTED / UNVERIFIED. Next local verification should run the Critic/Evidence tests and UPKB validator; do not open/update a PR or trigger CI without explicit approval.
