@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sys
@@ -164,6 +165,114 @@ class LocalFactoryWorkerTests(unittest.TestCase):
             self.assertNotIn("<think>", content)
             self.assertNotIn("скрытые рассуждения", content)
             self.assertIn("done_reason=stop", content)
+
+    def _make_pending_task(self, root):
+        inbox = root / "coordination" / "qwen" / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        task = inbox / "ambiguous_task.md"
+        task.write_text("# Ambiguous task\nReview a local change.\n", encoding="utf-8")
+        return task
+
+    def test_timeout_records_outcome_unknown_and_prevents_automatic_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_pending_task(root)
+            generation_calls = []
+
+            def transport(url, payload=None, timeout_s=10.0):
+                if url.endswith("/api/tags"):
+                    return {"models": [{"name": "qwen3.5:4b"}]}
+                generation_calls.append(timeout_s)
+                raise TimeoutError("local generation timed out")
+
+            first = w.run_once(root, channels=["qwen"], transport=transport, max_generation_wait_s=2.0)
+            self.assertEqual(first["processed"][0]["status"], "OUTCOME_UNKNOWN")
+            self.assertEqual(len(generation_calls), 1)
+            ledger_path = next((root / "coordination" / "local_worker" / "ledger").glob("*.json"))
+            ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertEqual(ledger["status"], "OUTCOME_UNKNOWN")
+
+            second = w.run_once(root, channels=["qwen"], transport=transport)
+            self.assertEqual(len(generation_calls), 1)
+            self.assertEqual(second["skipped"][0]["status"], "OUTCOME_UNKNOWN")
+
+    def test_explicit_retry_unknown_creates_a_new_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_pending_task(root)
+            calls = {"generate": 0}
+
+            def transport(url, payload=None, timeout_s=10.0):
+                if url.endswith("/api/tags"):
+                    return {"models": [{"name": "qwen3.5:4b"}]}
+                calls["generate"] += 1
+                if calls["generate"] == 1:
+                    raise TimeoutError("response was not received")
+                return {"done_reason": "stop", "response": "A sufficiently long local draft response. " * 5}
+
+            first = w.run_once(root, channels=["qwen"], transport=transport)
+            self.assertEqual(first["processed"][0]["status"], "OUTCOME_UNKNOWN")
+            second = w.run_once(root, channels=["qwen"], transport=transport, retry_unknown=True)
+            self.assertEqual(second["processed"][0]["status"], "COMPLETED")
+            self.assertNotEqual(first["processed"][0]["run_id"], second["processed"][0]["run_id"])
+            self.assertEqual(second["processed"][0]["attempt_id"].split("-")[-1], "2")
+
+    def test_stale_running_ledger_is_reconciled_without_replaying(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = self._make_pending_task(root)
+            raw = w.redact_secrets(task.read_text(encoding="utf-8"))
+            prompt = w.build_task_prompt("qwen", task, raw, root)
+            fingerprint = w.task_fingerprint("qwen", task, raw, "qwen3.5:4b", prompt, root)
+            path = w.ledger_path(root, fingerprint)
+            w.write_ledger(path, {
+                "run_id": "STALE-RUN-1", "attempt_id": "STALE-1",
+                "attempt_number": 1, "status": "RUNNING",
+                "report_path": "coordination/qwen/outbox/REPORT_AMBIGUOUS_TASK.md",
+            })
+            calls = []
+
+            def transport(url, payload=None, timeout_s=10.0):
+                if url.endswith("/api/tags"):
+                    return {"models": [{"name": "qwen3.5:4b"}]}
+                calls.append(url)
+                return {"response": "This must not be generated automatically."}
+
+            result = w.run_once(root, channels=["qwen"], transport=transport)
+            self.assertEqual(calls, [])
+            self.assertEqual(result["reconciled"][0]["status"], "OUTCOME_UNKNOWN")
+            ledger = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(ledger["status"], "OUTCOME_UNKNOWN")
+
+    def test_dry_run_does_not_mutate_running_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = self._make_pending_task(root)
+            raw = w.redact_secrets(task.read_text(encoding="utf-8"))
+            prompt = w.build_task_prompt("qwen", task, raw, root)
+            fingerprint = w.task_fingerprint("qwen", task, raw, "qwen3.5:4b", prompt, root)
+            path = w.ledger_path(root, fingerprint)
+            w.write_ledger(path, {"run_id": "RUN-1", "attempt_id": "A-1", "status": "RUNNING"})
+            result = w.run_once(root, channels=["qwen"], dry_run=True)
+            self.assertEqual(result["pending"][0]["ledger_status"], "RUNNING")
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], "RUNNING")
+
+    def test_generation_timeout_is_bounded_by_remaining_deadline(self):
+        import time
+        seen = []
+
+        def transport(url, payload=None, timeout_s=10.0):
+            seen.append(timeout_s)
+            return {"response": "valid response"}
+
+        w._generate_with_think_fallback(
+            "http://127.0.0.1:11434", "qwen3.5:4b", "prompt", transport,
+            request_timeout_s=20.0, deadline_monotonic=time.monotonic() + 1.0,
+        )
+        self.assertEqual(len(seen), 1)
+        self.assertLessEqual(seen[0], 1.0)
+
+
 
 
 if __name__ == "__main__":
