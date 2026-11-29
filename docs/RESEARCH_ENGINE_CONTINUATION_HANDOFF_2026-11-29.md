@@ -73,19 +73,53 @@ Then inspect the latest versions of:
 - Reported scores are specific to its 30 tasks and tested agents; do not generalize its numerical scores to all research agents.
 - Factory implications: represent questions as a task/hypothesis tree; make each leaf independently executable and falsifiable; score atomic claims; record repeated trials and variance; diagnose planning, execution and evidence-analysis failures separately.
 
-### AgentLab (ServiceNow) — inspected; not a Research Engine core dependency
+### AgentLab (zhihaochen67) — inspected; architecture reference only
 
-- Canonical repository: [ServiceNow/AgentLab](https://github.com/ServiceNow/AgentLab).
-- Purpose: open framework for developing/evaluating web agents on BrowserGym benchmarks; it is not a general scientific-research lifecycle engine.
-- License: Apache-2.0 (confirmed from repository LICENSE).
-- Runtime/dependency fit: Python >=3.11,<3.13; dependencies include BrowserGym, Ray, Torch, Playwright-related tooling, pandas, Gradio and multiple LLM provider clients. README also documents OpenAI/OpenRouter/Azure/self-hosted TGI paths.
-- The project warns it is a research framework, not a consumer product. It supports reproducibility features, parallel browser-agent experiments, experiment result analysis and relaunching incomplete jobs.
-- Fit decision: do NOT adopt it as Factory's Research Engine foundation. Its web-agent benchmark and experiment-management patterns may be useful later for a separate, optional browser/GUI-agent evaluation adapter. Its Python version constraint conflicts with the user's previously reported Python 3.13.13 environment, and its dependency/resource footprint is too large to assume suitable for a lightweight local-first Factory.
-- No installation, dependency resolution, benchmark run or code copy was performed. Re-check the current upstream README, pyproject.toml and LICENSE before any future adoption.
+- Repository: [zhihaochen67/AgentLab](https://github.com/zhihaochen67/AgentLab), default branch master; inspected README, pyproject.toml, evaluator and test directory.
+- Purpose: agent evaluation/observability platform with YAML datasets, per-run staging workspaces, deterministic pre/post pytest and file-change gates, structured traces, SQLite persistence, repeated trials, comparisons and optional LLM judge.
+- Python requirement: >=3.10. Declared runtime dependencies: Typer, Pydantic, PyYAML, pytest, SQLAlchemy, Rich, Streamlit and HTTPX.
+- The inspected repository root did not expose a LICENSE file. Treat reuse/copying as blocked until an explicit license is located and verified.
+- Its staging workspace is explicitly not an OS security sandbox. This distinction matters: workspace separation must not be presented as containment of malicious code.
+- Fit decision: useful architectural reference for deterministic gate ordering, trace structure, per-case aggregates, comparison compatibility checks and optional judge that cannot rescue a deterministic failure. Do not import it wholesale or add SQLite/dashboard dependencies without proving a need; UPKB already has a single-writer JSON index architecture.
+- No install, code copy, dependency resolution or benchmark execution was performed.
 
-### Research-survey lead — follow-up required
+### AgentLab (ServiceNow) — different project; not the same repository
 
-A 2026 survey titled “Large Language Model Agents for Autonomous Scientific Research: A Lifecycle Survey of Methods, Systems, Benchmarks, and Risks” was identified in discovery. Before citing it as an adopted design authority, locate the canonical publication, verify authors/date/version and extract claims from the paper itself. Initial discovery notes suggest emphasizing provenance, claim-level grounding, uncertainty/abstention, contradiction tracking and human-anchored oversight; these remain research leads until primary-source review is recorded.
+- Repository: [ServiceNow/AgentLab](https://github.com/ServiceNow/AgentLab).
+- Purpose: web-agent research and evaluation over BrowserGym benchmarks, not the general research-evaluation platform above.
+- License: Apache-2.0 confirmed from its LICENSE.
+- Runtime requirement Python >=3.11,<3.13; dependencies include BrowserGym, Ray, Torch, pandas, Gradio and several LLM provider clients. It documents OpenAI/OpenRouter/Azure/self-hosted TGI paths.
+- Fit decision: not a Factory core dependency. At most, consider a future optional browser/GUI-agent benchmark adapter. The Python constraint conflicts with the user's previously reported Python 3.13.13 environment, and the dependency/resource footprint is substantial.
+- No installation, benchmark run or code copy was performed.
+
+### Ashe Agent Lab — strongest lightweight experiment-ledger reference
+
+- Repository: [kenashe/ashe-agent-lab](https://github.com/kenashe/ashe-agent-lab).
+- License: MIT confirmed from LICENSE. Python >=3.9; PyYAML is the only declared runtime dependency.
+- README and pyproject describe an offline deterministic echo fixture, YAML experiment specifications, immutable per-run directories, SHA-256 checksums, JSONL events/trials, CSV/JSON/Markdown reports, preserved failed attempts and deterministic evaluators.
+- Its stated Phase 0 gaps include no parallel execution, resume or re-scoring yet. The built-in echo fixture validates the harness only; it is not evidence of model capability.
+- Fit decision: best lightweight design reference for Factory's experiment artifact integrity, no-network smoke fixtures, failure retention and honest small-sample reporting. Adapt ideas to the existing UPKB Experiment schema and local worker ledger; do not introduce a second ledger or import the package.
+- No installation, code copy or execution was performed.
+
+### AgentEval Lab — lower-priority dashboard-oriented candidate
+
+- Repository: [RitikPatill/agent-eval-lab](https://github.com/RitikPatill/agent-eval-lab); MIT license confirmed.
+- It uses YAML datasets, SQLite traces, a FastAPI backend and Next.js dashboard; its quickstart requires an Anthropic API key for the LLM judge and Node.js for the dashboard.
+- Fit decision: not a default choice for a free/offline Factory. Some trace/compare UI ideas may be revisited only if the user later wants a dashboard and a no-network deterministic mode is proven.
+- No install or execution was performed.
+
+### FIRE-Bench implementation and dataset caveat
+
+- Official code: [maitrix-org/FIRE-Bench](https://github.com/maitrix-org/FIRE-Bench).
+- The repository documents 35 human-curated verified tasks and 153 automatically generated unverified tasks, and its evaluation setup expects external model/agent dependencies and API credentials for several agents.
+- Reuse the task-tree and claim-level evaluation methodology, not an assumption that the entire upstream benchmark is free, offline or lightweight. If Factory later builds a benchmark, begin with a small local task set with known ground truth and no network dependency.
+
+### Research-survey lead — publication located; deeper review pending
+
+- Publication: [Large Language Model Agents for Autonomous Scientific Research: A Lifecycle Survey of Methods, Systems, Benchmarks, and Risks](https://www.mdpi.com/3043-0097/1/2/8).
+- The publisher's abstract reports a protocol-driven search through 2026-05-30, 2,928 retrieved records, 883 eligible works coded and 253 analysed in depth. It describes uneven maturity across the research lifecycle and persistent issues with fabricated results, miscitations and overconfidence.
+- The survey's risk discussion points toward claim-to-source provenance graphs, evidence coverage audits, calibrated abstention and auditable verification. These are candidate design requirements, not proof that any one implementation solves them.
+- Full methodology, references, publication metadata and risk-to-mitigation tables still need to be reviewed before promoting specific survey claims into adopted Factory requirements.
 
 ## 5. Target Research Engine architecture
 
