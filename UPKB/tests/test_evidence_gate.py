@@ -168,7 +168,9 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertIn("Evidence Gate BLOCKED", result.stdout)
 
     def test_upkb_validator_accepts_complete_verified_report_artifact(self):
-        report_bytes = (json.dumps(self.report, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+        valid_report = dict(self.report)
+        valid_report["project_id"] = "UNIVERSAL_AI_FACTORY"
+        report_bytes = (json.dumps(valid_report, sort_keys=True, indent=2) + "\n").encode("utf-8")
         report_hash = hashlib.sha256(report_bytes).hexdigest()
         record = {
             "research_id": "RES-1", "project_id": "UNIVERSAL_AI_FACTORY",
