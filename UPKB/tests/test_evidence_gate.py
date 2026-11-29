@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from evidence_gate import evaluate_research_record, verify_claim
+from critic_gate import verify_critique
 
 SOURCE = {
     "source_id": "SRC-1",
@@ -163,6 +164,73 @@ class EvidenceGateTests(unittest.TestCase):
         )
         result = verify_claim(self.record, self.record["claims"][0], self.root)
         self.assertEqual("FAIL", result["status"])
+
+    def test_valid_critic_report_passes(self):
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("PASS", result["status"], result["reasons"])
+
+    def test_critic_report_hash_mismatch_fails(self):
+        self.record["claims"][0]["critic_report_sha256"] = "0" * 64
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("SHA-256 mismatch", result["reasons"][0])
+
+    def test_same_analyst_and_critic_is_blocked(self):
+        self.record["claims"][0]["critic_id"] = "ANALYST-A"
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("identities are identical", result["reasons"][0])
+
+    def test_critic_challenge_blocks_even_without_unresolved_items(self):
+        self.critic_report["outcome"] = "CHALLENGE"
+        self.write_critic_report()
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("not NO_ISSUE_FOUND", result["reasons"][0])
+
+    def test_critic_snapshot_commit_mismatch_fails(self):
+        self.critic_report["upkb_commit"] = "c" * 40
+        self.write_critic_report()
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("upkb_commit", result["reasons"][0])
+
+    def test_critic_must_cover_every_claim_source(self):
+        self.critic_report["reviewed_source_ids"] = ["SRC-OTHER"]
+        self.write_critic_report()
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("did not review source IDs", result["reasons"][0])
+
+    def test_missing_critic_report_is_blocked(self):
+        self.critic_path.unlink()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("does not exist", result["reasons"][0])
+
+    def test_unsafe_critic_report_path_is_rejected(self):
+        self.record["claims"][0]["critic_report_ref"] = (
+            "ARTIFACTS/RESEARCH_CRITIQUE/../escape.json"
+        )
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+
+    def test_no_issue_found_with_unresolved_items_fails_schema(self):
+        self.critic_report["unresolved"] = ["unresolved counterexample"]
+        self.write_critic_report()
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("Critic report schema", result["reasons"][0])
+
+    def test_evidence_gate_requires_critic_before_verifier(self):
+        self.critic_path.unlink()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("Critic Gate BLOCKED", result["reasons"][0])
 
     def _run_validator(self, research_record, report_bytes=None, report_path=None,
                        critic_report_bytes=None, critic_report_path=None):
