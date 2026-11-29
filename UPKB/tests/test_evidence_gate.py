@@ -509,7 +509,7 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertIn("failed research schema validation", result.stdout)
 
     def test_cli_rejects_invalid_utf8_index(self):
-        result = self._run_evidence_gate_cli(b'{"records":[],"note":"\\xff"}')
+        result = self._run_evidence_gate_cli(b'{"records":[],"note":"' + bytes([0xff]) + b'"}')
         self.assertEqual(2, result.returncode)
         self.assertIn('"status": "ERROR"', result.stdout)
 
