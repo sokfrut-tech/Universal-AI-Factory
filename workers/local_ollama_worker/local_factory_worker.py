@@ -366,7 +366,6 @@ def run_once(
         reconciled = reconcile_worker_ledger(repo_root)
         pending = discover_pending_tasks(repo_root, channels)
         selected = pending[: max(1, max_tasks)]
-    try:
         health = check_ollama_health(root, model, transport=transport)
         if not health["model_available"]:
             raise RuntimeError(
