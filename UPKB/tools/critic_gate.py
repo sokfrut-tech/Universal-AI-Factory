@@ -46,7 +46,7 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
 
     relative = PurePosixPath(report_ref)
     if (relative.is_absolute() or ".." in relative.parts or "\\" in report_ref
-            or len(relative.parts) != 2 or relative.parts[0] != "ARTIFACTS/RESEARCH_CRITIQUE"
+            or len(relative.parts) != 3 or relative.parts[:2] != ("ARTIFACTS", "RESEARCH_CRITIQUE")
             or not relative.name.endswith(".json")):
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["unsafe Critic report path"]}
