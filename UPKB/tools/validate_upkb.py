@@ -100,9 +100,13 @@ if isinstance(master, dict):
         if not isinstance(path, str):
             ERRORS.append(f"MASTER_INDEX: {key} must reference an existing INDEX file")
             continue
+        relative_index_path = Path(path)
+        if relative_index_path.is_absolute() or ".." in relative_index_path.parts or "\\" in path:
+            ERRORS.append(f"MASTER_INDEX: {key} contains an unsafe index path")
+            continue
         try:
             index_root = (ROOT / "INDEX").resolve()
-            target = (index_root / path).resolve()
+            target = (index_root / relative_index_path).resolve()
             if index_root not in target.parents or not target.is_file():
                 ERRORS.append(f"MASTER_INDEX: {key} must reference an existing file inside UPKB/INDEX")
         except (OSError, RuntimeError, ValueError) as exc:
