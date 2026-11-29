@@ -189,11 +189,49 @@ def main() -> int:
     index_path = args.root / "INDEX" / "RESEARCH_INDEX.json"
     try:
         document = json.loads(index_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         print(json.dumps({"status": "ERROR", "error": str(exc)}, ensure_ascii=False))
         return 2
-    records = document.get("records", []) if isinstance(document, dict) else []
-    results = [evaluate_research_record(record, args.root) for record in records if isinstance(record, dict)]
+
+    if not isinstance(document, dict) or not isinstance(document.get("records"), list):
+        print(json.dumps({
+            "status": "ERROR",
+            "error": "RESEARCH_INDEX must be an object with a records array",
+        }, ensure_ascii=False))
+        return 2
+
+    records = document["records"]
+    malformed = [i for i, record in enumerate(records) if not isinstance(record, dict)]
+    if malformed:
+        print(json.dumps({
+            "status": "ERROR",
+            "error": "RESEARCH_INDEX.records entries must be objects",
+            "invalid_record_indices": malformed,
+        }, ensure_ascii=False))
+        return 2
+
+    try:
+        research_schema_path = args.root / "SCHEMA" / "research.schema.json"
+        research_schema = json.loads(research_schema_path.read_text(encoding="utf-8"))
+        Draft202012Validator.check_schema(research_schema)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, SchemaError) as exc:
+        print(json.dumps({"status": "ERROR", "error": f"research schema cannot be loaded: {exc}"}, ensure_ascii=False))
+        return 2
+
+    research_validator = Draft202012Validator(research_schema, format_checker=FormatChecker())
+    for i, record in enumerate(records):
+        errors = sorted(
+            research_validator.iter_errors(record),
+            key=lambda error: list(map(str, error.absolute_path)),
+        )
+        if errors:
+            print(json.dumps({
+                "status": "ERROR",
+                "error": f"RESEARCH_INDEX.records[{i}] failed research schema validation: {errors[0].message}",
+            }, ensure_ascii=False))
+            return 2
+
+    results = [evaluate_research_record(record, args.root) for record in records]
     failed = [item for item in results if item["status"] == "FAIL"]
     blocked = [item for item in results if item["status"] == "BLOCKED"]
     status = aggregate_status([item["status"] for item in results])
