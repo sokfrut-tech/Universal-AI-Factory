@@ -134,3 +134,7 @@ Source and test files were re-fetched after writes. **No tests, validator, conte
 ## Cross-reference invalid-record exclusion — 2026-11-29
 
 A further validator audit found that invalid Research/Experiment/Environment records were excluded from dependent maps only when their JSON Schema validation failed. Errors discovered earlier in the record pass (for example an unknown project_id or duplicate identity) were not included in that exclusion. The record error boundary now begins before identity and project checks, and any record-level error excludes the record from downstream foreign-key resolution. Added a regression test where an invalid Research record must not satisfy an Experiment's research_id reference. Commits: 42871dd3b3efd8755fccbf9b54eda522664afbd0 and 710f13e98c02c498b027a14f3486e7c4bcb873d7. Source/test were re-fetched; no tests or validator execution performed. Status remains IMPLEMENTED / UNVERIFIED.
+
+## MASTER_INDEX traversal rejection — 2026-11-29
+
+MASTER_INDEX path validation now rejects absolute paths, parent traversal components and backslash-separated paths before resolving the target, in addition to requiring an existing file under UPKB/INDEX. Added a regression test for ../ traversal. Commits: f1e9760d6b1079031bd706b5baba2cb8c4f44bec and 48d7fde0aa764b09b8cb29d625fe6da0112e65a9. No tests or validator execution performed; status remains IMPLEMENTED / UNVERIFIED.
