@@ -447,6 +447,7 @@
           },
           "then": {
             "required": [
+              "analyst_id",
               "verifier_id",
               "verification_report_ref",
               "verification_report_sha256",
