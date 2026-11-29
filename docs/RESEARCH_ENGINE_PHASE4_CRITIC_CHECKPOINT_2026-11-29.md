@@ -1,0 +1,42 @@
+# Research Engine Phase 4 — Critic Gate Checkpoint
+
+**Date:** 2026-11-29  
+**Branch:** `feat/research-engine-critic-contract-2026-11-29`  
+**Foundation:** `docs/research-engine-v1-spec-2026-11-28`  
+**PR:** none for this implementation branch  
+**Status:** IMPLEMENTED / UNVERIFIED
+
+## Implemented
+
+- `UPKB/SCHEMA/critic_report.schema.json`: strict Draft 2020-12 report contract with four outcomes and no unresolved items permitted for `NO_ISSUE_FOUND`.
+- `UPKB/SCHEMA/research.schema.json`: additive claim-level critic status, identity, report reference/hash and reviewed snapshot commit. An `independent_pass` claim requires a Critic PASS binding.
+- `UPKB/tools/critic_gate.py`: offline validation of artifact path, symlink containment, JSON schema, SHA-256, research/claim/project identity, analyst/critic separation, exact snapshot binding and evidence source coverage.
+- `UPKB/tools/evidence_gate.py`: Critic Gate runs before independent verifier validation. The verifier report must also bind to the same snapshot commit.
+- `UPKB/tools/validate_upkb.py`: registers the new Critic report schema.
+- `UPKB/tests/test_evidence_gate.py`: adds positive/negative contract cases for Critic PASS, digest mismatch, identity separation, challenge outcome, snapshot mismatch, metadata mismatch, source coverage, missing report, unsafe path, symlink escape, unresolved issue, and Evidence Gate ordering.
+- Updated UPKB README, implementation plan and continuation handoff.
+
+## Safety and compatibility
+
+- No Critic artifact or research record was fabricated or seeded into the Research Index.
+- Legacy research records without structured claims remain compatible.
+- A Critic PASS does not set verifier status and does not establish VERIFIED by itself.
+- Identity fields remain asserted metadata; no cryptographic agent authentication exists.
+- The Critic and verifier commit comparison proves only consistency of declared snapshot references, not actual execution against that commit.
+- No second dispatcher, task ledger, or research index was added.
+- No Jarvis runtime, Android device, bridge, Ollama service, external API, secrets, or production workflow was touched.
+
+## Verification
+
+Not performed:
+- no Python tests;
+- no UPKB validator run;
+- no context packet build;
+- no GitHub Actions run;
+- no model/agent execution.
+
+Source files were re-fetched after repository writes for inspection. This is not a substitute for runtime tests. The branch is separate and has no PR; the UPKB workflow's PR trigger has therefore not been activated.
+
+## Next action
+
+After explicit approval, run the focused Critic/Evidence Gate tests and UPKB validator locally. Fix any failures, then run the full UPKB test suite. Ask separately before opening/updating a PR because that will automatically trigger GitHub Actions.
