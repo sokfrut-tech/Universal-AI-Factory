@@ -15,6 +15,12 @@ Per-task state is written atomically under `coordination/local_worker/ledger/<ta
 
 On startup, a stale `RUNNING` ledger record is reconciled to `OUTCOME_UNKNOWN`. If a report exists and contains the matching run ID, the ledger is reconciled to `COMPLETED` instead.
 
+Before a ledger-supplied report path is read, the worker accepts only the expected
+`coordination/<channel>/outbox/REPORT_*.md` shape, rejects absolute paths,
+traversal and non-POSIX separators, and resolves symlinks to ensure the target
+remains inside the repository. An unsafe path is never read and leaves the run
+`OUTCOME_UNKNOWN`; a completed ledger with an unsafe/missing report is not trusted.
+
 ## Timeout controls
 
 - `--request-timeout-s` (default 240): maximum socket inactivity wait passed to each HTTP request.

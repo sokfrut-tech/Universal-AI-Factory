@@ -226,6 +226,69 @@ class LocalFactoryWorkerTests(unittest.TestCase):
             self.assertNotEqual(first["processed"][0]["run_id"], second["processed"][0]["run_id"])
             self.assertEqual(second["processed"][0]["attempt_id"].split("-")[-1], "2")
 
+    def test_safe_report_path_accepts_only_expected_repo_outbox_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected = root / "coordination" / "qwen" / "outbox" / "REPORT_TASK.md"
+            self.assertEqual(expected, w.safe_report_path(
+                root, "coordination/qwen/outbox/REPORT_TASK.md"
+            ))
+
+    def test_safe_report_path_rejects_absolute_traversal_and_unexpected_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            invalid = (
+                "/tmp/REPORT_TASK.md",
+                "../REPORT_TASK.md",
+                "coordination/qwen/outbox/../../outside.md",
+                "coordination\\qwen\\outbox\\REPORT_TASK.md",
+                "coordination/qwen/inbox/REPORT_TASK.md",
+                "coordination/qwen/outbox/not-a-report.txt",
+                "coordination/qwen/outbox//REPORT_TASK.md",
+            )
+            for report_path in invalid:
+                with self.subTest(report_path=report_path):
+                    with self.assertRaises(ValueError):
+                        w.safe_report_path(root, report_path)
+
+    def test_safe_report_path_rejects_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            outside = Path(tmp) / "outside"
+            outbox = root / "coordination" / "qwen" / "outbox"
+            outbox.mkdir(parents=True)
+            outside.mkdir()
+            external_report = outside / "REPORT_EXTERNAL.md"
+            external_report.write_text("external", encoding="utf-8")
+            link = outbox / "REPORT_LINK.md"
+            try:
+                link.symlink_to(external_report)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation is unavailable: {exc}")
+            with self.assertRaisesRegex(ValueError, "outside the repository"):
+                w.safe_report_path(root, "coordination/qwen/outbox/REPORT_LINK.md")
+
+    def test_stale_running_ledger_never_reads_traversal_report_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            outside_report = Path(tmp) / "outside.md"
+            outside_report.write_text("Run ID: STALE-OUTSIDE-1\\n", encoding="utf-8")
+            ledger_dir = root / "coordination" / "local_worker" / "ledger"
+            ledger_dir.mkdir(parents=True)
+            ledger = ledger_dir / ("a" * 64 + ".json")
+            w.write_ledger(ledger, {
+                "run_id": "STALE-OUTSIDE-1",
+                "attempt_id": "STALE-1",
+                "status": "RUNNING",
+                "report_path": "../outside.md",
+            })
+            result = w.reconcile_worker_ledger(root)
+            self.assertEqual([{"run_id": "STALE-OUTSIDE-1", "status": "OUTCOME_UNKNOWN"}], result)
+            updated = json.loads(ledger.read_text(encoding="utf-8"))
+            self.assertEqual("OUTCOME_UNKNOWN", updated["status"])
+            self.assertIn("unsafe report_path", updated["reconciliation"])
+
     def test_stale_running_ledger_is_reconciled_without_replaying(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

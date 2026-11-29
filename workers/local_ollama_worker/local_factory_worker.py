@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 
@@ -145,6 +145,40 @@ def ledger_path(repo_root: Path, fingerprint: str) -> Path:
     return repo_root / "coordination" / "local_worker" / "ledger" / f"{fingerprint}.json"
 
 
+
+def safe_report_path(repo_root: Path, report_rel: object) -> Path:
+    """Resolve only expected worker report paths contained inside this repository."""
+    if not isinstance(report_rel, str) or not report_rel or "\x00" in report_rel:
+        raise ValueError("ledger report_path must be a non-empty relative path")
+    if "\\" in report_rel:
+        raise ValueError("ledger report_path must use POSIX separators")
+    raw_parts = report_rel.split("/")
+    if any(part in {"", ".", ".."} for part in raw_parts):
+        raise ValueError("ledger report_path contains an unsafe path component")
+
+    relative = PurePosixPath(report_rel)
+    if relative.is_absolute():
+        raise ValueError("ledger report_path must be relative")
+    parts = relative.parts
+    if (
+        len(parts) != 4
+        or parts[0] != "coordination"
+        or parts[1] not in SUPPORTED_CHANNELS
+        or parts[2] != "outbox"
+        or not parts[3].startswith("REPORT_")
+        or not parts[3].endswith(".md")
+    ):
+        raise ValueError("ledger report_path is not an expected channel outbox report")
+
+    root = repo_root.resolve()
+    target = (root / Path(*parts)).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("ledger report_path resolves outside the repository") from exc
+    return target
+
+
 def write_ledger(path: Path, record: dict[str, Any]) -> None:
     """Persist each state transition atomically on the same filesystem."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -176,7 +210,12 @@ def reconcile_worker_ledger(repo_root: Path) -> list[dict[str, str]]:
         if record is None or record.get("status") not in {"RUNNING", "OUTCOME_UNKNOWN"}:
             continue
         report_rel = record.get("report_path")
-        report = (repo_root / report_rel) if isinstance(report_rel, str) else None
+        report = None
+        report_path_error = None
+        try:
+            report = safe_report_path(repo_root, report_rel)
+        except ValueError as exc:
+            report_path_error = str(exc)
         if report is not None and report.is_file():
             try:
                 content = report.read_text(encoding="utf-8")
@@ -192,7 +231,11 @@ def reconcile_worker_ledger(repo_root: Path) -> list[dict[str, str]]:
         if record.get("status") == "RUNNING":
             record["status"] = "OUTCOME_UNKNOWN"
             record["reconciled_at"] = datetime.now(timezone.utc).isoformat()
-            record["reconciliation"] = "previous process ended without a terminal record; model outcome is unknown"
+            record["reconciliation"] = (
+                f"unsafe report_path in ledger; report was not read ({report_path_error})"
+                if report_path_error
+                else "previous process ended without a terminal record; model outcome is unknown"
+            )
             write_ledger(path, record)
             reconciled.append({"run_id": record["run_id"], "status": "OUTCOME_UNKNOWN"})
     return reconciled
@@ -384,7 +427,11 @@ def run_once(
             if previous:
                 prior_status = previous.get("status")
                 prior_report = previous.get("report_path")
-                report_exists = isinstance(prior_report, str) and (repo_root / prior_report).is_file()
+                try:
+                    prior_report_path = safe_report_path(repo_root, prior_report)
+                    report_exists = prior_report_path.is_file()
+                except ValueError:
+                    report_exists = False
                 if prior_status in {"COMPLETED", "INCOMPLETE"} and report_exists:
                     skipped.append({"inbox": inbox_file.name, "status": prior_status, "reason": "terminal ledger record"})
                     continue

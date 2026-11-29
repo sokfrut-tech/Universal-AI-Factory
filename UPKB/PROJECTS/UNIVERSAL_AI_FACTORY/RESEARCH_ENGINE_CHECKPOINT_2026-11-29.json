@@ -1,0 +1,48 @@
+{
+  "checkpoint_id": "RESEARCH_ENGINE_PHASE4_2026-11-29",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "Universal continuation handoff and external research comparison documented on branch docs/research-engine-v1-spec-2026-11-28. Static inspection confirmed unsafe ledger-supplied report paths could escape the repository; path validation and regression tests have now been added.",
+  "last_commit": "28df5bfcc25f870b330eef53d202e2c9dee835af",
+  "last_verified_build": null,
+  "last_test_result": "Not run for the path-hardening change. GitHub Actions were intentionally not triggered to conserve the user's Actions budget. New regression tests are present but remain unverified until run.",
+  "known_problems": [
+    "The Critic report contract and deterministic Critic gate are not implemented yet.",
+    "Worker timeout is not a guaranteed hard cancellation; exactly-once execution is not claimed.",
+    "Evidence Gate identity fields are not cryptographically authenticated."
+  ],
+  "active_tasks": [
+    "RESEARCH-ENGINE-SEC-001: run focused worker regression tests after user authorizes the required test environment/CI.",
+    "Implement Critic report schema and deterministic gate, then integrate the Critic result with Evidence Gate."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Build a small offline Research Engine benchmark with known ground truth, claim-level scoring and repeated trials.",
+    "Review adoption gates for license, privacy, compatibility, offline mode, latency, memory, battery and thermal constraints."
+  ],
+  "next_action": "Verify the worker path-hardening tests without triggering unapproved GitHub Actions; then implement the Critic report contract and deterministic gate.",
+  "required_files": [
+    "UPKB/CORE/AGENT_START_PROTOCOL.md",
+    "UPKB/CORE/RULES.md",
+    "UPKB/CORE/SECURITY.md",
+    "UPKB/INDEX/MASTER_INDEX.json",
+    "UPKB/INDEX/TASK_INDEX.json",
+    "workers/local_ollama_worker/local_factory_worker.py",
+    "workers/local_ollama_worker/test_local_factory_worker.py",
+    "docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
+  ],
+  "required_access": [
+    "Read/write access to the existing repository branch. No Ollama, device, bridge or hosted API access is required for this code-only phase."
+  ],
+  "environment_state": [
+    "No local worker process or Ollama model was started during this change.",
+    "No GitHub Actions workflow was triggered."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/docs/research-engine-v1-spec-2026-11-28",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/docs/research-engine-v1-spec-2026-11-28/docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
+  ],
+  "verification_status": "PLANNED",
+  "updated_at": "2026-11-29T05:30:00Z",
+  "updated_by": "ChatGPT"
+}

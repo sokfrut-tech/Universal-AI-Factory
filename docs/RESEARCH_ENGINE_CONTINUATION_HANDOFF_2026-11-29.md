@@ -39,7 +39,7 @@
 - A distinct verifier ID is necessary but not sufficient to prove independent execution.
 - Critic/adversarial review report contract and implementation were not present in the inspected paths.
 - Local worker remains a draft generator; it is not an independent critic or verifier.
-- Worker ledger recovery/path handling must be re-reviewed. Validate any report path read from a ledger against an expected repository-relative path; reject absolute paths and traversal.
+- Worker ledger report-path recovery has now been hardened on this branch: only expected channel outbox report paths are accepted; absolute paths, traversal, backslashes, malformed report paths and symlink escapes are rejected. Regression tests were added, but they have not been run yet.
 - Worker timeout bounds are not guaranteed hard cancellation if transport continuously trickles data. Do not claim exactly-once execution.
 - Research Index was intentionally left empty; do not fabricate research records.
 - Branch head observed before this handoff: e03cb8ebcc3a9533fd45cd603f4ddfcfdf007e74. Re-fetch branch and PR before continuing.
@@ -172,15 +172,24 @@ Do not conflate lifecycle with task execution status or evidence confidence. Pre
 
 ## 8. Prioritized continuation plan
 
+### Phase 4 — current package in progress
+- [x] Re-inspected the current branch head, PR #32 and UPKB start/security protocol.
+- [x] Confirmed the ledger path-traversal issue in both startup reconciliation and terminal-report existence checks.
+- [x] Added repository-contained report-path resolution and regression tests for traversal, absolute paths, malformed locations and symlink escape.
+- [x] Updated worker documentation, task index and a dedicated Research Engine checkpoint.
+- [ ] Run focused worker tests and full UPKB validation. GitHub Actions were not triggered; fresh execution evidence is still pending.
+- [ ] Implement Critic report schema, deterministic gate and tests. The Critic must never grant VERIFIED; NO_ISSUE_FOUND means only that the review found no challenge under its declared method.
+- [ ] Integrate Critic report integrity and unresolved challenges with Evidence Gate.
+
 ### Next package — Phase 4 contracts and deterministic tests
 1. Re-fetch current PR head and inspect the full current diff.
-2. Re-read repository instructions and linked schemas/gates.
-3. Review worker ledger report-path validation; fix only if confirmed vulnerable, with regression tests.
-4. Add Critic report schema and index/registry integration, preserving legacy compatibility.
-5. Add deterministic Critic report validator and tests for wrong claim, wrong project, wrong commit, missing source refs, same analyst/critic identity, unresolved challenge, hash mismatch and report substitution.
-6. Add a research source/hypothesis record contract only if existing research schema cannot represent source provenance and hypothesis decomposition cleanly. Avoid duplicating current schema.
-7. Add tests for lifecycle transitions and abstention; no model calls.
-8. Update documentation and this handoff in one bundled commit.
+2. Review the path-hardening diff and run the focused worker regression tests when the user authorizes CI or a safe local test environment.
+3. Add Critic report schema and deterministic gate, preserving legacy compatibility.
+4. Bind each Critic report to exact research ID, claim ID, project ID, analyst ID, critic ID and UPKB commit.
+5. Require source coverage for the claim's evidence refs; reject unknown source IDs and same analyst/critic identity.
+6. Treat CHALLENGE as a hard block; treat NO_ISSUE_FOUND as review-only, never as verification.
+7. Add positive/negative tests for wrong claim/project/commit, missing source refs, same analyst/critic identity, unresolved challenge, hash mismatch and report substitution.
+8. Update Evidence Gate and documentation in one bundled commit. No model calls.
 9. Stop before CI/dispatch unless explicitly authorized; report exact commands not run.
 
 ### Later packages
