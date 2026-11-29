@@ -381,6 +381,20 @@
             "string",
             "null"
           ]
+        },
+        "verification_report_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^ARTIFACTS/RESEARCH_VERIFICATION/[A-Z0-9][A-Z0-9._:-]*\\.json$"
+        },
+        "verification_report_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-fA-F]{64}$"
         }
       },
       "allOf": [
@@ -397,11 +411,19 @@
           },
           "then": {
             "required": [
-              "verifier_id"
+              "verifier_id",
+              "verification_report_ref",
+              "verification_report_sha256"
             ],
             "properties": {
               "evidence_refs": {
                 "minItems": 1
+              },
+              "verification_report_ref": {
+                "type": "string"
+              },
+              "verification_report_sha256": {
+                "type": "string"
               }
             }
           }
