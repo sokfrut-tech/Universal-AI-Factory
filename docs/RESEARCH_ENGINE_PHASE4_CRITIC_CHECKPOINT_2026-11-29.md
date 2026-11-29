@@ -60,3 +60,9 @@ Files changed in the Gate Semantics package:
 - `UPKB/tests/test_evidence_gate.py`
 
 The package is source-inspected after writes, but **no Python tests or UPKB validator were run**. No workflow run or PR was created. Status remains **IMPLEMENTED / UNVERIFIED**. 
+
+## Gate Semantics v1.1 — report-backed verifier failure (2026-11-29)
+
+A claim-level `verifier_status: failed` is no longer sufficient to produce a failed gate. The Evidence Gate now requires the same complete verifier artifact chain as a pass: Critic PASS first; verifier report reference and SHA-256; schema-valid report; matching research/claim/project/analyst/verifier/snapshot metadata; and coverage of every claim evidence source. A completed report outcome must match the claim status (`failed` ↔ `FAIL`, `independent_pass` ↔ `PASS`). Missing report or incomplete source coverage is BLOCKED; digest, schema, metadata, or outcome mismatch is FAIL. The research schema now requires analyst and verifier identities and both report references/digests for either completed verifier status.
+
+Six regression tests were added for missing report, valid report-backed failure, bad digest, metadata mismatch, outcome mismatch, and missing source coverage. Source files were re-fetched after the edits. **No tests or validator were run**; status remains IMPLEMENTED / UNVERIFIED. No CI, PR, merge, or main-branch change.
