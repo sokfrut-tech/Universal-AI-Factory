@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
+from evidence_gate import evaluate_research_record
 
 ROOT = Path(__file__).resolve().parents[1]
 ERRORS: list[str] = []
@@ -39,7 +40,7 @@ def require_array(document: dict | None, key: str, source: str) -> list:
     return document[key]
 
 
-SCHEMA_NAMES = ("document", "checkpoint", "environment", "task", "research", "experiment", "agent", "pull_request", "agent_report")
+SCHEMA_NAMES = ("document", "checkpoint", "environment", "task", "research", "experiment", "verification_report", "agent", "pull_request", "agent_report")
 SCHEMAS: dict[str, dict] = {}
 for name in SCHEMA_NAMES:
     schema = load(f"SCHEMA/{name}.schema.json")
@@ -212,6 +213,12 @@ for i, record in enumerate(research_records):
         for j, claim in enumerate(claims):
             if isinstance(claim, dict) and claim.get("verifier_status") != "independent_pass":
                 ERRORS.append(f"{source}.claims[{j}]: VERIFIED lifecycle requires independent_pass")
+    gate = evaluate_research_record(record, ROOT)
+    for result in gate.get("claims", []):
+        if result.get("status") != "PASS":
+            claim_id = result.get("claim_id") or "<record>"
+            reasons = "; ".join(result.get("reasons", []))
+            ERRORS.append(f"{source}.{claim_id}: Evidence Gate {result.get('status')}: {reasons}")
 
 for i, record in enumerate(experiment_records):
     if not isinstance(record, dict):
