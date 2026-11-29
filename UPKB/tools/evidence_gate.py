@@ -134,13 +134,14 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
 
 def aggregate_status(statuses: list[str]) -> str:
     """Aggregate required gate results without allowing a block to hide a failure."""
-    if not statuses:
+    required = [status for status in statuses if status != "NOT_REQUESTED"]
+    if not required:
         return "NOT_REQUESTED"
-    if "FAIL" in statuses:
+    if "FAIL" in required:
         return "FAIL"
-    if "BLOCKED" in statuses:
+    if "BLOCKED" in required:
         return "BLOCKED"
-    if all(status == "PASS" for status in statuses):
+    if all(status == "PASS" for status in required):
         return "PASS"
     return "BLOCKED"
 
@@ -185,7 +186,8 @@ def main() -> int:
     blocked = [item for item in results if item["status"] == "BLOCKED"]
     status = aggregate_status([item["status"] for item in results])
     print(json.dumps({"status": status,
-                      "records_checked": len(records), "gated_records": len(results),
+                      "records_checked": len(records),
+                      "gated_records": sum(item["status"] != "NOT_REQUESTED" for item in results),
                       "failed_records": failed, "blocked_records": blocked},
                      ensure_ascii=False, indent=2))
     if status == "FAIL":

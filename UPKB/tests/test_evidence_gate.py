@@ -303,6 +303,8 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("PASS", aggregate_status(["PASS", "PASS"]))
         self.assertEqual("BLOCKED", aggregate_status(["PASS", "BLOCKED"]))
         self.assertEqual("NOT_REQUESTED", aggregate_status([]))
+        self.assertEqual("PASS", aggregate_status(["NOT_REQUESTED", "PASS"]))
+        self.assertEqual("NOT_REQUESTED", aggregate_status(["NOT_REQUESTED"]))
 
     def test_research_record_surfaces_critic_challenge_before_verifier(self):
         self.critic_report["outcome"] = "CHALLENGE"
