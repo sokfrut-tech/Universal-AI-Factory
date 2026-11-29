@@ -1,7 +1,7 @@
 # Research Engine v1 — Phase 2 Evidence Gate checkpoint
 
 - **Date:** 2026-11-29
-- **Status:** IMPLEMENTED IN FEATURE BRANCH / CI VERIFICATION PENDING
+- **Status:** CI VERIFIED ON FEATURE BRANCH
 - **Branch:** `docs/research-engine-v1-spec-2026-11-28`
 - **PR:** [#32](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32) (draft; not merged)
 - **Scope:** offline evidence gate for research claims and verification report artifacts.
@@ -39,7 +39,14 @@ The gate validates the artifact and its internal consistency. It **does not auth
 
 ## Verification
 
-Phase 2 contract tests have been added but have not yet been executed in CI. The PR workflow must run against the current branch head before claiming Phase 2 PASS. Do not merge based on source inspection alone.
+GitHub Actions [run #46225780924](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/46225780924) completed SUCCESS on head commit `8d003e187e98facdbfed900a4f8aa306452d6dbc`.
+
+- UPKB validation: SUCCESS — 15 projects, 62 indexed records, 10 JSON Schemas.
+- Context packet build: SUCCESS.
+- Contract suite: **59/59 tests passed** (0.870 s).
+- Direct Evidence Gate and validator integration tests passed, including valid report acceptance and missing-report rejection.
+
+This verifies the checked-in implementation and test contracts at that exact commit. It does not authenticate real agent identity, prove an external agent executed a review, or validate live model/device behavior.
 
 ## Next step
 
