@@ -14,8 +14,11 @@ FORMAT_CHECKER = FormatChecker()
 
 
 def load(relative: str):
-    path = ROOT / relative
     try:
+        path = (ROOT / relative).resolve()
+        if ROOT.resolve() not in path.parents:
+            ERRORS.append(f"{relative}: path resolves outside UPKB")
+            return None
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         ERRORS.append(f"{relative}: cannot load JSON: {exc}")
@@ -108,7 +111,7 @@ if isinstance(agents_doc, dict):
         seen_agents.add(agent["agent_id"])
         validate_record("agent", agent, f"AGENT_INDEX.agents[{i}]")
 
-invalid_research_records: set[str] = set()
+invalid_research_records: set[str] = set()\ninvalid_experiment_records: set[str] = set()
 
 for name, document in indexes.items():
     if not isinstance(document, dict):
@@ -139,14 +142,15 @@ for name, document in indexes.items():
                 seen.add(identifier)
         elif name == "PULL_REQUEST_INDEX":
             identifier = (record.get("repository"), record.get("number"))
-            if not all(identifier):
-                ERRORS.append(f"{source}: repository and number are required for identity")
+            if (not isinstance(identifier[0], str) or not identifier[0]
+                    or not isinstance(identifier[1], int) or isinstance(identifier[1], bool)):
+                ERRORS.append(f"{source}: repository and integer number are required for identity")
             elif identifier in seen:
                 ERRORS.append(f"{source}: duplicate pull request {identifier!r}")
             else:
                 seen.add(identifier)
         project_id = record.get("project_id")
-        if project_id is not None and project_id not in project_ids:
+        if isinstance(project_id, str) and project_id not in project_ids:
             ERRORS.append(f"{source}: unknown project_id {project_id!r}")
         if name == "DOCUMENT_INDEX":
             validate_record("document", record, source)
@@ -158,7 +162,10 @@ for name, document in indexes.items():
             if len(ERRORS) > errors_before:
                 invalid_research_records.add(source)
         elif name == "EXPERIMENT_INDEX":
+            errors_before = len(ERRORS)
             validate_record("experiment", record, source)
+            if len(ERRORS) > errors_before:
+                invalid_experiment_records.add(source)
         elif name == "PULL_REQUEST_INDEX":
             validate_record("pull_request", record, source)
         elif name == "ENVIRONMENT_INDEX":
@@ -233,6 +240,8 @@ for i, record in enumerate(experiment_records):
     if not isinstance(record, dict):
         continue
     source = f"EXPERIMENT_INDEX.records[{i}]"
+    if source in invalid_experiment_records:
+        continue
     research = research_by_id.get(record.get("research_id"))
     if research is None:
         ERRORS.append(f"{source}: unknown research_id {record.get('research_id')!r}")
