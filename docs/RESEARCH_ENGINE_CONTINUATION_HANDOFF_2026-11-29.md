@@ -296,3 +296,7 @@ New tests cover Critic abstentions and invalid Critic/verifier schemas. A duplic
 Commits: fc4eb40877ef2090fc0d6705740f9fa3fb04aa19, 301cc0b0210f0ea650d7fbfd283c79e2649a85a8, f241e7bca1453600f4f1927b6d48f1bf70836a70, 7a79724731802203b5bc5c22dc3bfc824be21fe4.
 
 The source/test files were re-fetched and inspected. No tests, UPKB validator, context builder, model execution or CI were run. Runtime status remains IMPLEMENTED / UNVERIFIED. Next local verification should run the Critic/Evidence tests and UPKB validator; do not open/update a PR or trigger CI without explicit approval.
+
+## 16. Addendum — exclude all invalid records from foreign-key maps (2026-11-29)
+
+Validator invalid-record tracking now spans the full record pass, including identity and project_id checks before schema validation. Any record-level error excludes that Research, Experiment or Environment record from downstream cross-reference maps. Added a regression test proving an invalid Research record with an unknown project_id cannot satisfy an Experiment's research_id foreign key. Commits: 42871dd3b3efd8755fccbf9b54eda522664afbd0 and 710f13e98c02c498b027a14f3486e7c4bcb873d7. No tests, validator, context builder or CI were executed; status remains IMPLEMENTED / UNVERIFIED.
