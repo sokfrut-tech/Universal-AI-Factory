@@ -26,6 +26,10 @@ def load_schema(name):
 class ContextBuilderContractTests(unittest.TestCase):
     COMMIT = "a" * 40
 
+    def test_upkb_validator_source_compiles(self):
+        source = (ROOT / "tools" / "validate_upkb.py").read_text(encoding="utf-8")
+        compile(source, str(ROOT / "tools" / "validate_upkb.py"), "exec")
+
     def make_root(self, base, include_readme=True, checkpoint_path="PROJECTS/P1/CHECKPOINT.json"):
         root = Path(base) / "UPKB"
         (root / "CORE").mkdir(parents=True)
