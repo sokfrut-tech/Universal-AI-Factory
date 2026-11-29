@@ -103,6 +103,10 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
                 "reasons": ["Critic report contains unresolved issues"]}
 
     evidence_refs = claim.get("evidence_refs", [])
+    if (not isinstance(evidence_refs, list) or not evidence_refs
+            or any(not isinstance(value, str) for value in evidence_refs)):
+        return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["claim evidence_refs must be a non-empty list of source IDs"]}
     reviewed = set(report.get("reviewed_source_ids", []))
     missing = set(evidence_refs) - reviewed
     if missing:
