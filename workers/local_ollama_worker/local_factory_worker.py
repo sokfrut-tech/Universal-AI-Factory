@@ -439,40 +439,22 @@ def run_once(
             })
             continue
         if done_reason == "length":
-            answer += "
-
-> [!WARNING]
-> Generation reached num_predict limit (done_reason=length). Report completeness requires review.
-"
+            answer += "\n\n> [!WARNING]\n> Generation reached num_predict limit (done_reason=length). Report completeness requires review.\n"
 
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         header = (
-            f"# Local Ollama Draft Report — {inbox_file.name}
-
-"
-            f"- **Generated at:** {stamp}
-"
-            f"- **Worker:** local_factory_worker.py (strict loopback 127.0.0.1, zero-cost)
-"
-            f"- **Model:** {model} ({elapsed_s}s, done_reason={done_reason or 'unknown'})
-"
-            f"- **Run ID:** {run_id}
-"
-            f"- **Attempt ID:** {attempt_id}
-"
-            f"- **Task fingerprint:** {fingerprint}
-"
-            f"- **Source task:** {inbox_file.relative_to(repo_root).as_posix()}
-"
-            f"- **Notice:** Draft generated offline from inbox specification; verify source code and run tests before merge.
-
-"
-            "---
-
-"
+            f"# Local Ollama Draft Report — {inbox_file.name}\n\n"
+            f"- **Generated at:** {stamp}\n"
+            f"- **Worker:** local_factory_worker.py (strict loopback 127.0.0.1, zero-cost)\n"
+            f"- **Model:** {model} ({elapsed_s}s, done_reason={done_reason or 'unknown'})\n"
+            f"- **Run ID:** {run_id}\n"
+            f"- **Attempt ID:** {attempt_id}\n"
+            f"- **Task fingerprint:** {fingerprint}\n"
+            f"- **Source task:** {inbox_file.relative_to(repo_root).as_posix()}\n"
+            f"- **Notice:** Draft generated offline from inbox specification; verify source code and run tests before merge.\n\n"
+            "---\n\n"
         )
-        report_content = header + answer + "
-"
+        report_content = header + answer + "\n"
         try:
             write_report_atomic(target, report_content, run_id)
         except OSError as exc:
