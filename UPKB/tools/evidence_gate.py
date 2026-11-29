@@ -38,15 +38,19 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
         if isinstance(item, dict) and isinstance(item.get("source_id"), str)
     }
 
-    if claim.get("verifier_status") != "independent_pass":
-        return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["claim is not marked independent_pass"]}
     critique = verify_critique(record, claim, root)
     if critique.get("status") != "PASS":
         return {"status": critique.get("status", "BLOCKED"), "research_id": research_id,
                 "claim_id": claim_id,
                 "reasons": ["Critic Gate " + critique.get("status", "BLOCKED") + ": "
                             + "; ".join(critique.get("reasons", []))]}
+    verifier_status = claim.get("verifier_status")
+    if verifier_status == "failed":
+        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["claim is marked failed by its verifier"]}
+    if verifier_status != "independent_pass":
+        return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["claim is not marked independent_pass"]}
     if not isinstance(evidence_refs, list) or not evidence_refs:
         reasons.append("claim has no evidence_refs")
     elif set(evidence_refs) - source_ids:
@@ -110,9 +114,14 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
     if mismatches:
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["verification report metadata mismatch: " + ", ".join(mismatches)]}
-    if report.get("outcome") != "PASS" or report.get("execution_status") != "completed":
+    outcome = report.get("outcome")
+    execution_status = report.get("execution_status")
+    if outcome == "FAIL" and execution_status == "completed":
+        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["independent verifier completed and rejected the claim"]}
+    if outcome != "PASS" or execution_status != "completed":
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["verification report is not a completed PASS"]}
+                "reasons": ["verification report is blocked or did not complete successfully"]}
     reviewed = set(report.get("reviewed_source_ids", []))
     missing = set(evidence_refs) - reviewed
     if missing:
@@ -123,11 +132,30 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
             "reasons": [], "report_sha256": actual_hash}
 
 
+def aggregate_status(statuses: list[str]) -> str:
+    """Aggregate required gate results without allowing a block to hide a failure."""
+    if not statuses:
+        return "NOT_REQUESTED"
+    if "FAIL" in statuses:
+        return "FAIL"
+    if "BLOCKED" in statuses:
+        return "BLOCKED"
+    if all(status == "PASS" for status in statuses):
+        return "PASS"
+    return "BLOCKED"
+
+
 def evaluate_research_record(record: dict, root: Path = ROOT) -> dict:
     claims = record.get("claims", [])
     lifecycle_verified = record.get("lifecycle_status") == "VERIFIED"
-    requested = [claim for claim in claims if isinstance(claim, dict)
-                 and (claim.get("verifier_status") == "independent_pass" or lifecycle_verified)]
+    terminal_critic = {"challenge", "inconclusive", "blocked"}
+    requested = [
+        claim for claim in claims if isinstance(claim, dict) and (
+            claim.get("verifier_status") in {"independent_pass", "failed", "blocked"}
+            or claim.get("critic_status") in terminal_critic
+            or lifecycle_verified
+        )
+    ]
     if not requested and not lifecycle_verified:
         return {"status": "NOT_REQUESTED", "research_id": record.get("research_id"), "claims": []}
     results = [verify_claim(record, claim, root) for claim in requested]
@@ -137,7 +165,7 @@ def evaluate_research_record(record: dict, root: Path = ROOT) -> dict:
     if lifecycle_verified and not claims:
         results.append({"status": "BLOCKED", "claim_id": None,
                         "reasons": ["VERIFIED lifecycle requires at least one claim"]})
-    status = "PASS" if results and all(item["status"] == "PASS" for item in results) else "BLOCKED"
+    status = aggregate_status([item["status"] for item in results])
     return {"status": status, "research_id": record.get("research_id"), "claims": results}
 
 
@@ -153,11 +181,18 @@ def main() -> int:
         return 2
     records = document.get("records", []) if isinstance(document, dict) else []
     results = [evaluate_research_record(record, args.root) for record in records if isinstance(record, dict)]
-    violations = [item for item in results if item["status"] == "BLOCKED"]
-    print(json.dumps({"status": "PASS" if not violations else "BLOCKED",
+    failed = [item for item in results if item["status"] == "FAIL"]
+    blocked = [item for item in results if item["status"] == "BLOCKED"]
+    status = aggregate_status([item["status"] for item in results])
+    print(json.dumps({"status": status,
                       "records_checked": len(records), "gated_records": len(results),
-                      "blocked_records": violations}, ensure_ascii=False, indent=2))
-    return 1 if violations else 0
+                      "failed_records": failed, "blocked_records": blocked},
+                     ensure_ascii=False, indent=2))
+    if status == "FAIL":
+        return 1
+    if status == "BLOCKED":
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

@@ -18,12 +18,6 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
     claim_id = claim.get("claim_id")
     reasons: list[str] = []
 
-    if claim.get("critic_status") != "no_issue_found":
-        return {
-            "status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-            "reasons": ["claim does not have a successful no_issue_found Critic status"],
-        }
-
     analyst_id = claim.get("analyst_id")
     critic_id = claim.get("critic_id")
     if not analyst_id or not critic_id:
@@ -95,9 +89,24 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["Critic report metadata mismatch: " + ", ".join(mismatches)]}
 
-    if report.get("outcome") != "NO_ISSUE_FOUND":
+    outcome = report.get("outcome")
+    claim_status = claim.get("critic_status")
+    expected_claim_status = {
+        "NO_ISSUE_FOUND": "no_issue_found",
+        "CHALLENGE": "challenge",
+        "INCONCLUSIVE": "inconclusive",
+        "BLOCKED": "blocked",
+    }.get(outcome)
+    if expected_claim_status is None or claim_status != expected_claim_status:
+        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["Critic report outcome does not match claim critic_status"]}
+    if outcome == "CHALLENGE":
+        details = report.get("findings", []) + report.get("counterexamples", [])
+        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["Critic challenged the claim" + (": " + "; ".join(details) if details else "")]}
+    if outcome in {"INCONCLUSIVE", "BLOCKED"}:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["Critic outcome is not NO_ISSUE_FOUND"]}
+                "reasons": ["Critic outcome is " + outcome]}
     if report.get("unresolved"):
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["Critic report contains unresolved issues"]}

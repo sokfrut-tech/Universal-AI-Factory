@@ -258,6 +258,62 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("BLOCKED", result["status"])
         self.assertIn("Critic Gate BLOCKED", result["reasons"][0])
 
+    def test_critic_challenge_is_a_failure_not_a_block(self):
+        self.critic_report["outcome"] = "CHALLENGE"
+        self.critic_report["findings"] = ["The source contradicts the claim."]
+        self.write_critic_report()
+        self.record["claims"][0]["critic_status"] = "challenge"
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("challenged the claim", result["reasons"][0])
+
+    def test_critic_inconclusive_is_blocked(self):
+        self.critic_report["outcome"] = "INCONCLUSIVE"
+        self.write_critic_report()
+        self.record["claims"][0]["critic_status"] = "inconclusive"
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+
+    def test_verifier_completed_fail_is_a_failure(self):
+        self.report["outcome"] = "FAIL"
+        self.write_report()
+        self.record["claims"][0]["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("rejected the claim", result["reasons"][0])
+
+    def test_verifier_blocked_outcome_is_blocked(self):
+        self.report["outcome"] = "BLOCKED"
+        self.report["execution_status"] = "blocked"
+        self.write_report()
+        self.record["claims"][0]["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+
+    def test_aggregate_failure_takes_precedence_over_blocked(self):
+        from evidence_gate import aggregate_status
+        self.assertEqual("FAIL", aggregate_status(["BLOCKED", "PASS", "FAIL"]))
+
+    def test_aggregate_pass_requires_all_requested_gates_to_pass(self):
+        from evidence_gate import aggregate_status
+        self.assertEqual("PASS", aggregate_status(["PASS", "PASS"]))
+        self.assertEqual("BLOCKED", aggregate_status(["PASS", "BLOCKED"]))
+        self.assertEqual("NOT_REQUESTED", aggregate_status([]))
+
+    def test_research_record_surfaces_critic_challenge_before_verifier(self):
+        self.critic_report["outcome"] = "CHALLENGE"
+        self.critic_report["findings"] = ["Counterevidence found."]
+        self.write_critic_report()
+        claim = self.record["claims"][0]
+        claim["critic_status"] = "challenge"
+        claim["critic_report_sha256"] = self.critic_digest()
+        claim["verifier_status"] = "pending"
+        result = evaluate_research_record(self.record, self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual("FAIL", result["claims"][0]["status"])
+
     def _run_validator(self, research_record, report_bytes=None, report_path=None,
                        critic_report_bytes=None, critic_report_path=None):
         with tempfile.TemporaryDirectory() as tmp:
