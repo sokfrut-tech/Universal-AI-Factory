@@ -304,3 +304,12 @@ Validator invalid-record tracking now spans the full record pass, including iden
 ## 17. Addendum — MASTER_INDEX path traversal rejection (2026-11-29)
 
 MASTER_INDEX path validation now rejects absolute paths, '..' components and backslashes before resolving the target; the target must still resolve to an existing file within UPKB/INDEX. A regression test covers parent traversal. Commits: f1e9760d6b1079031bd706b5baba2cb8c4f44bec and 48d7fde0aa764b09b8cb29d625fe6da0112e65a9. No tests, validator or CI were executed. Runtime status remains IMPLEMENTED / UNVERIFIED.
+
+
+## 18. Addendum — standalone Evidence Gate index validation (2026-11-29)
+
+A static review found that the standalone `evidence_gate.py` CLI could treat a malformed research index as an empty index: a missing/non-array `records` field or non-object record entries were silently skipped, potentially returning exit code 0 / `NOT_REQUESTED`. The CLI now fails closed with exit code 2 for malformed index structure, invalid UTF-8, unavailable/invalid research schema, or any research record that fails the Research JSON Schema. A genuinely valid empty `records: []` index remains `NOT_REQUESTED` with exit code 0.
+
+Added five CLI regression tests covering missing records array, non-object entries, schema-invalid records, invalid UTF-8, and valid empty index. Commits: `d3ee9fcdd7434b23f9928920b4fb35595415347b` and `072b60d21ff50cb7e7d6799b0f6dfe6712d2c72e`.
+
+The source and test changes have been written to the Critic branch but have **not** been executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. Do not trigger GitHub Actions or update/open a PR without separate approval.
