@@ -18,8 +18,9 @@ REPORT_SCHEMA_PATH = ROOT / "SCHEMA" / "verification_report.schema.json"
 REPORT_PREFIX = "ARTIFACTS/RESEARCH_VERIFICATION/"
 
 
-def _load_report_schema():
-    schema = json.loads(REPORT_SCHEMA_PATH.read_text(encoding="utf-8"))
+def _load_report_schema(root: Path = ROOT):
+    schema_path = root / "SCHEMA" / "verification_report.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     return schema
 
@@ -79,7 +80,7 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
                 "reasons": ["verification report SHA-256 mismatch"]}
     try:
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        schema = _load_report_schema()
+        schema = _load_report_schema(root)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": [f"verification report cannot be loaded: {exc}"]}
