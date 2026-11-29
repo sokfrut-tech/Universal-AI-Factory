@@ -110,3 +110,5 @@ Additional fail-closed hardening in the same validator update:
 Commits: validator fix 878217c57a27d095dcfd67165171993061dda8ad; syntax regression test 58c07449cbb853c8a2fed8c47221a63055c27835.
 
 The modified source and test were fetched again from the branch and inspected. **No Python tests, validator execution, context build, or CI run was performed.** This fixes the statically identified syntax defect but does not establish runtime correctness. Status remains **IMPLEMENTED / UNVERIFIED**.
+
+- Follow-up path tightening: MASTER_INDEX references must resolve specifically inside UPKB/INDEX, not merely somewhere inside UPKB. This rejects a valid-but-mispointed reference to a project artifact. Commit: e87c85ed2be176083e0810265a4247226b19f0f7.
