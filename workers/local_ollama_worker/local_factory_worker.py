@@ -96,6 +96,36 @@ def expected_report_path(repo_root: Path, channel: str, inbox_file: Path) -> Pat
 
 
 
+
+def acquire_worker_lock(repo_root: Path) -> Path:
+    """Prevent concurrent worker processes from racing on one task/ledger."""
+    lock_path = repo_root / "coordination" / "local_worker" / "worker.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({
+        "pid": os.getpid(),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    }).encode("utf-8")
+    try:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as exc:
+        raise RuntimeError(
+            "Local worker lock already exists. Confirm no worker is running before manually removing "
+            "coordination/local_worker/worker.lock; stale locks are never auto-deleted."
+        ) from exc
+    try:
+        os.write(fd, payload)
+    finally:
+        os.close(fd)
+    return lock_path
+
+
+def release_worker_lock(lock_path: Path) -> None:
+    try:
+        lock_path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise RuntimeError(f"Unable to release local worker lock: {exc}") from exc
+
+
 def task_fingerprint(channel: str, inbox_file: Path, raw_task: str, model: str, prompt: str, repo_root: Path) -> str:
     """Stable identity for the exact task/model/prompt input without storing task contents."""
     task_hash = hashlib.sha256(raw_task.encode("utf-8")).hexdigest()
@@ -334,178 +364,182 @@ def run_once(
             "pending": previews,
         }
 
-    health = check_ollama_health(root, model, transport=transport)
-    if not health["model_available"]:
-        raise RuntimeError(
-            f"Requested local model {model!r} not found in Ollama ({health['installed_models']})"
-        )
-
-    results: list[dict[str, Any]] = []
-    skipped: list[dict[str, str]] = []
-    for channel, inbox_file in selected:
-        raw_task = redact_secrets(inbox_file.read_text(encoding="utf-8", errors="replace"))
-        prompt = build_task_prompt(channel, inbox_file, raw_task, repo_root)
-        fingerprint = task_fingerprint(channel, inbox_file, raw_task, model, prompt, repo_root)
-        path = ledger_path(repo_root, fingerprint)
-        previous = load_ledger(path)
-
-        if previous:
-            prior_status = previous.get("status")
-            prior_report = previous.get("report_path")
-            report_exists = isinstance(prior_report, str) and (repo_root / prior_report).is_file()
-            if prior_status in {"COMPLETED", "INCOMPLETE"} and report_exists:
-                skipped.append({"inbox": inbox_file.name, "status": prior_status, "reason": "terminal ledger record"})
-                continue
-            if prior_status == "RUNNING":
-                previous["status"] = "OUTCOME_UNKNOWN"
-                previous["reconciled_at"] = datetime.now(timezone.utc).isoformat()
-                previous["reconciliation"] = "found RUNNING attempt; no automatic replay"
-                write_ledger(path, previous)
-                prior_status = "OUTCOME_UNKNOWN"
-            if prior_status in {"COMPLETED", "INCOMPLETE"} and not report_exists:
-                previous["status"] = "OUTCOME_UNKNOWN"
-                previous["reconciliation"] = "completed ledger record has no report artifact"
-                write_ledger(path, previous)
-                prior_status = "OUTCOME_UNKNOWN"
-            if prior_status == "OUTCOME_UNKNOWN" and not retry_unknown:
-                skipped.append({"inbox": inbox_file.name, "status": "OUTCOME_UNKNOWN",
-                                "reason": "explicit --retry-unknown required to avoid duplicate model work"})
-                continue
-
-        run_id = uuid.uuid4().hex
-        attempt_number = int(previous.get("attempt_number", 0)) + 1 if previous else 1
-        attempt_id = f"{run_id[:12]}-{attempt_number}"
-        target = expected_report_path(repo_root, channel, inbox_file)
-        started_at = datetime.now(timezone.utc).isoformat()
-        ledger = {
-            "ledger_version": "1.0.0",
-            "task_fingerprint": fingerprint,
-            "run_id": run_id,
-            "attempt_id": attempt_id,
-            "attempt_number": attempt_number,
-            "previous_attempt_id": previous.get("attempt_id") if previous else None,
-            "channel": channel,
-            "source_task": inbox_file.relative_to(repo_root).as_posix(),
-            "model": model,
-            "status": "RUNNING",
-            "started_at": started_at,
-            "request_timeout_s": request_timeout_s,
-            "max_generation_wait_s": max_generation_wait_s,
-            "report_path": target.relative_to(repo_root).as_posix(),
-        }
-        write_ledger(path, ledger)
-        started = time.monotonic()
-        deadline = started + max_generation_wait_s
-        try:
-            response = _generate_with_think_fallback(
-                root, model, prompt, transport,
-                request_timeout_s=request_timeout_s,
-                deadline_monotonic=deadline,
+    lock_path = acquire_worker_lock(repo_root)
+    try:
+        health = check_ollama_health(root, model, transport=transport)
+        if not health["model_available"]:
+            raise RuntimeError(
+                f"Requested local model {model!r} not found in Ollama ({health['installed_models']})"
             )
-        except Exception as exc:
-            elapsed_s = round(time.monotonic() - started, 2)
-            ledger.update({
-                "status": "OUTCOME_UNKNOWN",
-                "finished_at": datetime.now(timezone.utc).isoformat(),
-                "elapsed_s": elapsed_s,
-                "error_type": type(exc).__name__,
-                "error": redact_secrets(str(exc))[:500],
-                "reconciliation": "request failed after dispatch boundary; model-side completion cannot be inferred",
-            })
-            write_ledger(path, ledger)
-            results.append({
-                "channel": channel, "inbox": inbox_file.relative_to(repo_root).as_posix(),
-                "status": "OUTCOME_UNKNOWN", "run_id": run_id, "attempt_id": attempt_id,
-                "elapsed_s": elapsed_s, "error_type": type(exc).__name__,
-            })
-            continue
 
-        elapsed_s = round(time.monotonic() - started, 2)
-        done_reason = str(response.get("done_reason") or "").strip()
-        answer = redact_secrets(strip_think_blocks(response.get("response") or ""))
-        if len(answer) < 80:
+        results: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        for channel, inbox_file in selected:
+            raw_task = redact_secrets(inbox_file.read_text(encoding="utf-8", errors="replace"))
+            prompt = build_task_prompt(channel, inbox_file, raw_task, repo_root)
+            fingerprint = task_fingerprint(channel, inbox_file, raw_task, model, prompt, repo_root)
+            path = ledger_path(repo_root, fingerprint)
+            previous = load_ledger(path)
+
+            if previous:
+                prior_status = previous.get("status")
+                prior_report = previous.get("report_path")
+                report_exists = isinstance(prior_report, str) and (repo_root / prior_report).is_file()
+                if prior_status in {"COMPLETED", "INCOMPLETE"} and report_exists:
+                    skipped.append({"inbox": inbox_file.name, "status": prior_status, "reason": "terminal ledger record"})
+                    continue
+                if prior_status == "RUNNING":
+                    previous["status"] = "OUTCOME_UNKNOWN"
+                    previous["reconciled_at"] = datetime.now(timezone.utc).isoformat()
+                    previous["reconciliation"] = "found RUNNING attempt; no automatic replay"
+                    write_ledger(path, previous)
+                    prior_status = "OUTCOME_UNKNOWN"
+                if prior_status in {"COMPLETED", "INCOMPLETE"} and not report_exists:
+                    previous["status"] = "OUTCOME_UNKNOWN"
+                    previous["reconciliation"] = "completed ledger record has no report artifact"
+                    write_ledger(path, previous)
+                    prior_status = "OUTCOME_UNKNOWN"
+                if prior_status == "OUTCOME_UNKNOWN" and not retry_unknown:
+                    skipped.append({"inbox": inbox_file.name, "status": "OUTCOME_UNKNOWN",
+                                    "reason": "explicit --retry-unknown required to avoid duplicate model work"})
+                    continue
+
+            run_id = uuid.uuid4().hex
+            attempt_number = int(previous.get("attempt_number", 0)) + 1 if previous else 1
+            attempt_id = f"{run_id[:12]}-{attempt_number}"
+            target = expected_report_path(repo_root, channel, inbox_file)
+            started_at = datetime.now(timezone.utc).isoformat()
+            ledger = {
+                "ledger_version": "1.0.0",
+                "task_fingerprint": fingerprint,
+                "run_id": run_id,
+                "attempt_id": attempt_id,
+                "attempt_number": attempt_number,
+                "previous_attempt_id": previous.get("attempt_id") if previous else None,
+                "channel": channel,
+                "source_task": inbox_file.relative_to(repo_root).as_posix(),
+                "model": model,
+                "status": "RUNNING",
+                "started_at": started_at,
+                "request_timeout_s": request_timeout_s,
+                "max_generation_wait_s": max_generation_wait_s,
+                "report_path": target.relative_to(repo_root).as_posix(),
+            }
+            write_ledger(path, ledger)
+            started = time.monotonic()
+            deadline = started + max_generation_wait_s
+            try:
+                response = _generate_with_think_fallback(
+                    root, model, prompt, transport,
+                    request_timeout_s=request_timeout_s,
+                    deadline_monotonic=deadline,
+                )
+            except Exception as exc:
+                elapsed_s = round(time.monotonic() - started, 2)
+                ledger.update({
+                    "status": "OUTCOME_UNKNOWN",
+                    "finished_at": datetime.now(timezone.utc).isoformat(),
+                    "elapsed_s": elapsed_s,
+                    "error_type": type(exc).__name__,
+                    "error": redact_secrets(str(exc))[:500],
+                    "reconciliation": "request failed after dispatch boundary; model-side completion cannot be inferred",
+                })
+                write_ledger(path, ledger)
+                results.append({
+                    "channel": channel, "inbox": inbox_file.relative_to(repo_root).as_posix(),
+                    "status": "OUTCOME_UNKNOWN", "run_id": run_id, "attempt_id": attempt_id,
+                    "elapsed_s": elapsed_s, "error_type": type(exc).__name__,
+                })
+                continue
+
+            elapsed_s = round(time.monotonic() - started, 2)
+            done_reason = str(response.get("done_reason") or "").strip()
+            answer = redact_secrets(strip_think_blocks(response.get("response") or ""))
+            if len(answer) < 80:
+                ledger.update({
+                    "status": "FAILED",
+                    "finished_at": datetime.now(timezone.utc).isoformat(),
+                    "elapsed_s": elapsed_s,
+                    "done_reason": done_reason,
+                    "error": f"response too short ({len(answer)} chars); no report written",
+                })
+                write_ledger(path, ledger)
+                results.append({
+                    "channel": channel, "inbox": inbox_file.relative_to(repo_root).as_posix(),
+                    "status": "FAILED", "run_id": run_id, "attempt_id": attempt_id,
+                    "elapsed_s": elapsed_s, "done_reason": done_reason,
+                })
+                continue
+            if done_reason == "length":
+                answer += "\n\n> [!WARNING]\n> Generation reached num_predict limit (done_reason=length). Report completeness requires review.\n"
+
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            header = (
+                f"# Local Ollama Draft Report — {inbox_file.name}\n\n"
+                f"- **Generated at:** {stamp}\n"
+                f"- **Worker:** local_factory_worker.py (strict loopback 127.0.0.1, zero-cost)\n"
+                f"- **Model:** {model} ({elapsed_s}s, done_reason={done_reason or 'unknown'})\n"
+                f"- **Run ID:** {run_id}\n"
+                f"- **Attempt ID:** {attempt_id}\n"
+                f"- **Task fingerprint:** {fingerprint}\n"
+                f"- **Source task:** {inbox_file.relative_to(repo_root).as_posix()}\n"
+                f"- **Notice:** Draft generated offline from inbox specification; verify source code and run tests before merge.\n\n"
+                "---\n\n"
+            )
+            report_content = header + answer + "\n"
+            try:
+                write_report_atomic(target, report_content, run_id)
+            except OSError as exc:
+                ledger.update({
+                    "status": "OUTCOME_UNKNOWN",
+                    "finished_at": datetime.now(timezone.utc).isoformat(),
+                    "elapsed_s": elapsed_s,
+                    "error_type": type(exc).__name__,
+                    "error": "model returned a response but report persistence failed: " + redact_secrets(str(exc))[:400],
+                })
+                write_ledger(path, ledger)
+                results.append({
+                    "channel": channel, "inbox": inbox_file.relative_to(repo_root).as_posix(),
+                    "status": "OUTCOME_UNKNOWN", "run_id": run_id, "attempt_id": attempt_id,
+                    "elapsed_s": elapsed_s, "error_type": type(exc).__name__,
+                })
+                continue
+
+            report_bytes = target.read_bytes()
+            final_status = "INCOMPLETE" if done_reason == "length" else "COMPLETED"
             ledger.update({
-                "status": "FAILED",
+                "status": final_status,
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 "elapsed_s": elapsed_s,
                 "done_reason": done_reason,
-                "error": f"response too short ({len(answer)} chars); no report written",
+                "report_sha256": hashlib.sha256(report_bytes).hexdigest(),
+                "report_bytes": len(report_bytes),
             })
             write_ledger(path, ledger)
             results.append({
-                "channel": channel, "inbox": inbox_file.relative_to(repo_root).as_posix(),
-                "status": "FAILED", "run_id": run_id, "attempt_id": attempt_id,
-                "elapsed_s": elapsed_s, "done_reason": done_reason,
-            })
-            continue
-        if done_reason == "length":
-            answer += "\n\n> [!WARNING]\n> Generation reached num_predict limit (done_reason=length). Report completeness requires review.\n"
-
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        header = (
-            f"# Local Ollama Draft Report — {inbox_file.name}\n\n"
-            f"- **Generated at:** {stamp}\n"
-            f"- **Worker:** local_factory_worker.py (strict loopback 127.0.0.1, zero-cost)\n"
-            f"- **Model:** {model} ({elapsed_s}s, done_reason={done_reason or 'unknown'})\n"
-            f"- **Run ID:** {run_id}\n"
-            f"- **Attempt ID:** {attempt_id}\n"
-            f"- **Task fingerprint:** {fingerprint}\n"
-            f"- **Source task:** {inbox_file.relative_to(repo_root).as_posix()}\n"
-            f"- **Notice:** Draft generated offline from inbox specification; verify source code and run tests before merge.\n\n"
-            "---\n\n"
-        )
-        report_content = header + answer + "\n"
-        try:
-            write_report_atomic(target, report_content, run_id)
-        except OSError as exc:
-            ledger.update({
-                "status": "OUTCOME_UNKNOWN",
-                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "channel": channel,
+                "inbox": inbox_file.relative_to(repo_root).as_posix(),
+                "report": target.relative_to(repo_root).as_posix(),
+                "bytes": len(report_bytes),
                 "elapsed_s": elapsed_s,
-                "error_type": type(exc).__name__,
-                "error": "model returned a response but report persistence failed: " + redact_secrets(str(exc))[:400],
+                "done_reason": done_reason,
+                "status": final_status,
+                "run_id": run_id,
+                "attempt_id": attempt_id,
             })
-            write_ledger(path, ledger)
-            results.append({
-                "channel": channel, "inbox": inbox_file.relative_to(repo_root).as_posix(),
-                "status": "OUTCOME_UNKNOWN", "run_id": run_id, "attempt_id": attempt_id,
-                "elapsed_s": elapsed_s, "error_type": type(exc).__name__,
-            })
-            continue
 
-        report_bytes = target.read_bytes()
-        final_status = "INCOMPLETE" if done_reason == "length" else "COMPLETED"
-        ledger.update({
-            "status": final_status,
-            "finished_at": datetime.now(timezone.utc).isoformat(),
-            "elapsed_s": elapsed_s,
-            "done_reason": done_reason,
-            "report_sha256": hashlib.sha256(report_bytes).hexdigest(),
-            "report_bytes": len(report_bytes),
-        })
-        write_ledger(path, ledger)
-        results.append({
-            "channel": channel,
-            "inbox": inbox_file.relative_to(repo_root).as_posix(),
-            "report": target.relative_to(repo_root).as_posix(),
-            "bytes": len(report_bytes),
-            "elapsed_s": elapsed_s,
-            "done_reason": done_reason,
-            "status": final_status,
-            "run_id": run_id,
-            "attempt_id": attempt_id,
-        })
+        return {
+            "mode": "executed",
+            "ollama_url": root,
+            "model": model,
+            "pending_before": len(pending),
+            "reconciled": reconciled,
+            "processed": results,
+            "skipped": skipped,
+        }
 
-    return {
-        "mode": "executed",
-        "ollama_url": root,
-        "model": model,
-        "pending_before": len(pending),
-        "reconciled": reconciled,
-        "processed": results,
-        "skipped": skipped,
-    }
-
+    finally:
+        release_worker_lock(lock_path)
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Zero-cost loopback Ollama worker for Universal AI Factory.")
