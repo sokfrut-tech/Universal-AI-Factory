@@ -260,6 +260,30 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("FAIL", result["status"])
         self.assertIn("Critic report schema", result["reasons"][0])
 
+    def test_no_issue_found_with_abstentions_is_blocked(self):
+        self.critic_report["abstentions"] = ["Could not verify the source independently."]
+        self.write_critic_report()
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("abstentions", result["reasons"][0])
+
+    def test_invalid_critic_schema_fails_closed_without_exception(self):
+        (self.root / "SCHEMA" / "critic_report.schema.json").write_text(
+            json.dumps({"type": "not-a-json-schema-type"}), encoding="utf-8"
+        )
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("cannot be loaded", result["reasons"][0])
+
+    def test_invalid_verification_schema_fails_closed_without_exception(self):
+        (self.root / "SCHEMA" / "verification_report.schema.json").write_text(
+            json.dumps({"type": "not-a-json-schema-type"}), encoding="utf-8"
+        )
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("cannot be loaded", result["reasons"][0])
+
     def test_evidence_gate_requires_critic_before_verifier(self):
         self.critic_path.unlink()
         result = verify_claim(self.record, self.record["claims"][0], self.root)
