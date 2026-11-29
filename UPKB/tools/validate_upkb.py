@@ -101,9 +101,10 @@ if isinstance(master, dict):
             ERRORS.append(f"MASTER_INDEX: {key} must reference an existing INDEX file")
             continue
         try:
-            target = (ROOT / "INDEX" / path).resolve()
-            if ROOT.resolve() not in target.parents or not target.is_file():
-                ERRORS.append(f"MASTER_INDEX: {key} must reference an existing INDEX file inside UPKB")
+            index_root = (ROOT / "INDEX").resolve()
+            target = (index_root / path).resolve()
+            if index_root not in target.parents or not target.is_file():
+                ERRORS.append(f"MASTER_INDEX: {key} must reference an existing file inside UPKB/INDEX")
         except (OSError, RuntimeError, ValueError) as exc:
             ERRORS.append(f"MASTER_INDEX: invalid path for {key}: {exc}")
 else:
