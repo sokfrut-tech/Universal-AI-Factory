@@ -54,10 +54,11 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
         reasons.append("claim references unknown source IDs")
     analyst_id = claim.get("analyst_id")
     verifier_id = claim.get("verifier_id")
-    if not analyst_id or not verifier_id:
-        reasons.append("analyst_id and verifier_id are both required to assess separation")
-    elif analyst_id == verifier_id:
-        reasons.append("analyst and verifier identities are identical")
+    critic_id = claim.get("critic_id")
+    if not analyst_id or not verifier_id or not critic_id:
+        reasons.append("analyst_id, critic_id and verifier_id are all required to assess separation")
+    elif len({analyst_id, critic_id, verifier_id}) != 3:
+        reasons.append("analyst, critic and verifier identities must all be distinct")
 
     report_ref = claim.get("verification_report_ref")
     expected_hash = claim.get("verification_report_sha256")
@@ -70,7 +71,10 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id, "reasons": reasons}
 
     relative = PurePosixPath(report_ref)
-    if relative.is_absolute() or ".." in relative.parts or "\\" in report_ref:
+    if (relative.is_absolute() or ".." in relative.parts or "\\" in report_ref
+            or len(relative.parts) != 3
+            or relative.parts[:2] != ("ARTIFACTS", "RESEARCH_VERIFICATION")
+            or not relative.name.endswith(".json")):
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["unsafe verification report path"]}
     root = root.resolve()
