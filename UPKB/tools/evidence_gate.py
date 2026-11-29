@@ -57,7 +57,7 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
     critic_id = claim.get("critic_id")
     if not analyst_id or not verifier_id or not critic_id:
         reasons.append("analyst_id, critic_id and verifier_id are all required to assess separation")
-    elif len({analyst_id, critic_id, verifier_id}) != 3:
+    elif (analyst_id == critic_id or analyst_id == verifier_id or critic_id == verifier_id):
         reasons.append("analyst, critic and verifier identities must all be distinct")
 
     report_ref = claim.get("verification_report_ref")
