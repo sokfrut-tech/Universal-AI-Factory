@@ -45,12 +45,9 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
                 "reasons": ["Critic Gate " + critique.get("status", "BLOCKED") + ": "
                             + "; ".join(critique.get("reasons", []))]}
     verifier_status = claim.get("verifier_status")
-    if verifier_status == "failed":
-        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["claim is marked failed by its verifier"]}
-    if verifier_status != "independent_pass":
+    if verifier_status not in {"independent_pass", "failed"}:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["claim is not marked independent_pass"]}
+                "reasons": ["claim has no completed independent verifier result"]}
     if not isinstance(evidence_refs, list) or not evidence_refs:
         reasons.append("claim has no evidence_refs")
     elif set(evidence_refs) - source_ids:
@@ -116,17 +113,22 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
                 "reasons": ["verification report metadata mismatch: " + ", ".join(mismatches)]}
     outcome = report.get("outcome")
     execution_status = report.get("execution_status")
-    if outcome == "FAIL" and execution_status == "completed":
-        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["independent verifier completed and rejected the claim"]}
-    if outcome != "PASS" or execution_status != "completed":
-        return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["verification report is blocked or did not complete successfully"]}
     reviewed = set(report.get("reviewed_source_ids", []))
     missing = set(evidence_refs) - reviewed
     if missing:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["verification report did not review source IDs: " + ", ".join(sorted(missing))]}
+    if execution_status != "completed" or outcome not in {"PASS", "FAIL"}:
+        return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["verification report is blocked or did not complete successfully"]}
+
+    expected_outcome = "FAIL" if verifier_status == "failed" else "PASS"
+    if outcome != expected_outcome:
+        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["claim verifier_status does not match the completed verifier report outcome"]}
+    if outcome == "FAIL":
+        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["independent verifier completed and rejected the claim"]}
 
     return {"status": "PASS", "research_id": research_id, "claim_id": claim_id,
             "reasons": [], "report_sha256": actual_hash}
