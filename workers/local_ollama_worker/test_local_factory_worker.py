@@ -283,6 +283,28 @@ class LocalFactoryWorkerTests(unittest.TestCase):
 
 
 
+    def test_worker_lock_prevents_concurrent_execution_and_is_released(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_pending_task(root)
+            lock = w.acquire_worker_lock(root)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "lock already exists"):
+                    w.run_once(root, channels=["qwen"], transport=lambda *args, **kwargs: {})
+            finally:
+                w.release_worker_lock(lock)
+
+            def transport(url, payload=None, timeout_s=10.0):
+                if url.endswith("/api/tags"):
+                    return {"models": [{"name": "qwen3.5:4b"}]}
+                return {"done_reason": "stop", "response": "A sufficiently long local draft response. " * 5}
+
+            result = w.run_once(root, channels=["qwen"], transport=transport)
+            self.assertEqual(result["processed"][0]["status"], "COMPLETED")
+            self.assertFalse((root / "coordination" / "local_worker" / "worker.lock").exists())
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
