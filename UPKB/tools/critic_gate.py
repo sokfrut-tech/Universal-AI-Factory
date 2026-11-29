@@ -7,6 +7,7 @@ import json
 from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.exceptions import SchemaError
 
 ROOT = Path(__file__).resolve().parents[1]
 CRITIC_PREFIX = "ARTIFACTS/RESEARCH_CRITIQUE/"
@@ -45,16 +46,21 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["unsafe Critic report path"]}
 
-    root = root.resolve()
-    report_path = (root / Path(*relative.parts)).resolve()
-    if root not in report_path.parents:
-        return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["Critic report resolves outside UPKB"]}
-    if not report_path.is_file():
+    try:
+        root = root.resolve()
+        report_path = (root / Path(*relative.parts)).resolve()
+        if root not in report_path.parents:
+            return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
+                    "reasons": ["Critic report resolves outside UPKB"]}
+        if not report_path.is_file():
+            return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
+                    "reasons": ["Critic report file does not exist"]}
+        report_bytes = report_path.read_bytes()
+    except (OSError, RuntimeError, ValueError) as exc:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
-                "reasons": ["Critic report file does not exist"]}
+                "reasons": [f"Critic report path or read failed: {exc}"]}
 
-    actual_hash = hashlib.sha256(report_path.read_bytes()).hexdigest()
+    actual_hash = hashlib.sha256(report_bytes).hexdigest()
     if actual_hash.lower() != expected_hash.lower():
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["Critic report SHA-256 mismatch"]}
@@ -64,7 +70,7 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
         schema_path = root / "SCHEMA" / "critic_report.schema.json"
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         Draft202012Validator.check_schema(schema)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, SchemaError) as exc:
         return {"status": "FAIL", "research_id": research_id, "claim_id": claim_id,
                 "reasons": [f"Critic report or schema cannot be loaded: {exc}"]}
 
@@ -107,6 +113,9 @@ def verify_critique(record: dict, claim: dict, root: Path = ROOT) -> dict:
     if outcome in {"INCONCLUSIVE", "BLOCKED"}:
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["Critic outcome is " + outcome]}
+    if report.get("abstentions"):
+        return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
+                "reasons": ["Critic report contains abstentions"]}
     if report.get("unresolved"):
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["Critic report contains unresolved issues"]}
