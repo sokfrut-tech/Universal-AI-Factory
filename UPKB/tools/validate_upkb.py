@@ -148,6 +148,7 @@ for name, document in indexes.items():
         if not isinstance(record, dict):
             ERRORS.append(f"{source}: record must be an object")
             continue
+        record_errors_before = len(ERRORS)
         if id_field:
             identifier = record.get(id_field)
             if not isinstance(identifier, str) or not identifier:
@@ -173,22 +174,13 @@ for name, document in indexes.items():
         elif name == "TASK_INDEX":
             validate_record("task", record, source)
         elif name == "RESEARCH_INDEX":
-            errors_before = len(ERRORS)
             validate_record("research", record, source)
-            if len(ERRORS) > errors_before:
-                invalid_research_records.add(source)
         elif name == "EXPERIMENT_INDEX":
-            errors_before = len(ERRORS)
             validate_record("experiment", record, source)
-            if len(ERRORS) > errors_before:
-                invalid_experiment_records.add(source)
         elif name == "PULL_REQUEST_INDEX":
             validate_record("pull_request", record, source)
         elif name == "ENVIRONMENT_INDEX":
-            errors_before = len(ERRORS)
             validate_record("environment", record, source)
-            if len(ERRORS) > errors_before:
-                invalid_environment_records.add(source)
         elif name == "CHECKPOINT_INDEX":
             checkpoint_path = record.get("path")
             if not isinstance(checkpoint_path, str):
@@ -204,6 +196,13 @@ for name, document in indexes.items():
                         ERRORS.append(f"{source}: checkpoint_id does not match {checkpoint_path}")
                     if checkpoint.get("project_id") != project_id:
                         ERRORS.append(f"{source}: project_id does not match {checkpoint_path}")
+        if len(ERRORS) > record_errors_before:
+            if name == "RESEARCH_INDEX":
+                invalid_research_records.add(source)
+            elif name == "EXPERIMENT_INDEX":
+                invalid_experiment_records.add(source)
+            elif name == "ENVIRONMENT_INDEX":
+                invalid_environment_records.add(source)
 
 # Validate research claim/source links and experiment foreign keys after all indexes load.
 research_records = indexes.get("RESEARCH_INDEX", {}).get("records", []) if isinstance(indexes.get("RESEARCH_INDEX"), dict) else []
