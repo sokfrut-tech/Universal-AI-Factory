@@ -272,7 +272,7 @@ def _generate_with_think_fallback(
             remaining = min(remaining, deadline_monotonic - time.monotonic())
         if remaining <= 0:
             raise TimeoutError("Local model generation deadline exhausted")
-        return max(0.1, remaining)
+        return remaining
 
     payload: dict[str, Any] = {
         "model": model,
@@ -307,7 +307,7 @@ def run_once(
     root = validate_loopback_ollama_url(base_url)
     if request_timeout_s <= 0 or max_generation_wait_s <= 0:
         raise ValueError("request_timeout_s and max_generation_wait_s must be positive")
-    reconciled = reconcile_worker_ledger(repo_root)
+    reconciled = [] if dry_run else reconcile_worker_ledger(repo_root)
     pending = discover_pending_tasks(repo_root, channels)
     selected = pending[: max(1, max_tasks)]
 
@@ -362,7 +362,7 @@ def run_once(
                 previous["reconciliation"] = "found RUNNING attempt; no automatic replay"
                 write_ledger(path, previous)
                 prior_status = "OUTCOME_UNKNOWN"
-            if prior_status == "COMPLETED" and not report_exists:
+            if prior_status in {"COMPLETED", "INCOMPLETE"} and not report_exists:
                 previous["status"] = "OUTCOME_UNKNOWN"
                 previous["reconciliation"] = "completed ledger record has no report artifact"
                 write_ledger(path, previous)
