@@ -253,3 +253,16 @@ Next safe step: run the focused Critic/Evidence Gate tests and UPKB validator in
 ### 2026-11-29 — verifier FAIL must be artifact-backed
 
 Static review found that a claim-level `verifier_status: failed` could previously return FAIL before the verifier artifact was loaded. Fixed on the Critic branch: both `independent_pass` and `failed` now require a verifier report reference, digest, valid schema, identity/project/snapshot binding, and complete evidence-source coverage. A completed report outcome must match the claim status. Missing report or missing source coverage is BLOCKED; digest/schema/metadata/outcome mismatch is FAIL. The research schema now requires analyst/verifier IDs and both Critic/verifier artifact references and digests for either completed verifier status. Six regression tests were added. Source was re-fetched for static confirmation only; no tests/validator/CI were run. Keep status IMPLEMENTED / UNVERIFIED until runtime tests pass.
+
+
+## 13. Addendum — Critic/Verifier separation and validator hardening (2026-11-29)
+
+The active Critic branch received one consolidated hardening follow-up:
+- All three declared roles (analyst, critic, verifier) must be pairwise distinct. Critic Gate checks analyst/critic; Evidence Gate checks the three-way relationship before validating the verifier result.
+- Verification report paths now follow the same strict three-component .json path contract as Critic reports, including traversal/backslash/depth/extension rejection and resolved-path containment.
+- Schema-invalid research records are excluded from secondary cross-reference and Evidence Gate processing in validate_upkb.py; schema errors are emitted first, preventing malformed claims/sources structures from being passed into the gate.
+- Added a negative regression test for critic/verifier identity collision.
+
+Code commits: 8e92c88f982a9798b5f409f337855ead6e8ab93a, 2eb75b2114a0640a3edfa19a925e23ff3c56e2d4, afc6d690227368bc0181550f5dfd681055e3966c, 6e2cac4a5dd2899c44d4a9c96ac4ce264f223887.
+
+Important: this is source-level implementation only. No tests or validator were executed. Runtime status remains IMPLEMENTED / UNVERIFIED. Next action when a local archive/worktree is available: run focused Evidence/Critic tests, then python UPKB/tools/validate_upkb.py, then full UPKB tests only if both pass. Do not start CI or open/update a PR without separate approval. main, PR #32, production workflows, Jarvis runtime, devices, bridges and model services remain untouched.
