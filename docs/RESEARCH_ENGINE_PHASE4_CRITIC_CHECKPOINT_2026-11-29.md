@@ -112,3 +112,21 @@ Commits: validator fix 878217c57a27d095dcfd67165171993061dda8ad; syntax regressi
 The modified source and test were fetched again from the branch and inspected. **No Python tests, validator execution, context build, or CI run was performed.** This fixes the statically identified syntax defect but does not establish runtime correctness. Status remains **IMPLEMENTED / UNVERIFIED**.
 
 - Follow-up path tightening: MASTER_INDEX references must resolve specifically inside UPKB/INDEX, not merely somewhere inside UPKB. This rejects a valid-but-mispointed reference to a project artifact. Commit: e87c85ed2be176083e0810265a4247226b19f0f7.
+ 
+
+## Critic abstention and malformed-schema hardening — 2026-11-29
+
+Static review found that a Critic report could declare NO_ISSUE_FOUND while listing abstentions and still pass. Critic Gate now returns BLOCKED when abstentions are present; a report that admits incomplete review cannot authorize Independent Verifier.
+
+Both Critic Gate and Evidence Gate now handle report path resolution/read failures as BLOCKED rather than leaking filesystem exceptions. Both also catch JSON Schema SchemaError when a report schema itself is invalid and return a closed FAIL result.
+
+Added regression cases for:
+- NO_ISSUE_FOUND with abstentions;
+- invalid Critic report schema;
+- invalid verification report schema.
+
+Removed one duplicate Critic CHALLENGE test that asserted the same behavior twice.
+
+Commits: fc4eb40877ef2090fc0d6705740f9fa3fb04aa19; 301cc0b0210f0ea650d7fbfd283c79e2649a85a8; f241e7bca1453600f4f1927b6d48f1bf70836a70; 7a79724731802203b5bc5c22dc3bfc824be21fe4.
+
+Source and test files were re-fetched after writes. **No tests, validator, context builder or CI were executed.** Status remains IMPLEMENTED / UNVERIFIED.
