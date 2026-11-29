@@ -73,12 +73,15 @@ Then inspect the latest versions of:
 - Reported scores are specific to its 30 tasks and tested agents; do not generalize its numerical scores to all research agents.
 - Factory implications: represent questions as a task/hypothesis tree; make each leaf independently executable and falsifiable; score atomic claims; record repeated trials and variance; diagnose planning, execution and evidence-analysis failures separately.
 
-### AgentLab — candidate implementation to evaluate, not adopted
+### AgentLab (ServiceNow) — inspected; not a Research Engine core dependency
 
-- Repository: [zhihaochen67/AgentLab](https://github.com/zhihaochen67/AgentLab).
-- Identified in initial discovery as a possible source of ideas for agent adapters, experiment persistence, traces, repeated trials and deterministic evaluation.
-- Not yet independently inspected or tested in this repository. Treat implementation claims as unverified until a future researcher reads its source, license, maintenance status, dependencies and architecture.
-- Do not copy code or add a dependency until license, security, offline compatibility, resource cost and integration value are reviewed.
+- Canonical repository: [ServiceNow/AgentLab](https://github.com/ServiceNow/AgentLab).
+- Purpose: open framework for developing/evaluating web agents on BrowserGym benchmarks; it is not a general scientific-research lifecycle engine.
+- License: Apache-2.0 (confirmed from repository LICENSE).
+- Runtime/dependency fit: Python >=3.11,<3.13; dependencies include BrowserGym, Ray, Torch, Playwright-related tooling, pandas, Gradio and multiple LLM provider clients. README also documents OpenAI/OpenRouter/Azure/self-hosted TGI paths.
+- The project warns it is a research framework, not a consumer product. It supports reproducibility features, parallel browser-agent experiments, experiment result analysis and relaunching incomplete jobs.
+- Fit decision: do NOT adopt it as Factory's Research Engine foundation. Its web-agent benchmark and experiment-management patterns may be useful later for a separate, optional browser/GUI-agent evaluation adapter. Its Python version constraint conflicts with the user's previously reported Python 3.13.13 environment, and its dependency/resource footprint is too large to assume suitable for a lightweight local-first Factory.
+- No installation, dependency resolution, benchmark run or code copy was performed. Re-check the current upstream README, pyproject.toml and LICENSE before any future adoption.
 
 ### Research-survey lead — follow-up required
 
