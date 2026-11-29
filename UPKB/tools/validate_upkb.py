@@ -103,8 +103,8 @@ if isinstance(agents_doc, dict):
     agents = require_array(agents_doc, "agents", "AGENT_INDEX")
     seen_agents: set[str] = set()
     for i, agent in enumerate(agents):
-        if not isinstance(agent, dict) or not agent.get("agent_id"):
-            ERRORS.append(f"AGENT_INDEX.agents[{i}]: expected object with agent_id")
+        if not isinstance(agent, dict) or not isinstance(agent.get("agent_id"), str) or not agent.get("agent_id"):
+            ERRORS.append(f"AGENT_INDEX.agents[{i}]: expected object with non-empty string agent_id")
             continue
         if agent["agent_id"] in seen_agents:
             ERRORS.append(f"AGENT_INDEX.agents[{i}]: duplicate agent_id {agent['agent_id']!r}")
@@ -177,6 +177,9 @@ for name, document in indexes.items():
             else:
                 checkpoint = load(str(Path(checkpoint_path).relative_to("UPKB")) if checkpoint_path.startswith("UPKB/") else checkpoint_path)
                 if checkpoint is not None:
+                    if not isinstance(checkpoint, dict):
+                        ERRORS.append(f"{checkpoint_path}: checkpoint document must be an object")
+                        continue
                     validate_record("checkpoint", checkpoint, checkpoint_path)
                     if checkpoint.get("checkpoint_id") != record.get("checkpoint_id"):
                         ERRORS.append(f"{source}: checkpoint_id does not match {checkpoint_path}")
