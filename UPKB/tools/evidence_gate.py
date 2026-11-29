@@ -12,6 +12,7 @@ import json
 from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator, FormatChecker
+from critic_gate import verify_critique
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_SCHEMA_PATH = ROOT / "SCHEMA" / "verification_report.schema.json"
@@ -40,6 +41,12 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
     if claim.get("verifier_status") != "independent_pass":
         return {"status": "BLOCKED", "research_id": research_id, "claim_id": claim_id,
                 "reasons": ["claim is not marked independent_pass"]}
+    critique = verify_critique(record, claim, root)
+    if critique.get("status") != "PASS":
+        return {"status": critique.get("status", "BLOCKED"), "research_id": research_id,
+                "claim_id": claim_id,
+                "reasons": ["Critic Gate " + critique.get("status", "BLOCKED") + ": "
+                            + "; ".join(critique.get("reasons", []))]}
     if not isinstance(evidence_refs, list) or not evidence_refs:
         reasons.append("claim has no evidence_refs")
     elif set(evidence_refs) - source_ids:
