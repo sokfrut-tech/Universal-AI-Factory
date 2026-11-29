@@ -141,6 +141,12 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("BLOCKED", result["status"])
         self.assertIn("did not review source IDs", result["reasons"][0])
 
+    def test_same_critic_and_verifier_is_blocked(self):
+        self.record["claims"][0]["verifier_id"] = "CRITIC-C"
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("BLOCKED", result["status"])
+        self.assertIn("must all be distinct", result["reasons"][0])
+
     def test_same_analyst_and_verifier_is_blocked(self):
         self.record["claims"][0]["verifier_id"] = "ANALYST-A"
         result = verify_claim(self.record, self.record["claims"][0], self.root)
