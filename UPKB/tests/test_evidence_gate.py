@@ -478,5 +478,46 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
+    def _run_evidence_gate_cli(self, index_bytes):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "INDEX").mkdir()
+            (root / "SCHEMA").mkdir()
+            (root / "INDEX" / "RESEARCH_INDEX.json").write_bytes(index_bytes)
+            schema_path = Path(__file__).resolve().parents[1] / "SCHEMA" / "research.schema.json"
+            shutil.copy2(schema_path, root / "SCHEMA" / "research.schema.json")
+            return subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parents[1] / "tools" / "evidence_gate.py"),
+                 "--root", str(root)],
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_cli_rejects_research_index_without_records_array(self):
+        result = self._run_evidence_gate_cli(b'{"schema_version":"1.1.0"}')
+        self.assertEqual(2, result.returncode)
+        self.assertIn('"status": "ERROR"', result.stdout)
+        self.assertIn("records array", result.stdout)
+
+    def test_cli_rejects_non_object_research_records(self):
+        result = self._run_evidence_gate_cli(b'{"records":["not-a-record"]}')
+        self.assertEqual(2, result.returncode)
+        self.assertIn("entries must be objects", result.stdout)
+
+    def test_cli_rejects_schema_invalid_research_record(self):
+        result = self._run_evidence_gate_cli(b'{"records":[{"research_id":"BROKEN"}]}')
+        self.assertEqual(2, result.returncode)
+        self.assertIn("failed research schema validation", result.stdout)
+
+    def test_cli_rejects_invalid_utf8_index(self):
+        result = self._run_evidence_gate_cli(b'{"records":[],"note":"\\xff"}')
+        self.assertEqual(2, result.returncode)
+        self.assertIn('"status": "ERROR"', result.stdout)
+
+    def test_cli_accepts_valid_empty_research_index_as_not_requested(self):
+        result = self._run_evidence_gate_cli(b'{"records":[]}')
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn('"status": "NOT_REQUESTED"', result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
