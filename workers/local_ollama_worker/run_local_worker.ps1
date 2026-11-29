@@ -6,9 +6,6 @@ param(
     [double]$RequestTimeoutSeconds = 240,
     [double]$MaxGenerationWaitSeconds = 300,
     [switch]$RetryUnknown,
-    [double]$RequestTimeoutSeconds = 240,
-    [double]$MaxGenerationWaitSeconds = 300,
-    [switch]$RetryUnknown,
     [switch]$Health,
     [switch]$DryRun,
     [switch]$Once
