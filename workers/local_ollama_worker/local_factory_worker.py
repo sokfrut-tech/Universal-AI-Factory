@@ -337,11 +337,8 @@ def run_once(
     root = validate_loopback_ollama_url(base_url)
     if request_timeout_s <= 0 or max_generation_wait_s <= 0:
         raise ValueError("request_timeout_s and max_generation_wait_s must be positive")
-    reconciled = [] if dry_run else reconcile_worker_ledger(repo_root)
-    pending = discover_pending_tasks(repo_root, channels)
-    selected = pending[: max(1, max_tasks)]
-
     if dry_run:
+        pending = discover_pending_tasks(repo_root, channels)
         previews = []
         for channel, inbox_file in pending:
             raw_task = redact_secrets(inbox_file.read_text(encoding="utf-8", errors="replace"))
@@ -360,11 +357,15 @@ def run_once(
             "ollama_url": root,
             "model": model,
             "pending_total": len(pending),
-            "reconciled": reconciled,
+            "reconciled": [],
             "pending": previews,
         }
 
     lock_path = acquire_worker_lock(repo_root)
+    try:
+        reconciled = reconcile_worker_ledger(repo_root)
+        pending = discover_pending_tasks(repo_root, channels)
+        selected = pending[: max(1, max_tasks)]
     try:
         health = check_ollama_health(root, model, transport=transport)
         if not health["model_available"]:
