@@ -80,3 +80,5 @@ The Critic branch includes fail-closed handling for malformed index documents an
 
 
 MASTER_INDEX references are additionally constrained to existing files inside UPKB/INDEX; a path resolving elsewhere under UPKB is rejected. This is source-level hardening and remains unverified until local execution.
+
+Validator cross-reference maps now exclude Research, Experiment and Environment records with any record-level error, including duplicate identity and unknown project_id, not just JSON Schema failures. Regression coverage added for invalid Research foreign-key exclusion. This source-level change remains unverified until local tests are run.
