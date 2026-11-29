@@ -231,3 +231,20 @@ Phase 4 code is present but unverified:
 The verifier report is now bound to the same `reviewed_upkb_commit` as the Critic report. This is a declared snapshot-consistency check, not authenticated proof of agent identity or execution.
 
 No tests, validator, CI, build, model, Ollama or device operation was run for this branch. Before any PR is opened or updated, obtain explicit user authorization because the UPKB workflow runs on PR updates. Do not treat source inspection as runtime verification.
+
+
+## 12. Addendum — Gate Semantics v1 (2026-11-29)
+
+Latest active branch head: `99229084133b58a50513b2cd6075be1a4273bb5a`.
+
+Gate result semantics were tightened:
+- A valid Critic `CHALLENGE` is `FAIL`; `INCONCLUSIVE` / `BLOCKED` are `BLOCKED`. The report outcome must match claim-level `critic_status`.
+- A completed verifier `FAIL` is preserved as `FAIL`; verifier `BLOCKED` or non-completed execution remains `BLOCKED`. The verification report schema now enforces completed execution for FAIL and non-completed execution for BLOCKED.
+- Aggregate precedence is `FAIL > BLOCKED > PASS`. `NOT_REQUESTED` is excluded from aggregation and remains the result when nothing was gated.
+- Research evaluation surfaces Critic challenge before verifier completion; CLI output separates failed and blocked records.
+
+Updated files: Critic Gate, Evidence Gate, verification report schema and Evidence Gate tests. The new regression cases cover these transitions and aggregation. Repository files were fetched again after writes and expected changes were confirmed.
+
+**Verification remains pending:** no Python tests, UPKB validator, context packet build, model execution or GitHub Actions run. No PR exists for this branch. `main` remains at `88c4ef20da973535fa3dbc536b2e221674d1322e`; PR #32 remains a separate draft on the foundation branch. The current package is IMPLEMENTED / UNVERIFIED.
+
+Next safe step: run the focused Critic/Evidence Gate tests and UPKB validator in a local environment without network/CI; if local execution is still unavailable, report the environment blocker rather than treating source inspection as a pass. Ask separately before opening a PR.

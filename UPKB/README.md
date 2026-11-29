@@ -56,3 +56,14 @@ GitHub Actions UPKB validation runs #43/#44 завершились SUCCESS на 
 Critic Gate проверяет схему, digest, metadata, различие analyst/critic, точный snapshot commit, безопасный путь внутри `ARTIFACTS/RESEARCH_CRITIQUE/` (включая symlink escape), и покрытие всех claim evidence refs. Только `NO_ISSUE_FOUND` без unresolved items даёт Critic PASS. `CHALLENGE`, `INCONCLUSIVE`, `BLOCKED`, отсутствующий/подменённый отчёт и неполное покрытие не проходят. Independent Verifier теперь обязан ссылаться на тот же snapshot commit, что и Critic. Critic PASS не заменяет verifier PASS и не аутентифицирует личность модели/агента.
 
 Добавлены положительные и отрицательные контрактные тесты на digest, identity, metadata, commit binding, source coverage, missing reports, unsafe paths, symlink escape, unresolved challenges и обязательность Critic перед Evidence Gate. **Тесты и UPKB validator на этой ревизии не запускались**: изменения находятся в отдельной ветке без PR, CI не запускался. Реализация присутствует в исходниках, но до подтверждения тестов её статус — IMPLEMENTED/UNVERIFIED, не VERIFIED. Для последующей проверки требуется явное разрешение на локальный запуск тестов или на создание PR, которое автоматически запустит GitHub Actions.
+
+
+### Gate Semantics v1 — implementation checkpoint (2026-11-29)
+
+На отдельной ревизии Critic/Evidence Gate добавлена единая семантика результатов:
+- Critic `CHALLENGE` при корректном отчёте и совпадающем claim status даёт `FAIL`; `INCONCLUSIVE` и `BLOCKED` дают `BLOCKED`.
+- Verifier `FAIL` с `execution_status: completed` сохраняется как `FAIL`; неполное/заблокированное выполнение остаётся `BLOCKED`. Схема отчёта закрепляет это различие.
+- Агрегация использует приоритет `FAIL > BLOCKED > PASS`; `NOT_REQUESTED` не превращается в PASS и не блокирует смешанный набор с проверенными записями.
+- Исследование показывает challenge до запуска/завершения verifier; CLI разделяет failed и blocked records.
+
+Добавлены regression tests для этих переходов и агрегации. Изменения находятся в ветке `feat/research-engine-critic-contract-2026-11-29`, commit `99229084133b58a50513b2cd6075be1a4273bb5a`. Исходники повторно прочитаны через GitHub после записи. **Тесты и validator не запускались; CI не запускался. Статус IMPLEMENTED / UNVERIFIED.**

@@ -40,3 +40,23 @@ Source files were re-fetched after repository writes for inspection. This is not
 ## Next action
 
 After explicit approval, run the focused Critic/Evidence Gate tests and UPKB validator locally. Fix any failures, then run the full UPKB test suite. Ask separately before opening/updating a PR because that will automatically trigger GitHub Actions.
+
+
+## Gate Semantics v1 — addendum (2026-11-29)
+
+**Current branch head:** `99229084133b58a50513b2cd6075be1a4273bb5a`
+
+Implemented in this package:
+- Valid Critic `CHALLENGE` maps to `FAIL` (and claim-level `critic_status` must match the report outcome); `INCONCLUSIVE` and `BLOCKED` map to `BLOCKED`.
+- Completed verifier `FAIL` remains `FAIL`; incomplete or blocked verifier execution maps to `BLOCKED`.
+- Research aggregation uses `FAIL > BLOCKED > PASS`; `NOT_REQUESTED` is ignored when other records are gated and remains `NOT_REQUESTED` when no gate was requested.
+- CLI diagnostics separate failed and blocked records and count only gated records.
+- Added regression coverage for challenge, inconclusive, completed verifier failure, blocked verifier, aggregation precedence and challenge before verifier.
+
+Files changed in the Gate Semantics package:
+- `UPKB/tools/critic_gate.py`
+- `UPKB/tools/evidence_gate.py`
+- `UPKB/SCHEMA/verification_report.schema.json`
+- `UPKB/tests/test_evidence_gate.py`
+
+The package is source-inspected after writes, but **no Python tests or UPKB validator were run**. No workflow run or PR was created. Status remains **IMPLEMENTED / UNVERIFIED**. 
