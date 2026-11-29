@@ -93,3 +93,20 @@ Further source review found malformed secondary-index values could still cause r
 Code commits: 86bd618db51e490a499b77bf06e3019194b4bfde and d8419aec491b454088d54bcd0eba005287038b06.
 
 No tests or validator execution performed. This is static hardening only; status remains IMPLEMENTED / UNVERIFIED. Next verification should include malformed arrays/objects in agent, pull-request, experiment, checkpoint and research indexes, plus checkpoint traversal/symlink tests.
+
+
+## Validator static-audit correction — 2026-11-29
+
+A follow-up read of the latest validator source found a literal escaped newline between the declarations of invalid_research_records and invalid_experiment_records. That made validate_upkb.py syntactically invalid. Corrected the declarations onto separate Python lines and added test_upkb_validator_source_compiles so the contract suite explicitly guards against this regression.
+
+Additional fail-closed hardening in the same validator update:
+- non-string project evidence status no longer reaches set membership and can raise TypeError;
+- malformed/missing MASTER_INDEX, AGENT_INDEX and secondary index documents now produce explicit errors rather than being silently skipped;
+- MASTER_INDEX paths must resolve to existing files inside UPKB;
+- schema-invalid Environment records are excluded from environment foreign-key resolution;
+- schema-invalid Research records are excluded from the research foreign-key map as well as gate evaluation;
+- JSON decoding, Unicode decoding, invalid path values and symlink-resolution errors are reported as load failures.
+
+Commits: validator fix 878217c57a27d095dcfd67165171993061dda8ad; syntax regression test 58c07449cbb853c8a2fed8c47221a63055c27835.
+
+The modified source and test were fetched again from the branch and inspected. **No Python tests, validator execution, context build, or CI run was performed.** This fixes the statically identified syntax defect but does not establish runtime correctness. Status remains **IMPLEMENTED / UNVERIFIED**.
