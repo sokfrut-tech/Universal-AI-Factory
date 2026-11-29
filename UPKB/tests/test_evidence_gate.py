@@ -189,13 +189,15 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual("BLOCKED", result["status"])
         self.assertIn("identities are identical", result["reasons"][0])
 
-    def test_critic_challenge_blocks_even_without_unresolved_items(self):
+    def test_critic_challenge_is_a_failure_even_without_unresolved_items(self):
         self.critic_report["outcome"] = "CHALLENGE"
+        self.critic_report["findings"] = ["The source contradicts the claim."]
         self.write_critic_report()
+        self.record["claims"][0]["critic_status"] = "challenge"
         self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
         result = verify_critique(self.record, self.record["claims"][0], self.root)
-        self.assertEqual("BLOCKED", result["status"])
-        self.assertIn("not NO_ISSUE_FOUND", result["reasons"][0])
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("challenged the claim", result["reasons"][0])
 
     def test_critic_snapshot_commit_mismatch_fails(self):
         self.critic_report["upkb_commit"] = "c" * 40
