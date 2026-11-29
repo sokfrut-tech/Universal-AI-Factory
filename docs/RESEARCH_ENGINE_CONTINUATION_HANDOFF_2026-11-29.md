@@ -248,3 +248,8 @@ Updated files: Critic Gate, Evidence Gate, verification report schema and Eviden
 **Verification remains pending:** no Python tests, UPKB validator, context packet build, model execution or GitHub Actions run. No PR exists for this branch. `main` remains at `88c4ef20da973535fa3dbc536b2e221674d1322e`; PR #32 remains a separate draft on the foundation branch. The current package is IMPLEMENTED / UNVERIFIED.
 
 Next safe step: run the focused Critic/Evidence Gate tests and UPKB validator in a local environment without network/CI; if local execution is still unavailable, report the environment blocker rather than treating source inspection as a pass. Ask separately before opening a PR.
+
+
+### 2026-11-29 — verifier FAIL must be artifact-backed
+
+Static review found that a claim-level `verifier_status: failed` could previously return FAIL before the verifier artifact was loaded. Fixed on the Critic branch: both `independent_pass` and `failed` now require a verifier report reference, digest, valid schema, identity/project/snapshot binding, and complete evidence-source coverage. A completed report outcome must match the claim status. Missing report or missing source coverage is BLOCKED; digest/schema/metadata/outcome mismatch is FAIL. The research schema now requires analyst/verifier IDs and both Critic/verifier artifact references and digests for either completed verifier status. Six regression tests were added. Source was re-fetched for static confirmation only; no tests/validator/CI were run. Keep status IMPLEMENTED / UNVERIFIED until runtime tests pass.
