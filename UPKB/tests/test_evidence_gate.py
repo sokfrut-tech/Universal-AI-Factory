@@ -2,10 +2,12 @@
 import hashlib
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from evidence_gate import evaluate_research_record, verify_claim
 
 SOURCE = {
