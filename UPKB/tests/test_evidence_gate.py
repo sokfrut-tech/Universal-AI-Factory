@@ -58,7 +58,7 @@ class EvidenceGateTests(unittest.TestCase):
             "project_id": "P1",
             "analyst_id": "ANALYST-A",
             "verifier_id": "VERIFIER-B",
-            "upkb_commit": "a" * 40,
+            "upkb_commit": "b" * 40,
             "generated_at": "2026-11-29T04:00:00Z",
             "method": "primary_source_review",
             "outcome": "PASS",
@@ -110,6 +110,14 @@ class EvidenceGateTests(unittest.TestCase):
     def test_valid_independent_verification_passes(self):
         result = verify_claim(self.record, self.record["claims"][0], self.root)
         self.assertEqual("PASS", result["status"], result["reasons"])
+
+    def test_verifier_must_use_critic_reviewed_snapshot(self):
+        self.report["upkb_commit"] = "c" * 40
+        self.write_report()
+        self.record["claims"][0]["verification_report_sha256"] = self.digest()
+        result = verify_claim(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("upkb_commit", result["reasons"][0])
 
     def test_report_hash_mismatch_fails_closed(self):
         self.record["claims"][0]["verification_report_sha256"] = "0" * 64
@@ -204,6 +212,24 @@ class EvidenceGateTests(unittest.TestCase):
         result = verify_critique(self.record, self.record["claims"][0], self.root)
         self.assertEqual("BLOCKED", result["status"])
         self.assertIn("did not review source IDs", result["reasons"][0])
+
+    def test_critic_metadata_mismatch_fails(self):
+        self.critic_report["claim_id"] = "CLM-OTHER"
+        self.write_critic_report()
+        self.record["claims"][0]["critic_report_sha256"] = self.critic_digest()
+        result = verify_critique(self.record, self.record["claims"][0], self.root)
+        self.assertEqual("FAIL", result["status"])
+        self.assertIn("claim_id", result["reasons"][0])
+
+    def test_critic_symlink_escape_is_rejected(self):
+        with tempfile.TemporaryDirectory() as outside:
+            outside_path = Path(outside) / "external.json"
+            outside_path.write_text(self.critic_path.read_text(encoding="utf-8"), encoding="utf-8")
+            self.critic_path.unlink()
+            self.critic_path.symlink_to(outside_path)
+            result = verify_critique(self.record, self.record["claims"][0], self.root)
+            self.assertEqual("FAIL", result["status"])
+            self.assertIn("outside UPKB", result["reasons"][0])
 
     def test_missing_critic_report_is_blocked(self):
         self.critic_path.unlink()
