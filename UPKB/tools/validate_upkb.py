@@ -108,6 +108,8 @@ if isinstance(agents_doc, dict):
         seen_agents.add(agent["agent_id"])
         validate_record("agent", agent, f"AGENT_INDEX.agents[{i}]")
 
+invalid_research_records: set[str] = set()
+
 for name, document in indexes.items():
     if not isinstance(document, dict):
         continue
@@ -151,7 +153,10 @@ for name, document in indexes.items():
         elif name == "TASK_INDEX":
             validate_record("task", record, source)
         elif name == "RESEARCH_INDEX":
+            errors_before = len(ERRORS)
             validate_record("research", record, source)
+            if len(ERRORS) > errors_before:
+                invalid_research_records.add(source)
         elif name == "EXPERIMENT_INDEX":
             validate_record("experiment", record, source)
         elif name == "PULL_REQUEST_INDEX":
@@ -182,6 +187,10 @@ for i, record in enumerate(research_records):
     if not isinstance(record, dict):
         continue
     source = f"RESEARCH_INDEX.records[{i}]"
+    if source in invalid_research_records:
+        # Schema-invalid records are already reported; do not pass malformed
+        # structures into Evidence Gate or secondary cross-reference logic.
+        continue
     sources = record.get("sources", [])
     source_ids_list = [item.get("source_id") for item in sources if isinstance(item, dict)]
     source_ids = {value for value in source_ids_list if isinstance(value, str)}
