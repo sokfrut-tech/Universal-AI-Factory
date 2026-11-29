@@ -313,3 +313,6 @@ A static review found that the standalone `evidence_gate.py` CLI could treat a m
 Added five CLI regression tests covering missing records array, non-object entries, schema-invalid records, invalid UTF-8, and valid empty index. Commits: `d3ee9fcdd7434b23f9928920b4fb35595415347b` and `072b60d21ff50cb7e7d6799b0f6dfe6712d2c72e`.
 
 The source and test changes have been written to the Critic branch but have **not** been executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. Do not trigger GitHub Actions or update/open a PR without separate approval.
+
+
+The invalid-UTF-8 regression fixture was corrected to contain an actual raw `0xFF` byte rather than the printable JSON escape sequence. Test-source-only correction: `cd2d7e9f57796e2007ab06b2652679bad0936782`. No tests were run.
