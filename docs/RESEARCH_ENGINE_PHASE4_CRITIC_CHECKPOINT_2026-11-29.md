@@ -143,3 +143,6 @@ MASTER_INDEX path validation now rejects absolute paths, parent traversal compon
 ### 2026-11-29 — standalone Evidence Gate malformed-index guard
 
 The standalone Evidence Gate CLI now validates research-index structure and each record against the Research schema before evaluating claims. Malformed index documents, non-object entries, invalid UTF-8, unavailable/invalid schema, and schema-invalid records return `ERROR` (exit 2) rather than silently appearing as an empty `NOT_REQUESTED` run. A valid empty index remains `NOT_REQUESTED`. Five regression tests were added. Source-level only; no tests or CI were executed. Status remains **IMPLEMENTED / UNVERIFIED**. Commits: `d3ee9fcdd7434b23f9928920b4fb35595415347b`, `072b60d21ff50cb7e7d6799b0f6dfe6712d2c72e`.
+
+
+The invalid-UTF-8 regression fixture was corrected to contain an actual raw `0xFF` byte rather than the printable JSON escape sequence. Test-source-only correction: `cd2d7e9f57796e2007ab06b2652679bad0936782`. No tests were run.
