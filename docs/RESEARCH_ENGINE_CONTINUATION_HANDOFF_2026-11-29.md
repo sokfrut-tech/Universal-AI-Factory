@@ -283,3 +283,5 @@ The same validator revision also:
 Commits: 878217c57a27d095dcfd67165171993061dda8ad and 58c07449cbb853c8a2fed8c47221a63055c27835.
 
 **Verification is still pending.** The updated validator and test source were re-fetched and inspected, but no Python tests, validator, context builder or CI were executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. No PR was opened, no merge occurred, and main was not changed. Next step: run the focused UPKB test suite and validator in a local checkout only; do not use GitHub Actions as a substitute.
+
+A further path review tightened MASTER_INDEX validation: every configured index path must resolve to an existing file inside UPKB/INDEX (not just anywhere inside UPKB). Commit: e87c85ed2be176083e0810265a4247226b19f0f7. No tests or CI were run.
