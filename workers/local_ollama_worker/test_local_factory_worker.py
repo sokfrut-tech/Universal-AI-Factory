@@ -94,6 +94,12 @@ class LocalFactoryWorkerTests(unittest.TestCase):
                 content = report_path.read_text(encoding="utf-8")
                 self.assertIn("Проверена спецификация задачи", content)
                 self.assertNotIn("abcd1234567890efghij", content)
+                ledger_files = list((root / "coordination" / "local_worker" / "ledger").glob("*.json"))
+                self.assertEqual(len(ledger_files), 1)
+                ledger = json.loads(ledger_files[0].read_text(encoding="utf-8"))
+                self.assertEqual(ledger["status"], "COMPLETED")
+                self.assertEqual(ledger["report_sha256"], hashlib.sha256(report_path.read_bytes()).hexdigest())
+                self.assertTrue(ledger["run_id"])
 
                 # Subsequent scan must see 0 pending tasks
                 dry2 = w.run_once(root, base_url=url, model="qwen3.5:4b", channels=["qwen"], dry_run=True)
@@ -114,8 +120,11 @@ class LocalFactoryWorkerTests(unittest.TestCase):
                     return {"models": [{"name": "qwen3.5:4b"}]}
                 return {"response": "ACK"}
 
-            with self.assertRaises(RuntimeError):
-                w.run_once(root, base_url="http://127.0.0.1:11434", model="qwen3.5:4b", channels=["qwen"], transport=fake_transport)
+            result = w.run_once(root, base_url="http://127.0.0.1:11434", model="qwen3.5:4b", channels=["qwen"], transport=fake_transport)
+            self.assertEqual(result["processed"][0]["status"], "FAILED")
+            self.assertFalse(list((root / "coordination" / "qwen" / "outbox").glob("REPORT_*.md")))
+            ledger_files = list((root / "coordination" / "local_worker" / "ledger").glob("*.json"))
+            self.assertEqual(json.loads(ledger_files[0].read_text(encoding="utf-8"))["status"], "FAILED")
 
     def test_sends_no_think_extended_context_strips_think_and_falls_back_on_http_400(self):
         with tempfile.TemporaryDirectory() as tmp:
