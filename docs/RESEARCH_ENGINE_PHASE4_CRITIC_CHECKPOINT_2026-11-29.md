@@ -130,3 +130,7 @@ Removed one duplicate Critic CHALLENGE test that asserted the same behavior twic
 Commits: fc4eb40877ef2090fc0d6705740f9fa3fb04aa19; 301cc0b0210f0ea650d7fbfd283c79e2649a85a8; f241e7bca1453600f4f1927b6d48f1bf70836a70; 7a79724731802203b5bc5c22dc3bfc824be21fe4.
 
 Source and test files were re-fetched after writes. **No tests, validator, context builder or CI were executed.** Status remains IMPLEMENTED / UNVERIFIED.
+
+## Cross-reference invalid-record exclusion — 2026-11-29
+
+A further validator audit found that invalid Research/Experiment/Environment records were excluded from dependent maps only when their JSON Schema validation failed. Errors discovered earlier in the record pass (for example an unknown project_id or duplicate identity) were not included in that exclusion. The record error boundary now begins before identity and project checks, and any record-level error excludes the record from downstream foreign-key resolution. Added a regression test where an invalid Research record must not satisfy an Experiment's research_id reference. Commits: 42871dd3b3efd8755fccbf9b54eda522664afbd0 and 710f13e98c02c498b027a14f3486e7c4bcb873d7. Source/test were re-fetched; no tests or validator execution performed. Status remains IMPLEMENTED / UNVERIFIED.
