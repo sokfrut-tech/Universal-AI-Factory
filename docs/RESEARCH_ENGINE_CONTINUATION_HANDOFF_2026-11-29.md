@@ -266,3 +266,20 @@ The active Critic branch received one consolidated hardening follow-up:
 Code commits: 8e92c88f982a9798b5f409f337855ead6e8ab93a, 2eb75b2114a0640a3edfa19a925e23ff3c56e2d4, afc6d690227368bc0181550f5dfd681055e3966c, 6e2cac4a5dd2899c44d4a9c96ac4ce264f223887.
 
 Important: this is source-level implementation only. No tests or validator were executed. Runtime status remains IMPLEMENTED / UNVERIFIED. Next action when a local archive/worktree is available: run focused Evidence/Critic tests, then python UPKB/tools/validate_upkb.py, then full UPKB tests only if both pass. Do not start CI or open/update a PR without separate approval. main, PR #32, production workflows, Jarvis runtime, devices, bridges and model services remain untouched.
+
+
+## 14. Addendum — validator syntax correction and malformed-index fail-closed behavior (2026-11-29)
+
+A static reread found that UPKB/tools/validate_upkb.py contained a literal escaped newline between two Python set declarations, which would cause a SyntaxError before validation could start. Fixed the declarations and added test_upkb_validator_source_compiles to UPKB/tests/test_upkb_validation.py.
+
+The same validator revision also:
+- rejects non-string project evidence statuses without attempting unhashable set membership;
+- reports malformed or missing MASTER_INDEX, AGENT_INDEX and secondary index documents explicitly;
+- resolves MASTER_INDEX references and requires the final target to remain inside UPKB;
+- excludes schema-invalid Environment records from environment foreign-key resolution;
+- excludes schema-invalid Research records from the research foreign-key map and Evidence Gate;
+- catches Unicode decoding, invalid path value and symlink-resolution failures as load errors.
+
+Commits: 878217c57a27d095dcfd67165171993061dda8ad and 58c07449cbb853c8a2fed8c47221a63055c27835.
+
+**Verification is still pending.** The updated validator and test source were re-fetched and inspected, but no Python tests, validator, context builder or CI were executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. No PR was opened, no merge occurred, and main was not changed. Next step: run the focused UPKB test suite and validator in a local checkout only; do not use GitHub Actions as a substitute.
