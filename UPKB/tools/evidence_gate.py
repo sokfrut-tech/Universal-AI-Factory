@@ -104,6 +104,7 @@ def verify_claim(record: dict, claim: dict, root: Path = ROOT) -> dict:
         "project_id": record.get("project_id"),
         "analyst_id": analyst_id,
         "verifier_id": verifier_id,
+        "upkb_commit": claim.get("reviewed_upkb_commit"),
     }
     mismatches = [field for field, value in expected.items() if report.get(field) != value]
     if mismatches:
