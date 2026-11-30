@@ -182,9 +182,6 @@ def generate_scenario(
         "time_origin": _iso(0.0),
         "ground_truth_separated": True,
     }
-    if name == "regime_shift":
-        metadata["regime_change_at_seconds"] = regime_change_at
-
     return ScenarioBundle(tuple(observed_events), metadata, truth)
 
 
