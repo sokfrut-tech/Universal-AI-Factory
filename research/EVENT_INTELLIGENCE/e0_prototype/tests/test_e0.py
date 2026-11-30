@@ -104,9 +104,9 @@ def test_missing_and_duplicate_faults_are_deterministic() -> None:
 
 def test_regime_shift_truth_marks_edge_activation_interval() -> None:
     bundle = generate_scenario("regime_shift", seed=91, regime_change_fraction=0.4)
-    change_at = bundle.metadata["regime_change_at_seconds"]
     edge = bundle.ground_truth["edges"][0]
-    assert edge["active_from_seconds"] == change_at
+    change_at = edge["active_from_seconds"]
+    assert "regime_change_at_seconds" not in bundle.metadata
     assert edge["active_until_seconds"] == bundle.metadata["horizon_seconds"]
     direct_effects = [
         event for event in bundle.events
