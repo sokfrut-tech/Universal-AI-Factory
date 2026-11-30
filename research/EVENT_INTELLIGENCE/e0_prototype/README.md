@@ -1,17 +1,20 @@
 # Event Intelligence E0 prototype
 
-This is an isolated, standard-library-only prototype for synthetic event generation and chronological splitting.
+This is an isolated, standard-library-only prototype for deterministic synthetic event generation and chronological splitting.
 
 ## Current scope
 
 - Canonical event envelope with timezone-aware timestamps and validation.
-- Deterministic generation for three scenarios:
+- Four scenarios:
   - independent negative control;
   - delayed direct effect;
-  - latent common cause.
+  - latent common cause;
+  - regime shift where a known relationship becomes active at a specified time.
+- Configurable missing-event and duplicate-event injection.
 - Separate input and evaluator-only ground-truth output directories.
+- Distinct event time and ingestion time, including deliberately late duplicate arrivals.
 - Chronological train/validation/test splitting.
-- Unit tests for deterministic output, schema validation, separation of ground truth and temporal ordering.
+- Unit tests for deterministic output, schema validation, ground-truth separation, negative controls, duplicate detection and regime-shift metadata.
 
 ## Run locally in an isolated research environment
 
@@ -26,4 +29,4 @@ These commands are instructions only. No package has been installed and no tests
 
 ## Important boundary
 
-Discovery code must receive only the events from input/events.jsonl. It must not read evaluator_only/ground_truth.json. The latter is opened only after predictions are frozen. Do not connect this prototype to live Factory, Jarvis or AVTOY data.
+Discovery code must receive only the events from input/events.jsonl and public metadata. It must not read evaluator_only/ground_truth.json. The latter is opened only after predictions are frozen. Do not connect this prototype to live Factory, Jarvis or AVTOY data.
