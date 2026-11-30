@@ -23,6 +23,7 @@
 ## Current state
 - Research brief and technical specification authored in this branch.
 - Open-source source/license audit completed at repository source level: `research/EVENT_INTELLIGENCE/OPEN_SOURCE_AUDIT_2026-11-30.md`.
+- E0 implementation plan and proposed minimal environment recorded: `research/EVENT_INTELLIGENCE/E0_IMPLEMENTATION_PLAN.md`, `research/EVENT_INTELLIGENCE/pyproject.proposed.toml`.
 - Preliminary E0 recommendation: custom JSONL/event-motif harness; TimeGraph as scenario reference; `ruptures` and HawkesPyLib as optional permissive-license experiments; Tigramite/IDTxl kept in separate GPL-3.0 research environments; no package installed or executed.
 - No implementation, benchmark, tests, or live integration performed.
 - GitHub repository UPKB start protocol, rules, security policy, schemas and Factory checkpoint were read before recording this handoff.
@@ -33,12 +34,12 @@
 - `UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md`
 
 ## Next actions
-1. Review the source-level audit and decide the minimal dependency profile; do not treat source inspection as runtime verification.
-2. Inspect/adapt TimeGraph-inspired scenarios only after file-by-file audit; keep event-native irregular-arrival and numeric time-series tracks separate.
-3. Create deterministic synthetic event generator with planted causal patterns, confounders, delays, missing events, duplicates, self-excitation and regime shifts.
-4. Pin dependencies and record licenses; keep GPL-3.0 tools out of the core environment.
+1. Review/approve the proposed E0 scope and minimal environment; exact lock and compatibility remain unverified.
+2. After explicit authorization, implement schema + deterministic seed utilities and three starter scenarios: independent negative control, delayed direct effect, latent common cause.
+3. Add reproducibility, ground-truth isolation and temporal split tests.
+4. Pin resolved dependency versions only after an isolated install/import check.
 5. Pre-register thresholds and metrics before opening held-out test data.
-6. Only after an explicit implementation/run go-ahead, execute E0 in isolation and report commands, exit codes, seeds, metrics and artifacts.
+6. Run E0 only in isolation and report commands, exit codes, seeds, metrics and artifacts.
 7. After E0 passes, request separate approval for read-only export of selected Factory operational events.
 
 ## Constraints
