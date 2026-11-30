@@ -1,27 +1,31 @@
 {
   "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Created isolated research branch and committed Event Intelligence E0 technical specification and continuation handoff; no implementation or tests run.",
-  "last_commit": "e06d6e132603583983bf05aa437904a018be65b0",
+  "last_successful_step": "Created E0 specification and completed source-level audit of candidate open-source repositories and licenses; updated handoff. No packages installed, code executed or tests run.",
+  "last_commit": "58aafab233ac004abc516f6bd588a6cdb2b06564",
   "last_verified_build": null,
-  "last_test_result": "Not run. This is a research specification only.",
+  "last_test_result": "Not run. Source and license inspection only; runtime compatibility and performance remain unverified.",
   "known_problems": [
     "No E0 implementation or benchmark exists yet.",
-    "Open-source candidate implementations, licenses and runnable artifacts have not yet been audited.",
+    "Candidate dependency installation/import/test compatibility has not been verified.",
+    "TimeGraph inspected scripts include at least one notebook-generated .py file containing shell magic; do not assume all scripts are directly executable.",
+    "Event-arrival methods and regularly sampled multivariate time-series methods require separate benchmark tracks.",
     "Factory historical event export and source completeness are not yet assessed."
   ],
   "active_tasks": [
-    "Audit open-source temporal event graph, motif mining, Hawkes/point-process, transfer entropy and change-point implementations."
+    "Prepare a minimal dependency/environment plan and deterministic event-native synthetic generator design, keeping optional GPL-3.0 tools out of the core."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Select minimal offline E0 stack after source/license audit.",
-    "Implement deterministic synthetic event generator with planted patterns, confounders, delays, missing events, duplicates and regime shifts.",
-    "Pre-register metrics and thresholds before evaluating held-out data.",
-    "Run E0 in isolation and record reproducible evidence.",
+    "Inspect TimeGraph generator files individually before adapting any source.",
+    "Create separate tracks for irregular event-arrival/motif discovery and numeric time-series causal graph recovery.",
+    "Pin dependencies and record licenses.",
+    "Implement synthetic generator with planted effects, confounders, delays, self-excitation, missing/late/duplicate events and regime shifts.",
+    "Pre-register thresholds and metrics before held-out evaluation.",
+    "Run E0 only after explicit go-ahead for implementation and execution.",
     "Request separate authorization before any read-only live Factory event export."
   ],
-  "next_action": "Perform a source and license audit of candidate open-source implementations; return a compact comparison and recommend the smallest reproducible offline stack.",
+  "next_action": "Prepare the smallest reproducible offline E0 environment and implementation plan; no installs or test runs yet.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -38,9 +42,17 @@
   "evidence": [
     "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
     "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/research/event-intelligence-e0"
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/research/event-intelligence-e0",
+    "research/EVENT_INTELLIGENCE/OPEN_SOURCE_AUDIT_2026-11-30.md",
+    "https://github.com/hferdous/TimeGraph",
+    "https://github.com/CHAI-UK/tscd-benchmark",
+    "https://github.com/deepcharles/ruptures",
+    "https://github.com/Simbold/HawkesPyLib",
+    "https://github.com/jakobrunge/tigramite",
+    "https://github.com/pwollstadt/IDTxl",
+    "https://github.com/empiricalstateofmind/eventgraphs"
   ],
-  "verification_status": "PLANNED",
+  "verification_status": "SOURCE_AUDIT_PARTIAL",
   "updated_at": "2026-11-30T18:00:00Z",
   "updated_by": "GPT"
 }
