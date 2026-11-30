@@ -51,3 +51,20 @@
 - Do not claim tests passed: none were run.
 - Do not infer availability of local runners or physical devices from historical UPKB notes.
 - No credentials, tokens, personal data or customer content in the repository.
+
+
+## 2026-11-30 continuation — observation faults and regime shifts
+
+- Added a fourth scenario, `regime_shift`, in which the source-to-target relationship becomes active at a configurable fraction of the event horizon. Ground truth records the active interval.
+- Added deterministic missing-event and duplicate-event injection controls. Duplicates preserve the payload fingerprint while receiving a new event ID and a later ingestion timestamp.
+- Metadata now reports generated, observed, missing and duplicate event counts; hidden causal truth remains in the evaluator-only output.
+- Added tests for deterministic fault injection, duplicate payload fingerprints, regime activation timing and invalid fault parameters.
+- Updated prototype README.
+
+**Verification remains pending:** no Python package installation, test execution, GitHub Actions run, live Factory integration or production change has occurred. The repository source has been inspected after writing, including confirming JSONL newline literals are correct.
+
+### Current risks / next steps
+
+1. Run a low-cost isolated test command and record exact environment and exit code; do not start a paid/resource-consuming GitHub runner without checking budget.
+2. Consider block-correlated missingness, type-dependent loss and repeated regime switching only after the current tests are green.
+3. Build the first transparent discovery baseline and measure false alerts on negative controls before using any real operational history.
