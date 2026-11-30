@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -77,3 +78,49 @@ def test_ingest_time_is_distinct_from_event_time() -> None:
     assert any(event.event_time != event.ingest_time for event in bundle.events)
     ingest_times = [event.ingest_time for event in bundle.events]
     assert any(left > right for left, right in zip(ingest_times, ingest_times[1:]))
+
+
+def test_missing_and_duplicate_faults_are_deterministic() -> None:
+    first = generate_scenario(
+        "negative_control", seed=73, missing_fraction=0.2, duplicate_fraction=0.35
+    )
+    second = generate_scenario(
+        "negative_control", seed=73, missing_fraction=0.2, duplicate_fraction=0.35
+    )
+    assert [event.to_dict() for event in first.events] == [
+        event.to_dict() for event in second.events
+    ]
+    assert first.metadata == second.metadata
+    assert first.metadata["missing_event_count"] > 0
+    assert first.metadata["duplicate_event_count"] > 0
+    assert first.metadata["event_count"] == (
+        first.metadata["generated_event_count"]
+        - first.metadata["missing_event_count"]
+        + first.metadata["duplicate_event_count"]
+    )
+    payload_hashes = [event.payload_hash() for event in first.events]
+    assert len(payload_hashes) > len(set(payload_hashes))
+
+
+def test_regime_shift_truth_marks_edge_activation_interval() -> None:
+    bundle = generate_scenario("regime_shift", seed=91, regime_change_fraction=0.4)
+    change_at = bundle.metadata["regime_change_at_seconds"]
+    edge = bundle.ground_truth["edges"][0]
+    assert edge["active_from_seconds"] == change_at
+    assert edge["active_until_seconds"] == bundle.metadata["horizon_seconds"]
+    direct_effects = [
+        event for event in bundle.events
+        if event.attributes.get("generator") == "direct_effect"
+    ]
+    assert direct_effects
+    assert all(
+        (datetime.fromisoformat(event.event_time.replace("Z", "+00:00"))
+         - datetime.fromisoformat(bundle.metadata["time_origin"].replace("Z", "+00:00")))
+        .total_seconds() >= change_at
+        for event in direct_effects
+    )
+
+
+def test_generator_rejects_invalid_observation_fraction() -> None:
+    with pytest.raises(ValueError):
+        generate_scenario("negative_control", seed=1, missing_fraction=1.0)
