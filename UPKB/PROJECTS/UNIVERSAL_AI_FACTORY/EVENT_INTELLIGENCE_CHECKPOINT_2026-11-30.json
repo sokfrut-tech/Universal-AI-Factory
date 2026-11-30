@@ -1,10 +1,10 @@
 {
   "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Created E0 specification and completed source-level audit of candidate open-source repositories and licenses; updated handoff. No packages installed, code executed or tests run.",
-  "last_commit": "58aafab233ac004abc516f6bd588a6cdb2b06564",
+  "last_successful_step": "Completed source/license audit and wrote the E0 implementation plan plus proposed minimal Python environment. No packages installed, code implemented or tests run.",
+  "last_commit": "38044bbb2ba86b7c55f2e06ccdf72d0eac656deb",
   "last_verified_build": null,
-  "last_test_result": "Not run. Source and license inspection only; runtime compatibility and performance remain unverified.",
+  "last_test_result": "Not run. Source audit and design only; dependency compatibility and performance remain unverified.",
   "known_problems": [
     "No E0 implementation or benchmark exists yet.",
     "Candidate dependency installation/import/test compatibility has not been verified.",
@@ -13,19 +13,19 @@
     "Factory historical event export and source completeness are not yet assessed."
   ],
   "active_tasks": [
-    "Prepare a minimal dependency/environment plan and deterministic event-native synthetic generator design, keeping optional GPL-3.0 tools out of the core."
+    "Prepare first implementation slice: canonical event schema, deterministic seed utilities and three starter scenarios, after explicit authorization."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Inspect TimeGraph generator files individually before adapting any source.",
-    "Create separate tracks for irregular event-arrival/motif discovery and numeric time-series causal graph recovery.",
-    "Pin dependencies and record licenses.",
-    "Implement synthetic generator with planted effects, confounders, delays, self-excitation, missing/late/duplicate events and regime shifts.",
+    "Confirm proposed E0 scope and minimal environment.",
+    "Implement schema + deterministic seed utilities and three scenarios: independent negative control, delayed direct effect, latent common cause.",
+    "Add reproducibility, ground-truth isolation and temporal split tests.",
+    "Resolve/pin dependency versions only after isolated install/import checks.",
     "Pre-register thresholds and metrics before held-out evaluation.",
-    "Run E0 only after explicit go-ahead for implementation and execution.",
-    "Request separate authorization before any read-only live Factory event export."
+    "Run E0 only in isolation after explicit go-ahead.",
+    "Request separate authorization before read-only Factory event export."
   ],
-  "next_action": "Prepare the smallest reproducible offline E0 environment and implementation plan; no installs or test runs yet.",
+  "next_action": "Await explicit authorization for the first isolated implementation slice; no live integration, install or test run is permitted by the current checkpoint.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -50,9 +50,11 @@
     "https://github.com/Simbold/HawkesPyLib",
     "https://github.com/jakobrunge/tigramite",
     "https://github.com/pwollstadt/IDTxl",
-    "https://github.com/empiricalstateofmind/eventgraphs"
+    "https://github.com/empiricalstateofmind/eventgraphs",
+    "research/EVENT_INTELLIGENCE/E0_IMPLEMENTATION_PLAN.md",
+    "research/EVENT_INTELLIGENCE/pyproject.proposed.toml"
   ],
-  "verification_status": "SOURCE_AUDIT_PARTIAL",
+  "verification_status": "DESIGN_READY_NOT_IMPLEMENTED",
   "updated_at": "2026-11-30T18:00:00Z",
   "updated_by": "GPT"
 }
