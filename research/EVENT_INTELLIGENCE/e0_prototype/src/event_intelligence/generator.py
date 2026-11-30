@@ -55,13 +55,14 @@ def generate_scenario(name: str, seed: int, horizon: float = 3600.0,
         raw.extend((t, "target.y", {"generator": "independent"})
                    for t in _poisson_times(base_rate, horizon, rng))
     elif name == "delayed_direct_effect":
+        truth["edges"] = [
+            {"source": "source.x", "target": "target.y", "lag_seconds": [11.0, 13.0]}
+        ]
         for t in _poisson_times(base_rate, horizon, rng):
             raw.append((t, "source.x", {"generator": "source"}))
             target_time = t + 12.0 + rng.uniform(-1.0, 1.0)
             if target_time < horizon:
                 raw.append((target_time, "target.y", {"generator": "direct_effect"}))
-                truth["edges"].append(
-                    {"source": "source.x", "target": "target.y", "lag_seconds": [11.0, 13.0]})
         raw.extend((t, "target.y", {"generator": "background"})
                    for t in _poisson_times(base_rate * 0.15, horizon, rng))
     else:
