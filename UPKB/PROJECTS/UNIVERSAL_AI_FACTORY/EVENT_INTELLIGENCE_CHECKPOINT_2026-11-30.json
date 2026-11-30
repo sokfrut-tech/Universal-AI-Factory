@@ -1,0 +1,46 @@
+{
+  "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "Created isolated research branch and committed Event Intelligence E0 technical specification and continuation handoff; no implementation or tests run.",
+  "last_commit": "e06d6e132603583983bf05aa437904a018be65b0",
+  "last_verified_build": null,
+  "last_test_result": "Not run. This is a research specification only.",
+  "known_problems": [
+    "No E0 implementation or benchmark exists yet.",
+    "Open-source candidate implementations, licenses and runnable artifacts have not yet been audited.",
+    "Factory historical event export and source completeness are not yet assessed."
+  ],
+  "active_tasks": [
+    "Audit open-source temporal event graph, motif mining, Hawkes/point-process, transfer entropy and change-point implementations."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Select minimal offline E0 stack after source/license audit.",
+    "Implement deterministic synthetic event generator with planted patterns, confounders, delays, missing events, duplicates and regime shifts.",
+    "Pre-register metrics and thresholds before evaluating held-out data.",
+    "Run E0 in isolation and record reproducible evidence.",
+    "Request separate authorization before any read-only live Factory event export."
+  ],
+  "next_action": "Perform a source and license audit of candidate open-source implementations; return a compact comparison and recommend the smallest reproducible offline stack.",
+  "required_files": [
+    "UPKB/CORE/AGENT_START_PROTOCOL.md",
+    "UPKB/CORE/RULES.md",
+    "UPKB/CORE/SECURITY.md",
+    "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
+    "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md"
+  ],
+  "required_access": [
+    "Read access to public source repositories and this Factory research branch; no PC/local workstation access required."
+  ],
+  "environment_state": [
+    "GitHub research branch only; no local environment, runner, device, service or paid resource started."
+  ],
+  "evidence": [
+    "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
+    "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/research/event-intelligence-e0"
+  ],
+  "verification_status": "PLANNED",
+  "updated_at": "2026-11-30T18:00:00Z",
+  "updated_by": "GPT"
+}
