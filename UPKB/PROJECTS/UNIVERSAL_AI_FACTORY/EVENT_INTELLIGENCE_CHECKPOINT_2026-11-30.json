@@ -1,10 +1,10 @@
 {
   "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Extended the E0 generator with a time-varying regime-shift scenario and deterministic missing/duplicate event injection. Added tests for fault reproducibility, duplicate payload fingerprints, regime activation interval and invalid fractions. Source edits are committed; tests remain unexecuted.",
-  "last_commit": "ce7e2e6e2043e133e39f2e81bbe04cbeda58177e",
+  "last_successful_step": "Extended E0 with deterministic missing/duplicate event injection and a time-varying regime-shift scenario; added associated tests and updated the handoff. No tests executed.",
+  "last_commit": "19aa96692ea8671eee7848b388f3473fbf345be3",
   "last_verified_build": null,
-  "last_test_result": "Not run. Static review and repository source edits only; no dependency installation, local workstation use or CI execution.",
+  "last_test_result": "Not run. Source edits and source-level verification only; no dependency installation or CI execution.",
   "known_problems": [
     "Prototype source and tests have not been executed; runtime correctness remains unverified.",
     "Late arrival is currently represented by event_time/ingest_time divergence and delayed duplicate ingestion; additional adversarial reorder and batch-arrival scenarios may be needed.",
@@ -14,17 +14,16 @@
     "Optional analysis libraries have not been installed or benchmarked."
   ],
   "active_tasks": [
-    "Perform an isolated, low-cost test run and record exact environment, command and exit code; avoid paid or resource-consuming runners unless budget is checked."
+    "Isolated runtime verification of the expanded E0 prototype, with no paid/resource-consuming runner until budget is checked."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Review the source changes and the new tests for edge-case correctness.",
-    "Run tests in a safe isolated environment and record exact environment, command and exit code.",
-    "Add block-correlated missingness, late/out-of-order ingestion and repeated/edge-disappearance regime changes if the first test results justify them.",
-    "Build first discovery baseline and measure false alerts against the negative control.",
+    "Execute existing tests in a safe isolated environment and record exact environment, command and exit code.",
+    "Only if tests pass, consider block-correlated missingness, type-dependent event loss and repeated regime switching.",
+    "Build a transparent first discovery baseline and measure false alerts on negative controls.",
     "Only after benchmark reliability is demonstrated, consider selected read-only Factory event export."
   ],
-  "next_action": "Obtain a low-cost isolated runtime verification for the current prototype. Do not trigger GitHub Actions or use live data without checking budget and authorization.",
+  "next_action": "Run the expanded prototype tests in a low-cost isolated environment, recording exact environment, command and exit code. Check runner budget before starting GitHub Actions.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -57,10 +56,9 @@
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/schema.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
-    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py",
-    "research/EVENT_INTELLIGENCE/e0_prototype/README.md"
+    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
   ],
   "verification_status": "IMPLEMENTED_NOT_TESTED",
-  "updated_at": "2026-11-30T23:15:00Z",
+  "updated_at": "2026-11-30T23:35:00Z",
   "updated_by": "GPT"
 }
