@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -26,8 +27,8 @@ def test_three_scenarios_keep_truth_out_of_metadata() -> None:
 def test_write_scenario_separates_input_and_truth(tmp_path) -> None:
     bundle = generate_scenario("latent_common_cause", seed=12)
     paths = write_scenario(bundle, tmp_path)
-    assert "/input/" in paths["events"]
-    assert "/evaluator_only/" in paths["ground_truth"]
+    assert "input" in Path(paths["events"]).parts
+    assert "evaluator_only" in Path(paths["ground_truth"]).parts
     with open(paths["events"], encoding="utf-8") as handle:
         event_text = handle.read()
     assert "hidden_common_driver" not in event_text
