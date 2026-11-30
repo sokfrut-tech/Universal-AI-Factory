@@ -1,10 +1,10 @@
 {
   "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Committed first E0 prototype slice: canonical event schema, deterministic generators for three starter scenarios, evaluator-only ground truth output, chronological split, README and unit tests. Static source review only; tests not run.",
-  "last_commit": "b92afd164edb1bf071a960a98cf06c72813e073d",
+  "last_successful_step": "Committed first E0 prototype slice and expanded tests to cover deterministic generation, ground-truth separation, negative controls, graph-level direct-effect truth, timestamp validation, chronological splitting and out-of-order ingest timestamps. No tests executed.",
+  "last_commit": "c30da5d80509572fafb2c57c02883449a4c3dea4",
   "last_verified_build": null,
-  "last_test_result": "Not run. No dependency installation or CI execution. Prototype has not passed runtime verification.",
+  "last_test_result": "Not run. Source-only changes and static review; no package installation or CI execution.",
   "known_problems": [
     "Prototype code is committed but has not been imported or executed; syntax/runtime compatibility remains unverified.",
     "Late/out-of-order ingestion, missing events, duplicates, regime shifts and explicit negative-control assertions remain to be added.",
@@ -21,7 +21,7 @@
     "Run tests in an isolated environment and record exact environment, command and exit code.",
     "Only after benchmark reliability is demonstrated, consider selected read-only Factory event export."
   ],
-  "next_action": "Static-review the committed prototype, add missing edge-case assertions/scenarios, then obtain a low-cost isolated test run without touching production or user devices.",
+  "next_action": "Perform a low-cost isolated runtime test of the committed prototype, then extend the generator with missing events, duplicates and regime shifts.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -54,6 +54,7 @@
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/schema.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
+    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
   ],
   "verification_status": "IMPLEMENTED_NOT_TESTED",
