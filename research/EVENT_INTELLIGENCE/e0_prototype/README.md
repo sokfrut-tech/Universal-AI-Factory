@@ -13,8 +13,8 @@ This is an isolated, standard-library-only prototype for deterministic synthetic
 - Configurable missing-event and duplicate-event injection.
 - Separate input and evaluator-only ground-truth output directories.
 - Distinct event time and ingestion time, including deliberately late duplicate arrivals.
-- Chronological train/validation/test splitting.
-- Unit tests for deterministic output, schema validation, ground-truth separation, negative controls, duplicate detection and regime-shift metadata.
+- Chronological train/validation/test splitting that keeps identical event timestamps in a single partition.
+- Unit tests for deterministic output, schema validation, ground-truth separation, negative controls, duplicate detection, regime-shift truth isolation and tied-timestamp split boundaries.
 
 ## Run locally in an isolated research environment
 
