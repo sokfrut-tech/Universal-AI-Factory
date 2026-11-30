@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-11-30",
   "records": [
     {
       "task_id": "UPKB-INV-001",
@@ -243,6 +243,27 @@
       "verification_status": "VERIFIED",
       "branch": "feature/upkb-knowledge-base-bootstrap",
       "checkpoint_id": "UNIVERSAL_AI_FACTORY_2026-11-24"
+    },
+    {
+      "task_id": "FACTORY-EVENT-INTEL-E0",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Audit and validate Event Intelligence E0 research prototype",
+      "status": "active",
+      "priority": "high",
+      "owner": "GPT",
+      "next_action": "Audit open-source implementations and licenses for temporal event graphs, temporal motifs, Hawkes processes, transfer entropy and change-point detection; recommend the smallest offline stack before implementation.",
+      "evidence": [
+        "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.json"
+      ],
+      "verification_status": "PLANNED",
+      "dependencies": [],
+      "branch": "research/event-intelligence-e0",
+      "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
+      "assignee": "GPT",
+      "created_at": "2026-11-30T18:00:00Z",
+      "updated_at": "2026-11-30T18:00:00Z"
     }
   ]
 }
