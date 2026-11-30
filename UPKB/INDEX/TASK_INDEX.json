@@ -251,22 +251,28 @@
       "status": "active",
       "priority": "high",
       "owner": "GPT",
-      "next_action": "After explicit authorization, implement canonical event schema, deterministic seed utilities and three starter scenarios (independent negative control, delayed direct effect, latent common cause); add reproducibility, leakage and temporal-split tests. No implementation/tests yet.",
+      "next_action": "Static-review the committed E0 prototype, add edge-case assertions/scenarios (negative control, late/out-of-order ingestion, missing events, duplicates, regime shifts), then obtain a low-cost isolated test run. No runtime tests have been executed yet.",
       "evidence": [
         "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
         "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
         "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.json",
         "research/EVENT_INTELLIGENCE/OPEN_SOURCE_AUDIT_2026-11-30.md",
         "research/EVENT_INTELLIGENCE/E0_IMPLEMENTATION_PLAN.md",
-        "research/EVENT_INTELLIGENCE/pyproject.proposed.toml"
+        "research/EVENT_INTELLIGENCE/pyproject.proposed.toml",
+        "research/EVENT_INTELLIGENCE/e0_prototype/README.md",
+        "research/EVENT_INTELLIGENCE/e0_prototype/pyproject.toml",
+        "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/schema.py",
+        "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
+        "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
+        "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
       ],
-      "verification_status": "DESIGN_READY_NOT_IMPLEMENTED",
+      "verification_status": "IMPLEMENTED_NOT_TESTED",
       "dependencies": [],
       "branch": "research/event-intelligence-e0",
       "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
       "assignee": "GPT",
       "created_at": "2026-11-30T18:00:00Z",
-      "updated_at": "2026-11-30T21:30:00Z"
+      "updated_at": "2026-11-30T22:00:00Z"
     }
   ]
 }
