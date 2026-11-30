@@ -127,7 +127,6 @@ def test_generator_rejects_invalid_observation_fraction() -> None:
 
 
 def test_temporal_split_keeps_equal_timestamps_together() -> None:
-    base = generate_scenario("negative_control", seed=3).events[:9]
     tied = [
         Event(
             event_id=f"tied-{index}",
