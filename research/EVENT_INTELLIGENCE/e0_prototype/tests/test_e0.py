@@ -57,3 +57,22 @@ def test_schema_rejects_invalid_confidence() -> None:
                   "system", "test.event", "test", {}, confidence=1.5)
     with pytest.raises(ValueError):
         validate_event(event)
+
+def test_negative_control_has_no_causal_ground_truth() -> None:
+    bundle = generate_scenario("negative_control", seed=19)
+    assert bundle.ground_truth["edges"] == []
+    assert bundle.ground_truth["latent_variables"] == []
+
+
+def test_delayed_effect_has_one_graph_level_edge() -> None:
+    bundle = generate_scenario("delayed_direct_effect", seed=19)
+    assert bundle.ground_truth["edges"] == [
+        {"source": "source.x", "target": "target.y", "lag_seconds": [11.0, 13.0]}
+    ]
+
+
+def test_ingest_time_is_distinct_from_event_time() -> None:
+    bundle = generate_scenario("negative_control", seed=5)
+    assert any(event.event_time != event.ingest_time for event in bundle.events)
+    ingest_times = [event.ingest_time for event in bundle.events]
+    assert any(left > right for left, right in zip(ingest_times, ingest_times[1:]))
