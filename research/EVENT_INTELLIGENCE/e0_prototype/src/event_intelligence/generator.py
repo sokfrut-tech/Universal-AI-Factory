@@ -197,17 +197,17 @@ def write_scenario(bundle: ScenarioBundle, output_dir: str | Path) -> dict[str, 
     evaluator_dir.mkdir(parents=True, exist_ok=True)
 
     events_path = input_dir / "events.jsonl"
-    with events_path.open("w", encoding="utf-8", newline="\\n") as handle:
+    with events_path.open("w", encoding="utf-8", newline="\n") as handle:
         for event in bundle.events:
-            handle.write(json.dumps(event.to_dict(), sort_keys=True, ensure_ascii=False) + "\\n")
+            handle.write(json.dumps(event.to_dict(), sort_keys=True, ensure_ascii=False) + "\n")
     metadata_path = input_dir / "metadata.json"
     metadata_path.write_text(
-        json.dumps(bundle.metadata, indent=2, sort_keys=True) + "\\n",
+        json.dumps(bundle.metadata, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     truth_path = evaluator_dir / "ground_truth.json"
     truth_path.write_text(
-        json.dumps(bundle.ground_truth, indent=2, sort_keys=True) + "\\n",
+        json.dumps(bundle.ground_truth, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     return {
