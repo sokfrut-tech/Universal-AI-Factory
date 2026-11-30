@@ -25,6 +25,7 @@
 - Open-source source/license audit completed at repository source level: `research/EVENT_INTELLIGENCE/OPEN_SOURCE_AUDIT_2026-11-30.md`.
 - E0 implementation plan and proposed minimal environment recorded: `research/EVENT_INTELLIGENCE/E0_IMPLEMENTATION_PLAN.md`, `research/EVENT_INTELLIGENCE/pyproject.proposed.toml`.
 - First prototype slice committed under `research/EVENT_INTELLIGENCE/e0_prototype/`: canonical schema, deterministic generators for three scenarios, separate evaluator-only truth, chronological split, README and unit tests.
+- Added explicit tests for empty negative-control ground truth, one graph-level direct-effect edge, and event-time versus ingest-time ordering; path assertions are platform-independent.
 - Static source review only; tests have not been executed.
 - Preliminary E0 recommendation: custom JSONL/event-motif harness; TimeGraph as scenario reference; `ruptures` and HawkesPyLib as optional permissive-license experiments; Tigramite/IDTxl kept in separate GPL-3.0 research environments; no package installed or executed.
 - No implementation, benchmark, tests, or live integration performed.
