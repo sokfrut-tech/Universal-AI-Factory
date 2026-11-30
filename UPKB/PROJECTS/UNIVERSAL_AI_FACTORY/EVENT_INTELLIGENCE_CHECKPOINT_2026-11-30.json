@@ -1,27 +1,30 @@
 {
   "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Committed first E0 prototype slice and expanded tests to cover deterministic generation, ground-truth separation, negative controls, graph-level direct-effect truth, timestamp validation, chronological splitting and out-of-order ingest timestamps. No tests executed.",
-  "last_commit": "c30da5d80509572fafb2c57c02883449a4c3dea4",
+  "last_successful_step": "Extended the E0 generator with a time-varying regime-shift scenario and deterministic missing/duplicate event injection. Added tests for fault reproducibility, duplicate payload fingerprints, regime activation interval and invalid fractions. Source edits are committed; tests remain unexecuted.",
+  "last_commit": "ce7e2e6e2043e133e39f2e81bbe04cbeda58177e",
   "last_verified_build": null,
-  "last_test_result": "Not run. Source-only changes and static review; no package installation or CI execution.",
+  "last_test_result": "Not run. Static review and repository source edits only; no dependency installation, local workstation use or CI execution.",
   "known_problems": [
-    "Prototype code is committed but has not been imported or executed; syntax/runtime compatibility remains unverified.",
-    "Late/out-of-order ingestion, missing events, duplicates, regime shifts and explicit negative-control assertions remain to be added.",
+    "Prototype source and tests have not been executed; runtime correctness remains unverified.",
+    "Late arrival is currently represented by event_time/ingest_time divergence and delayed duplicate ingestion; additional adversarial reorder and batch-arrival scenarios may be needed.",
+    "Missing events are currently independent random deletions; block-correlated outages and type-dependent missingness remain unmodeled.",
+    "Regime shift currently models one edge activating once; edge disappearance, repeated switching and gradual drift remain unmodeled.",
     "Factory historical event export and source completeness are not assessed.",
     "Optional analysis libraries have not been installed or benchmarked."
   ],
   "active_tasks": [
-    "Static review and isolated test execution of the first prototype slice, subject to runner/budget constraints."
+    "Perform an isolated, low-cost test run and record exact environment, command and exit code; avoid paid or resource-consuming runners unless budget is checked."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Add explicit negative-control and graph-level ground-truth assertions.",
-    "Extend generator coverage for late/out-of-order ingestion, missing events, duplicates and regime shifts.",
-    "Run tests in an isolated environment and record exact environment, command and exit code.",
+    "Review the source changes and the new tests for edge-case correctness.",
+    "Run tests in a safe isolated environment and record exact environment, command and exit code.",
+    "Add block-correlated missingness, late/out-of-order ingestion and repeated/edge-disappearance regime changes if the first test results justify them.",
+    "Build first discovery baseline and measure false alerts against the negative control.",
     "Only after benchmark reliability is demonstrated, consider selected read-only Factory event export."
   ],
-  "next_action": "Perform a low-cost isolated runtime test of the committed prototype, then extend the generator with missing events, duplicates and regime shifts.",
+  "next_action": "Obtain a low-cost isolated runtime verification for the current prototype. Do not trigger GitHub Actions or use live data without checking budget and authorization.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -55,9 +58,9 @@
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py",
-    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
+    "research/EVENT_INTELLIGENCE/e0_prototype/README.md"
   ],
   "verification_status": "IMPLEMENTED_NOT_TESTED",
-  "updated_at": "2026-11-30T18:00:00Z",
+  "updated_at": "2026-11-30T23:15:00Z",
   "updated_by": "GPT"
 }
