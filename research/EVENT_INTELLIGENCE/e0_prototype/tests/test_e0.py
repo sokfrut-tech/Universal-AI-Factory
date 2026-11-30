@@ -124,3 +124,27 @@ def test_regime_shift_truth_marks_edge_activation_interval() -> None:
 def test_generator_rejects_invalid_observation_fraction() -> None:
     with pytest.raises(ValueError):
         generate_scenario("negative_control", seed=1, missing_fraction=1.0)
+
+
+def test_temporal_split_keeps_equal_timestamps_together() -> None:
+    base = generate_scenario("negative_control", seed=3).events[:9]
+    tied = [
+        Event(
+            event_id=f"tied-{index}",
+            event_time=f"2026-01-01T00:00:{index // 3:02d}Z",
+            ingest_time=f"2026-01-01T00:00:{index // 3:02d}Z",
+            entity_id="system",
+            event_type="test.event",
+            source="test",
+            attributes={"group": index // 3},
+        )
+        for index in range(9)
+    ]
+    train, validation, test = temporal_split(tied)
+    partitions = (train, validation, test)
+    timestamp_owners = {}
+    for partition_index, partition in enumerate(partitions):
+        for event in partition:
+            owner = timestamp_owners.setdefault(event.event_time, partition_index)
+            assert owner == partition_index
+    assert all(partitions)
