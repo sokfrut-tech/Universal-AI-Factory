@@ -68,3 +68,13 @@
 1. Run a low-cost isolated test command and record exact environment and exit code; do not start a paid/resource-consuming GitHub runner without checking budget.
 2. Consider block-correlated missingness, type-dependent loss and repeated regime switching only after the current tests are green.
 3. Build the first transparent discovery baseline and measure false alerts on negative controls before using any real operational history.
+
+
+## Additional review — prevent evaluation leakage
+
+A source review identified two leakage risks and both were corrected:
+
+- The regime-change timestamp was removed from public metadata. It remains only in evaluator ground truth; the test now asserts that discovery metadata does not expose it.
+- Temporal splitting now keeps events with identical event timestamps in the same partition. This prevents duplicate/tied observations from being split across train, validation and test boundaries.
+
+Added a regression test for tied-timestamp partitioning. The prototype now contains 13 test functions. This is a source-level count only: tests have still not been executed.
