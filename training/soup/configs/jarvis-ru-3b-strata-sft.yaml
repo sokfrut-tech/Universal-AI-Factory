@@ -1,5 +1,5 @@
-# Stage 1: Targeted Fact + StraTA SFT before Stage 2 GRPO on RTX 4050 (6 GB VRAM)
-base: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_orpo_merged
+# Stage 1/Polish: Targeted Fact + StraTA SFT (v4 7/7 Quality Gate push) on RTX 4050 (6 GB VRAM)
+base: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_v3_merged
 task: sft
 backend: transformers
 
@@ -10,20 +10,20 @@ data:
   max_length: 512
 
 training:
-  epochs: 10
-  lr: 3.0e-4
+  epochs: 12
+  lr: 3.5e-4
   batch_size: 1
-  gradient_accumulation_steps: 4
+  gradient_accumulation_steps: 2
   quantization: 4bit
   gradient_checkpointing: true
   scheduler: cosine
   warmup_ratio: 0.08
-  logging_steps: 10
-  save_steps: 200
+  logging_steps: 24
+  save_steps: 500
   lora:
     r: 16
     alpha: 32
     dropout: 0.05
     target_modules: auto
 
-output: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_sft_v3
+output: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_v4_100
