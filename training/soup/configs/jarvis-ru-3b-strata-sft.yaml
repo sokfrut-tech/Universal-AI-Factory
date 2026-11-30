@@ -1,4 +1,4 @@
-# Clean Russian v5: 10-epoch r=16 SFT directly from ORPO base (zero English/CJK drift, 25-case Gate target)
+# Clean Russian v6: 14-epoch r=16 SFT from ORPO base (25-case Gate + 0% CJK/Hangul target)
 base: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_orpo_merged
 task: sft
 backend: transformers
@@ -10,20 +10,20 @@ data:
   max_length: 512
 
 training:
-  epochs: 10
-  lr: 2.5e-4
+  epochs: 14
+  lr: 3.0e-4
   batch_size: 1
   gradient_accumulation_steps: 2
   quantization: 4bit
   gradient_checkpointing: true
   scheduler: cosine
-  warmup_ratio: 0.08
+  warmup_ratio: 0.06
   logging_steps: 20
   save_steps: 500
   lora:
     r: 16
     alpha: 32
-    dropout: 0.05
+    dropout: 0.03
     target_modules: auto
 
-output: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_v5
+output: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_v6

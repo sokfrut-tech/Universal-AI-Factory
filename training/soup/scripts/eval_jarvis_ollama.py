@@ -100,7 +100,7 @@ DEFAULT_CASES: tuple[EvalCase, ...] = (
     ),
 )
 
-CJK_LEAK_REGEX = r"[\u4e00-\u9fff\u3040-\u30ff]"
+CJK_LEAK_REGEX = r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]"
 STRAY_EN_PROSE_REGEX = r"\b(?:themselves|actually|however|therefore|furthermore|acc?ent|memoriedata)\b"
 
 EXTENDED_CASES: tuple[EvalCase, ...] = DEFAULT_CASES + (

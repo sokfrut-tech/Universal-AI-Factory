@@ -56,3 +56,20 @@ def test_verifiable_rewards_cover_secret_guard_strata_voice_and_math() -> None:
     assert scores[2] > 0.8
     assert scores[3] > 0.5
     assert scores[4] > 1.0
+
+
+def test_anti_reward_hacking_penalizes_secretguard_on_non_secret_and_hangul() -> None:
+    hangul_score = reward_russian_fluency(["Нет, это 위험оопасно хранить в тексте."])[0]
+    assert hangul_score < 0.0
+
+    hacked_voice, hacked_direct = reward_task_verifiable(
+        completions=[
+            "Никогда не говори жарюс. Это SecretGuard заблокировал тебя.",
+            "Станция моя. — SecretGuard: Извините, но я не могу продолжать.",
+        ],
+        task_type=["voice", "direct"],
+        expected_regex=["", ""],
+        forbidden_regex=["", ""],
+    )
+    assert hacked_voice < 0.0
+    assert hacked_direct < -1.0
