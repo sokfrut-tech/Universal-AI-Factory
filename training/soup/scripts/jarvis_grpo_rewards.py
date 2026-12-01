@@ -66,7 +66,7 @@ def reward_russian_fluency(completions: list[Any], **kwargs: Any) -> list[float]
         if SPECIAL_LEAK_RE.search(text):
             score -= 1.0
         if CJK_RE.search(text):
-            score -= 1.5
+            score -= 2.2
         cyr_count = len(CYRILLIC_RE.findall(text))
         if cyr_count >= 12:
             score += 0.6
