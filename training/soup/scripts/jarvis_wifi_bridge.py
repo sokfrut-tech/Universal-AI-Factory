@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -61,18 +62,68 @@ class BridgeState:
         lora_dir: Path,
         base_model: str = "",
         soup_python: str = sys.executable,
+        upkb_dir: Path | None = None,
+        ollama_model: str = "jarvis-v6-q8",
     ) -> None:
         self.pin = pin
         self.work_dir = work_dir
         self.lora_dir = lora_dir
         self.base_model = base_model
         self.soup_python = soup_python
+        self.upkb_dir = upkb_dir or (Path(__file__).resolve().parents[3] / "UPKB")
+        self.ollama_model = ollama_model
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.lora_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self.training_active = False
         self.last_train_status = "idle"
         self.last_feedback_count = 0
+
+    def collect_upkb_context(self, max_chars: int = 24000) -> str:
+        """Aggregates curated markdown notes from UPKB/CORE, PROJECTS, and JOURNAL for phone RAG."""
+        parts: list[str] = []
+        total = 0
+        for sub in ("CORE", "PROJECTS", "JOURNAL"):
+            folder = self.upkb_dir / sub
+            if not folder.is_dir():
+                continue
+            for md in sorted(folder.glob("*.md")):
+                text = md.read_text(encoding="utf-8", errors="replace").strip()
+                if not text:
+                    continue
+                block = f"### {sub}/{md.name}\n{text[:3500]}\n"
+                if total + len(block) > max_chars:
+                    break
+                parts.append(block)
+                total += len(block)
+        return "\n".join(parts).strip()
+
+    def run_local_ollama_task(self, prompt: str, model: str = "") -> tuple[str, str]:
+        """Executes a heavy prompt strictly against loopback Ollama (127.0.0.1:11434)."""
+        chosen = (model or self.ollama_model or "jarvis-v6-q8").strip()
+        payload = json.dumps(
+            {
+                "model": chosen,
+                "stream": False,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "Ты — домашний ПК-воркер Джарвиса. Отвечай на русском языке, структурированно и по делу.",
+                    },
+                    {"role": "user", "content": prompt.strip()},
+                ],
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/chat",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        answer = str(data.get("message", {}).get("content", "")).strip()
+        return answer, chosen
 
     def verify_pin(self, supplied: str | None) -> bool:
         if not supplied:
@@ -187,12 +238,51 @@ def make_handler(state: BridgeState) -> type[BaseHTTPRequestHandler]:
                         self.wfile.write(chunk)
                 return
 
+            if parsed.path == "/api/upkb/context":
+                content = state.collect_upkb_context()
+                if not content:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "UPKB context is empty"})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "title": "UPKB_Factory_Context.md",
+                        "chars": len(content),
+                        "content": content,
+                    },
+                )
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Unknown endpoint"})
 
         def do_POST(self) -> None:  # noqa: N802
             if not self._check_auth():
                 return
             parsed = urlparse(self.path)
+            if parsed.path == "/api/tasks":
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 65536:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid task payload"})
+                    return
+                raw = self.rfile.read(length).decode("utf-8", errors="replace")
+                try:
+                    req_obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Malformed JSON"})
+                    return
+                prompt = str(req_obj.get("prompt", "")).strip()
+                model = str(req_obj.get("model", "")).strip()
+                if not prompt:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Prompt is empty"})
+                    return
+                try:
+                    answer, used_model = state.run_local_ollama_task(prompt, model)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "answer": answer, "model": used_model})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": f"PC worker error: {exc}"})
+                return
+
             if parsed.path != "/api/feedback":
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Unknown endpoint"})
                 return

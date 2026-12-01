@@ -20,11 +20,14 @@ def test_wifi_bridge_auth_feedback_and_lora_download() -> None:
         work = root / "work"
         loras = root / "loras"
         loras.mkdir()
+        upkb_core = root / "UPKB" / "CORE"
+        upkb_core.mkdir(parents=True)
+        (upkb_core / "SUMMARY.md").write_text("# Jarvis Core\nOffline-first assistant.", encoding="utf-8")
         fake_lora = loras / "jarvis-test.lora.gguf"
         payload = b"GGUF" + b"\x00" * 128
         fake_lora.write_bytes(payload)
 
-        state = BridgeState(pin="424242", work_dir=work, lora_dir=loras)
+        state = BridgeState(pin="424242", work_dir=work, lora_dir=loras, upkb_dir=root / "UPKB")
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -71,6 +74,16 @@ def test_wifi_bridge_auth_feedback_and_lora_download() -> None:
                 assert got == payload
                 assert resp.headers["X-Jarvis-Lora-Name"] == "jarvis-test.lora.gguf"
                 assert resp.headers["X-Jarvis-Sha256"] == hashlib.sha256(payload).hexdigest()
+
+            # 5. Fetch UPKB context
+            upkb_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/upkb/context",
+                headers={"X-Jarvis-Pin": "424242"},
+            )
+            with urllib.request.urlopen(upkb_req) as resp:
+                upkb_data = json.loads(resp.read().decode("utf-8"))
+                assert upkb_data["ok"] is True
+                assert "Offline-first assistant" in upkb_data["content"]
         finally:
             server.shutdown()
             server.server_close()
