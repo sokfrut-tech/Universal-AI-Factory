@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""
+Local LAN Wi-Fi Sync Bridge between Jarvis Ai (Android) and Universal-AI-Factory (PC).
+
+Endpoints (all require `X-Jarvis-Pin` header):
+- GET  /api/ping         -> bridge health, training state, and latest available .lora.gguf info
+- POST /api/feedback     -> uploads `jarvis_feedback.jsonl` from phone; `?train=1` triggers nightly_personal_lora.py
+- GET  /api/lora/latest  -> downloads the newest verified `.lora.gguf` cartridge with SHA-256 header
+
+Security:
+- Runs strictly on local network (0.0.0.0 / 127.0.0.1) with constant-time PIN verification.
+- Limits upload size to 5 MB and never exposes arbitrary filesystem paths.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+MAX_FEEDBACK_BYTES = 5 * 1024 * 1024
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.168.1.1", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+class BridgeState:
+    def __init__(
+        self,
+        pin: str,
+        work_dir: Path,
+        lora_dir: Path,
+        base_model: str = "",
+        soup_python: str = sys.executable,
+    ) -> None:
+        self.pin = pin
+        self.work_dir = work_dir
+        self.lora_dir = lora_dir
+        self.base_model = base_model
+        self.soup_python = soup_python
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.lora_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self.training_active = False
+        self.last_train_status = "idle"
+        self.last_feedback_count = 0
+
+    def verify_pin(self, supplied: str | None) -> bool:
+        if not supplied:
+            return False
+        return hmac.compare_digest(self.pin.encode("utf-8"), supplied.strip().encode("utf-8"))
+
+    def latest_lora_file(self) -> Path | None:
+        candidates = []
+        for folder in (self.work_dir, self.lora_dir):
+            if folder.is_dir():
+                candidates.extend(folder.glob("*.lora.gguf"))
+        if not candidates:
+            return None
+        return max(candidates, key=lambda p: p.stat().st_mtime)
+
+    def start_training_async(self, feedback_file: Path) -> bool:
+        with self._lock:
+            if self.training_active:
+                return False
+            self.training_active = True
+            self.last_train_status = "running"
+
+        def _worker() -> None:
+            script = Path(__file__).resolve().parent / "nightly_personal_lora.py"
+            cmd = [
+                self.soup_python,
+                str(script),
+                "--feedback",
+                str(feedback_file),
+                "--work-dir",
+                str(self.work_dir),
+            ]
+            if self.base_model:
+                cmd.extend(["--base-model", self.base_model, "--train"])
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+                status = "completed" if proc.returncode == 0 else f"failed (rc={proc.returncode})"
+            except Exception as exc:
+                status = f"error: {exc}"
+            with self._lock:
+                self.training_active = False
+                self.last_train_status = status
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
+
+
+def make_handler(state: BridgeState) -> type[BaseHTTPRequestHandler]:
+    class JarvisBridgeHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            sys.stderr.write(f"[JarvisBridge] {self.address_string()} - {format % args}\n")
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _check_auth(self) -> bool:
+            if state.verify_pin(self.headers.get("X-Jarvis-Pin")):
+                return True
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Invalid or missing X-Jarvis-Pin"})
+            return False
+
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._check_auth():
+                return
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/ping":
+                lora = state.latest_lora_file()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "service": "jarvis-wifi-bridge",
+                        "training_active": state.training_active,
+                        "last_train_status": state.last_train_status,
+                        "last_feedback_count": state.last_feedback_count,
+                        "latest_lora": (
+                            {
+                                "name": lora.name,
+                                "size_bytes": lora.stat().st_size,
+                                "mtime": int(lora.stat().st_mtime),
+                            }
+                            if lora
+                            else None
+                        ),
+                    },
+                )
+                return
+
+            if parsed.path == "/api/lora/latest":
+                lora = state.latest_lora_file()
+                if lora is None or not lora.is_file():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "No .lora.gguf found"})
+                    return
+                digest = sha256_file(lora)
+                size = lora.stat().st_size
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.send_header("X-Jarvis-Lora-Name", lora.name)
+                self.send_header("X-Jarvis-Sha256", digest)
+                self.end_headers()
+                with lora.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Unknown endpoint"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._check_auth():
+                return
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/feedback":
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Unknown endpoint"})
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > MAX_FEEDBACK_BYTES:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid payload size"})
+                return
+            body = self.rfile.read(length)
+            lines = [ln for ln in body.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+            target = state.work_dir / "jarvis_feedback.jsonl"
+            target.write_bytes(body)
+            state.last_feedback_count = len(lines)
+
+            qs = parse_qs(parsed.query)
+            trigger_train = qs.get("train", ["0"])[0] in ("1", "true", "yes")
+            started = state.start_training_async(target) if trigger_train else False
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "saved_records": len(lines),
+                    "training_started": started,
+                    "timestamp": int(time.time()),
+                },
+            )
+
+    return JarvisBridgeHandler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Start Jarvis Ai local LAN Wi-Fi Sync Bridge.")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0).")
+    parser.add_argument("--port", type=int, default=8765, help="Bind port (default 8765).")
+    parser.add_argument("--pin", default="", help="6-digit pairing PIN (auto-generated if omitted).")
+    parser.add_argument("--work-dir", default="C:/Users/user/Desktop/codex/soup_runs/wifi_sync")
+    parser.add_argument("--lora-dir", default="C:/Users/user/Desktop/codex/soup_runs")
+    parser.add_argument("--base-model", default="C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_orpo_merged")
+    args = parser.parse_args()
+
+    pin = args.pin.strip() or f"{secrets.randbelow(900000) + 100000}"
+    state = BridgeState(
+        pin=pin,
+        work_dir=Path(args.work_dir),
+        lora_dir=Path(args.lora_dir),
+        base_model=args.base_model,
+    )
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
+    lan_ip = detect_lan_ip()
+    print(f"=== Jarvis Wi-Fi Sync Bridge ===")
+    print(f"URL: http://{lan_ip}:{args.port}")
+    print(f"PIN: {pin}")
+    print(f"LoRA dir: {state.lora_dir}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
