@@ -420,6 +420,7 @@ def generate_pc_song_wav(
 
     # Tier 1A: ACE-Step 1.5 (MIT open-source Suno v4 rival — DiT 2B Turbo, 6 GB VRAM via offload_to_cpu)
     try:
+        import os
         from acestep.handler import AceStepHandler  # type: ignore
         from acestep.inference import GenerationConfig, GenerationParams, generate_music  # type: ignore
 
