@@ -39,3 +39,18 @@
   5. If the process exits, capture `adb logcat -b crash -d` and ordinary `JarvisLlama` logcat around the same attempt. A persisted `generation.native_enter` without `generation.first_token` narrows the failure to the native prefill/decode path.
   6. Repeat with a second short prompt and confirm no duplicate local attempt follows a timeout.
 - **Acceptance gate:** no device-level `DONE` until the above test passes on the physical PGEM10 and the crash buffer contains no new Jarvis native crash.
+
+
+## 2026-12-03 — OPPO crash-isolation follow-up (PR #189)
+
+Physical-device report from OPPO PGEM10 / Android SDK 36 / arm64-v8a, app 0.54:
+- Persistent diagnostics show provider/model verification/load, history/memory/documents lookup and prompt build all complete.
+- Last event is `generation.native_enter` at 20:32:41.794 (+846487 ms); no `generation.first_token` or `generation.native_return` is recorded.
+- A new diagnostics session begins at 20:34:10.674, about 89 seconds later. This is consistent with the app process restarting while the synchronous native call is active; the report alone does not distinguish native crash from OS kill.
+- Selected model shown in app status: Dolphin 3.0 Qwen2.5 0.5B (Быстрая). Free RAM at report time: 5072 MB; temperature level 0. This snapshot is after restart, not necessarily peak inference memory.
+
+Created diagnostic-only draft PR: https://github.com/sokfrut-tech/Gemeni/pull/189 (base: PR #188 fix branch; 2 files changed).
+- Disable draft/speculative model loading for isolation (single target GGUF).
+- Reduce llama context n_batch/n_ubatch and generation batch cap from 128 to 32.
+- Add native log markers immediately before/after first prefill decode and first sampler call.
+- No production merge and no claim of fix. CI run had not appeared at checkpoint time; physical OPPO validation still required.
