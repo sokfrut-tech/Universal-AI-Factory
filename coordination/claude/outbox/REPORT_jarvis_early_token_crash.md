@@ -1,7 +1,7 @@
 # REPORT: Jarvis Early Token / Inference Crash Fix
 
 - **Status:** `NEEDS_DEVICE_TEST`
-- **Target Repo & Branch:** verified APK source is `sokfrut-tech/Gemeni`, base `feat/jarvis-drawer-ui-and-ogam-features` at `3b49e19e59e10eee05a54b33179f0400336fee78`; fix branch `fix/jarvis-oppo-early-inference-crash-2026-12-03`, PR #188
+- **Target Repo & Branch:** verified APK source is `sokfrut-tech/Gemeni`, base `feat/jarvis-drawer-ui-and-ogam-features` at `3b49e19e59e10eee05a54b33179f0400336fee78`; fix branch `fix/jarvis-oppo-early-inference-crash-2026-12-03` (head `88aae61bf25bd2f917c3d37baeb638596060dac2`), Draft PR #188
 - **Factory Sync:** `sokfrut-tech/Universal-AI-Factory`; no matching Jarvis early-token task was present in `coordination/claude/inbox/`. No inbox file was overwritten. This report is saved at `coordination/claude/outbox/REPORT_jarvis_early_token_crash.md`.
 
 ## Affected Files
@@ -23,7 +23,7 @@
 - Forced the Android llama.cpp path to `n_gpu_layers=0` pending physical-device Vulkan validation. This is a conservative stability setting, not a claim that Vulkan is permanently unsupported.
 - Kept `n_batch=128` and `n_ubatch=128`; added a reduced-`n_ctx` retry when context allocation fails, after the existing FlashAttention/Q8 KV attempt and F16 fallback.
 - Kept the native abort callback on the target context and added it to the speculative draft context. Added a native-entry stage marker; native prefill/decode/first-token stage timing remains available in logcat.
-- Added `LocalInferenceTimeoutException`; the controller no longer retries the same local provider after its generation deadline. Added unit tests for timeout no-retry and recoverable fallback.
+- Added `LocalInferenceTimeoutException` and `LocalInferenceResourceException`; the controller no longer retries the same local provider after a deadline, model/context allocation failure, or OOM. Direct fallback is restricted to COOL/WARM device states so it cannot bypass the resource guard while HOT/CRITICAL. Added unit tests for timeout, resource/OOM no-retry, thermal gating, and recoverable fallback.
 - Made token/status/stall callback references volatile for cross-thread visibility.
 - Added an app-private, bounded diagnostic event log. Critical events are flushed and `fd.sync()` is called before JNI generation entry and when the first token callback arrives. The diagnostic report now includes recent events and the requested device/build fields.
 - No local workstation paths or secrets were added. Existing build workflow and Factory inbox files were not modified.
