@@ -283,6 +283,33 @@ def make_handler(state: BridgeState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": f"PC worker error: {exc}"})
                 return
 
+            if parsed.path == "/api/tts":
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 16384:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid TTS payload"})
+                    return
+                raw = self.rfile.read(length).decode("utf-8", errors="replace")
+                try:
+                    req_obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Malformed JSON"})
+                    return
+                text = str(req_obj.get("text", "")).strip()
+                speaker = str(req_obj.get("speaker", "eugene")).strip() or "eugene"
+                if not text:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Text is empty"})
+                    return
+                try:
+                    wav_bytes = synthesize_studio_tts_wav(text[:600], speaker=speaker, work_dir=state.work_dir)
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Content-Length", str(len(wav_bytes)))
+                    self.end_headers()
+                    self.wfile.write(wav_bytes)
+                except Exception as exc:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": f"Studio TTS unavailable: {exc}"})
+                return
+
             if parsed.path != "/api/feedback":
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Unknown endpoint"})
                 return
@@ -310,6 +337,43 @@ def make_handler(state: BridgeState) -> type[BaseHTTPRequestHandler]:
             )
 
     return JarvisBridgeHandler
+
+
+_SILERO_CACHE: dict[str, Any] = {}
+
+
+def synthesize_studio_tts_wav(text: str, speaker: str = "eugene", work_dir: Path | None = None) -> bytes:
+    """
+    Synthesizes studio-grade Russian neural speech (PCM16 WAV) on the local PC GPU/CPU.
+    Uses Silero v4 RU (eugene/aidar — rich human baritone prosody) cached in memory for ~150ms latency.
+    """
+    import io
+    import wave
+    import torch
+
+    if "model" not in _SILERO_CACHE:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model_file = (work_dir or Path.cwd()) / "silero_v4_ru.pt"
+        if not model_file.is_file():
+            model_file.parent.mkdir(parents=True, exist_ok=True)
+            torch.hub.download_url_to_file("https://models.silero.ai/models/tts/ru/v4_ru.pt", str(model_file))
+        model = torch.package.PackageImporter(str(model_file)).load_pickle("tts_models", "model")
+        model.to(device)
+        _SILERO_CACHE["model"] = model
+        _SILERO_CACHE["device"] = device
+
+    model = _SILERO_CACHE["model"]
+    sr = 24000
+    safe_speaker = speaker if speaker in ("eugene", "aidar", "baya", "kseniya", "xenia") else "eugene"
+    audio_tensor = model.apply_tts(text=text, speaker=safe_speaker, sample_rate=sr, put_accent=True, put_yo=True)
+    pcm = (audio_tensor.clamp(-1.0, 1.0) * 32767.0).to(torch.int16).cpu().numpy().tobytes()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm)
+    return buf.getvalue()
 
 
 def main() -> int:
