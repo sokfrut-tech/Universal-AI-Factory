@@ -418,7 +418,69 @@ def generate_pc_song_wav(
     out_dir.mkdir(parents=True, exist_ok=True)
     out_wav = out_dir / f"jarvis_song_{int(time.time())}.wav"
 
-    # Tier 1: ACE-Step 1.5 (MIT open-source Suno rival, 4-6 GB VRAM with cpu_offload=True)
+    # Tier 1A: ACE-Step 1.5 (MIT open-source Suno v4 rival — DiT 2B Turbo, 6 GB VRAM via offload_to_cpu)
+    try:
+        from acestep.handler import AceStepHandler  # type: ignore
+        from acestep.inference import GenerationConfig, GenerationParams, generate_music  # type: ignore
+
+        project_root = os.environ.get("ACESTEP_PROJECT_ROOT", "").strip()
+        if not project_root:
+            # Portable layout: <Jarvis_PC_Studio>/bridge/jarvis_wifi_bridge.py -> ../ACE-Step-1.5
+            candidate = Path(__file__).resolve().parent.parent / "ACE-Step-1.5"
+            project_root = str(candidate) if candidate.is_dir() else str(Path.cwd())
+
+        if "acestep_v15" not in _SILERO_CACHE:
+            dit_handler = AceStepHandler()
+            status_msg, ok = dit_handler.initialize_service(
+                project_root=project_root,
+                config_path=os.environ.get("ACESTEP_CONFIG_PATH", "acestep-v15-turbo"),
+                device="auto",
+                use_flash_attention=False,
+                compile_model=False,
+                offload_to_cpu=True,
+                offload_dit_to_cpu=True,
+                quantization=os.environ.get("ACESTEP_QUANTIZATION", "") or None,
+            )
+            if not ok:
+                raise RuntimeError(f"ACE-Step 1.5 init failed: {status_msg}")
+            _SILERO_CACHE["acestep_v15"] = dit_handler
+
+        dit_handler = _SILERO_CACHE["acestep_v15"]
+        has_cyrillic = any("\u0400" <= ch <= "\u04ff" for ch in (lyrics or ""))
+        params = GenerationParams(
+            task_type="text2music",
+            thinking=False,
+            caption=style,
+            lyrics=lyrics or "[instrumental]",
+            bpm=int(bpm),
+            vocal_language="ru" if has_cyrillic else "en",
+            duration=float(duration_sec),
+            inference_steps=8,
+            guidance_scale=1.0,
+            seed=-1,
+        )
+        config = GenerationConfig(
+            batch_size=1,
+            audio_format="wav",
+        )
+        result = generate_music(
+            dit_handler,
+            None,
+            params=params,
+            config=config,
+            save_dir=str(out_dir),
+        )
+        if getattr(result, "success", False) and getattr(result, "audios", None):
+            first_audio = result.audios[0]
+            audio_path = Path(first_audio.get("path", "")) if isinstance(first_audio, dict) else Path(str(first_audio))
+            if audio_path.is_file() and audio_path.stat().st_size > 44:
+                return audio_path.read_bytes()
+    except ImportError:
+        pass
+    except Exception as exc:
+        sys.stderr.write(f"[JarvisBridge] ACE-Step 1.5 error, falling back: {exc}\n")
+
+    # Tier 1B: Legacy ACE-Step v1 fallback
     try:
         from acestep.pipeline_ace_step import ACEStepPipeline  # type: ignore
 
