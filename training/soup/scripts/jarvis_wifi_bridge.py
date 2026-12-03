@@ -419,8 +419,12 @@ def generate_pc_song_wav(
     out_wav = out_dir / f"jarvis_song_{int(time.time())}.wav"
 
     # Tier 1A: ACE-Step 1.5 (MIT open-source Suno v4 rival — DiT 2B Turbo, 6 GB VRAM via offload_to_cpu)
+    # Skipped in Lite Mode (JARVIS_LITE_MODE=1) for old/low-RAM PCs.
+    import os
+    lite_mode = os.environ.get("JARVIS_LITE_MODE", "0").strip() == "1"
     try:
-        import os
+        if lite_mode:
+            raise ImportError("Lite mode enabled")
         from acestep.handler import AceStepHandler  # type: ignore
         from acestep.inference import GenerationConfig, GenerationParams, generate_music  # type: ignore
 
@@ -483,6 +487,8 @@ def generate_pc_song_wav(
 
     # Tier 1B: Legacy ACE-Step v1 fallback
     try:
+        if lite_mode:
+            raise ImportError("Lite mode enabled")
         from acestep.pipeline_ace_step import ACEStepPipeline  # type: ignore
 
         if "acestep" not in _SILERO_CACHE:
