@@ -30,7 +30,7 @@
 
 ## Verification & Device Checks (`OPPO PGEM10`)
 - Baseline exact APK Build Jarvis #342 completed successfully: APK build, JVM tests, native compatibility checks, and Android emulator smoke passed. This did not run real GGUF inference on PGEM10.
-- Fix is in Draft PR #188. Fresh exact-head CI for the final fix commit is pending; results will be added after completion. No merge or release readiness is claimed.
+- Fix is in Draft PR #188. Fresh exact-head CI run #345 is in progress for head `88aae61bf25bd2f917c3d37baeb638596060dac2` ([Build Jarvis #345](https://github.com/sokfrut-tech/Gemeni/actions/runs/47149212402)); secret scanning passed, CodeQL and Android build/tests are still running. No merge or release readiness is claimed.
 - Physical test required on `PGEM10`, Android SDK 36:
   1. Install the APK artifact from the successful PR #188 build.
   2. Keep CPU-safe mode active; select a verified small GGUF and use a conservative context (1024–1536 tokens).
