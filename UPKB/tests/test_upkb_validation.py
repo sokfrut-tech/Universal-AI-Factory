@@ -282,7 +282,8 @@ class TaskEvidenceContractTests(unittest.TestCase):
         record = self.valid_record()
         record["checks"][0]["evidence"]["uri"] = "https://github.com/attacker/other/actions/runs/123"
         self.assertTrue(any("does not match expected repository" in error for error in self.validate(record)))
-\n    def test_non_https_evidence_uri_is_rejected(self):
+
+    def test_non_https_evidence_uri_is_rejected(self):
         record = self.valid_record()
         record["checks"][0]["evidence"]["uri"] = "http://github.com/owner/repo/run/123"
         self.assertTrue(any("not trusted" in error for error in self.validate(record)))
