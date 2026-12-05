@@ -282,6 +282,17 @@ class TaskEvidenceContractTests(unittest.TestCase):
         record["checks"][0]["evidence"]["uri"] = "http://github.com/owner/repo/run/123"
         self.assertTrue(any("not trusted" in error for error in self.validate(record)))
 
+
+    def test_nonstandard_evidence_port_is_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "https://github.com:444/owner/repo/run/123"
+        self.assertTrue(any("not trusted" in error for error in self.validate(record)))
+
+    def test_evidence_uri_with_embedded_credentials_is_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "https://user:pass@github.com/owner/repo/run/123"
+        self.assertTrue(any("not trusted" in error for error in self.validate(record)))
+
     def test_failed_check_cannot_be_used_for_successful_verification(self):
         record = self.valid_record()
         record["checks"][0]["result"] = "failed"
