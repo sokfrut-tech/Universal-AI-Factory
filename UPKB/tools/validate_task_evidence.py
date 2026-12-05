@@ -35,7 +35,7 @@ def validate_task_evidence(
     try:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    except (OSError, json.JSONDecodeError, Exception) as exc:
+    except Exception as exc:
         return [f"verification schema unavailable or invalid: {exc}"]
 
     errors = [
@@ -64,6 +64,7 @@ def validate_task_evidence(
 
     checks = record["checks"]
     seen: set[str] = set()
+    allowed_hosts = {item.lower() for item in allowed_evidence_hosts}
     for index, check in enumerate(checks):
         check_id = check["check_id"]
         if check_id in seen:
@@ -72,11 +73,15 @@ def validate_task_evidence(
 
         uri = urlsplit(check["evidence"]["uri"])
         host = (uri.hostname or "").lower()
-        allowed_hosts = {item.lower() for item in allowed_evidence_hosts}
+        try:
+            port = uri.port
+        except ValueError:
+            port = -1
         if (
             uri.scheme != "https"
             or not host
             or host not in allowed_hosts
+            or port not in (None, 443)
             or uri.username is not None
             or uri.password is not None
         ):
