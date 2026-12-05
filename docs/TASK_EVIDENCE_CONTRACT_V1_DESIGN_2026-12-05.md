@@ -57,17 +57,26 @@ Normative rules:
 
 ## 3. Relationship to existing UPKB contracts
 
-Do not replace or rename existing fields in `UPKB/SCHEMA/task.schema.json` or `UPKB/SCHEMA/agent_report.schema.json`.
+The current schemas were inspected on `main` at the design checkpoint.
 
-Mapping:
+- `UPKB/SCHEMA/task.schema.json`: `evidence` is an array of strings; the task record has no repository URL, source SHA, profile ID, or structured checks field.
+- `UPKB/SCHEMA/agent_report.schema.json`: `evidence` is an array of strings; `checks` is an array of objects with required `name` and `result`, optional nullable `command`, `exit_code`, and `evidence`. Both schemas set `additionalProperties: false`.
 
-| Evidence contract | Existing UPKB field | Meaning |
+Therefore v1 must NOT replace these existing fields with objects or inject new properties into the existing records. That would break validation.
+
+Compatibility mapping:
+
+| Evidence contract | Existing UPKB field | Compatibility rule |
 |---|---|---|
-| task identity | `task_id` | Stable task reference |
-| repository/project | `project_id`, task repository metadata | Project ownership; repository identity must be explicit in the task envelope |
-| tested revision | task branch/checkpoint metadata plus evidence | Exact source revision |
-| checks and artifacts | `agent_report.checks`, `agent_report.evidence` | Structured outcomes and provenance |
-| verification outcome | `verification_status` | `VERIFIED` only after evidence validation |
+| task identity | `task_id` | Preserve existing identifier |
+| project identity | `project_id` | Preserve existing identifier |
+| repository and tested revision | no direct field in task schema | Keep in a separate versioned task-evidence sidecar/envelope, keyed by task ID; do not overload `branch` or `checkpoint_id` |
+| check name and result | `agent_report.checks[].name/result` | Map directly; retain the existing allowed result values |
+| exit code | `agent_report.checks[].exit_code` | Map to integer or null; never infer a zero exit code |
+| evidence reference | `agent_report.checks[].evidence` and top-level `evidence[]` | Store a URI/reference as a string; digest and evidence kind belong in the sidecar envelope |
+| verification outcome | `verification_status` | Use `VERIFIED` only after the sidecar and required checks are validated |
+
+The v1 sidecar is the authoritative structured proof. Existing UPKB report/task records remain compatible projections and can link to the sidecar through their existing string evidence fields. If a future schema revision adds structured evidence, it must be a separately versioned schema with explicit migration and compatibility tests.
 
 UPKB task status `active` is a broader work-state label. It must not be mechanically equated with ledger `claimed` or `running`. A mapping layer must use the event history and preserve unknown states rather than guessing.
 
