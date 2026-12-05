@@ -119,7 +119,7 @@ def _decode_event(raw: bytes, expected_sequence: int, expected_previous: str,
     }
     if not isinstance(data, dict) or set(data) != required:
         raise LedgerIntegrityError("journal event has an unexpected schema")
-    if data["task_id"] != task_id or data["sequence"] != expected_sequence:
+    if (data["task_id"] != task_id or type(data["sequence"]) is not int\n            or data["sequence"] != expected_sequence):
         raise LedgerIntegrityError("task identity or event sequence mismatch")
     if data["previous_hash"] != expected_previous:
         raise LedgerIntegrityError("journal hash chain is broken")
@@ -136,7 +136,7 @@ def _decode_event(raw: bytes, expected_sequence: int, expected_previous: str,
         _validate_timestamp(data["timestamp"])
     except LedgerError as exc:
         raise LedgerIntegrityError(str(exc)) from exc
-    if data["event_type"] not in _ALLOWED_TRANSITIONS:
+    if not isinstance(data["event_type"], str) or data["event_type"] not in _ALLOWED_TRANSITIONS:
         raise LedgerIntegrityError("unknown event type")
     return TaskEvent(**data)
 
