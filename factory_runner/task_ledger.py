@@ -77,6 +77,15 @@ def _event_hash(fields: Mapping[str, Any]) -> str:
     return hashlib.sha256(_canonical(fields)).hexdigest()
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("short write while appending journal data")
+        view = view[written:]
+
+
 def _validate_id(value: str, label: str) -> None:
     if not isinstance(value, str) or not _ID_RE.fullmatch(value):
         raise LedgerError(f"invalid {label}")
@@ -160,11 +169,15 @@ def read_ledger(path: str | Path, task_id: str) -> LedgerSnapshot:
     if not content.endswith(b"\n"):
         raise LedgerIntegrityError("journal ends with a partial event")
     events: list[TaskEvent] = []
+    seen_event_ids: set[str] = set()
     previous = GENESIS_HASH
     for sequence, line in enumerate(content.splitlines(), start=1):
         if not line or len(line) > MAX_EVENT_BYTES:
             raise LedgerIntegrityError("empty or oversized journal event")
         event = _decode_event(line, sequence, previous, task_id)
+        if event.event_id in seen_event_ids:
+            raise LedgerIntegrityError("duplicate event_id in journal")
+        seen_event_ids.add(event.event_id)
         events.append(event)
         previous = event.event_hash
     status = _reduce(events)
@@ -222,12 +235,13 @@ def append_event(
         raise ConcurrentWriteError("journal is locked by another or stale writer") from exc
 
     try:
-        os.write(lock_fd, f"pid={os.getpid()}\n".encode("ascii"))
+        _write_all(lock_fd, f"pid={os.getpid()}\\n".encode("ascii"))
         os.fsync(lock_fd)
-        os.close(lock_fd)
         snapshot = read_ledger(ledger, task_id)
         if snapshot.head_hash != expected_head:
             raise ConcurrentWriteError("journal head changed; reload before retrying")
+        if any(event.event_id == event_id for event in snapshot.events):
+            raise LedgerError("event_id already exists in journal")
         transitions = _ALLOWED_TRANSITIONS[event_type]
         if snapshot.status not in transitions:
             raise LedgerError(
@@ -245,17 +259,18 @@ def append_event(
         }
         record = dict(fields)
         record["event_hash"] = _event_hash(fields)
-        line = _canonical(record) + b"\n"
+        line = _canonical(record) + b"\\n"
         if len(line) > MAX_EVENT_BYTES:
             raise LedgerError("event exceeds configured size limit")
         current_size = ledger.stat().st_size if ledger.exists() else 0
         if current_size + len(line) > MAX_LEDGER_BYTES:
             raise LedgerError("journal exceeds configured size limit")
-        fd = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        open_flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            open_flags |= os.O_NOFOLLOW
+        fd = os.open(ledger, open_flags, 0o600)
         try:
-            written = os.write(fd, line)
-            if written != len(line):
-                raise OSError("short journal write")
+            _write_all(fd, line)
             os.fsync(fd)
         finally:
             os.close(fd)
