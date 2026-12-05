@@ -23,6 +23,8 @@ A new verification event should require a versioned object with these fields:
 {
   "contract": "factory.task-verification",
   "contract_version": 1,
+  "task_id": "TASK-123",
+  "project_id": "PROJECT-456",
   "repository": "owner/repository",
   "base_commit": "40-character-git-sha",
   "tested_commit": "40-character-git-sha",
