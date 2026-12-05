@@ -128,7 +128,8 @@ def _decode_event(raw: bytes, expected_sequence: int, expected_previous: str,
     }
     if not isinstance(data, dict) or set(data) != required:
         raise LedgerIntegrityError("journal event has an unexpected schema")
-    if (data["task_id"] != task_id or type(data["sequence"]) is not int\n            or data["sequence"] != expected_sequence):
+    if (data["task_id"] != task_id or type(data["sequence"]) is not int
+            or data["sequence"] != expected_sequence):
         raise LedgerIntegrityError("task identity or event sequence mismatch")
     if data["previous_hash"] != expected_previous:
         raise LedgerIntegrityError("journal hash chain is broken")
@@ -204,7 +205,7 @@ def append_event(
     _validate_id(task_id, "task_id")
     _validate_id(actor, "actor")
     _validate_id(event_id, "event_id")
-    if event_type not in _ALLOWED_TRANSITIONS:
+    if not isinstance(event_type, str) or event_type not in _ALLOWED_TRANSITIONS:
         raise LedgerError("unsupported event type")
     if not isinstance(payload, Mapping):
         raise LedgerError("payload must be an object")
