@@ -74,6 +74,16 @@ class TaskLedgerTests(unittest.TestCase):
             )
         self.assertEqual(read_ledger(self.path, TASK).head_hash, latest.head_hash)
 
+    def test_duplicate_event_id_is_rejected(self):
+        first = self.append("task.created")
+        with self.assertRaises(LedgerError):
+            append_event(
+                self.path, task_id=TASK, actor=ACTOR, event_type="task.claimed",
+                payload={}, expected_head=first.head_hash, event_id="event-1",
+                timestamp=TIME,
+            )
+        self.assertEqual(read_ledger(self.path, TASK).status, "pending")
+
     def test_existing_lock_fails_closed(self):
         lock = self.path.with_name(self.path.name + ".lock")
         lock.write_text("owner=unknown", encoding="utf-8")
