@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sokfrut-tech.github.io/Universal-AI-Factory/schemas/task_verification_evidence.schema.json",
+  "$id": "urn:factory:task-verification-evidence:1",
   "title": "Factory Task Verification Evidence v1",
   "description": "Proposed strict sidecar contract for a successful verification event. This schema is not yet wired into runtime validation.",
   "type": "object",
@@ -110,7 +110,8 @@
           }
         }
       },
-      "uniqueItems": true
+      "uniqueItems": true,
+      "description": "Unique check_id values are enforced by the companion semantic validator; JSON Schema uniqueItems only rejects identical whole objects."
     },
     "verified_by": {
       "type": "string",
