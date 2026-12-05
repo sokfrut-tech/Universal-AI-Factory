@@ -76,7 +76,9 @@ Compatibility mapping:
 | evidence reference | `agent_report.checks[].evidence` and top-level `evidence[]` | Store a URI/reference as a string; digest and evidence kind belong in the sidecar envelope |
 | verification outcome | `verification_status` | Use `VERIFIED` only after the sidecar and required checks are validated |
 
-The v1 sidecar is the authoritative structured proof. Existing UPKB report/task records remain compatible projections and can link to the sidecar through their existing string evidence fields. If a future schema revision adds structured evidence, it must be a separately versioned schema with explicit migration and compatibility tests.
+The v1 sidecar is the authoritative structured proof. A proposed JSON Schema is provided at `UPKB/SCHEMA/task_verification_evidence.schema.json`; it is review material only and is not connected to runtime validation. Existing UPKB report/task records remain compatible projections and can link to the sidecar through their existing string evidence fields. If a future schema revision adds structured evidence, it must be a separately versioned schema with explicit migration and compatibility tests.
+
+JSON Schema validates shape and local constraints only. A companion semantic validator must additionally enforce unique `check_id` values, exact task/repository binding, `tested_commit` equality with the claimed revision, profile existence/revision and revocation, required-check completeness, trusted evidence-provider identity, and artifact digest verification.
 
 UPKB task status `active` is a broader work-state label. It must not be mechanically equated with ledger `claimed` or `running`. A mapping layer must use the event history and preserve unknown states rather than guessing.
 
@@ -109,7 +111,7 @@ Important design constraint: simply validating the new payload in `append_event`
 - Missing payload, note-only payload, wrong contract name, unsupported version, unknown properties.
 - Invalid repository identifier; task/repository mismatch.
 - Short, malformed, uppercase/lowercase-normalization edge cases for commit SHA; base/tested SHA mismatch.
-- Empty checks; duplicate check IDs; unknown check ID; missing required check.
+- Empty checks; duplicate check IDs (semantic validator); unknown check ID; missing required check.
 - `failed`, `skipped`, `not-run`, timeout, null or non-zero exit code for a required check.
 - Missing evidence URI, unsupported evidence kind, malformed digest, artifact digest mismatch.
 - Profile absent, unpinned, revoked, or changed after task start.
