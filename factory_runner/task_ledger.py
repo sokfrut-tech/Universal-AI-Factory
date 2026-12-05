@@ -235,7 +235,7 @@ def append_event(
         raise ConcurrentWriteError("journal is locked by another or stale writer") from exc
 
     try:
-        _write_all(lock_fd, f"pid={os.getpid()}\\n".encode("ascii"))
+        _write_all(lock_fd, f"pid={os.getpid()}\n".encode("ascii"))
         os.fsync(lock_fd)
         snapshot = read_ledger(ledger, task_id)
         if snapshot.head_hash != expected_head:
@@ -259,7 +259,7 @@ def append_event(
         }
         record = dict(fields)
         record["event_hash"] = _event_hash(fields)
-        line = _canonical(record) + b"\\n"
+        line = _canonical(record) + b"\n"
         if len(line) > MAX_EVENT_BYTES:
             raise LedgerError("event exceeds configured size limit")
         current_size = ledger.stat().st_size if ledger.exists() else 0
