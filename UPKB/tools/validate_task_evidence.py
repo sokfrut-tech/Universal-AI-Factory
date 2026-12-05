@@ -71,12 +71,13 @@ def validate_task_evidence(
             errors.append(f"checks[{index}]: duplicate check_id {check_id!r}")
         seen.add(check_id)
 
-        uri = urlsplit(check["evidence"]["uri"])
-        host = (uri.hostname or "").lower()
         try:
+            uri = urlsplit(check["evidence"]["uri"])
+            host = (uri.hostname or "").lower()
             port = uri.port
         except ValueError:
-            port = -1
+            errors.append(f"checks[{index}]: malformed evidence URI")
+            continue
         if (
             uri.scheme != "https"
             or not host
@@ -86,6 +87,11 @@ def validate_task_evidence(
             or uri.password is not None
         ):
             errors.append(f"checks[{index}]: evidence URI host or scheme is not trusted")
+            continue
+        if host == "github.com":
+            expected_path = "/" + expected_repository
+            if not uri.path.startswith(expected_path + "/"):
+                errors.append(f"checks[{index}]: GitHub evidence path does not match expected repository")
 
     missing = required_check_ids - seen
     unexpected = seen - required_check_ids
