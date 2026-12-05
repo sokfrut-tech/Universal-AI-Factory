@@ -138,7 +138,11 @@ def _decode_event(raw: bytes, expected_sequence: int, expected_previous: str,
     if not isinstance(data["event_hash"], str) or not _HASH_RE.fullmatch(data["event_hash"]):
         raise LedgerIntegrityError("invalid event hash")
     fields = {key: value for key, value in data.items() if key != "event_hash"}
-    if _event_hash(fields) != data["event_hash"]:
+    try:
+        calculated_hash = _event_hash(fields)
+    except (TypeError, ValueError) as exc:
+        raise LedgerIntegrityError("event contains non-canonical JSON values") from exc
+    if calculated_hash != data["event_hash"]:
         raise LedgerIntegrityError(f"event hash mismatch at sequence {expected_sequence}")
     try:
         _validate_id(data["event_id"], "event_id")
