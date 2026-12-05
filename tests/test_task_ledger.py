@@ -85,13 +85,13 @@ class TaskLedgerTests(unittest.TestCase):
         self.append("task.created")
         data = json.loads(self.path.read_text(encoding="utf-8"))
         data["actor"] = "tampered"
-        self.path.write_text(json.dumps(data) + "\\n", encoding="utf-8")
+        self.path.write_text(json.dumps(data) + "\n", encoding="utf-8")
         with self.assertRaises(LedgerIntegrityError):
             read_ledger(self.path, TASK)
 
     def test_partial_final_record_is_rejected(self):
         self.append("task.created")
-        self.path.write_bytes(self.path.read_bytes().rstrip(b"\\n"))
+        self.path.write_bytes(self.path.read_bytes().rstrip(b"\n"))
         with self.assertRaises(LedgerIntegrityError):
             read_ledger(self.path, TASK)
 
