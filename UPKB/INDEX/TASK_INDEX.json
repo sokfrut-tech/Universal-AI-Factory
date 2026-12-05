@@ -251,12 +251,13 @@
       "status": "active",
       "priority": "critical",
       "owner": "GPT",
-      "next_action": "Run the new task-ledger unit tests on the feature PR head; inspect CI and review the implementation; then design a single manual UPKB integration test without changing Gemini dispatch or main.",
+      "next_action": "Resolve GitHub Actions startup_failure on PR #34 (both workflows had zero jobs); obtain fresh passing test evidence, review journal safety, then plan one manual non-production UPKB integration test. Do not merge automatically.",
       "evidence": [
         "docs/FACTORY_INTELLIGENCE_CORE_ROADMAP_2026-12-05.md",
         "factory_runner/task_ledger.py",
         "tests/test_task_ledger.py",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/feature/factory-intelligence-core-foundation-2026-12-05"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/feature/factory-intelligence-core-foundation-2026-12-05",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34"
       ],
       "verification_status": "PLANNED"
     }
