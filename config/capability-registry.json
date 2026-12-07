@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-04",
+  "updated_at": "2026-12-07",
   "access_states": [
     "adapter_pending",
     "agent_enabled",
@@ -239,6 +239,33 @@
         "provider_invoke"
       ],
       "blocked_reason": "real_provider_dispatch_not_verified; factory_issue_11"
+    },
+    {
+      "id": "local_ollama_worker",
+      "family": "local_execution",
+      "access_state": "agent_enabled",
+      "operations": [
+        "inbox_scan",
+        "draft_report_generate",
+        "loopback_health_check"
+      ],
+      "data_boundary": "loopback_127_0_0_1_only_no_external_hosts",
+      "adapter_evidence": "workers/local_ollama_worker/local_factory_worker.py (15/15 unit tests pass; merged via PR #32)"
+    },
+    {
+      "id": "soup_cli",
+      "family": "local_training",
+      "access_state": "operator_only",
+      "operations": [
+        "dataset_inspect",
+        "lora_sft_train",
+        "gguf_export"
+      ],
+      "data_boundary": "local_workstation_gpu_only_weights_excluded_from_git",
+      "approval": [
+        "model_publish",
+        "weight_distribution"
+      ]
     }
   ]
 }
