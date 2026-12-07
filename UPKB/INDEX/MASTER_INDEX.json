@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-11-28",
   "authority": "UPKB discovery index; source repositories remain authoritative",
   "status": "BOOTSTRAP",
   "projects_index": "PROJECT_INDEX.json",
@@ -41,5 +41,6 @@
     "Implement deterministic index validator and CI",
     "Integrate mandatory UPKB lookup and write-back into agent workflows"
   ],
-  "pull_request_index": "PULL_REQUEST_INDEX.json"
+  "pull_request_index": "PULL_REQUEST_INDEX.json",
+  "experiments_index": "EXPERIMENT_INDEX.json"
 }

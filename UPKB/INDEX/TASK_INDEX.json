@@ -245,6 +245,21 @@
       "checkpoint_id": "UNIVERSAL_AI_FACTORY_2026-11-24"
     },
     {
+      "task_id": "RESEARCH-ENGINE-SEC-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Harden Local Ollama Worker ledger report-path recovery",
+      "status": "active",
+      "priority": "high",
+      "owner": "ChatGPT",
+      "next_action": "Run the new focused worker regression tests and inspect CI only when the user authorizes GitHub Actions; then proceed to the Critic report contract.",
+      "evidence": [
+        "workers/local_ollama_worker/local_factory_worker.py",
+        "workers/local_ollama_worker/test_local_factory_worker.py",
+        "docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
+      ],
+      "verification_status": "PLANNED"
+    },
+    {
       "task_id": "FACTORY-CORE-001",
       "project_id": "UNIVERSAL_AI_FACTORY",
       "title": "Establish Factory Intelligence Core with durable task ledger",

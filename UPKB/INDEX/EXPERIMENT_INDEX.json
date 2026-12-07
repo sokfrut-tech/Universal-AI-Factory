@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-28",
+  "records": [],
+  "note": "Each experiment references a research_id and project_id. Records describe planned or completed runs; an index entry alone is not evidence that an experiment executed."
+}
