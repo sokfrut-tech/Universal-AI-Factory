@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-12-05",
   "records": [
     {
       "task_id": "UPKB-INV-001",
@@ -243,6 +243,23 @@
       "verification_status": "VERIFIED",
       "branch": "feature/upkb-knowledge-base-bootstrap",
       "checkpoint_id": "UNIVERSAL_AI_FACTORY_2026-11-24"
+    },
+    {
+      "task_id": "FACTORY-CORE-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Establish Factory Intelligence Core with durable task ledger",
+      "status": "active",
+      "priority": "critical",
+      "owner": "GPT",
+      "next_action": "Resolve GitHub Actions startup_failure on PR #34 (both workflows had zero jobs); obtain fresh passing test evidence, review journal safety, then plan one manual non-production UPKB integration test. Do not merge automatically.",
+      "evidence": [
+        "docs/FACTORY_INTELLIGENCE_CORE_ROADMAP_2026-12-05.md",
+        "factory_runner/task_ledger.py",
+        "tests/test_task_ledger.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/feature/factory-intelligence-core-foundation-2026-12-05",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34"
+      ],
+      "verification_status": "REPORTED"
     }
   ]
 }
