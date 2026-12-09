@@ -1,12 +1,11 @@
 {
   "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Extended the E0 generator with missing/duplicate event injection and a regime-shift scenario. Static review found and fixed two evaluation leakage risks: regime-change time is evaluator-only, and tied event timestamps cannot cross temporal split boundaries. Added regression tests. No tests have been executed.",
-  "last_commit": "dbc0af2adf084b6bab0d5388e821230b6618c8dd",
+  "last_successful_step": "Implemented and verified E0 baseline predictive association discovery (baseline.py), held-out chronological evaluator & benchmark (evaluator.py), 20 pytest tests, and fail-closed held-out epistemic gates inside scientific_center/pipeline.py (merged in PR #38 and PR #40).",
+  "last_commit": "4eede5ec2fb6d748b3675296deec4b8be164bc3a",
   "last_verified_build": null,
-  "last_test_result": "Not run. Only repository source inspection and edits; no dependency installation, local workstation action or CI execution.",
+  "last_test_result": "pytest research/EVENT_INTELLIGENCE/e0_prototype/tests -v: 20 passed; run_e0_benchmark(seeds=(11,29,41)) verified negative_control_false_discoveries=0, delayed_mean_f1=1.0, delayed_mean_brier_skill_score=0.9997, faulty_mean_f1=1.0, faulty_mean_brier_skill_score=0.8114, regime_shift_detection_rate=1.0 (mean error 17.67s), total_causal_overclaims=0.",
   "known_problems": [
-    "Prototype source and tests have not been executed; runtime correctness remains unverified.",
     "Missing-event injection is independent random deletion; block-correlated outages and type-dependent missingness remain unmodeled.",
     "Regime shift currently models one edge activating once; edge disappearance, repeated switching and gradual drift remain unmodeled.",
     "Late arrival is represented through event_time/ingest_time divergence and delayed duplicate ingestion; more adversarial batch reorder scenarios may be needed.",
@@ -14,17 +13,14 @@
     "Optional analysis libraries have not been installed or benchmarked."
   ],
   "active_tasks": [
-    "Run the current prototype test suite in a low-cost isolated environment, recording exact environment, command and exit code. Avoid GitHub Actions until runner budget is checked."
+    "Maintain held-out negative-control and causal-overclaim regression gates in factory-core-tests CI."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Execute the 13 test functions in an isolated environment and record exact environment, command and exit code.",
-    "Only if tests pass, build a transparent baseline for delayed-event association and regime-change detection.",
-    "Measure false alerts on negative controls and evaluate against held-out chronological windows.",
-    "Add block-correlated missingness and repeated regime switching only when justified by benchmark results.",
-    "Only after benchmark reliability is demonstrated, consider selected read-only Factory event export."
+    "Add block-correlated missingness and repeated regime switching when expanding beyond E0.",
+    "Evaluate selected non-sensitive read-only Factory telemetry export for E1 benchmark calibration."
   ],
-  "next_action": "Perform isolated runtime verification; do not trigger paid/resource-consuming GitHub Actions without checking budget.",
+  "next_action": "Evaluate non-sensitive read-only Factory telemetry export only under explicit fail-closed negative-control and privacy boundaries.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -33,16 +29,17 @@
     "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md"
   ],
   "required_access": [
-    "Read access to public source repositories and this Factory research branch; no PC/local workstation access required."
+    "Read access to public source repositories and this Factory repository; no production telemetry access requested."
   ],
   "environment_state": [
-    "GitHub research branch only; no local environment, runner, device, service or paid resource started."
+    "Verified locally on Python 3.12.10 + pytest (20 passed) and on GitHub Actions Ubuntu CI (core-tests pass, PR #40 merged to main at 4eede5ec2fb6d748b3675296deec4b8be164bc3a)."
   ],
   "evidence": [
     "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
     "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/research/event-intelligence-e0",
     "research/EVENT_INTELLIGENCE/OPEN_SOURCE_AUDIT_2026-11-30.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/38",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/40",
     "https://github.com/hferdous/TimeGraph",
     "https://github.com/CHAI-UK/tscd-benchmark",
     "https://github.com/deepcharles/ruptures",
@@ -57,9 +54,12 @@
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/schema.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
-    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
+    "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/baseline.py",
+    "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/evaluator.py",
+    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py",
+    "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0_baseline.py"
   ],
-  "verification_status": "REPORTED",
-  "updated_at": "2026-11-30T23:55:00Z",
-  "updated_by": "GPT"
+  "verification_status": "VERIFIED",
+  "updated_at": "2026-12-09T10:05:00Z",
+  "updated_by": "Antigravity"
 }
