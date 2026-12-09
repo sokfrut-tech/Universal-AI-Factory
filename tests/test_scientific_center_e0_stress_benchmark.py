@@ -5,6 +5,7 @@ import unittest
 
 from scientific_center.e0_stress_benchmark import (
     PROFILES,
+    _iso_to_seconds,
     build_family_heldout_report,
     build_stress_report,
     generate_clustered_family_scenario,
@@ -69,12 +70,14 @@ class E0StressBenchmarkTests(unittest.TestCase):
             "cause_event_id" in label
             for label in contract["labels"] if label["is_positive"]
         ))
-        self.assertTrue(all(
-            10.0 < (
-                next(event for event in bundle.events if event.event_id == label["event_id"]).event_time
-            )[:0] == False
-            for label in []  # Empty sentinel: lag bounds are asserted via sidecar cause links below.
-        ))
+        events_by_id = {event.event_id: event for event in bundle.events}
+        for label in contract["labels"]:
+            if label["is_positive"]:
+                target = events_by_id[label["event_id"]]
+                cause = events_by_id[label["cause_event_id"]]
+                lag = _iso_to_seconds(target.event_time) - _iso_to_seconds(cause.event_time)
+                self.assertGreater(lag, 10.0)
+                self.assertLessEqual(lag, 14.0)
 
     def test_independent_family_holdout_runs_real_evaluator(self):
         report = build_family_heldout_report((3001, 3002))
