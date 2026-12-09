@@ -210,3 +210,10 @@ The initial event-level metric run and contract tests passed on an earlier imple
 - Latest UPKB validation [#48396533029](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396533029): SUCCESS.
 - Latest linked-case event TEST means unchanged: precision 0.9944, recall 1.0000, F1 0.9971; negative-control positive-class metrics undefined, zero false graph discoveries and zero causal overclaims.
 - Current code verification head: `ed8ea18acda65a0a37293029f135d6d82f710350`. Subsequent changes, if any, must trigger fresh checks before claiming latest head green.
+
+
+## Final branch readback — 2026-12-09 20:21 UTC
+
+- Latest code-tested head: `ed8ea18acda65a0a37293029f135d6d82f710350`; all four workflows passed on that exact head: stress #48396533019, Factory Core #48396532979, standard E0 #48396532976, UPKB #48396533029.
+- Latest PR head after report/checkpoint documentation-only commits: `8628fe08ec7733826858fb9a5fa1dea90af79b1a`. No source code changed after the green code-tested head.
+- PR #42 remains open Draft and unmerged. Main unchanged at `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`.
