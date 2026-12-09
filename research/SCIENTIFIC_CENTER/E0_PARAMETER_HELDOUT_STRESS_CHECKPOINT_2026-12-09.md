@@ -183,3 +183,17 @@ This is a held-out event-level metric within a separately implemented synthetic 
 ### Verification status
 
 The initial event-level metric run and contract tests passed on an earlier implementation head. The empty-class flags and explicit tests for their semantics were added afterwards; full Core/Scientific Center, UPKB and benchmark CI on the latest PR head is still pending. Do not mark the new event-level checkpoint VERIFIED until those latest checks pass.
+
+
+## Continuation checkpoint — 2026-12-09 20:17 UTC
+
+- Latest PR #42 head at code verification: `49dd105c6ec8bc37c9c38355d6111c8a2b1a6639`; report-only follow-up commit: `3cc50c20e4e3ebb6a3d4c325c582194fa9709535`.
+- PR #42 remains OPEN / DRAFT / NOT MERGED. Factory main remains `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`.
+- Latest stress workflow [#48395868214](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868214) SUCCESS: 5/5 benchmark tests, 80 parameter-held-out runs and 20 independent-family runs.
+- Latest Factory Core & Scientific Center [#48395868301](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868301) SUCCESS; UPKB validation [#48395868338](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868338) SUCCESS.
+- Independent-family linked TEST target-event metrics after label hardening: precision 0.9944, recall 1.0000, F1 0.9971 (means over 10 seeds). Negative control: positive-class precision/recall/F1 undefined because zero positive labels; false graph discoveries 0; causal overclaims 0.
+- Observed event attributes are now empty. Episode/member/process metadata and causal attribution remain only in the evaluator-side ground-truth sidecar. Positive labels require a prior source event with lag strictly in (10,14] seconds.
+- Parameter matrix findings: 80 runs; latent common-cause profile has undefined positive graph F1 and 1 false graph discovery/run, plus 80.56 false alerts/1,000 TEST events; missing/duplicate profiles have 135.84 and 186.86 false alerts/1,000 TEST events; late regime-shift profile mean TRAIN graph F1 0.10 and TEST Brier skill 0.0503.
+- Full raw benchmark JSON artifact was not retained due Actions artifact storage exhaustion; reproducible aggregates are present in workflow logs and committed report `research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md`.
+- Next work: independent evaluator implementation; test event-label tampering/coverage and strict lag boundary; strengthen correlated-confounder and missing-data profiles. No real-world validation claims.
+
