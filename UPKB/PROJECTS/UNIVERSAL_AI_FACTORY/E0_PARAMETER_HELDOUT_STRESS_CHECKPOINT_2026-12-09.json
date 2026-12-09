@@ -1,10 +1,10 @@
 {
   "checkpoint_id": "SCIENTIFIC_CENTER_E0_HELDOUT_STRESS_2026-12-09",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Implemented parameter-held-out E0 stress benchmark (8 profiles × 10 seeds = 80 runs) and an independently implemented stratified renewal/cluster generator-family holdout (10 seeds × 2 conditions = 20 runs) in Draft PR #42. Benchmarks execute the existing E0 evaluator and emit metrics to GitHub Actions job summaries. The markdown report retains detailed metric semantics and caveats.",
+  "last_successful_step": "Parameter-held-out E0 stress (80 runs) and independent renewal-cluster family holdout (20 runs) both passed at source head 1df32ff7345af0487ae9a919e592c7e38c172740. Latest workflow summary: independent family negative false discoveries 0; linked TRAIN graph F1 1.0000; linked TEST Brier skill 0.7734; causal overclaims 0. Profile weaknesses: latent common-cause dense 1 false discovery/run; late regime-shift TRAIN graph F1 0.10; missing/duplicate profiles 135.84 and 186.86 false alerts/1k TEST events. A separate CI regression was caused by CHECKPOINT_INDEX pointing to a Markdown file instead of schema-valid JSON; corrected by adding this JSON checkpoint and updating the index.",
   "last_commit": "1df32ff7345af0487ae9a919e592c7e38c172740",
   "last_verified_build": null,
-  "last_test_result": "At earlier PR head 9ca8e71, E0 parameter stress and independent family workflows passed; latest head 1df32ff benchmark workflows passed, but UPKB validation and Factory Core tests failed because CHECKPOINT_INDEX pointed to a Markdown report instead of a schema-valid JSON checkpoint. Correcting index target in this commit. Latest OGAM ARM64 build independent.",
+  "last_test_result": "Benchmark jobs passed at head 1df32ff. Factory Core and UPKB validation failed solely because the checkpoint index pointed to a Markdown report instead of a JSON checkpoint. Added this schema-valid JSON checkpoint and corrected the index path; awaiting CI rerun.",
   "known_problems": [
     "E0 remains synthetic and uses the same evaluator/baseline across families; independent generator family is not real-world validation.",
     "TRAIN graph F1 is not event-level TEST precision/recall/F1. Evaluator-only event/edge activity labels and leakage audit remain future work.",
@@ -21,7 +21,7 @@
     "Add real-world or externally generated event datasets only after provenance, licensing, privacy and labeling review.",
     "Do not promote E0 benchmark claims beyond synthetic generator-level validation."
   ],
-  "next_action": "Run full PR #42 checks after the checkpoint JSON/index correction; then review the independent-family metrics and build a leakage-audited event-level TEST evaluation contract.",
+  "next_action": "Verify the checkpoint JSON/index correction by rerunning UPKB validation and Factory Core tests on the latest PR head; then continue with event/edge-level evaluator-only TEST labels.",
   "required_files": [
     "scientific_center/e0_stress_benchmark.py",
     "tests/test_scientific_center_e0_stress_benchmark.py",
@@ -43,9 +43,12 @@
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267815",
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267894",
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267890",
-    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md"
+    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267815",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267894",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267890"
   ],
   "verification_status": "REPORTED",
-  "updated_at": "2026-12-09T12:40:00Z",
+  "updated_at": "2026-12-09T12:45:00Z",
   "updated_by": "GPT"
 }
