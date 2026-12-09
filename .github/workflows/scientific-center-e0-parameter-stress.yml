@@ -88,9 +88,3 @@ jobs:
               output.write(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}" + chr(10))
           PY
 
-      - name: Upload reproducible E0 benchmark JSON
-        uses: actions/upload-artifact@v4
-        with:
-          name: scientific-center-e0-heldout-benchmarks
-          path: benchmark-artifacts/*.json
-          retention-days: 30
