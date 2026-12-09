@@ -118,3 +118,43 @@ Latest full verification on commit `de4cf705676342af5aea02fbca9b2b0fe3f09f2b`:
 The subsequent PR commits only updated checkpoint documentation and UPKB indexes. Current PR #42 head is `9ca8e71aaaf079db74e074e32262182f34192892`, still OPEN / DRAFT / NOT MERGED. Base main remains `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`.
 
 The UPKB Factory project checkpoint and CHECKPOINT_INDEX now reference this benchmark checkpoint. No production pipeline code or main-branch files were changed.
+
+
+## Latest numeric rerun and CI diagnosis (2026-12-09 12:24 UTC)
+
+The latest E0 stress run at PR head `1df32ff7345af0487ae9a919e592c7e38c172740` completed successfully:
+- [Parameter stress / independent-family run 48301267815](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267815).
+- 80 parameter-held-out runs (seeds 2001–2010; 8 profiles) and 20 independent-family runs (seeds 3001–3010; linked + negative-control conditions).
+- Independent family: negative-control false discoveries 0; negative-control causal overclaims 0; linked-case mean TRAIN graph F1 1.0000; linked-case mean TEST Brier skill 0.7734; causal overclaims 0 across both conditions.
+
+The latest 80-run profile summary from the workflow log:
+
+| Profile | TRAIN graph F1 | False discoveries / run | TEST Brier skill | False alerts / 1k TEST events |
+|---|---:|---:|---:|---:|
+| delayed_dense | 1.0000 | 0.0000 | 0.9999 | 0.00 |
+| delayed_missing_duplicate | 1.0000 | 0.0000 | 0.5650 | 135.84 |
+| delayed_severe_missing | 1.0000 | 0.0000 | 0.4257 | 186.86 |
+| delayed_sparse | 1.0000 | 0.0000 | 0.9990 | 0.00 |
+| latent_common_cause_dense | 0.0000 | 1.0000 | 0.7591 | 80.56 |
+| negative_control_dense | 1.0000* | 0.0000 | 0.0000 | 0.00 |
+| regime_shift_early | 1.0000 | 0.0000 | 0.8337 | 0.00 |
+| regime_shift_late | 0.1000 | 0.0000 | 0.0503 | 0.00 |
+
+`regime_shift_late` detection rate was 1.0, but its TRAIN graph F1 was only 0.10 (mean); localization error averaged 14.64 seconds. This confirms detection is not equivalent to accurate graph recovery. `latent_common_cause_dense` generated one false discovery per run on average. Missing/duplicate corruption produced 135.84 and 186.86 false alerts per 1,000 TEST events in the two corrupted profiles. These are concrete failure modes and remain open.
+
+`negative_control_dense` TRAIN graph F1=1.0 uses the evaluator's empty-graph convention; it is not positive-edge detection accuracy. Its TEST Brier skill of zero is not a model-quality score because there are no discovered hypotheses.
+
+### CI regression and repair
+
+The benchmark workflows passed at the same PR head, but two separate CI checks failed:
+- Factory Core & Scientific Center Tests run [48301267894](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267894).
+- UPKB validation run [48301267890](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267890).
+
+Root cause from the actual job logs: `UPKB/INDEX/CHECKPOINT_INDEX.json` pointed the checkpoint record at the Markdown narrative report. The UPKB validator loads checkpoint-index targets as JSON and validates them against `checkpoint.schema.json`; this caused the index validation failure and one fixture test failure. No E0 algorithm/test failed.
+
+Repair applied on this Draft PR branch:
+- Added schema-valid JSON checkpoint at `UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.json`.
+- Updated the CHECKPOINT_INDEX record to point to that JSON file.
+- The detailed Markdown report remains a supporting research document, not a schema checkpoint.
+
+The fix has been pushed, but the new validation/Core CI runs must pass before this issue can be marked VERIFIED.
