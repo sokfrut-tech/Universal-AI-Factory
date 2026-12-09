@@ -31,9 +31,9 @@ class HoldoutMetrics:
     validation_events: int
     test_events: int
     discovered_hypotheses: tuple[dict[str, Any], ...]
-    precision: float
-    recall: float
-    f1: float
+    precision: float | None
+    recall: float | None
+    f1: float | None
     false_discoveries: int
     false_alerts_per_1k_events: float
     mean_lead_time_seconds: float | None
@@ -261,9 +261,13 @@ def evaluate_scenario_holdout(
         recall = tp / len(gt_edges)
         f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0.0 else 0.0
     else:
-        precision = 1.0 if not hypotheses else 0.0
-        recall = 1.0
-        f1 = 1.0 if not hypotheses else 0.0
+        # With no positive ground-truth edges, graph precision/recall/F1 do not
+        # measure positive-edge recovery. Keep false_discoveries as the
+        # meaningful negative-control metric and mark positive-class scores
+        # undefined rather than reporting vacuous perfect scores.
+        precision = 0.0 if hypotheses else None
+        recall = None
+        f1 = None
 
     # Evaluate calibrated trigger forecasts against out-of-sample train climatology on test_events
     sq_err_model: list[float] = []
