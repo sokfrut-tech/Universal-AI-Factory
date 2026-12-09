@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UPKB Research Critic Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "critic_report_id",
+    "research_id",
+    "claim_id",
+    "project_id",
+    "analyst_id",
+    "critic_id",
+    "upkb_commit",
+    "generated_at",
+    "method",
+    "outcome",
+    "reviewed_source_ids",
+    "findings",
+    "alternatives",
+    "missing_assumptions",
+    "counterexamples",
+    "risks",
+    "unresolved",
+    "abstentions"
+  ],
+  "properties": {
+    "critic_report_id": {"type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]+$"},
+    "research_id": {"type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]+$"},
+    "claim_id": {"type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]+$"},
+    "project_id": {"type": "string", "minLength": 1},
+    "analyst_id": {"type": "string", "minLength": 1},
+    "critic_id": {"type": "string", "minLength": 1},
+    "upkb_commit": {"type": "string", "pattern": "^[a-fA-F0-9]{40}$"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "method": {
+      "enum": [
+        "primary_source_challenge",
+        "assumption_audit",
+        "counterexample_search",
+        "source_consistency_review",
+        "reproducibility_review",
+        "security_and_risk_review"
+      ]
+    },
+    "outcome": {"enum": ["CHALLENGE", "NO_ISSUE_FOUND", "INCONCLUSIVE", "BLOCKED"]},
+    "reviewed_source_ids": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "findings": {"type": "array", "items": {"type": "string"}},
+    "alternatives": {"type": "array", "items": {"type": "string"}},
+    "missing_assumptions": {"type": "array", "items": {"type": "string"}},
+    "counterexamples": {"type": "array", "items": {"type": "string"}},
+    "risks": {"type": "array", "items": {"type": "string"}},
+    "unresolved": {"type": "array", "items": {"type": "string"}},
+    "abstentions": {"type": "array", "items": {"type": "string"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"outcome": {"const": "NO_ISSUE_FOUND"}}, "required": ["outcome"]},
+      "then": {"properties": {"unresolved": {"maxItems": 0}}}
+    }
+  ]
+}

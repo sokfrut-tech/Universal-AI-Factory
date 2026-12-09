@@ -1,4 +1,4 @@
-# Clean Russian v6: 14-epoch r=16 SFT from ORPO base (25-case Gate + 0% CJK/Hangul target)
+# Clean Russian v7: 15-epoch r=16 SFT from ORPO base + Russian imatrix Q4_K_M (25/25 Q8 + strong Q4)
 base: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_orpo_merged
 task: sft
 backend: transformers
@@ -10,7 +10,7 @@ data:
   max_length: 512
 
 training:
-  epochs: 14
+  epochs: 15
   lr: 3.0e-4
   batch_size: 1
   gradient_accumulation_steps: 2
@@ -26,4 +26,4 @@ training:
     dropout: 0.03
     target_modules: auto
 
-output: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_v6
+output: C:/Users/user/Desktop/codex/soup_runs/jarvis_ru_3b_strata_v7_clean

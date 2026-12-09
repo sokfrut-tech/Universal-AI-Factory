@@ -3,6 +3,9 @@ param(
     [string]$OllamaUrl = "http://127.0.0.1:11434",
     [string[]]$Channel = @(),
     [int]$MaxTasks = 1,
+    [double]$RequestTimeoutSeconds = 240,
+    [double]$MaxGenerationWaitSeconds = 300,
+    [switch]$RetryUnknown,
     [switch]$Health,
     [switch]$DryRun,
     [switch]$Once
@@ -19,7 +22,8 @@ $Py = if (Test-Path "c:\Users\user\Desktop\codex\soup_env\Scripts\python.exe") {
 }
 
 $env:PYTHONIOENCODING = "utf-8"
-$cmdArgs = @($WorkerPy, "--repo", $RepoRoot, "--ollama-url", $OllamaUrl, "--model", $Model, "--max-tasks", "$MaxTasks")
+$cmdArgs = @($WorkerPy, "--repo", $RepoRoot, "--ollama-url", $OllamaUrl, "--model", $Model, "--max-tasks", "$MaxTasks", "--request-timeout-s", "$RequestTimeoutSeconds", "--max-generation-wait-s", "$MaxGenerationWaitSeconds")
+if ($RetryUnknown) { $cmdArgs += "--retry-unknown" }
 foreach ($ch in $Channel) { $cmdArgs += @("--channel", $ch) }
 if ($Health) { $cmdArgs += "--health" }
 elseif ($DryRun) { $cmdArgs += "--dry-run" }

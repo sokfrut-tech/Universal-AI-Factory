@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0.0",
-  "updated_at": "2026-11-30",
+  "schema_version": "1.1.0",
+  "updated_at": "2026-12-09",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -16,11 +16,11 @@
         "jarvis-adapter-planning",
         "avtoy-adapter-planning"
       ],
-      "summary": "Research plan for a read-only event intelligence layer. E0 uses synthetic time series with planted dependencies, confounders, delays, missing events, duplicates, regime shifts and negative controls. Requires temporal holdout, baseline comparison, false-discovery accounting and reproducibility. No implementation or live integration has been performed.",
+      "summary": "Research plan for a read-only event intelligence layer. E0 uses synthetic time series with planted dependencies, confounders, delays, missing events, duplicates, regime shifts and negative controls. Requires temporal holdout, baseline comparison, false-discovery accounting and reproducibility.",
       "license": null,
       "provenance": "Research synthesis recorded from cited 2026 literature and project-specific architecture discussion. External methods are candidates, not adopted dependencies.",
-      "adoption_status": "prototype-extended; leakage safeguards added; runtime-validation-pending",
-      "verification_status": "IMPLEMENTED_NOT_TESTED",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
       "evidence": [
         "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
         "https://www.nature.com/articles/s41467-026-68568-0",
@@ -50,5 +50,5 @@
       ]
     }
   ],
-  "note": "Research records must include source, date, project scope, license/provenance where relevant, and adoption status."
+  "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
 }

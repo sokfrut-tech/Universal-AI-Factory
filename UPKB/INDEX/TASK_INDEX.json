@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-30",
+  "updated_at": "2026-12-09",
   "records": [
     {
       "task_id": "UPKB-INV-001",
@@ -251,7 +251,7 @@
       "status": "active",
       "priority": "high",
       "owner": "GPT",
-      "next_action": "Run the current 13-test prototype suite in a low-cost isolated environment and record exact environment, command and exit code. Do not trigger paid/resource-consuming GitHub Actions until budget is checked.",
+      "next_action": "Integrate E0 benchmark into Scientific Center MVP and verify all tests in CI.",
       "evidence": [
         "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
         "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
@@ -266,13 +266,45 @@
         "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
         "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
       ],
-      "verification_status": "IMPLEMENTED_NOT_TESTED",
+      "verification_status": "REPORTED",
       "dependencies": [],
       "branch": "research/event-intelligence-e0",
       "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
       "assignee": "GPT",
       "created_at": "2026-11-30T18:00:00Z",
       "updated_at": "2026-11-30T23:55:00Z"
+    },
+    {
+      "task_id": "RESEARCH-ENGINE-SEC-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Harden Local Ollama Worker ledger report-path recovery",
+      "status": "active",
+      "priority": "high",
+      "owner": "ChatGPT",
+      "next_action": "Run the new focused worker regression tests and inspect CI only when the user authorizes GitHub Actions; then proceed to the Critic report contract.",
+      "evidence": [
+        "workers/local_ollama_worker/local_factory_worker.py",
+        "workers/local_ollama_worker/test_local_factory_worker.py",
+        "docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
+      ],
+      "verification_status": "PLANNED"
+    },
+    {
+      "task_id": "FACTORY-CORE-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Establish Factory Intelligence Core with durable task ledger",
+      "status": "active",
+      "priority": "critical",
+      "owner": "GPT",
+      "next_action": "Resolve GitHub Actions startup_failure on PR #34 (both workflows had zero jobs); obtain fresh passing test evidence, review journal safety, then plan one manual non-production UPKB integration test. Do not merge automatically.",
+      "evidence": [
+        "docs/FACTORY_INTELLIGENCE_CORE_ROADMAP_2026-12-05.md",
+        "factory_runner/task_ledger.py",
+        "tests/test_task_ledger.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/feature/factory-intelligence-core-foundation-2026-12-05",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34"
+      ],
+      "verification_status": "REPORTED"
     }
   ]
 }

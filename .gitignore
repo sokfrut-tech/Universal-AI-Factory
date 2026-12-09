@@ -1,0 +1,3 @@
+# Local worker runtime state; generated per-task execution ledger is not source data.
+coordination/local_worker/ledger/
+coordination/local_worker/worker.lock

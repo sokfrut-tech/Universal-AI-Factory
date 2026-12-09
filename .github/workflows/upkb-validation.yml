@@ -3,9 +3,9 @@ name: UPKB validation
 on:
   push:
     branches: [main, "feature/upkb-knowledge-base-bootstrap"]
-    paths: ["UPKB/**"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
-    paths: ["UPKB/**"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
   workflow_dispatch:
 
 permissions:
@@ -27,3 +27,5 @@ jobs:
         run: python UPKB/tools/build_context.py --all-checkpointed --output-dir "$RUNNER_TEMP/upkb-context"
       - name: Run negative and positive schema and context contract tests
         run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
+      - name: Run local Ollama worker mock-transport contracts
+        run: python -m unittest discover -s workers/local_ollama_worker -p "test_*.py" -v

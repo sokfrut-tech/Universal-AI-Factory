@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UPKB Independent Research Verification Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "report_id",
+    "research_id",
+    "claim_id",
+    "project_id",
+    "analyst_id",
+    "verifier_id",
+    "upkb_commit",
+    "generated_at",
+    "method",
+    "outcome",
+    "execution_status",
+    "reviewed_source_ids",
+    "evidence",
+    "unverified"
+  ],
+  "properties": {
+    "report_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]+$"
+    },
+    "research_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]+$"
+    },
+    "claim_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]+$"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "analyst_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verifier_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "upkb_commit": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{40}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "method": {
+      "enum": [
+        "primary_source_review",
+        "source_code_review",
+        "reproducible_test",
+        "independent_measurement",
+        "standard_conformance"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED"
+      ]
+    },
+    "execution_status": {
+      "enum": [
+        "completed",
+        "partial",
+        "blocked",
+        "failed"
+      ]
+    },
+    "reviewed_source_ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "unverified": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"outcome": {"const": "PASS"}},
+        "required": ["outcome"]
+      },
+      "then": {
+        "properties": {
+          "execution_status": {"const": "completed"},
+          "unverified": {"maxItems": 0}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"outcome": {"const": "FAIL"}},
+        "required": ["outcome"]
+      },
+      "then": {
+        "properties": {"execution_status": {"const": "completed"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"outcome": {"const": "BLOCKED"}},
+        "required": ["outcome"]
+      },
+      "then": {
+        "properties": {
+          "execution_status": {"enum": ["partial", "blocked", "failed"]}
+        }
+      }
+    }
+  ]
+}
