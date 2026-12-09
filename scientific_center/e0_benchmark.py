@@ -9,7 +9,12 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
+import sys
 from typing import Any, Sequence
+
+_E0_SRC = Path(__file__).resolve().parents[1] / "research" / "EVENT_INTELLIGENCE" / "e0_prototype" / "src"
+if str(_E0_SRC) not in sys.path:
+    sys.path.insert(0, str(_E0_SRC))
 
 from event_intelligence import run_e0_benchmark
 
