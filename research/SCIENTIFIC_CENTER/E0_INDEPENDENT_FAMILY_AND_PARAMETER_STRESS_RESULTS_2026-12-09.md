@@ -2,15 +2,16 @@
 
 Date: 2026-12-09  
 PR: [#42](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42) (Draft; not merged)  
-Evidence run: [Scientific Center E0 Parameter-Held-Out Stress #48305339967](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48305339967)  
-Core validation: [Factory Core & Scientific Center Tests #48305339910](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48305339910)
+Latest evidence run: [Scientific Center E0 Parameter-Held-Out Stress #48395868214](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868214)  
+Core validation: [Factory Core & Scientific Center Tests #48395868301](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868301)  
+UPKB validation: [#48395868338](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868338)
 
 ## Status
 
-- Stress benchmark contract tests: **5/5 passed**.
-- Existing parameter-held-out evaluation: **80 runs** (8 profiles × seeds 2001–2010).
+- Stress benchmark contract tests: **5/5 passed** on latest head `49dd105c6ec8bc37c9c38355d6111c8a2b1a6639`.
+- Parameter-held-out evaluation: **80 runs** (8 profiles × seeds 2001–2010).
 - Independent generator-family evaluation: **20 runs** (10 seeds × linked / negative-control cases).
-- Factory Core, Event Intelligence E0 pytest, UPKB contract tests: **passed** on the same PR merge checkout.
+- Factory Core & Scientific Center tests and UPKB validation: **passed** on the same latest PR head.
 - These are synthetic offline experiments. They do not establish real-world generalization or production readiness.
 
 ## Parameter-held-out results
@@ -23,7 +24,7 @@ The table reports mean metrics over 10 seeds per profile. TRAIN graph F1 is disc
 | delayed_missing_duplicate | 1.0000 | 0.0000 | 0.5650 | 135.84 |
 | delayed_severe_missing | 1.0000 | 0.0000 | 0.4257 | 186.86 |
 | delayed_sparse | 1.0000 | 0.0000 | 0.9990 | 0.00 |
-| latent_common_cause_dense | 0.0000 | 1.0000 | 0.7591 | 80.56 |
+| latent_common_cause_dense | undefined | 1.0000 | 0.7591 | 80.56 |
 | negative_control_dense | undefined | 0.0000 | 0.0000 | 0.00 |
 | regime_shift_early | 1.0000 | 0.0000 | 0.8337 | 0.00 |
 | regime_shift_late | 0.1000 | 0.0000 | 0.0503 | 0.00 |
@@ -55,7 +56,7 @@ A second generator was implemented independently of the original E0 Poisson-styl
 | False graph discoveries (total) | — | 0 |
 | Causal overclaims (total) | 0 | 0 |
 
-* **Negative-control metric caveat:** the negative-control generator intentionally supplies no positive target-event labels. With no positive class, the evaluator's empty-set convention returns precision/recall/F1 = 1.0 for the all-negative case. This is not evidence of positive-event detection accuracy and must not be presented as a perfect classifier. The meaningful negative-control checks here are zero false graph discoveries and zero causal overclaims.
+* **Negative-control metric caveat:** the negative-control generator intentionally supplies no positive target-event labels. Positive-class precision/recall/F1 are therefore `null` (undefined), not 1.0. The meaningful checks are zero false graph discoveries, zero causal overclaims, and specificity/accuracy on the all-negative TEST split.
 
 ### Independence boundary
 
@@ -98,3 +99,20 @@ The negative-control row's undefined metrics are intentional: zero positive labe
 The same empty-class convention has now been applied to TRAIN graph discovery metrics. When scenario truth contains no positive edges (the negative-control profile), TRAIN graph precision/recall/F1 are now `null`, not vacuous 1.0; `false_discoveries` remains the relevant negative-control metric. The parameter profile table above reflects the corrected interpretation. Regression tests assert that the negative-control graph F1 summary has zero defined samples (`n=0`) and a null mean.
 
 This avoids reporting perfect precision/recall/F1 for an empty graph truth set. It does not change the linked-case event-level TEST metrics or the false-discovery count.
+
+
+## Latest leak-boundary hardening and rerun — 2026-12-09
+
+Latest PR head: `49dd105c6ec8bc37c9c38355d6111c8a2b1a6639`.
+
+- The independent cluster generator now emits **empty observed-event attributes**. Episode IDs, member IDs, generator-process tags and causal attribution exist only in the evaluator-side ground-truth sidecar.
+- Positive event labels require a real prior source event with a strict lag in `(10, 14]` seconds and retain its `cause_event_id` only in the sidecar.
+- Tests assert every target event has exactly one sidecar label, positive labels point to a source event in the allowed lag interval, and no evaluator/generator attribution fields leak into observed events.
+- Latest stress workflow: [#48395868214](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868214) — SUCCESS; all five benchmark contract tests passed; 80 parameter-held-out runs and 20 independent-family runs completed.
+- Latest Factory Core & Scientific Center: [#48395868301](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868301) — SUCCESS.
+- Latest UPKB validation: [#48395868338](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868338) — SUCCESS.
+- Latest linked-case event-level TEST means: precision **0.9944**, recall **1.0000**, F1 **0.9971**. Negative-control positive-class metrics are undefined; false discoveries **0**, causal overclaims **0**.
+- Parameter profile results remain as tabulated above. In particular, latent-common-cause graph F1 is undefined because no positive edge exists in its truth graph; its one false discovery/run and 80.56 false alerts/1,000 TEST events are retained as the meaningful warning.
+- Full raw JSON is not retained as an Actions artifact in this run because repository artifact storage was previously exhausted; the workflow logs contain the reproducible aggregate output. Do not claim a downloadable raw benchmark artifact exists.
+
+This remains synthetic evidence from a distinct generator family, but the discovery/evaluation implementation is still shared. Independent evaluator replication and real-world validation remain open.
