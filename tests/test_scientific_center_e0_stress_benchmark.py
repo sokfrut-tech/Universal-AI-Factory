@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import unittest
 
+from event_intelligence import evaluate_scenario_holdout
+from event_intelligence.baseline import deduplicate_events
+from event_intelligence.splits import temporal_split
+from scientific_center.e0_independent_event_audit import score_event_level_test_independently
 from scientific_center.e0_stress_benchmark import (
     PROFILES,
     _iso_to_seconds,
@@ -114,6 +118,40 @@ class E0StressBenchmarkTests(unittest.TestCase):
                     self.assertLessEqual(event_metrics[metric], 1.0)
         self.assertGreaterEqual(report["linked_case"]["mean_train_graph_f1"], 0.8)
         self.assertIn("not event-level TEST", report["metric_semantics"]["train_graph_metrics"])
+
+
+    def test_independent_reference_scorer_matches_e0_and_rejects_tampered_labels(self):
+        bundle = generate_clustered_family_scenario(3011, linked=True)
+        e0 = evaluate_scenario_holdout(bundle)
+        _, _, test_raw = temporal_split(bundle.events)
+        test_events, _ = deduplicate_events(test_raw)
+        history, _ = deduplicate_events(bundle.events)
+        independent = score_event_level_test_independently(
+            bundle,
+            e0.discovered_hypotheses,
+            history,
+            test_events,
+        )
+        self.assertEqual(independent["tp"], e0.event_level_test_metrics["tp"])
+        self.assertEqual(independent["fp"], e0.event_level_test_metrics["fp"])
+        self.assertEqual(independent["fn"], e0.event_level_test_metrics["fn"])
+        self.assertEqual(independent["tn"], e0.event_level_test_metrics["tn"])
+        for metric in ("precision", "recall", "f1", "specificity", "accuracy"):
+            self.assertAlmostEqual(independent[metric], e0.event_level_test_metrics[metric])
+
+        original = bundle.ground_truth["event_label_contract"]["labels"]
+        tampered_truth = dict(bundle.ground_truth)
+        tampered_contract = dict(bundle.ground_truth["event_label_contract"])
+        tampered_contract["labels"] = original[:-1]
+        tampered_truth["event_label_contract"] = tampered_contract
+        tampered_bundle = type(bundle)(bundle.events, bundle.metadata, tampered_truth)
+        with self.assertRaisesRegex(ValueError, "cover all and only"):
+            score_event_level_test_independently(
+                tampered_bundle,
+                e0.discovered_hypotheses,
+                history,
+                test_events,
+            )
 
 
 if __name__ == "__main__":
