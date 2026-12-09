@@ -315,7 +315,7 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
         "metric_semantics": {
             "train_graph_metrics": "TRAIN-discovered hypotheses matched against evaluator-only scenario truth; not event-level TEST precision/recall/F1.",
             "test_window_metrics": "Trigger forecast metrics evaluated on chronological TEST events; calibration uses TRAIN plus VALIDATION.",
-            "event_level_test_metrics": "Per-target-event binary precision/recall/F1 on TEST target events only. Event labels are evaluator-only sidecar records and are never passed to discovery or prediction.",
+            "event_level_test_metrics": "Per-target-event binary precision/recall/F1 on TEST target events only. Event labels are evaluator-only sidecar records and are never passed to discovery or prediction. Empty-positive-class cases use conventional empty-set precision/recall/F1 values and must not be read as positive-class detection accuracy.",
             "prediction_rule": "A TEST target event is predicted positive when a TRAIN-discovered source->target hypothesis has an observed prior source event in its (lag_low, lag_high] interval.",
             "independence_boundary": "The data generator is separately implemented and uses stratified renewal episode clusters rather than the original Poisson generator. It remains synthetic and uses the same E0 evaluator/baseline.",
         },
