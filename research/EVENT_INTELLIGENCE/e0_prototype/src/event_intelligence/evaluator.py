@@ -1,7 +1,7 @@
 """Held-out chronological evaluator and multi-scenario benchmark for Event Intelligence E0."""
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from dataclasses import asdict, dataclass
 import math
 from typing import Any, Sequence
@@ -15,6 +15,7 @@ from .baseline import (
     discover_delayed_associations,
     extract_trigger_outcomes,
     event_seconds,
+    _index_times_by_type,
 )
 from .generator import ScenarioBundle, generate_scenario
 from .splits import temporal_split
@@ -112,7 +113,6 @@ def evaluate_event_level_test_predictions(
 
     known_event_ids = {event.event_id for event in bundle.events}
     label_by_id: dict[str, bool] = {}
-    label_type_by_id: dict[str, str] = {}
     for item in labels:
         if not isinstance(item, dict):
             raise ValueError("event label must be an object")
@@ -128,7 +128,6 @@ def evaluate_event_level_test_predictions(
         if not isinstance(is_positive, bool):
             raise ValueError("event label is_positive must be boolean")
         label_by_id[event_id] = is_positive
-        label_type_by_id[event_id] = target_type
 
     all_target_ids = {
         event.event_id for event in bundle.events if event.event_type in set(target_types)
