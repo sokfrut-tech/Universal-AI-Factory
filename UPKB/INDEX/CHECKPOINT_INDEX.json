@@ -120,6 +120,13 @@
       "path": "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.json",
       "updated_at": "2026-12-09T10:05:00Z",
       "verification_status": "VERIFIED"
+    },
+    {
+      "checkpoint_id": "SCIENTIFIC_CENTER_E0_HELDOUT_STRESS_2026-12-09",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "path": "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md",
+      "updated_at": "2026-12-09T12:22:00Z",
+      "verification_status": "VERIFIED"
     }
   ],
   "note": "Seed project checkpoints after reading each project's latest handoff and refreshing repository/CI/device evidence."
