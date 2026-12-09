@@ -47,3 +47,40 @@
 
 ## Проверка
 GitHub Actions UPKB validation runs #43/#44 завершились SUCCESS на commit `1f02f1cfb2a99c1f31a9a866ac507b1f90c1ded8`. Inventory runs #45–#56 завершились SUCCESS; run #56 проверил source-backed document index на commit `78e9115c792aa05a652100c76fb1f71dc3d962e7`. Run #65 завершился SUCCESS на commit `ae9ff40b1b7f71f7263f75f2e7587fc257107487` после добавления четырёх новых схем и контрактных тестов. Run #70 завершился SUCCESS на checkpoint commit `1aa307619d154792e57b25c4435a36444b924aa1`. После добавления восьми проектных checkpoint run #89 (push) и #90 (pull_request) завершились SUCCESS на commit `ff0e2e8224e7b44cebdb65466697ea40de63890e`: 15 проектов, 51 индексированная запись, 7 схем и 9 positive/negative contract tests. Run #116 SUCCESS: 15 проектов, 57 записей, 15 context packets, 19 тестов. Run #140/#141 SUCCESS на commit `dbbc267b79e5e0675ee515357a6c5634187d93f1`: 15 проектов, 59 индексированных записей, 7 схем, 15 context packets и 28 тестов. Runs #147/#148 SUCCESS на commit `c821b048de739ef542d8fc3cb94865f05e062ea8`: 8 схем, 15 context packets, 29 тестов; добавлен контракт метаданных execution report. Между ними runs #138/#139 выявили неверный regex для `.md` пути в новом resolver; исправление подтверждено зелёными #140/#141. Это подтверждает builder и контракты CI, но не означает полноту исходной инвентаризации или интеграцию живых агентов.
+
+
+## Research Engine Phase 4 — Critic Gate (implementation checkpoint, 2026-11-29)
+
+Добавлена Draft 2020-12 схема `critic_report.schema.json`, отдельный offline `tools/critic_gate.py` и интеграция Critic Gate перед Independent Verifier в `evidence_gate.py`. Новые claim-level поля связывают результат критики с research/claim/project IDs, analyst/critic IDs, SHA-256 отчёта и точным 40-символьным UPKB commit snapshot. Для `verifier_status: independent_pass` схема теперь требует успешный `critic_status: no_issue_found`, ссылку и digest отчёта критика, а также `reviewed_upkb_commit`.
+
+Critic Gate проверяет схему, digest, metadata, различие analyst/critic, точный snapshot commit, безопасный путь внутри `ARTIFACTS/RESEARCH_CRITIQUE/` (включая symlink escape), и покрытие всех claim evidence refs. Только `NO_ISSUE_FOUND` без unresolved items даёт Critic PASS. `CHALLENGE`, `INCONCLUSIVE`, `BLOCKED`, отсутствующий/подменённый отчёт и неполное покрытие не проходят. Independent Verifier теперь обязан ссылаться на тот же snapshot commit, что и Critic. Critic PASS не заменяет verifier PASS и не аутентифицирует личность модели/агента.
+
+Добавлены положительные и отрицательные контрактные тесты на digest, identity, metadata, commit binding, source coverage, missing reports, unsafe paths, symlink escape, unresolved challenges и обязательность Critic перед Evidence Gate. **Тесты и UPKB validator на этой ревизии не запускались**: изменения находятся в отдельной ветке без PR, CI не запускался. Реализация присутствует в исходниках, но до подтверждения тестов её статус — IMPLEMENTED/UNVERIFIED, не VERIFIED. Для последующей проверки требуется явное разрешение на локальный запуск тестов или на создание PR, которое автоматически запустит GitHub Actions.
+
+
+### Gate Semantics v1 — implementation checkpoint (2026-11-29)
+
+На отдельной ревизии Critic/Evidence Gate добавлена единая семантика результатов:
+- Critic `CHALLENGE` при корректном отчёте и совпадающем claim status даёт `FAIL`; `INCONCLUSIVE` и `BLOCKED` дают `BLOCKED`.
+- Verifier `FAIL` с `execution_status: completed` сохраняется как `FAIL`; неполное/заблокированное выполнение остаётся `BLOCKED`. Схема отчёта закрепляет это различие.
+- Агрегация использует приоритет `FAIL > BLOCKED > PASS`; `NOT_REQUESTED` не превращается в PASS и не блокирует смешанный набор с проверенными записями.
+- Исследование показывает challenge до запуска/завершения verifier; CLI разделяет failed и blocked records.
+
+Добавлены regression tests для этих переходов и агрегации. Изменения находятся в ветке `feat/research-engine-critic-contract-2026-11-29`, commit `99229084133b58a50513b2cd6075be1a4273bb5a`. Исходники повторно прочитаны через GitHub после записи. **Тесты и validator не запускались; CI не запускался. Статус IMPLEMENTED / UNVERIFIED.**
+
+
+### 2026-11-29 — verifier FAIL must be artifact-backed
+
+Static review found that a claim-level `verifier_status: failed` could previously return FAIL before the verifier artifact was loaded. Fixed on the Critic branch: both `independent_pass` and `failed` now require a verifier report reference, digest, valid schema, identity/project/snapshot binding, and complete evidence-source coverage. A completed report outcome must match the claim status. Missing report or missing source coverage is BLOCKED; digest/schema/metadata/outcome mismatch is FAIL. The research schema now requires analyst/verifier IDs and both Critic/verifier artifact references and digests for either completed verifier status. Six regression tests were added. Source was re-fetched for static confirmation only; no tests/validator/CI were run. Keep status IMPLEMENTED / UNVERIFIED until runtime tests pass.
+
+
+### Validator robustness note — 2026-11-29
+
+The Critic branch includes fail-closed handling for malformed index documents and records. validate_upkb.py reports malformed master/agent/secondary indexes, constrains MASTER_INDEX paths to files inside UPKB, excludes schema-invalid Research and Environment records from dependent lookups, and handles invalid path/Unicode/JSON loading errors without silently treating them as valid data. A static audit also fixed a Python syntax defect in the validator and added a syntax-compilation regression test. **These changes have not been runtime-tested; status remains IMPLEMENTED / UNVERIFIED until local tests and the validator are executed.**
+
+
+MASTER_INDEX references are additionally constrained to existing files inside UPKB/INDEX; a path resolving elsewhere under UPKB is rejected. This is source-level hardening and remains unverified until local execution.
+
+Validator cross-reference maps now exclude Research, Experiment and Environment records with any record-level error, including duplicate identity and unknown project_id, not just JSON Schema failures. Regression coverage added for invalid Research foreign-key exclusion. This source-level change remains unverified until local tests are run.
+
+MASTER_INDEX references reject absolute paths, parent traversal and backslashes, and must resolve to existing files under UPKB/INDEX. A regression test covers parent traversal. This has not been runtime-tested.

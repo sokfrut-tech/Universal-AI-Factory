@@ -27,6 +27,10 @@ def load_schema(name):
 class ContextBuilderContractTests(unittest.TestCase):
     COMMIT = "a" * 40
 
+    def test_upkb_validator_source_compiles(self):
+        source = (ROOT / "tools" / "validate_upkb.py").read_text(encoding="utf-8")
+        compile(source, str(ROOT / "tools" / "validate_upkb.py"), "exec")
+
     def make_root(self, base, include_readme=True, checkpoint_path="PROJECTS/P1/CHECKPOINT.json"):
         root = Path(base) / "UPKB"
         (root / "CORE").mkdir(parents=True)
@@ -330,6 +334,46 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("unknown research_id", result.stdout)
 
+    def test_validator_rejects_master_index_path_traversal(self):
+        def mutate(index_dir):
+            path = index_dir / "MASTER_INDEX.json"
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["projects_index"] = "../INDEX/PROJECT_INDEX.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+        result = self._run_validator_with_index_changes(mutate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("MASTER_INDEX: projects_index contains an unsafe index path", result.stdout)
+
+    def test_validator_excludes_research_with_unknown_project_from_foreign_keys(self):
+        def mutate(index_dir):
+            research_path = index_dir / "RESEARCH_INDEX.json"
+            research = json.loads(research_path.read_text(encoding="utf-8"))
+            research["records"] = [{
+                "research_id": "RES-INVALID-PROJECT", "project_id": "PROJECT-DOES-NOT-EXIST",
+                "title": "Invalid project reference", "source": "https://example.org/project",
+                "source_date": "2026-11-28", "project_scope": ["PROJECT-DOES-NOT-EXIST"],
+                "summary": "This record must not satisfy experiment foreign keys.",
+                "adoption_status": "under-review", "verification_status": "REPORTED",
+            }]
+            research_path.write_text(json.dumps(research), encoding="utf-8")
+            experiment_path = index_dir / "EXPERIMENT_INDEX.json"
+            experiment = json.loads(experiment_path.read_text(encoding="utf-8"))
+            experiment["records"] = [{
+                "experiment_id": "EXP-INVALID-RESEARCH", "research_id": "RES-INVALID-PROJECT",
+                "project_id": "UNIVERSAL_AI_FACTORY", "hypothesis": "Check invalid FK filtering.",
+                "baseline": "baseline@1", "source_revisions": [
+                    {"component": "model", "revision": "v1", "kind": "model_revision"}
+                ],
+                "environment_id": None, "status": "PLANNED",
+                "planned_at": "2026-11-28T10:00:00Z", "owner": "test",
+                "metrics": [], "repetitions": 1, "artifacts": [],
+            }]
+            experiment_path.write_text(json.dumps(experiment), encoding="utf-8")
+        result = self._run_validator_with_index_changes(mutate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("unknown project_id 'PROJECT-DOES-NOT-EXIST'", result.stdout)
+        self.assertIn("unknown research_id 'RES-INVALID-PROJECT'", result.stdout)
+
     def test_validator_rejects_claim_with_unknown_source_reference(self):
         def mutate(index_dir):
             path = index_dir / "RESEARCH_INDEX.json"
@@ -371,6 +415,12 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
                     "importance": "high", "evidence_refs": ["SRC-1"],
                     "confidence": "high", "verifier_status": "independent_pass",
                     "analyst_id": "AGENT-A", "verifier_id": "AGENT-A",
+                    "critic_id": "CRITIC-C", "critic_status": "no_issue_found",
+                    "critic_report_ref": "ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json",
+                    "critic_report_sha256": "b" * 64,
+                    "reviewed_upkb_commit": "a" * 40,
+                    "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json",
+                    "verification_report_sha256": "c" * 64,
                 }],
             }]
             path.write_text(json.dumps(document), encoding="utf-8")

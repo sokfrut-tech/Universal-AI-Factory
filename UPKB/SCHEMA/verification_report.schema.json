@@ -103,23 +103,33 @@
   "allOf": [
     {
       "if": {
-        "properties": {
-          "outcome": {
-            "const": "PASS"
-          }
-        },
-        "required": [
-          "outcome"
-        ]
+        "properties": {"outcome": {"const": "PASS"}},
+        "required": ["outcome"]
       },
       "then": {
         "properties": {
-          "execution_status": {
-            "const": "completed"
-          },
-          "unverified": {
-            "maxItems": 0
-          }
+          "execution_status": {"const": "completed"},
+          "unverified": {"maxItems": 0}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"outcome": {"const": "FAIL"}},
+        "required": ["outcome"]
+      },
+      "then": {
+        "properties": {"execution_status": {"const": "completed"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"outcome": {"const": "BLOCKED"}},
+        "required": ["outcome"]
+      },
+      "then": {
+        "properties": {
+          "execution_status": {"enum": ["partial", "blocked", "failed"]}
         }
       }
     }

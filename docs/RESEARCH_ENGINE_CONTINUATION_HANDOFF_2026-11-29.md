@@ -1,7 +1,8 @@
 # Research Engine — Universal Continuation Handoff
 **Updated:** 2026-11-29  
 **Repository:** sokfrut-tech/Universal-AI-Factory  
-**Working branch:** docs/research-engine-v1-spec-2026-11-28  
+**Current Critic implementation branch:** feat/research-engine-critic-contract-2026-11-29
+**Foundation branch / PR #32 head:** docs/research-engine-v1-spec-2026-11-28  
 **Pull request:** [#32 — Research Engine evidence and experiment foundation](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32)  
 **Status:** open draft; not merged. main remains unchanged.
 
@@ -172,7 +173,12 @@ Do not conflate lifecycle with task execution status or evidence confidence. Pre
 
 ## 8. Prioritized continuation plan
 
-### Phase 4 — current package in progress
+### Phase 4 — Critic contract implementation
+- [x] Added Critic report schema, claim-level bindings, deterministic Critic Gate and Evidence Gate integration on a separate branch.
+- [x] Added Critic positive/negative contract tests, including snapshot binding and symlink escape.
+- [ ] Run focused tests and UPKB validation after explicit approval.
+
+### Previous worker hardening — verification pending
 - [x] Re-inspected the current branch head, PR #32 and UPKB start/security protocol.
 - [x] Confirmed the ledger path-traversal issue in both startup reconciliation and terminal-report existence checks.
 - [x] Added repository-contained report-path resolution and regression tests for traversal, absolute paths, malformed locations and symlink escape.
@@ -181,16 +187,14 @@ Do not conflate lifecycle with task execution status or evidence confidence. Pre
 - [ ] Implement Critic report schema, deterministic gate and tests. The Critic must never grant VERIFIED; NO_ISSUE_FOUND means only that the review found no challenge under its declared method.
 - [ ] Integrate Critic report integrity and unresolved challenges with Evidence Gate.
 
-### Next package — Phase 4 contracts and deterministic tests
+### Next package — verify Critic and worker contracts
 1. Re-fetch current PR head and inspect the full current diff.
 2. Review the path-hardening diff and run the focused worker regression tests when the user authorizes CI or a safe local test environment.
-3. Add Critic report schema and deterministic gate, preserving legacy compatibility.
-4. Bind each Critic report to exact research ID, claim ID, project ID, analyst ID, critic ID and UPKB commit.
-5. Require source coverage for the claim's evidence refs; reject unknown source IDs and same analyst/critic identity.
-6. Treat CHALLENGE as a hard block; treat NO_ISSUE_FOUND as review-only, never as verification.
-7. Add positive/negative tests for wrong claim/project/commit, missing source refs, same analyst/critic identity, unresolved challenge, hash mismatch and report substitution.
-8. Update Evidence Gate and documentation in one bundled commit. No model calls.
-9. Stop before CI/dispatch unless explicitly authorized; report exact commands not run.
+3. Review the current Critic schema, gate, Evidence Gate integration and test fixture updates.
+4. Run focused `python -m unittest UPKB.tests.test_evidence_gate -v` and `python UPKB/tools/validate_upkb.py` only after explicit approval in a safe local environment.
+5. Fix any failures, then run the full UPKB contract suite.
+6. If local verification passes, ask before opening/updating a PR because UPKB changes on PR trigger GitHub Actions.
+7. No model calls, no agent dispatch, no Ollama.
 
 ### Later packages
 - Phase 5: experiment trace/metrics/repeated-trial aggregation and recovery states.
@@ -209,3 +213,106 @@ A phase is complete only when code/schema/docs are on the intended branch; legac
 
 ---
 **Integrity note:** this document is a continuation map, not proof that Phase 4 or later phases are implemented. External candidates and unexecuted tests remain explicitly marked as such.
+
+
+## 11. Addendum — Critic Gate implementation branch (2026-11-29)
+
+The active implementation branch is now `feat/research-engine-critic-contract-2026-11-29`, created from the Research Engine foundation branch. It has no pull request. PR #32 remains open as a separate draft on `docs/research-engine-v1-spec-2026-11-28`; neither PR #32 nor `main` was changed by the Critic work.
+
+Phase 4 code is present but unverified:
+- `UPKB/SCHEMA/critic_report.schema.json`
+- additive claim-level Critic fields in `UPKB/SCHEMA/research.schema.json`
+- `UPKB/tools/critic_gate.py`
+- Critic-before-verifier integration in `UPKB/tools/evidence_gate.py`
+- schema registration in `UPKB/tools/validate_upkb.py`
+- positive/negative cases in `UPKB/tests/test_evidence_gate.py`
+- README and detailed plan in `UPKB/README.md` and `docs/RESEARCH_ENGINE_CRITIC_PHASE4_IMPLEMENTATION_PLAN_2026-11-29.md`
+
+The verifier report is now bound to the same `reviewed_upkb_commit` as the Critic report. This is a declared snapshot-consistency check, not authenticated proof of agent identity or execution.
+
+No tests, validator, CI, build, model, Ollama or device operation was run for this branch. Before any PR is opened or updated, obtain explicit user authorization because the UPKB workflow runs on PR updates. Do not treat source inspection as runtime verification.
+
+
+## 12. Addendum — Gate Semantics v1 (2026-11-29)
+
+Latest active branch head: `99229084133b58a50513b2cd6075be1a4273bb5a`.
+
+Gate result semantics were tightened:
+- A valid Critic `CHALLENGE` is `FAIL`; `INCONCLUSIVE` / `BLOCKED` are `BLOCKED`. The report outcome must match claim-level `critic_status`.
+- A completed verifier `FAIL` is preserved as `FAIL`; verifier `BLOCKED` or non-completed execution remains `BLOCKED`. The verification report schema now enforces completed execution for FAIL and non-completed execution for BLOCKED.
+- Aggregate precedence is `FAIL > BLOCKED > PASS`. `NOT_REQUESTED` is excluded from aggregation and remains the result when nothing was gated.
+- Research evaluation surfaces Critic challenge before verifier completion; CLI output separates failed and blocked records.
+
+Updated files: Critic Gate, Evidence Gate, verification report schema and Evidence Gate tests. The new regression cases cover these transitions and aggregation. Repository files were fetched again after writes and expected changes were confirmed.
+
+**Verification remains pending:** no Python tests, UPKB validator, context packet build, model execution or GitHub Actions run. No PR exists for this branch. `main` remains at `88c4ef20da973535fa3dbc536b2e221674d1322e`; PR #32 remains a separate draft on the foundation branch. The current package is IMPLEMENTED / UNVERIFIED.
+
+Next safe step: run the focused Critic/Evidence Gate tests and UPKB validator in a local environment without network/CI; if local execution is still unavailable, report the environment blocker rather than treating source inspection as a pass. Ask separately before opening a PR.
+
+
+### 2026-11-29 — verifier FAIL must be artifact-backed
+
+Static review found that a claim-level `verifier_status: failed` could previously return FAIL before the verifier artifact was loaded. Fixed on the Critic branch: both `independent_pass` and `failed` now require a verifier report reference, digest, valid schema, identity/project/snapshot binding, and complete evidence-source coverage. A completed report outcome must match the claim status. Missing report or missing source coverage is BLOCKED; digest/schema/metadata/outcome mismatch is FAIL. The research schema now requires analyst/verifier IDs and both Critic/verifier artifact references and digests for either completed verifier status. Six regression tests were added. Source was re-fetched for static confirmation only; no tests/validator/CI were run. Keep status IMPLEMENTED / UNVERIFIED until runtime tests pass.
+
+
+## 13. Addendum — Critic/Verifier separation and validator hardening (2026-11-29)
+
+The active Critic branch received one consolidated hardening follow-up:
+- All three declared roles (analyst, critic, verifier) must be pairwise distinct. Critic Gate checks analyst/critic; Evidence Gate checks the three-way relationship before validating the verifier result.
+- Verification report paths now follow the same strict three-component .json path contract as Critic reports, including traversal/backslash/depth/extension rejection and resolved-path containment.
+- Schema-invalid research records are excluded from secondary cross-reference and Evidence Gate processing in validate_upkb.py; schema errors are emitted first, preventing malformed claims/sources structures from being passed into the gate.
+- Added a negative regression test for critic/verifier identity collision.
+
+Code commits: 8e92c88f982a9798b5f409f337855ead6e8ab93a, 2eb75b2114a0640a3edfa19a925e23ff3c56e2d4, afc6d690227368bc0181550f5dfd681055e3966c, 6e2cac4a5dd2899c44d4a9c96ac4ce264f223887.
+
+Important: this is source-level implementation only. No tests or validator were executed. Runtime status remains IMPLEMENTED / UNVERIFIED. Next action when a local archive/worktree is available: run focused Evidence/Critic tests, then python UPKB/tools/validate_upkb.py, then full UPKB tests only if both pass. Do not start CI or open/update a PR without separate approval. main, PR #32, production workflows, Jarvis runtime, devices, bridges and model services remain untouched.
+
+
+## 14. Addendum — validator syntax correction and malformed-index fail-closed behavior (2026-11-29)
+
+A static reread found that UPKB/tools/validate_upkb.py contained a literal escaped newline between two Python set declarations, which would cause a SyntaxError before validation could start. Fixed the declarations and added test_upkb_validator_source_compiles to UPKB/tests/test_upkb_validation.py.
+
+The same validator revision also:
+- rejects non-string project evidence statuses without attempting unhashable set membership;
+- reports malformed or missing MASTER_INDEX, AGENT_INDEX and secondary index documents explicitly;
+- resolves MASTER_INDEX references and requires the final target to remain inside UPKB;
+- excludes schema-invalid Environment records from environment foreign-key resolution;
+- excludes schema-invalid Research records from the research foreign-key map and Evidence Gate;
+- catches Unicode decoding, invalid path value and symlink-resolution failures as load errors.
+
+Commits: 878217c57a27d095dcfd67165171993061dda8ad and 58c07449cbb853c8a2fed8c47221a63055c27835.
+
+**Verification is still pending.** The updated validator and test source were re-fetched and inspected, but no Python tests, validator, context builder or CI were executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. No PR was opened, no merge occurred, and main was not changed. Next step: run the focused UPKB test suite and validator in a local checkout only; do not use GitHub Actions as a substitute.
+
+A further path review tightened MASTER_INDEX validation: every configured index path must resolve to an existing file inside UPKB/INDEX (not just anywhere inside UPKB). Commit: e87c85ed2be176083e0810265a4247226b19f0f7. No tests or CI were run.
+
+
+## 15. Addendum — Critic abstention and schema/filesystem failure handling (2026-11-29)
+
+Critic Gate now blocks a NO_ISSUE_FOUND report if its abstentions array is non-empty. This prevents a reviewer from acknowledging unverified portions and nevertheless allowing the claim to proceed. Evidence Gate and Critic Gate also catch path resolution/read failures and invalid JSON Schema definitions (jsonschema SchemaError) and return explicit closed statuses rather than unhandled exceptions.
+
+New tests cover Critic abstentions and invalid Critic/verifier schemas. A duplicate CHALLENGE test was removed.
+
+Commits: fc4eb40877ef2090fc0d6705740f9fa3fb04aa19, 301cc0b0210f0ea650d7fbfd283c79e2649a85a8, f241e7bca1453600f4f1927b6d48f1bf70836a70, 7a79724731802203b5bc5c22dc3bfc824be21fe4.
+
+The source/test files were re-fetched and inspected. No tests, UPKB validator, context builder, model execution or CI were run. Runtime status remains IMPLEMENTED / UNVERIFIED. Next local verification should run the Critic/Evidence tests and UPKB validator; do not open/update a PR or trigger CI without explicit approval.
+
+## 16. Addendum — exclude all invalid records from foreign-key maps (2026-11-29)
+
+Validator invalid-record tracking now spans the full record pass, including identity and project_id checks before schema validation. Any record-level error excludes that Research, Experiment or Environment record from downstream cross-reference maps. Added a regression test proving an invalid Research record with an unknown project_id cannot satisfy an Experiment's research_id foreign key. Commits: 42871dd3b3efd8755fccbf9b54eda522664afbd0 and 710f13e98c02c498b027a14f3486e7c4bcb873d7. No tests, validator, context builder or CI were executed; status remains IMPLEMENTED / UNVERIFIED.
+
+## 17. Addendum — MASTER_INDEX path traversal rejection (2026-11-29)
+
+MASTER_INDEX path validation now rejects absolute paths, '..' components and backslashes before resolving the target; the target must still resolve to an existing file within UPKB/INDEX. A regression test covers parent traversal. Commits: f1e9760d6b1079031bd706b5baba2cb8c4f44bec and 48d7fde0aa764b09b8cb29d625fe6da0112e65a9. No tests, validator or CI were executed. Runtime status remains IMPLEMENTED / UNVERIFIED.
+
+
+## 18. Addendum — standalone Evidence Gate index validation (2026-11-29)
+
+A static review found that the standalone `evidence_gate.py` CLI could treat a malformed research index as an empty index: a missing/non-array `records` field or non-object record entries were silently skipped, potentially returning exit code 0 / `NOT_REQUESTED`. The CLI now fails closed with exit code 2 for malformed index structure, invalid UTF-8, unavailable/invalid research schema, or any research record that fails the Research JSON Schema. A genuinely valid empty `records: []` index remains `NOT_REQUESTED` with exit code 0.
+
+Added five CLI regression tests covering missing records array, non-object entries, schema-invalid records, invalid UTF-8, and valid empty index. Commits: `d3ee9fcdd7434b23f9928920b4fb35595415347b` and `072b60d21ff50cb7e7d6799b0f6dfe6712d2c72e`.
+
+The source and test changes have been written to the Critic branch but have **not** been executed. Runtime status remains **IMPLEMENTED / UNVERIFIED**. Do not trigger GitHub Actions or update/open a PR without separate approval.
+
+
+The invalid-UTF-8 regression fixture was corrected to contain an actual raw `0xFF` byte rather than the printable JSON escape sequence. Test-source-only correction: `cd2d7e9f57796e2007ab06b2652679bad0936782`. No tests were run.

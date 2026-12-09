@@ -395,6 +395,42 @@
             "null"
           ],
           "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "critic_status": {
+          "enum": [
+            "pending",
+            "no_issue_found",
+            "challenge",
+            "inconclusive",
+            "blocked"
+          ]
+        },
+        "critic_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "critic_report_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^ARTIFACTS/RESEARCH_CRITIQUE/[A-Z0-9][A-Z0-9._:-]*\\.json$"
+        },
+        "critic_report_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "reviewed_upkb_commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-fA-F0-9]{40}$"
         }
       },
       "allOf": [
@@ -402,7 +438,7 @@
           "if": {
             "properties": {
               "verifier_status": {
-                "const": "independent_pass"
+                "enum": ["independent_pass", "failed"]
               }
             },
             "required": [
@@ -411,11 +447,29 @@
           },
           "then": {
             "required": [
+              "analyst_id",
               "verifier_id",
               "verification_report_ref",
-              "verification_report_sha256"
+              "verification_report_sha256",
+              "critic_id",
+              "critic_status",
+              "critic_report_ref",
+              "critic_report_sha256",
+              "reviewed_upkb_commit"
             ],
             "properties": {
+              "analyst_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "verifier_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "critic_id": {
+                "type": "string",
+                "minLength": 1
+              },
               "evidence_refs": {
                 "minItems": 1
               },
@@ -423,6 +477,18 @@
                 "type": "string"
               },
               "verification_report_sha256": {
+                "type": "string"
+              },
+              "critic_status": {
+                "const": "no_issue_found"
+              },
+              "critic_report_ref": {
+                "type": "string"
+              },
+              "critic_report_sha256": {
+                "type": "string"
+              },
+              "reviewed_upkb_commit": {
                 "type": "string"
               }
             }
