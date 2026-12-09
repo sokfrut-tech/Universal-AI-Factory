@@ -151,7 +151,7 @@ class EvidenceGateTests(unittest.TestCase):
         self.record["claims"][0]["verifier_id"] = "ANALYST-A"
         result = verify_claim(self.record, self.record["claims"][0], self.root)
         self.assertEqual("BLOCKED", result["status"])
-        self.assertIn("identities are identical", result["reasons"][0])
+        self.assertIn("must all be distinct", result["reasons"][0])
 
     def test_missing_report_is_blocked(self):
         self.report_path.unlink()
@@ -234,7 +234,10 @@ class EvidenceGateTests(unittest.TestCase):
             outside_path = Path(outside) / "external.json"
             outside_path.write_text(self.critic_path.read_text(encoding="utf-8"), encoding="utf-8")
             self.critic_path.unlink()
-            self.critic_path.symlink_to(outside_path)
+            try:
+                self.critic_path.symlink_to(outside_path)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
             result = verify_critique(self.record, self.record["claims"][0], self.root)
             self.assertEqual("FAIL", result["status"])
             self.assertIn("outside UPKB", result["reasons"][0])
@@ -304,7 +307,7 @@ class EvidenceGateTests(unittest.TestCase):
         self.record["claims"][0]["verification_report_sha256"] = self.digest()
         result = verify_claim(self.record, self.record["claims"][0], self.root)
         self.assertEqual("FAIL", result["status"])
-        self.assertIn("rejected the claim", result["reasons"][0])
+        self.assertIn("does not match", result["reasons"][0])
 
     def test_verifier_blocked_outcome_is_blocked(self):
         self.report["outcome"] = "BLOCKED"
@@ -391,7 +394,7 @@ class EvidenceGateTests(unittest.TestCase):
         claim = self.record["claims"][0]
         claim["verifier_status"] = "failed"
         self.report["outcome"] = "FAIL"
-        self.report["reviewed_source_ids"] = []
+        self.report["reviewed_source_ids"] = ["SRC-OTHER"]
         self.write_report()
         claim["verification_report_sha256"] = self.digest()
         result = verify_claim(self.record, claim, self.root)
@@ -421,6 +424,12 @@ class EvidenceGateTests(unittest.TestCase):
             )
 
     def test_upkb_validator_blocks_verified_claim_without_report_artifact(self):
+        valid_critic = dict(self.critic_report)
+        valid_critic["project_id"] = "UNIVERSAL_AI_FACTORY"
+        valid_critic["research_id"] = "RES-GATE-1"
+        critic_bytes = (json.dumps(valid_critic, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        critic_hash = hashlib.sha256(critic_bytes).hexdigest()
+
         record = {
             "research_id": "RES-GATE-1", "project_id": "UNIVERSAL_AI_FACTORY",
             "title": "Evidence gate integration", "source": "https://example.org",
@@ -432,12 +441,21 @@ class EvidenceGateTests(unittest.TestCase):
                 "claim_id": "CLM-1", "statement": "A claim with a missing report.",
                 "importance": "critical", "evidence_refs": ["SRC-1"],
                 "confidence": "high", "verifier_status": "independent_pass",
-                "analyst_id": "ANALYST-A", "verifier_id": "VERIFIER-B",
+                "analyst_id": "ANALYST-A",
+                "critic_status": "no_issue_found", "critic_id": "CRITIC-C",
+                "critic_report_ref": "ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json",
+                "critic_report_sha256": critic_hash,
+                "reviewed_upkb_commit": "b" * 40,
+                "verifier_id": "VERIFIER-B",
                 "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-MISSING.json",
                 "verification_report_sha256": "a" * 64,
             }],
         }
-        result = self._run_validator(record)
+        result = self._run_validator(
+            record,
+            critic_report_bytes=critic_bytes,
+            critic_report_path="ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json",
+        )
         self.assertNotEqual(0, result.returncode)
         self.assertIn("Evidence Gate BLOCKED", result.stdout)
 

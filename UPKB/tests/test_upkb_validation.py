@@ -415,6 +415,12 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
                     "importance": "high", "evidence_refs": ["SRC-1"],
                     "confidence": "high", "verifier_status": "independent_pass",
                     "analyst_id": "AGENT-A", "verifier_id": "AGENT-A",
+                    "critic_id": "CRITIC-C", "critic_status": "no_issue_found",
+                    "critic_report_ref": "ARTIFACTS/RESEARCH_CRITIQUE/CRIT-1.json",
+                    "critic_report_sha256": "b" * 64,
+                    "reviewed_upkb_commit": "a" * 40,
+                    "verification_report_ref": "ARTIFACTS/RESEARCH_VERIFICATION/VRPT-1.json",
+                    "verification_report_sha256": "c" * 64,
                 }],
             }]
             path.write_text(json.dumps(document), encoding="utf-8")
