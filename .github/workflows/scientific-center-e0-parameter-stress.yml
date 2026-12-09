@@ -51,7 +51,9 @@ jobs:
           for name, result in report["profile_results"].items():
               train = result["train_graph_metrics"]
               test = result["test_window_metrics"]
-              print(f"| {name} | {train['f1']['mean']:.4f} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
+              f1_mean = train["f1"]["mean"]
+              f1_text = f"{f1_mean:.4f}" if f1_mean is not None else "undefined"
+              print(f"| {name} | {f1_text} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
           PY
           python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
@@ -62,7 +64,9 @@ jobs:
           for name, result in report["profile_results"].items():
               train = result["train_graph_metrics"]
               test = result["test_window_metrics"]
-              print(f"| {name} | {train['f1']['mean']:.4f} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
+              f1_mean = train["f1"]["mean"]
+              f1_text = f"{f1_mean:.4f}" if f1_mean is not None else "undefined"
+              print(f"| {name} | {f1_text} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
           PY
       - name: Run independent renewal-cluster family holdout
         env:
