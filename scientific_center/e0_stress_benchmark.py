@@ -302,9 +302,14 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
             })
     negative = [row for row in rows if not row["linked"]]
     positive = [row for row in rows if row["linked"]]
-    def event_metric_mean(group: list[dict[str, Any]], key: str) -> float:
-        values = [row["event_level_test"][key] for row in group if row.get("event_level_test") is not None]
-        return statistics.fmean(values) if values else 0.0
+    def event_metric_mean(group: list[dict[str, Any]], key: str) -> float | None:
+        values = [
+            row["event_level_test"][key]
+            for row in group
+            if row.get("event_level_test") is not None
+            and row["event_level_test"].get(key) is not None
+        ]
+        return statistics.fmean(values) if values else None
     return {
         "schema_version": "1.0.0",
         "benchmark_id": "EVENT-INTELLIGENCE-E0-INDEPENDENT-CLUSTER-FAMILY-HOLDOUT",
@@ -315,7 +320,7 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
         "metric_semantics": {
             "train_graph_metrics": "TRAIN-discovered hypotheses matched against evaluator-only scenario truth; not event-level TEST precision/recall/F1.",
             "test_window_metrics": "Trigger forecast metrics evaluated on chronological TEST events; calibration uses TRAIN plus VALIDATION.",
-            "event_level_test_metrics": "Per-target-event binary precision/recall/F1 on TEST target events only. Event labels are evaluator-only sidecar records and are never passed to discovery or prediction. Empty-positive-class cases use conventional empty-set precision/recall/F1 values and must not be read as positive-class detection accuracy.",
+            "event_level_test_metrics": "Per-target-event binary precision/recall/F1 on TEST target events only. Event labels are evaluator-only sidecar records and are never passed to discovery or prediction. Positive-class precision/recall/F1 are null when TEST has no positive labels; inspect positive_support and specificity/accuracy instead.",
             "prediction_rule": "A TEST target event is predicted positive when a TRAIN-discovered source->target hypothesis has an observed prior source event in its (lag_low, lag_high] interval.",
             "independence_boundary": "The data generator is separately implemented and uses stratified renewal episode clusters rather than the original Poisson generator. It remains synthetic and uses the same E0 evaluator/baseline.",
         },
