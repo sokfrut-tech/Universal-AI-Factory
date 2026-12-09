@@ -6,7 +6,7 @@
       "checkpoint_id": "UPKB_FACTORY_BOOTSTRAP_2026-11-24",
       "project_id": "UNIVERSAL_AI_FACTORY",
       "path": "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/CHECKPOINT.json",
-      "updated_at": "2026-12-09T09:40:00Z",
+      "updated_at": "2026-12-09T10:15:00Z",
       "verification_status": "VERIFIED"
     },
     {
@@ -118,8 +118,8 @@
       "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
       "project_id": "UNIVERSAL_AI_FACTORY",
       "path": "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.json",
-      "updated_at": "2026-11-30T23:55:00Z",
-      "verification_status": "REPORTED"
+      "updated_at": "2026-12-09T10:05:00Z",
+      "verification_status": "VERIFIED"
     }
   ],
   "note": "Seed project checkpoints after reading each project's latest handoff and refreshing repository/CI/device evidence."

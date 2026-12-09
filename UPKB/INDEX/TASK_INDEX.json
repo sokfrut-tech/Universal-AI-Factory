@@ -248,10 +248,10 @@
       "task_id": "FACTORY-EVENT-INTEL-E0",
       "project_id": "UNIVERSAL_AI_FACTORY",
       "title": "Audit and validate Event Intelligence E0 research prototype",
-      "status": "active",
+      "status": "completed",
       "priority": "high",
       "owner": "GPT",
-      "next_action": "Integrate E0 benchmark into Scientific Center MVP and verify all tests in CI.",
+      "next_action": "Evaluate non-sensitive read-only Factory telemetry export for E1 benchmark calibration.",
       "evidence": [
         "research/EVENT_INTELLIGENCE/TECHNICAL_SPEC_E0.md",
         "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/EVENT_INTELLIGENCE_CHECKPOINT_2026-11-30.md",
@@ -264,15 +264,20 @@
         "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/schema.py",
         "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
         "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/splits.py",
-        "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py"
+        "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/baseline.py",
+        "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/evaluator.py",
+        "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0.py",
+        "research/EVENT_INTELLIGENCE/e0_prototype/tests/test_e0_baseline.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/38",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/40"
       ],
-      "verification_status": "REPORTED",
+      "verification_status": "VERIFIED",
       "dependencies": [],
-      "branch": "research/event-intelligence-e0",
+      "branch": "main",
       "checkpoint_id": "FACTORY_EVENT_INTELLIGENCE_E0_2026-11-30",
-      "assignee": "GPT",
+      "assignee": "Antigravity",
       "created_at": "2026-11-30T18:00:00Z",
-      "updated_at": "2026-11-30T23:55:00Z"
+      "updated_at": "2026-12-09T10:05:00Z"
     },
     {
       "task_id": "RESEARCH-ENGINE-SEC-001",
@@ -319,14 +324,32 @@
       "status": "completed",
       "priority": "critical",
       "owner": "Antigravity",
-      "next_action": "Extend federated adapters and Event Intelligence E0 evaluators after MVP PR passes CI on main.",
+      "next_action": "Maintain held-out E0 calibration and federated adapters in CI.",
       "evidence": [
         "scientific_center/__init__.py",
         "scientific_center/federated_query.py",
         "scientific_center/pipeline.py",
         "scientific_center/cli.py",
         "tests/test_scientific_center_mvp.py",
-        "docs/SCIENTIFIC_CENTER_MVP_2026-12-09.md"
+        "docs/SCIENTIFIC_CENTER_MVP_2026-12-09.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/39",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/40"
+      ],
+      "verification_status": "VERIFIED"
+    },
+    {
+      "task_id": "FACTORY-CORE-PHASE2-EXECUTOR",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Implement Phase 2 isolated disposable-workspace patch executor",
+      "status": "completed",
+      "priority": "high",
+      "owner": "Antigravity",
+      "next_action": "Review OS/container network namespace enforcement if running third-party build steps.",
+      "evidence": [
+        "docs/ISOLATED_PATCH_EXECUTOR_PHASE2_BRIEF_2026-11-05.md",
+        "docs/ISOLATED_PATCH_EXECUTOR_PHASE2_CHECKPOINT_2026-12-09.md",
+        "factory_runner/isolated_executor.py",
+        "tests/test_isolated_executor.py"
       ],
       "verification_status": "VERIFIED"
     }
