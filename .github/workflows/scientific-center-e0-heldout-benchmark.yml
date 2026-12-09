@@ -1,0 +1,50 @@
+name: Scientific Center E0 Held-Out Benchmark
+
+on:
+  pull_request:
+    paths:
+      - "scientific_center/**"
+      - "research/EVENT_INTELLIGENCE/e0_prototype/**"
+      - "tests/test_scientific_center_e0_benchmark.py"
+      - ".github/workflows/scientific-center-e0-heldout-benchmark.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scientific_center/**"
+      - "research/EVENT_INTELLIGENCE/e0_prototype/**"
+      - "tests/test_scientific_center_e0_benchmark.py"
+      - ".github/workflows/scientific-center-e0-heldout-benchmark.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  e0-heldout-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install benchmark dependencies
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
+      - name: Run benchmark report contract tests
+        run: python -m unittest discover -s tests -p "test_scientific_center_e0_benchmark.py" -v
+      - name: Run 30-seed E0 held-out benchmark
+        env:
+          PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
+        run: |
+          SEEDS="$(seq -s, 1001 1030)"
+          python -m scientific_center.e0_benchmark --seeds "$SEEDS" --output e0-heldout-benchmark.json
+      - name: Upload E0 benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: e0-heldout-benchmark
+          path: e0-heldout-benchmark.json
+          if-no-files-found: error
+          retention-days: 14
