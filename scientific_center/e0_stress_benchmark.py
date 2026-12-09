@@ -198,39 +198,51 @@ def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBu
         raw.append((rng.uniform(0.0, horizon), "target.y", {"process": "uniform_background", "index": index}))
     raw.sort(key=lambda item: (item[0], item[1], json.dumps(item[2], sort_keys=True)))
     events: list[Event] = []
+    episode_by_event_id: dict[str, int] = {}
+    cluster_by_event_id: dict[str, bool] = {}
     for index, (seconds, event_type, attributes) in enumerate(raw):
+        event_id = f"cluster-family-{seed:08d}-{index:08d}"
         event = Event(
-            event_id=f"cluster-family-{seed:08d}-{index:08d}",
+            event_id=event_id,
             event_time=_iso(seconds),
             ingest_time=_iso(seconds + rng.uniform(0.0, 2.0)),
             entity_id=event_type.split(".")[0],
             event_type=event_type,
             source="synthetic-e0-independent-cluster-family",
-            attributes=attributes,
+            # No episode, member, or generator-process metadata is exposed to
+            # the observed stream. All attribution stays in the truth sidecar.
+            attributes={},
         )
         validate_event(event)
         events.append(event)
+        if attributes.get("process") == "renewal_cluster" and isinstance(attributes.get("episode"), int):
+            episode_by_event_id[event_id] = int(attributes["episode"])
+            cluster_by_event_id[event_id] = True
+        else:
+            cluster_by_event_id[event_id] = False
+
     source_events_by_episode: dict[int, list[Event]] = {}
     for event in events:
-        if event.event_type == "source.x" and event.attributes.get("process") == "renewal_cluster":
-            episode = int(event.attributes["episode"])
+        episode = episode_by_event_id.get(event.event_id)
+        if event.event_type == "source.x" and episode is not None:
             source_events_by_episode.setdefault(episode, []).append(event)
 
     event_labels: list[dict[str, Any]] = []
     for event in events:
         if event.event_type != "target.y":
             continue
-        episode_value = event.attributes.get("episode")
+        episode_value = episode_by_event_id.get(event.event_id)
         is_positive = False
         cause_event_id = None
-        if linked and event.attributes.get("process") == "renewal_cluster" and isinstance(episode_value, int):
+        if linked and cluster_by_event_id.get(event.event_id, False) and episode_value is not None:
             candidates = source_events_by_episode.get(episode_value, [])
-            prior_sources = [
+            target_seconds = _iso_to_seconds(event.event_time)
+            valid_causes = [
                 source_event for source_event in candidates
-                if _iso_to_seconds(source_event.event_time) < _iso_to_seconds(event.event_time)
+                if 10.0 < target_seconds - _iso_to_seconds(source_event.event_time) <= 14.0
             ]
-            if prior_sources:
-                cause = max(prior_sources, key=lambda source_event: source_event.event_time)
+            if valid_causes:
+                cause = max(valid_causes, key=lambda source_event: source_event.event_time)
                 is_positive = True
                 cause_event_id = cause.event_id
         label = {
