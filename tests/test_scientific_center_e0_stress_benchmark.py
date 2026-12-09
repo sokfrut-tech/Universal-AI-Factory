@@ -71,6 +71,11 @@ class E0StressBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["linked_case"]["causal_overclaims_total"], 0)
         for row in report["runs"]:
             event_metrics = row["event_level_test"]
+            if not row["linked"]:
+                self.assertTrue(event_metrics["empty_positive_class"])
+                self.assertTrue(event_metrics["empty_positive_prediction_set"])
+            else:
+                self.assertFalse(event_metrics["empty_positive_class"])
             self.assertIsNotNone(event_metrics)
             self.assertEqual(event_metrics["metric_scope"], "chronological_TEST_target_events_only")
             self.assertGreater(event_metrics["test_target_events"], 0)
