@@ -160,9 +160,27 @@ def evaluate_event_level_test_predictions(
     fp = sum(1 for truth, pred in zip(y_true, y_pred) if truth == 0 and pred == 1)
     fn = sum(1 for truth, pred in zip(y_true, y_pred) if truth == 1 and pred == 0)
     tn = sum(1 for truth, pred in zip(y_true, y_pred) if truth == 0 and pred == 0)
-    precision = tp / (tp + fp) if tp + fp else (1.0 if tp + fp + fn == 0 else 0.0)
-    recall = tp / (tp + fn) if tp + fn else 1.0
-    f1 = (2.0 * precision * recall / (precision + recall)) if precision + recall else 0.0
+    positive_support = tp + fn
+    predicted_positive_support = tp + fp
+    # Positive-class precision/recall/F1 are undefined when the TEST split
+    # contains no positive labels. Do not turn a vacuous all-negative result
+    # into a misleading perfect positive-class score.
+    precision = (
+        tp / predicted_positive_support
+        if predicted_positive_support
+        else (0.0 if positive_support else None)
+    )
+    recall = tp / positive_support if positive_support else None
+    if positive_support:
+        resolved_precision = precision if precision is not None else 0.0
+        resolved_recall = recall if recall is not None else 0.0
+        f1 = (
+            2.0 * resolved_precision * resolved_recall / (resolved_precision + resolved_recall)
+            if resolved_precision + resolved_recall
+            else 0.0
+        )
+    else:
+        f1 = None
     specificity = tn / (tn + fp) if tn + fp else 1.0
     accuracy = (tp + tn) / len(y_true) if y_true else 0.0
     return {
@@ -172,7 +190,10 @@ def evaluate_event_level_test_predictions(
         "target_event_types": list(target_types),
         "test_target_events": len(y_true),
         "positive_labels": sum(y_true),
+        "positive_support": positive_support,
+        "negative_support": len(y_true) - positive_support,
         "predicted_positives": sum(y_pred),
+        "predicted_positive_support": predicted_positive_support,
         "empty_positive_class": sum(y_true) == 0,
         "empty_positive_prediction_set": sum(y_pred) == 0,
         "tp": tp,
