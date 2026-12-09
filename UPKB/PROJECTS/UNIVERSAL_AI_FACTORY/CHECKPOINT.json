@@ -1,7 +1,7 @@
 {
   "checkpoint_id": "UPKB_FACTORY_BOOTSTRAP_2026-11-24",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Merged PRs #37-#40 into main: verified Scientific Center MVP + Task Evidence v1 ledger gate (392adc31), Event Intelligence E0 baseline & held-out epistemic gates (4eede5ec), and implemented Phase 2 disposable-workspace patch executor (factory_runner/isolated_executor.py) with adversarial containment tests.",
+  "last_successful_step": "Merged PRs #37-#40 into main: verified Scientific Center MVP + Task Evidence v1 ledger gate (392adc31), Event Intelligence E0 baseline & held-out epistemic gates (4eede5ec), and implemented Phase 2 disposable-workspace patch executor (factory_runner/isolated_executor.py) with adversarial containment tests. Draft PR #42 adds E0 parameter-held-out stress (80 runs) and an independent renewal-cluster generator-family holdout (20 runs); see research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md. This work is not merged into main.",
   "last_commit": "4eede5ec2fb6d748b3675296deec4b8be164bc3a",
   "last_verified_build": null,
   "last_test_result": "Full verification across UPKB validation/tests, factory_runner + task_ledger + patch_validator + isolated_executor + Scientific Center MVP unit tests, 20 E0 pytest tests, provider contract tests, local Ollama worker tests, capability registry checks, and CLI smoke test.",
@@ -14,14 +14,16 @@
   ],
   "active_tasks": [
     "Await user installation and testing of Gemeni PR #152 APK (3c221f78a30cebdb40e94a88d83514d3548b9c86097a822aaa22bd39a727e3e4) on physical OPPO PGEM10.",
-    "Continue canonical source investigation for FOREST_LTE and IMAGE_TRANSLATOR_RU."
+    "Continue canonical source investigation for FOREST_LTE and IMAGE_TRANSLATOR_RU.",
+    "Continue Event Intelligence evaluation with evaluator-only event/edge activity labels so TEST-window event-level precision/recall/F1 can be measured without label leakage."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
     "Review OS/container network namespace sandboxing if running untrusted third-party build steps beyond process-isolated stdlib profiles.",
-    "Advance Event Intelligence E1 telemetry calibration with non-sensitive read-only Factory logs."
+    "Advance Event Intelligence E1 telemetry calibration with non-sensitive read-only Factory logs.",
+    "Investigate E0 false discoveries under dense latent common-cause conditions and weak TRAIN recovery under late regime shifts; do not tune on the held-out seeds."
   ],
-  "next_action": "Verify Phase 2 isolated patch executor and UPKB updates through all CI workflows and merge cleanly into main.",
+  "next_action": "Complete latest PR #42 CI verification, then design a leakage-audited evaluator-only event-label contract and evaluate a new event-level TEST metric on independent synthetic families.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -51,9 +53,12 @@
     "factory_runner/isolated_executor.py",
     "tests/test_isolated_executor.py",
     "docs/SCIENTIFIC_CENTER_MVP_2026-12-09.md",
-    "docs/ISOLATED_PATCH_EXECUTOR_PHASE2_CHECKPOINT_2026-12-09.md"
+    "docs/ISOLATED_PATCH_EXECUTOR_PHASE2_CHECKPOINT_2026-12-09.md",
+    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48300770487"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-12-09T10:15:00Z",
-  "updated_by": "Antigravity"
+  "updated_at": "2026-12-09T12:22:00Z",
+  "updated_by": "GPT"
 }
