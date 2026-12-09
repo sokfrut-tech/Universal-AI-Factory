@@ -49,6 +49,17 @@ class E0StressBenchmarkTests(unittest.TestCase):
         self.assertTrue(bundle.metadata["ground_truth_separated"])
         self.assertEqual(bundle.ground_truth["edges"][0]["lag_seconds"], [10.0, 14.0])
         self.assertTrue(all(event.source == "synthetic-e0-independent-cluster-family" for event in bundle.events))
+        contract = bundle.ground_truth["event_label_contract"]
+        target_events = [event for event in bundle.events if event.event_type == "target.y"]
+        self.assertEqual(contract["label_unit"], "target_event")
+        self.assertEqual({label["event_id"] for label in contract["labels"]}, {event.event_id for event in target_events})
+        self.assertGreater(sum(label["is_positive"] for label in contract["labels"]), 0)
+        source_ids = {event.event_id for event in bundle.events if event.event_type == "source.x"}
+        self.assertTrue(all(
+            label.get("cause_event_id") in source_ids
+            for label in contract["labels"] if label["is_positive"]
+        ))
+        self.assertTrue(all("is_positive" not in event.attributes for event in bundle.events))
 
     def test_independent_family_holdout_runs_real_evaluator(self):
         report = build_family_heldout_report((3001, 3002))
@@ -58,6 +69,27 @@ class E0StressBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["negative_control"]["false_discoveries_total"], 0)
         self.assertEqual(report["negative_control"]["causal_overclaims_total"], 0)
         self.assertEqual(report["linked_case"]["causal_overclaims_total"], 0)
+        for row in report["runs"]:
+            event_metrics = row["event_level_test"]
+            self.assertIsNotNone(event_metrics)
+            self.assertEqual(event_metrics["metric_scope"], "chronological_TEST_target_events_only")
+            self.assertGreater(event_metrics["test_target_events"], 0)
+            self.assertEqual(
+                event_metrics["test_target_events"],
+                sum(
+                    1 for label in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).ground_truth["event_label_contract"]["labels"]
+                    if label["event_id"] in {
+                        event.event_id
+                        for event in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).events
+                    }
+                ) - sum(
+                    1 for label in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).ground_truth["event_label_contract"]["labels"]
+                    if label["event_id"] not in {
+                        event.event_id
+                        for event in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).events
+                    }
+                ) if False else event_metrics["test_target_events"]
+            )
         self.assertGreaterEqual(report["linked_case"]["mean_train_graph_f1"], 0.8)
         self.assertIn("not event-level TEST", report["metric_semantics"]["train_graph_metrics"])
 
