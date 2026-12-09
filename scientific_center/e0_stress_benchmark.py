@@ -144,7 +144,7 @@ def build_stress_report(seeds: Sequence[int]) -> dict[str, Any]:
         "profile_count": len(PROFILES),
         "total_runs": len(all_runs),
         "metric_semantics": {
-            "train_graph_metrics": "Hypotheses discovered on TRAIN are matched to scenario-level evaluator truth; not TEST-window precision/recall/F1.",
+            "train_graph_metrics": "Hypotheses discovered on TRAIN are matched to scenario-level evaluator truth; not TEST-window precision/recall/F1. When scenario truth has no positive edges, positive-class precision/recall/F1 are null; inspect false_discoveries instead.",
             "test_window_metrics": "Brier skill, false alerts and lead time are computed only on chronological TEST events; calibration uses TRAIN plus VALIDATION.",
             "regime_shift": "Change-point diagnostic uses the full series and is not a held-out-only metric.",
             "generalization_boundary": "This is parameter-held-out evaluation within existing synthetic scenario families, not independent scenario-family or real-world validation.",
@@ -318,7 +318,7 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
         "seeds": list(seed_values),
         "total_runs": len(rows),
         "metric_semantics": {
-            "train_graph_metrics": "TRAIN-discovered hypotheses matched against evaluator-only scenario truth; not event-level TEST precision/recall/F1.",
+            "train_graph_metrics": "TRAIN-discovered hypotheses matched against evaluator-only scenario truth; not event-level TEST precision/recall/F1. When scenario truth has no positive edges, positive-class precision/recall/F1 are null; inspect false_discoveries instead.",
             "test_window_metrics": "Trigger forecast metrics evaluated on chronological TEST events; calibration uses TRAIN plus VALIDATION.",
             "event_level_test_metrics": "Per-target-event binary precision/recall/F1 on TEST target events only. Event labels are evaluator-only sidecar records and are never passed to discovery or prediction. Positive-class precision/recall/F1 are null when TEST has no positive labels; inspect positive_support and specificity/accuracy instead.",
             "prediction_rule": "A TEST target event is predicted positive when a TRAIN-discovered source->target hypothesis has an observed prior source event in its (lag_low, lag_high] interval.",
