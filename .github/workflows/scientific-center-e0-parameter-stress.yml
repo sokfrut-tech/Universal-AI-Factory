@@ -73,18 +73,13 @@ jobs:
           from pathlib import Path
           from scientific_center.e0_stress_benchmark import build_family_heldout_report
           report = build_family_heldout_report(tuple(range(3001, 3011)))
-          Path("benchmark-artifacts/independent-family-heldout.json").write_text(
-              json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          print(json.dumps({key: value for key, value in report.items() if key != "runs"}, indent=2, sort_keys=True))
-          PY
-          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          report = json.load(open("benchmark-artifacts/independent-family-heldout.json", encoding="utf-8"))
-          print("## Independent synthetic family holdout")
-          print(f"- Seeds: {report['seeds']}; runs: {report['total_runs']}")
-          print(f"- Negative-control false discoveries: {report['negative_control']['false_discoveries_total']}")
-          print(f"- Linked-case mean TRAIN graph F1: {report['linked_case']['mean_train_graph_f1']:.4f}")
-          print(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}")
-          print(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}")
+          summary = {key: value for key, value in report.items() if key != "runs"}
+          print(json.dumps(summary, indent=2, sort_keys=True))
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write("## Independent synthetic family holdout\\n")
+              output.write(f"- Seeds: {report['seeds']}; runs: {report['total_runs']}\\n")
+              output.write(f"- Negative-control false discoveries: {report['negative_control']['false_discoveries_total']}\\n")
+              output.write(f"- Linked-case mean TRAIN graph F1: {report['linked_case']['mean_train_graph_f1']:.4f}\\n")
+              output.write(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}\\n")
+              output.write(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}\\n")
           PY
