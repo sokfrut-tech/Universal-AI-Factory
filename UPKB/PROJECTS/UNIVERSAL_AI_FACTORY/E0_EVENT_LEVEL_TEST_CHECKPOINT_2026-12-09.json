@@ -1,0 +1,45 @@
+{
+  "checkpoint_id": "SCIENTIFIC_CENTER_E0_EVENT_LEVEL_TEST_2026-12-09",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "Added evaluator-only per-target-event label contract v1.0.0 to the independent renewal-cluster generator family and a chronological TEST-only event predictor/evaluator. On initial 10-seed/20-run family holdout, linked-case mean event-level TEST precision=0.9944, recall=0.9938, F1=0.9939; mean TRAIN graph F1=1.0000; mean TEST Brier skill=0.7734; negative-control false discoveries=0 and causal overclaims=0. Negative-control event metrics use empty-positive-class conventions and are explicitly flagged.",
+  "last_commit": "5395aa7e89e0fb98dc14e9a608f2744a0684c675",
+  "last_verified_build": null,
+  "last_test_result": "Initial event-level label contract and metrics passed benchmark run 48305059551. Empty-positive-class flags and corresponding assertions were added afterwards; latest full CI still pending.",
+  "known_problems": [
+    "All event-level metrics are from synthetic data and a simulator-generated evaluator-only sidecar; no real-world validation.",
+    "Negative-control precision/recall/F1=1.0 is an empty-positive-class convention because there are no positive labels and no positive predictions; not positive-class detection accuracy.",
+    "The same E0 discovery/evaluator implementation is used; independent evaluator replication remains future work.",
+    "The earlier E0 weaknesses remain: latent common-cause dense false discoveries, late regime-shift graph recovery weakness, and false-alert burden under missing/duplicate corruption."
+  ],
+  "active_tasks": [
+    "Verify latest PR #42 Core, UPKB and benchmark CI after event-label/empty-class semantics changes.",
+    "Review per-run event-level confusion matrices and add stronger adversarial tests for label coverage, duplicate labels, unknown IDs, and boundary lag semantics."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Build an independent event-level evaluator implementation for cross-checking.",
+    "Evaluate on externally sourced, provenance-reviewed data before making real-world claims."
+  ],
+  "next_action": "Wait for latest PR #42 checks, then record final event-level metrics and add adversarial label-contract tests before broadening benchmark families.",
+  "required_files": [
+    "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/evaluator.py",
+    "scientific_center/e0_stress_benchmark.py",
+    "tests/test_scientific_center_e0_stress_benchmark.py",
+    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md"
+  ],
+  "required_access": [
+    "GitHub read/write access to sokfrut-tech/Universal-AI-Factory Actions and Draft PR #42."
+  ],
+  "environment_state": [
+    "Work remains on feat/scientific-center-e0-heldout-benchmark-2026-12-09b / Draft PR #42.",
+    "main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48305059551",
+    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md"
+  ],
+  "verification_status": "REPORTED",
+  "updated_at": "2026-12-09T12:50:00Z",
+  "updated_by": "GPT"
+}
