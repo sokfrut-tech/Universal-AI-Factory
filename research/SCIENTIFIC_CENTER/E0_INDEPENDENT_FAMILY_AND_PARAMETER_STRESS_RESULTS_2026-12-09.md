@@ -116,3 +116,15 @@ Latest PR head: `49dd105c6ec8bc37c9c38355d6111c8a2b1a6639`.
 - Full raw JSON is not retained as an Actions artifact in this run because repository artifact storage was previously exhausted; the workflow logs contain the reproducible aggregate output. Do not claim a downloadable raw benchmark artifact exists.
 
 This remains synthetic evidence from a distinct generator family, but the discovery/evaluation implementation is still shared. Independent evaluator replication and real-world validation remain open.
+
+
+## Independent scorer cross-check — 2026-12-09
+
+A separate reference scorer is now implemented in `scientific_center/e0_independent_event_audit.py`. It recomputes event-level TEST predictions and confusion counts without importing the E0 event-level scorer. A differential test verifies exact TP/FP/FN/TN agreement and checks that incomplete/tampered sidecar labels are rejected.
+
+- Latest benchmark contract tests: **6/6 passed** in [run #48396533019](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396533019).
+- Latest Factory Core & Scientific Center tests: [#48396532979](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396532979) — SUCCESS.
+- Latest standard E0 benchmark: [#48396532976](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396532976) — SUCCESS.
+- Latest UPKB validation: [#48396533029](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396533029) — SUCCESS.
+
+This is an independently coded metric/prediction cross-check, not an independent scientific replication: it consumes the same synthetic stream, sidecar truth, and TRAIN-discovered hypotheses. External datasets and a separate discovery algorithm remain future work.
