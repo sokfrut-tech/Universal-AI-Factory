@@ -84,14 +84,6 @@ class E0StressBenchmarkTests(unittest.TestCase):
             self.assertLessEqual(event_metrics["recall"], 1.0)
             self.assertGreaterEqual(event_metrics["f1"], 0.0)
             self.assertLessEqual(event_metrics["f1"], 1.0)
-- sum(
-                    1 for label in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).ground_truth["event_label_contract"]["labels"]
-                    if label["event_id"] not in {
-                        event.event_id
-                        for event in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).events
-                    }
-                ) if False else event_metrics["test_target_events"]
-            )
         self.assertGreaterEqual(report["linked_case"]["mean_train_graph_f1"], 0.8)
         self.assertIn("not event-level TEST", report["metric_semantics"]["train_graph_metrics"])
 
