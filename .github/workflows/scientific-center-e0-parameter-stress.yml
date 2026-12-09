@@ -74,6 +74,10 @@ jobs:
           from scientific_center.e0_stress_benchmark import build_family_heldout_report
           report = build_family_heldout_report(tuple(range(3001, 3011)))
           summary = {key: value for key, value in report.items() if key != "runs"}
+          from pathlib import Path
+          Path("benchmark-artifacts/independent-family-heldout.json").write_text(
+              json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+          )
           print(json.dumps(summary, indent=2, sort_keys=True))
           with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
               output.write("## Independent synthetic family holdout" + chr(10))
@@ -83,3 +87,10 @@ jobs:
               output.write(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}" + chr(10))
               output.write(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}" + chr(10))
           PY
+
+      - name: Upload reproducible E0 benchmark JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: scientific-center-e0-heldout-benchmarks
+          path: benchmark-artifacts/*.json
+          retention-days: 30
