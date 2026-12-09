@@ -41,10 +41,3 @@ jobs:
         run: |
           SEEDS="$(seq -s, 1001 1030)"
           python -m scientific_center.e0_benchmark --seeds "$SEEDS" --output e0-heldout-benchmark.json
-      - name: Upload E0 benchmark report
-        uses: actions/upload-artifact@v4
-        with:
-          name: e0-heldout-benchmark
-          path: e0-heldout-benchmark.json
-          if-no-files-found: error
-          retention-days: 14
