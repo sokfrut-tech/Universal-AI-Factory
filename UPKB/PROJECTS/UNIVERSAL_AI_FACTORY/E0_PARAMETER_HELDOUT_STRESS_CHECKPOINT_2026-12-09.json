@@ -1,0 +1,51 @@
+{
+  "checkpoint_id": "SCIENTIFIC_CENTER_E0_HELDOUT_STRESS_2026-12-09",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "Implemented parameter-held-out E0 stress benchmark (8 profiles × 10 seeds = 80 runs) and an independently implemented stratified renewal/cluster generator-family holdout (10 seeds × 2 conditions = 20 runs) in Draft PR #42. Benchmarks execute the existing E0 evaluator and emit metrics to GitHub Actions job summaries. The markdown report retains detailed metric semantics and caveats.",
+  "last_commit": "1df32ff7345af0487ae9a919e592c7e38c172740",
+  "last_verified_build": null,
+  "last_test_result": "At earlier PR head 9ca8e71, E0 parameter stress and independent family workflows passed; latest head 1df32ff benchmark workflows passed, but UPKB validation and Factory Core tests failed because CHECKPOINT_INDEX pointed to a Markdown report instead of a schema-valid JSON checkpoint. Correcting index target in this commit. Latest OGAM ARM64 build independent.",
+  "known_problems": [
+    "E0 remains synthetic and uses the same evaluator/baseline across families; independent generator family is not real-world validation.",
+    "TRAIN graph F1 is not event-level TEST precision/recall/F1. Evaluator-only event/edge activity labels and leakage audit remain future work.",
+    "Dense latent-common-cause cases produce false discoveries; late regime-shift graph recovery is weak.",
+    "Previous 80-run profile metrics are documented in research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md; latest rerun metrics must be read from GitHub Actions job summary before claiming new values."
+  ],
+  "active_tasks": [
+    "Repair and re-run UPKB validation and Factory Core & Scientific Center tests after correcting the checkpoint index path.",
+    "Retrieve latest benchmark job summaries and compare profile metrics without tuning against held-out seeds.",
+    "Design evaluator-only event/edge activity labels with explicit train/validation/test leakage boundaries."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Add real-world or externally generated event datasets only after provenance, licensing, privacy and labeling review.",
+    "Do not promote E0 benchmark claims beyond synthetic generator-level validation."
+  ],
+  "next_action": "Run full PR #42 checks after the checkpoint JSON/index correction; then review the independent-family metrics and build a leakage-audited event-level TEST evaluation contract.",
+  "required_files": [
+    "scientific_center/e0_stress_benchmark.py",
+    "tests/test_scientific_center_e0_stress_benchmark.py",
+    ".github/workflows/scientific-center-e0-parameter-stress.yml",
+    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md",
+    "UPKB/INDEX/CHECKPOINT_INDEX.json",
+    "UPKB/tools/validate_upkb.py"
+  ],
+  "required_access": [
+    "GitHub read/write access to sokfrut-tech/Universal-AI-Factory Actions and Draft PR #42."
+  ],
+  "environment_state": [
+    "All changes remain on feat/scientific-center-e0-heldout-benchmark-2026-12-09b / Draft PR #42.",
+    "main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267857",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267815",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267894",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267890",
+    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md"
+  ],
+  "verification_status": "REPORTED",
+  "updated_at": "2026-12-09T12:40:00Z",
+  "updated_by": "GPT"
+}
