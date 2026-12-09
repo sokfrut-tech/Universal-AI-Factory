@@ -1,0 +1,50 @@
+name: Factory Core & Scientific Center Tests
+
+on:
+  pull_request:
+    paths:
+      - "factory_runner/**"
+      - "scientific_center/**"
+      - "research/EVENT_INTELLIGENCE/**"
+      - "tests/**"
+      - "UPKB/SCHEMA/**"
+      - "UPKB/tools/**"
+      - ".github/workflows/factory-core-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "factory_runner/**"
+      - "scientific_center/**"
+      - "research/EVENT_INTELLIGENCE/**"
+      - "tests/**"
+      - "UPKB/SCHEMA/**"
+      - "UPKB/tools/**"
+      - ".github/workflows/factory-core-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5" "pytest>=8.0"
+      - name: Run factory_runner, patch validator, and Scientific Center MVP tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Run Event Intelligence E0 pytest suite
+        env:
+          PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
+        run: pytest research/EVENT_INTELLIGENCE/e0_prototype/tests -v
+      - name: Run UPKB contract tests
+        run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v

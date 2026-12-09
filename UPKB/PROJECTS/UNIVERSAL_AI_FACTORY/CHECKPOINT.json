@@ -1,66 +1,59 @@
 {
   "checkpoint_id": "UPKB_FACTORY_BOOTSTRAP_2026-11-24",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Upgraded jarvis_ru_dpo.jsonl to 60 conversational ChatML pairs (soup data lint OK Cohen d=-0.029, 0.8% length diff), trained 3B DPO (run_20261127_174220_1d57c21e), Dolphin 1.5B DPO v2 (run_20261127_174839_0138ecf4), and 3B ORPO (run_20261127_175424_b60ab36a, val_loss=1.1639) on RTX 4050; exported Q8_0 GGUFs (jarvis-ru-3b-orpo-q8_0.gguf SHA-256 2508E49D...) and verified ORPO was first model to stop accepting password storage on Quality Gate.",
-  "last_commit": "16d41d793de58a10b7a7aff8bbf9dbcc4605da20",
+  "last_successful_step": "Merged PRs #33-#36, #32, #11, #12, #37 (Critic Gate Phase 4), and #38 (Event Intelligence E0) into main after resolving Actions selected-actions policy; wired Task Evidence Contract v1 into factory_runner/task_ledger.py and implemented Scientific Center MVP (scientific_center/) consolidating FRA-251 & FRA-252.",
+  "last_commit": "189f326f84b650906eef9d869c4595e03a3f9796",
   "last_verified_build": null,
-  "last_test_result": "All 63 local Python unit tests PASSED; Soup ORPO 3B (Loss 2.7774->1.1569, GPU peak 4.1/6.0 GB) eliminated password-storage acceptance on Ollama Quality Gate while keeping direct style and cache safety (4/7 strict regex gate; rare hex/term facts deferred to RAFT/RAG + larger corpus).",
+  "last_test_result": "UPKB validation + 107 UPKB tests, 13 Event Intelligence E0 pytest tests, factory_runner task ledger & patch validator tests, 34 provider contract tests, 15 local Ollama worker tests, capability registry checks (17 capabilities), and Scientific Center MVP E2E tests PASS on feat/scientific-center-mvp-and-ledger-gate.",
   "known_problems": [
     "FOREST_LTE and IMAGE_TRANSLATOR_RU still lack confirmed canonical source repositories; context remains REPORTED.",
-    "Physical OPPO Find X6 Pro (PGEM10) runtime validation for updated Gemeni PR #152 3D APK (362216E8...) and Soup GGUF models remains pending user device testing.",
-    "On 60 preference pairs, 1.5B/3B weights alone do not retain rare exact hex/terminology facts (47 47 55 46, Exact Layer Streaming) without RAG/RAFT context or a 300+ sample SFT/ORPO corpus.",
-    "Upstream Gemeni (#152) and OGAM (#12) Draft PRs remain open pending user device acceptance."
+    "Physical OPPO Find X6 Pro (PGEM10) runtime validation for updated Gemeni PR #152 APK (3c221f78a30cebdb40e94a88d83514d3548b9c86097a822aaa22bd39a727e3e4) and Soup GGUF models remains pending user device testing.",
+    "Upstream Gemeni (#152) and OGAM (#12/#2) Draft PRs remain open pending user device acceptance.",
+    "Live Claude/Gemini provider HTTP transports remain intentionally fail-closed behind ALLOW_LIVE_PROVIDERS=true."
   ],
   "active_tasks": [
-    "Await user installation and testing of Gemeni PR #152 3D APK (362216E8...) and Soup GGUF models (jarvis-ru-3b-orpo-q8_0.gguf / jarvis-dolphin3-1.5b-dpo-q8_0.gguf) on physical OPPO PGEM10.",
-    "Expand SFT/ORPO/RAFT corpus to 300+ samples and wire RAG context evaluation into Quality Gate.",
-    "Continue canonical source investigation for FOREST_LTE and IMAGE_TRANSLATOR_RU.",
-    "Implement FACTORY-CORE-001: append-only task ledger and staged Factory Intelligence Core roadmap in draft PR #34; awaiting runnable CI evidence and review."
+    "Await user installation and testing of Gemeni PR #152 APK (3c221f78a30cebdb40e94a88d83514d3548b9c86097a822aaa22bd39a727e3e4) on physical OPPO PGEM10.",
+    "Continue canonical source investigation for FOREST_LTE and IMAGE_TRANSLATOR_RU."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Quantize jarvis-ru-3b-orpo to mobile Q4_K_M and validate on OPPO PGEM10 inside Jarvis Ai.",
-    "Populate UPKB RESEARCH_INDEX and ENVIRONMENT_INDEX with verified local worker & Soup workstation evidence.",
-    "Diagnose AVTOY PR #78/#81 CI failures from detailed logs."
+    "Evaluate Phase 2 isolated patch executor containment tests when authorized.",
+    "Advance Event Intelligence E0 benchmark baselines using real non-sensitive telemetry after holdout calibration."
   ],
-  "next_action": "Resolve GitHub Actions startup_failure for PR #34 (both root unit tests and UPKB validation had zero jobs); obtain fresh passing test evidence, review lock/hash-chain behavior, then plan one manual non-production UPKB integration test. Do not merge automatically.",
+  "next_action": "Merge PR for feat/scientific-center-mvp-and-ledger-gate once CI passes on all workflows and keep all post-merge checks on main green.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
     "UPKB/CORE/SECURITY.md",
     "UPKB/INDEX/MASTER_INDEX.json",
     "UPKB/INDEX/PROJECT_INDEX.json",
-    "training/soup/README.md",
-    "training/soup/scripts/eval_jarvis_ollama.py",
-    "workers/local_ollama_worker/local_factory_worker.py"
+    "factory_runner/task_ledger.py",
+    "scientific_center/pipeline.py",
+    "scientific_center/federated_query.py",
+    "docs/SCIENTIFIC_CENTER_MVP_2026-12-09.md"
   ],
   "required_access": [
     "Read/write access to sokfrut-tech repositories, local loopback Ollama (127.0.0.1:11434), and physical OPPO runtime feedback from owner."
   ],
   "environment_state": [
-    "Workstation GPU: NVIDIA GeForce RTX 4050 Laptop GPU (6141 MiB VRAM); isolated Soup venv at c:/Users/user/Desktop/codex/soup_env (not in git).",
-    "Local loopback Ollama (http://127.0.0.1:11434) registered qwen3.5:4b, jarvis-ru-05b-soup, jarvis-ru-3b-soup, jarvis-ru-3b-dpo, jarvis-ru-3b-orpo, jarvis-dolphin3-15b-soup, and jarvis-dolphin3-15b-dpo at zero API cost (unloaded after benchmark).",
-    "All trained checkpoints and GGUF artifacts kept strictly outside git in C:/Users/user/Desktop/codex/soup_runs/."
+    "Workstation GPU: NVIDIA GeForce RTX 4050 Laptop GPU (6141 MiB VRAM); isolated Soup env and Jarvis PC Studio (ACE-Step 1.5 + Silero TTS) outside git.",
+    "All trained checkpoints and GGUF artifacts kept strictly outside git.",
+    "GitHub Actions selected-actions fixed on Universal-AI-Factory; 0 stale PRs open on Universal-AI-Factory."
   ],
   "evidence": [
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/19",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/20",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/21",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/23",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/26",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/28",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/29",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/30",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/31",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/16d41d793de58a10b7a7aff8bbf9dbcc4605da20",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/46012149060",
-    "https://github.com/sokfrut-tech/Gemeni/actions/runs/46008128130",
-    "https://github.com/sokfrut-tech/OGAM/actions/runs/45965021411",
-    "coordination/qwen/outbox/REPORT_2026-11-25_JARVIS-QWEN-TECHNOLOGY-AND-FACTORY-ADAPTER-RESEARCH.md",
-    "training/soup/README.md",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34"
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/33",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/35",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/36",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/11",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/12",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/37",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/38",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48245905629",
+    "docs/SCIENTIFIC_CENTER_MVP_2026-12-09.md"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-12-05T06:45:00Z",
-  "updated_by": "GPT"
+  "updated_at": "2026-12-09T09:40:00Z",
+  "updated_by": "Antigravity"
 }

@@ -1,48 +1,48 @@
 {
   "checkpoint_id": "RESEARCH_ENGINE_PHASE4_2026-11-29",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Universal continuation handoff and external research comparison documented on branch docs/research-engine-v1-spec-2026-11-28. Static inspection confirmed unsafe ledger-supplied report paths could escape the repository; path validation and regression tests have now been added.",
-  "last_commit": "28df5bfcc25f870b330eef53d202e2c9dee835af",
+  "last_successful_step": "Merged Research Engine Phase 4 Critic Gate contract (UPKB/SCHEMA/critic_report.schema.json, UPKB/tools/critic_gate.py, UPKB/tools/evidence_gate.py) via PR #37 and worker path-hardening via PR #32; Ubuntu UPKB validation CI passed.",
+  "last_commit": "0b7a2ceabd4be08ec2ce4414605ce251fa738d18",
   "last_verified_build": null,
-  "last_test_result": "Not run for the path-hardening change. GitHub Actions were intentionally not triggered to conserve the user's Actions budget. New regression tests are present but remain unverified until run.",
+  "last_test_result": "PR #37 Ubuntu CI UPKB validation run 48245615548 and post-merge main run 48245682914 PASSED (107 UPKB tests + 15 worker tests).",
   "known_problems": [
-    "The Critic report contract and deterministic Critic gate are not implemented yet.",
     "Worker timeout is not a guaranteed hard cancellation; exactly-once execution is not claimed.",
-    "Evidence Gate identity fields are not cryptographically authenticated."
+    "Evidence Gate identity fields are asserted metadata rather than cryptographic signatures."
   ],
   "active_tasks": [
-    "RESEARCH-ENGINE-SEC-001: run focused worker regression tests after user authorizes the required test environment/CI.",
-    "Implement Critic report schema and deterministic gate, then integrate the Critic result with Evidence Gate."
+    "Maintain Critic-before-Verifier contract across Research Index updates and Scientific Center MVP runs."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Build a small offline Research Engine benchmark with known ground truth, claim-level scoring and repeated trials.",
     "Review adoption gates for license, privacy, compatibility, offline mode, latency, memory, battery and thermal constraints."
   ],
-  "next_action": "Verify the worker path-hardening tests without triggering unapproved GitHub Actions; then implement the Critic report contract and deterministic gate.",
+  "next_action": "Use Critic Gate + Evidence Gate inside Scientific Center MVP and expand real claim benchmarks when authorized.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
     "UPKB/CORE/SECURITY.md",
     "UPKB/INDEX/MASTER_INDEX.json",
     "UPKB/INDEX/TASK_INDEX.json",
+    "UPKB/tools/critic_gate.py",
+    "UPKB/tools/evidence_gate.py",
     "workers/local_ollama_worker/local_factory_worker.py",
     "workers/local_ollama_worker/test_local_factory_worker.py",
     "docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
   ],
   "required_access": [
-    "Read/write access to the existing repository branch. No Ollama, device, bridge or hosted API access is required for this code-only phase."
+    "Read/write access to Universal-AI-Factory repository."
   ],
   "environment_state": [
-    "No local worker process or Ollama model was started during this change.",
-    "No GitHub Actions workflow was triggered."
+    "Local unit/contract tests and Ubuntu CI UPKB validation verified on merged main."
   ],
   "evidence": [
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/docs/research-engine-v1-spec-2026-11-28",
     "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/docs/research-engine-v1-spec-2026-11-28/docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/37",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48245615548",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48245682914",
+    "docs/RESEARCH_ENGINE_PHASE4_CRITIC_CHECKPOINT_2026-11-29.md"
   ],
-  "verification_status": "PLANNED",
-  "updated_at": "2026-11-29T05:30:00Z",
-  "updated_by": "ChatGPT"
+  "verification_status": "VERIFIED",
+  "updated_at": "2026-12-09T09:30:00Z",
+  "updated_by": "Antigravity"
 }

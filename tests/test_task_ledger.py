@@ -8,7 +8,9 @@ from factory_runner.task_ledger import (
     ConcurrentWriteError,
     LedgerError,
     LedgerIntegrityError,
+    VerificationContext,
     append_event,
+    audit_verification_status,
     read_ledger,
 )
 
@@ -128,6 +130,105 @@ class TaskLedgerTests(unittest.TestCase):
             self.skipTest("symlinks are unavailable on this platform")
         with self.assertRaises(LedgerIntegrityError):
             read_ledger(link, TASK)
+
+    def _v1_context(self, tested_commit="2" * 40):
+        return VerificationContext(
+            project_id="UNIVERSAL_AI_FACTORY",
+            repository="sokfrut-tech/Universal-AI-Factory",
+            base_commit="1" * 40,
+            tested_commit=tested_commit,
+            profile_id="factory-core@v1",
+            required_check_ids=frozenset({"unit-tests"}),
+            allowed_evidence_hosts=frozenset({"github.com"}),
+        )
+
+    def _v1_payload(self, tested_commit="2" * 40, check_id="unit-tests", uri="https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/123"):
+        return {
+            "contract": "factory.task-verification",
+            "contract_version": 1,
+            "task_id": TASK,
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "repository": "sokfrut-tech/Universal-AI-Factory",
+            "base_commit": "1" * 40,
+            "tested_commit": tested_commit,
+            "profile_id": "factory-core@v1",
+            "checks": [
+                {
+                    "check_id": check_id,
+                    "result": "passed",
+                    "exit_code": 0,
+                    "evidence": {
+                        "kind": "workflow_run",
+                        "uri": uri,
+                        "sha256": "a" * 64,
+                    },
+                }
+            ],
+            "verified_by": "verifier-agent",
+            "verified_at": TIME,
+        }
+
+    def test_v1_evidence_verification_and_strict_completion_succeed(self):
+        ctx = self._v1_context()
+        snap = self.create_running()
+        snap = self.append(
+            "task.verification_passed",
+            snap,
+            4,
+            payload=self._v1_payload(),
+            verification_context=ctx,
+        )
+        self.assertEqual(audit_verification_status(snap), "v1_verified")
+        snap = self.append(
+            "task.completed",
+            snap,
+            5,
+            payload={"summary": "verified v1"},
+            verification_context=ctx,
+            require_v1_evidence=True,
+        )
+        self.assertEqual(snap.status, "completed")
+        self.assertEqual(audit_verification_status(snap), "v1_verified")
+
+    def test_note_only_verification_rejected_when_context_supplied(self):
+        ctx = self._v1_context()
+        snap = self.create_running()
+        with self.assertRaises(LedgerError):
+            self.append(
+                "task.verification_passed",
+                snap,
+                4,
+                payload={"note": "metadata only"},
+                verification_context=ctx,
+            )
+        self.assertEqual(read_ledger(self.path, TASK).status, "running")
+        self.assertEqual(audit_verification_status(read_ledger(self.path, TASK)), "unverified")
+
+    def test_mismatched_commit_untrusted_host_or_missing_check_rejected(self):
+        ctx = self._v1_context()
+        snap = self.create_running()
+        for bad_payload in (
+            self._v1_payload(tested_commit="3" * 40),
+            self._v1_payload(uri="https://attacker.example/run/1"),
+            self._v1_payload(check_id="wrong-check"),
+        ):
+            with self.assertRaises(LedgerError):
+                self.append(
+                    "task.verification_passed",
+                    snap,
+                    4,
+                    payload=bad_payload,
+                    verification_context=ctx,
+                )
+        self.assertEqual(read_ledger(self.path, TASK).status, "running")
+
+    def test_legacy_note_only_ledger_audits_unproven_and_fails_strict_completion(self):
+        snap = self.create_running()
+        snap = self.append("task.verification_passed", snap, 4)
+        self.assertEqual(audit_verification_status(snap), "verification_unproven")
+        with self.assertRaises(LedgerError):
+            self.append("task.completed", snap, 5, require_v1_evidence=True)
+        self.assertEqual(read_ledger(self.path, TASK).status, "verified")
 
 
 if __name__ == "__main__":
