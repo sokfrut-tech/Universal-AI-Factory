@@ -39,5 +39,26 @@ jobs:
         env:
           PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
         run: |
+          mkdir -p benchmark-artifacts
           SEEDS="$(seq -s, 2001 2010)"
-          python -m scientific_center.e0_stress_benchmark --seeds "$SEEDS"
+          python -m scientific_center.e0_stress_benchmark --seeds "$SEEDS" --output benchmark-artifacts/parameter-heldout.json
+      - name: Run independent renewal-cluster family holdout
+        env:
+          PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from scientific_center.e0_stress_benchmark import build_family_heldout_report
+          report = build_family_heldout_report(tuple(range(3001, 3011)))
+          Path("benchmark-artifacts/independent-family-heldout.json").write_text(
+              json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+          )
+          print(json.dumps({key: value for key, value in report.items() if key != "runs"}, indent=2, sort_keys=True))
+          PY
+      - name: Upload reproducible E0 benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: scientific-center-e0-heldout-benchmarks
+          path: benchmark-artifacts/*.json
+          retention-days: 30
