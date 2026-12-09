@@ -71,11 +71,6 @@ class E0StressBenchmarkTests(unittest.TestCase):
         self.assertEqual(report["linked_case"]["causal_overclaims_total"], 0)
         for row in report["runs"]:
             event_metrics = row["event_level_test"]
-            if not row["linked"]:
-                self.assertTrue(event_metrics["empty_positive_class"])
-                self.assertTrue(event_metrics["empty_positive_prediction_set"])
-            else:
-                self.assertFalse(event_metrics["empty_positive_class"])
             self.assertIsNotNone(event_metrics)
             self.assertEqual(event_metrics["metric_scope"], "chronological_TEST_target_events_only")
             self.assertGreater(event_metrics["test_target_events"], 0)
@@ -83,12 +78,22 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 event_metrics["tp"] + event_metrics["fp"] + event_metrics["fn"] + event_metrics["tn"],
                 event_metrics["test_target_events"],
             )
-            self.assertGreaterEqual(event_metrics["precision"], 0.0)
-            self.assertLessEqual(event_metrics["precision"], 1.0)
-            self.assertGreaterEqual(event_metrics["recall"], 0.0)
-            self.assertLessEqual(event_metrics["recall"], 1.0)
-            self.assertGreaterEqual(event_metrics["f1"], 0.0)
-            self.assertLessEqual(event_metrics["f1"], 1.0)
+            if not row["linked"]:
+                self.assertTrue(event_metrics["empty_positive_class"])
+                self.assertTrue(event_metrics["empty_positive_prediction_set"])
+                self.assertEqual(event_metrics["positive_support"], 0)
+                self.assertIsNone(event_metrics["precision"])
+                self.assertIsNone(event_metrics["recall"])
+                self.assertIsNone(event_metrics["f1"])
+                self.assertEqual(event_metrics["specificity"], 1.0)
+                self.assertEqual(event_metrics["accuracy"], 1.0)
+            else:
+                self.assertFalse(event_metrics["empty_positive_class"])
+                self.assertGreater(event_metrics["positive_support"], 0)
+                for metric in ("precision", "recall", "f1"):
+                    self.assertIsNotNone(event_metrics[metric])
+                    self.assertGreaterEqual(event_metrics[metric], 0.0)
+                    self.assertLessEqual(event_metrics[metric], 1.0)
         self.assertGreaterEqual(report["linked_case"]["mean_train_graph_f1"], 0.8)
         self.assertIn("not event-level TEST", report["metric_semantics"]["train_graph_metrics"])
 
