@@ -197,3 +197,16 @@ The initial event-level metric run and contract tests passed on an earlier imple
 - Full raw benchmark JSON artifact was not retained due Actions artifact storage exhaustion; reproducible aggregates are present in workflow logs and committed report `research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md`.
 - Next work: independent evaluator implementation; test event-label tampering/coverage and strict lag boundary; strengthen correlated-confounder and missing-data profiles. No real-world validation claims.
 
+
+
+## Independent reference scorer checkpoint — 2026-12-09 20:20 UTC
+
+- Added `scientific_center/e0_independent_event_audit.py`, a separate reference implementation that recomputes TEST target-event predictions and confusion metrics from the sidecar labels, TRAIN-discovered hypotheses and observed history. It does not import or call the E0 evaluator's event-level scorer.
+- Added a differential test that compares independent TP/FP/FN/TN and precision/recall/F1/specificity/accuracy against E0 on a held-out linked cluster-family scenario; it also removes one sidecar label and verifies strict label-coverage rejection.
+- First run failed only because test import order referenced `event_intelligence` before the benchmark module inserted the prototype source path. Fixed in commit `ed8ea18acda65a0a37293029f135d6d82f710350`; no evaluator algorithm change was required.
+- Latest stress run [#48396533019](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396533019): SUCCESS, **6/6 tests**, 80 parameter-held-out runs and 20 independent-family runs.
+- Latest Factory Core & Scientific Center [#48396532979](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396532979): SUCCESS.
+- Latest E0 standard benchmark [#48396532976](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396532976): SUCCESS.
+- Latest UPKB validation [#48396533029](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396533029): SUCCESS.
+- Latest linked-case event TEST means unchanged: precision 0.9944, recall 1.0000, F1 0.9971; negative-control positive-class metrics undefined, zero false graph discoveries and zero causal overclaims.
+- Current code verification head: `ed8ea18acda65a0a37293029f135d6d82f710350`. Subsequent changes, if any, must trigger fresh checks before claiming latest head green.
