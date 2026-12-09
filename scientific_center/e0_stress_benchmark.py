@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import random
 import statistics
 import sys
 from pathlib import Path
@@ -19,6 +20,8 @@ if str(_E0_SRC) not in sys.path:
     sys.path.insert(0, str(_E0_SRC))
 
 from event_intelligence import evaluate_scenario_holdout, generate_scenario
+from event_intelligence.generator import ScenarioBundle, _iso
+from event_intelligence.schema import Event, validate_event
 
 PROFILES: tuple[dict[str, Any], ...] = (
     {"profile": "negative_control_dense", "scenario": "negative_control", "base_rate": 0.05},
@@ -150,6 +153,133 @@ def build_stress_report(seeds: Sequence[int]) -> dict[str, Any]:
         "runs": all_runs,
     }
 
+
+
+def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBundle:
+    """Independent renewal/cluster-process family, not produced by E0's Poisson generator.
+
+    Parent episodes are sampled as a jittered renewal process. Each episode emits
+    a small burst of source events; linked cases emit delayed target bursts, while
+    negative controls use an independent target-episode process.
+    """
+    if seed < 0:
+        raise ValueError("seed must be non-negative")
+    rng = random.Random(seed)
+    horizon = 3600.0
+    episode_count = 42
+    source_parents = sorted(
+        (horizon * (index + 0.5 + rng.uniform(-0.25, 0.25)) / episode_count)
+        for index in range(episode_count)
+    )
+    target_parents = source_parents if linked else sorted(
+        rng.uniform(0.0, horizon - 30.0) for _ in range(episode_count)
+    )
+    raw: list[tuple[float, str, dict[str, Any]]] = []
+    for episode, parent in enumerate(source_parents):
+        for member in range(2):
+            t = parent + rng.uniform(-1.5, 1.5)
+            if 0.0 <= t < horizon:
+                raw.append((t, "source.x", {"process": "renewal_cluster", "episode": episode, "member": member}))
+    for episode, parent in enumerate(target_parents):
+        for member in range(2):
+            delay = 12.0 + rng.uniform(-0.8, 0.8) if linked else rng.uniform(0.0, 3.0)
+            t = parent + delay + rng.uniform(-1.0, 1.0)
+            if 0.0 <= t < horizon:
+                raw.append((t, "target.y", {"process": "renewal_cluster", "episode": episode, "member": member}))
+    # Background events are independent uniform arrivals, deliberately unlike
+    # the Poisson inter-arrival generator used by the original E0 scenarios.
+    for index in range(16):
+        raw.append((rng.uniform(0.0, horizon), "source.x", {"process": "uniform_background", "index": index}))
+        raw.append((rng.uniform(0.0, horizon), "target.y", {"process": "uniform_background", "index": index}))
+    raw.sort(key=lambda item: (item[0], item[1], json.dumps(item[2], sort_keys=True)))
+    events: list[Event] = []
+    for index, (seconds, event_type, attributes) in enumerate(raw):
+        event = Event(
+            event_id=f"cluster-family-{seed:08d}-{index:08d}",
+            event_time=_iso(seconds),
+            ingest_time=_iso(seconds + rng.uniform(0.0, 2.0)),
+            entity_id=event_type.split(".")[0],
+            event_type=event_type,
+            source="synthetic-e0-independent-cluster-family",
+            attributes=attributes,
+        )
+        validate_event(event)
+        events.append(event)
+    truth = {
+        "scenario": "clustered_direct_effect" if linked else "clustered_negative_control",
+        "edges": ([{"source": "source.x", "target": "target.y", "lag_seconds": [10.0, 14.0]}] if linked else []),
+        "latent_variables": [],
+    }
+    metadata = {
+        "scenario": truth["scenario"],
+        "seed": seed,
+        "horizon_seconds": horizon,
+        "time_origin": _iso(0.0),
+        "event_count": len(events),
+        "generator_family": "stratified_renewal_episode_clusters_v1",
+        "ground_truth_separated": True,
+    }
+    return ScenarioBundle(tuple(events), metadata, truth)
+
+
+def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
+    """Evaluate an independently implemented clustered-event family."""
+    seed_values = tuple(int(seed) for seed in seeds)
+    if not seed_values or len(set(seed_values)) != len(seed_values):
+        raise ValueError("seeds must be non-empty and unique")
+    rows: list[dict[str, Any]] = []
+    for seed in seed_values:
+        for linked in (False, True):
+            bundle = generate_clustered_family_scenario(seed, linked=linked)
+            metrics = evaluate_scenario_holdout(bundle)
+            rows.append({
+                "seed": seed,
+                "family": bundle.metadata["generator_family"],
+                "scenario": bundle.metadata["scenario"],
+                "linked": linked,
+                "event_count": metrics.total_events,
+                "train_events": metrics.train_events,
+                "validation_events": metrics.validation_events,
+                "test_events": metrics.test_events,
+                "train_graph": {
+                    "precision": metrics.precision,
+                    "recall": metrics.recall,
+                    "f1": metrics.f1,
+                    "false_discoveries": metrics.false_discoveries,
+                    "discovered_hypotheses": list(metrics.discovered_hypotheses),
+                },
+                "test_window": {
+                    "brier_skill_score": metrics.brier_skill_score,
+                    "false_alerts_per_1k_events": metrics.false_alerts_per_1k_events,
+                    "mean_lead_time_seconds": metrics.mean_lead_time_seconds,
+                },
+                "causal_overclaim_count": metrics.causal_overclaim_count,
+            })
+    negative = [row for row in rows if not row["linked"]]
+    positive = [row for row in rows if row["linked"]]
+    return {
+        "schema_version": "1.0.0",
+        "benchmark_id": "EVENT-INTELLIGENCE-E0-INDEPENDENT-CLUSTER-FAMILY-HOLDOUT",
+        "dataset_scope": "independent_synthetic_generator_family_holdout",
+        "generator_family": "stratified_renewal_episode_clusters_v1",
+        "seeds": list(seed_values),
+        "total_runs": len(rows),
+        "metric_semantics": {
+            "train_graph_metrics": "TRAIN-discovered hypotheses matched against evaluator-only scenario truth; not event-level TEST precision/recall/F1.",
+            "test_window_metrics": "Forecast metrics evaluated on chronological TEST events; calibration uses TRAIN plus VALIDATION.",
+            "independence_boundary": "The data generator is separately implemented and uses stratified renewal episode clusters rather than the original Poisson generator. It remains synthetic and uses the same E0 evaluator/baseline.",
+        },
+        "negative_control": {
+            "false_discoveries_total": sum(row["train_graph"]["false_discoveries"] for row in negative),
+            "causal_overclaims_total": sum(row["causal_overclaim_count"] for row in negative),
+        },
+        "linked_case": {
+            "mean_train_graph_f1": statistics.fmean(row["train_graph"]["f1"] for row in positive),
+            "mean_test_brier_skill_score": statistics.fmean(row["test_window"]["brier_skill_score"] for row in positive),
+            "causal_overclaims_total": sum(row["causal_overclaim_count"] for row in positive),
+        },
+        "runs": rows,
+    }
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
