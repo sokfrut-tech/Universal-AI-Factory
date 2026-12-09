@@ -298,9 +298,13 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
                     "mean_lead_time_seconds": metrics.mean_lead_time_seconds,
                 },
                 "causal_overclaim_count": metrics.causal_overclaim_count,
+                "event_level_test": metrics.event_level_test_metrics,
             })
     negative = [row for row in rows if not row["linked"]]
     positive = [row for row in rows if row["linked"]]
+    def event_metric_mean(group: list[dict[str, Any]], key: str) -> float:
+        values = [row["event_level_test"][key] for row in group if row.get("event_level_test") is not None]
+        return statistics.fmean(values) if values else 0.0
     return {
         "schema_version": "1.0.0",
         "benchmark_id": "EVENT-INTELLIGENCE-E0-INDEPENDENT-CLUSTER-FAMILY-HOLDOUT",
@@ -316,11 +320,17 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
         "negative_control": {
             "false_discoveries_total": sum(row["train_graph"]["false_discoveries"] for row in negative),
             "causal_overclaims_total": sum(row["causal_overclaim_count"] for row in negative),
+            "mean_event_level_test_precision": event_metric_mean(negative, "precision"),
+            "mean_event_level_test_recall": event_metric_mean(negative, "recall"),
+            "mean_event_level_test_f1": event_metric_mean(negative, "f1"),
         },
         "linked_case": {
             "mean_train_graph_f1": statistics.fmean(row["train_graph"]["f1"] for row in positive),
             "mean_test_brier_skill_score": statistics.fmean(row["test_window"]["brier_skill_score"] for row in positive),
             "causal_overclaims_total": sum(row["causal_overclaim_count"] for row in positive),
+            "mean_event_level_test_precision": event_metric_mean(positive, "precision"),
+            "mean_event_level_test_recall": event_metric_mean(positive, "recall"),
+            "mean_event_level_test_f1": event_metric_mean(positive, "f1"),
         },
         "runs": rows,
     }
