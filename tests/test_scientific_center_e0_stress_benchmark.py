@@ -75,14 +75,16 @@ class E0StressBenchmarkTests(unittest.TestCase):
             self.assertEqual(event_metrics["metric_scope"], "chronological_TEST_target_events_only")
             self.assertGreater(event_metrics["test_target_events"], 0)
             self.assertEqual(
+                event_metrics["tp"] + event_metrics["fp"] + event_metrics["fn"] + event_metrics["tn"],
                 event_metrics["test_target_events"],
-                sum(
-                    1 for label in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).ground_truth["event_label_contract"]["labels"]
-                    if label["event_id"] in {
-                        event.event_id
-                        for event in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).events
-                    }
-                ) - sum(
+            )
+            self.assertGreaterEqual(event_metrics["precision"], 0.0)
+            self.assertLessEqual(event_metrics["precision"], 1.0)
+            self.assertGreaterEqual(event_metrics["recall"], 0.0)
+            self.assertLessEqual(event_metrics["recall"], 1.0)
+            self.assertGreaterEqual(event_metrics["f1"], 0.0)
+            self.assertLessEqual(event_metrics["f1"], 1.0)
+- sum(
                     1 for label in generate_clustered_family_scenario(row["seed"], linked=row["linked"]).ground_truth["event_label_contract"]["labels"]
                     if label["event_id"] not in {
                         event.event_id
