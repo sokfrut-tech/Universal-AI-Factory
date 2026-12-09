@@ -102,3 +102,19 @@ This is a genuine generator/process-family holdout relative to the original Pois
 ## Workflow artifact storage correction
 
 The first run with result artifacts failed only at the upload step because the GitHub Actions artifact storage quota was exhausted; both benchmark commands and tests had completed successfully. The workflow now writes concise tables and metrics to `$GITHUB_STEP_SUMMARY` and no longer requires artifact storage. A later run on the next head is used to verify this correction.
+
+
+## Final CI and repository handoff update
+
+The workflow was corrected after two infrastructure issues:
+1. GitHub Actions artifact storage quota was exhausted. Result JSON uploads were removed; benchmark metrics are now written directly to the Actions job summary and logs.
+2. The independent-family report was initially written with an escaped literal newline, which made the follow-up JSON reload invalid. The workflow now emits the family summary directly from the in-memory report.
+
+Latest full verification on commit `de4cf705676342af5aea02fbca9b2b0fe3f09f2b`:
+- [E0 parameter stress + independent family holdout — SUCCESS](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48300944093); both contract tests and both benchmark commands passed.
+- [Standard E0 held-out benchmark — SUCCESS](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48300944196).
+- [Factory Core & Scientific Center Tests — SUCCESS](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48300944304).
+
+The subsequent PR commits only updated checkpoint documentation and UPKB indexes. Current PR #42 head is `9ca8e71aaaf079db74e074e32262182f34192892`, still OPEN / DRAFT / NOT MERGED. Base main remains `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`.
+
+The UPKB Factory project checkpoint and CHECKPOINT_INDEX now reference this benchmark checkpoint. No production pipeline code or main-branch files were changed.
