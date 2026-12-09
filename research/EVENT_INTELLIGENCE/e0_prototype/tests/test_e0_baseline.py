@@ -27,6 +27,9 @@ class EventIntelligenceE0BaselineTests(unittest.TestCase):
             self.assertEqual(metrics.false_discoveries, 0, f"seed={seed}: {metrics.discovered_hypotheses}")
             self.assertEqual(metrics.discovered_hypotheses, ())
             self.assertEqual(metrics.causal_overclaim_count, 0)
+            self.assertIsNone(metrics.precision)
+            self.assertIsNone(metrics.recall)
+            self.assertIsNone(metrics.f1)
 
     def test_delayed_direct_effect_clean_recovery_and_skill(self) -> None:
         bundle = generate_scenario("delayed_direct_effect", seed=11)
