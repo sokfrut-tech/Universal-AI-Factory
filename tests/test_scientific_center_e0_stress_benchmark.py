@@ -3,10 +3,6 @@ from __future__ import annotations
 
 import unittest
 
-from event_intelligence import evaluate_scenario_holdout
-from event_intelligence.baseline import deduplicate_events
-from event_intelligence.splits import temporal_split
-from scientific_center.e0_independent_event_audit import score_event_level_test_independently
 from scientific_center.e0_stress_benchmark import (
     PROFILES,
     _iso_to_seconds,
@@ -15,6 +11,10 @@ from scientific_center.e0_stress_benchmark import (
     generate_clustered_family_scenario,
     parse_seeds,
 )
+from event_intelligence import evaluate_scenario_holdout
+from event_intelligence.baseline import deduplicate_events
+from event_intelligence.splits import temporal_split
+from scientific_center.e0_independent_event_audit import score_event_level_test_independently
 
 
 class E0StressBenchmarkTests(unittest.TestCase):
