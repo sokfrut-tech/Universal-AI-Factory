@@ -155,6 +155,11 @@ def build_stress_report(seeds: Sequence[int]) -> dict[str, Any]:
 
 
 
+
+def _iso_to_seconds(value: str) -> float:
+    from datetime import datetime
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
 def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBundle:
     """Independent renewal/cluster-process family, not produced by E0's Poisson generator.
 
@@ -205,10 +210,49 @@ def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBu
         )
         validate_event(event)
         events.append(event)
+    source_events_by_episode: dict[int, list[Event]] = {}
+    for event in events:
+        if event.event_type == "source.x" and event.attributes.get("process") == "renewal_cluster":
+            episode = int(event.attributes["episode"])
+            source_events_by_episode.setdefault(episode, []).append(event)
+
+    event_labels: list[dict[str, Any]] = []
+    for event in events:
+        if event.event_type != "target.y":
+            continue
+        episode_value = event.attributes.get("episode")
+        is_positive = False
+        cause_event_id = None
+        if linked and event.attributes.get("process") == "renewal_cluster" and isinstance(episode_value, int):
+            candidates = source_events_by_episode.get(episode_value, [])
+            prior_sources = [
+                source_event for source_event in candidates
+                if _iso_to_seconds(source_event.event_time) < _iso_to_seconds(event.event_time)
+            ]
+            if prior_sources:
+                cause = max(prior_sources, key=lambda source_event: source_event.event_time)
+                is_positive = True
+                cause_event_id = cause.event_id
+        label = {
+            "event_id": event.event_id,
+            "target_type": event.event_type,
+            "is_positive": is_positive,
+        }
+        if cause_event_id is not None:
+            label["cause_event_id"] = cause_event_id
+        event_labels.append(label)
+
     truth = {
         "scenario": "clustered_direct_effect" if linked else "clustered_negative_control",
         "edges": ([{"source": "source.x", "target": "target.y", "lag_seconds": [10.0, 14.0]}] if linked else []),
         "latent_variables": [],
+        "event_label_contract": {
+            "schema_version": "1.0.0",
+            "label_unit": "target_event",
+            "target_event_types": ["target.y"],
+            "labels": event_labels,
+            "provenance": "generator-side evaluator-only direct-effect attribution; never copied into observed Event attributes",
+        },
     }
     metadata = {
         "scenario": truth["scenario"],
