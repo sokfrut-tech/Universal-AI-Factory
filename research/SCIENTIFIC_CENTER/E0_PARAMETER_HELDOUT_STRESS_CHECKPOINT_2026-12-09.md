@@ -43,3 +43,21 @@ The Actions job-level result is available, but its console log/printed numerical
 - Base `main`: `ac365f986b9cdae3f18bf32bc68a7d62d19801aa` (unchanged by this work).
 - Work remains on Draft PR #42; do not merge without explicit approval.
 - No live data, production behavior, task ledger, or main-branch code was changed.
+
+
+## Independent synthetic family holdout added (2026-12-09)
+
+A second, separately implemented generator family is now included in the benchmark module:
+
+- Family: `stratified_renewal_episode_clusters_v1`.
+- Unlike the original E0 generator's Poisson inter-arrival process, this generator uses stratified renewal episode centers, clustered source/target bursts, and independent uniform background arrivals.
+- Includes a linked delayed-effect case and an independent negative-control case.
+- Uses the existing evaluator without modifying its discovery algorithm.
+- Ground truth remains separated from observed Event attributes and is passed only to the evaluator.
+- New functions: `generate_clustered_family_scenario()` and `build_family_heldout_report()`.
+- New tests check family identity, separated ground truth, real evaluator execution, zero negative-control false discoveries, and absence of causal overclaims.
+- The CI workflow now runs 10 independent-family seeds (20 scenario runs) and uploads both the parameter-held-out and independent-family JSON reports as a 30-day artifact.
+
+## Current verification boundary
+
+The independent-family code and tests have been pushed to Draft PR #42. GitHub Actions runs for the latest benchmark commits are in progress; numeric metrics and test verdicts are intentionally pending until the latest head completes. The family is independent at the generator/process level only: it is still synthetic and uses the same E0 baseline/evaluator. This is not real-world validation and does not provide event-level TEST precision/recall/F1.
