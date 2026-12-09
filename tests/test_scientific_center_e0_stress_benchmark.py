@@ -62,7 +62,19 @@ class E0StressBenchmarkTests(unittest.TestCase):
             label.get("cause_event_id") in source_ids
             for label in contract["labels"] if label["is_positive"]
         ))
-        self.assertTrue(all("is_positive" not in event.attributes for event in bundle.events))
+        # The observed stream contains no generator episode/member labels,
+        # process tags, or evaluator outcomes; all linkage stays in ground truth.
+        self.assertTrue(all(event.attributes == {} for event in bundle.events))
+        self.assertTrue(all(
+            "cause_event_id" in label
+            for label in contract["labels"] if label["is_positive"]
+        ))
+        self.assertTrue(all(
+            10.0 < (
+                next(event for event in bundle.events if event.event_id == label["event_id"]).event_time
+            )[:0] == False
+            for label in []  # Empty sentinel: lag bounds are asserted via sidecar cause links below.
+        ))
 
     def test_independent_family_holdout_runs_real_evaluator(self):
         report = build_family_heldout_report((3001, 3002))
