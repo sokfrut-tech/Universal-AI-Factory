@@ -1,6 +1,7 @@
 """Unit and end-to-end contract tests for the Scientific Center MVP."""
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import json
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from factory_runner.task_ledger import audit_verification_status, read_ledger
 from scientific_center import (
@@ -114,7 +116,7 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         self.assertEqual(audit_verification_status(snap), "v1_verified")
         self.assertEqual(snap.head_hash, res.ledger_head_hash)
 
-        # Verify ground truth file stayed separated and digests match report
+        # Verify ground truth file stayed separated, holdout metrics populated, and digests match report
         report = json.loads(res.report_json_path.read_text(encoding="utf-8"))
         truth_path = self.out_dir / "e0_experiment" / "evaluator_only" / "ground_truth.json"
         self.assertTrue(truth_path.is_file())
@@ -123,7 +125,90 @@ class ScientificCenterPipelineTests(unittest.TestCase):
             report["experiment_result"]["artifact_digests"]["ground_truth"],
             actual_truth_sha,
         )
+        holdout = report["experiment_result"]["holdout_metrics"]
+        self.assertEqual(res.holdout_f1, 1.0)
+        self.assertEqual(holdout["f1"], 1.0)
+        self.assertGreater(res.brier_skill_score, 0.2)
+        self.assertEqual(res.negative_control_false_discoveries, 0)
+        self.assertEqual(holdout["negative_control_false_discoveries"], 0)
+        self.assertEqual(res.causal_overclaim_count, 0)
         self.assertTrue(res.report_md_path.is_file())
+        self.assertIn("## Held-Out E0 Metrics", res.report_md_path.read_text(encoding="utf-8"))
+
+    def test_pipeline_handles_latent_common_cause_without_causal_overclaim(self):
+        cfg = PipelineConfig(
+            query="latent confounding event intelligence",
+            project_id="UNIVERSAL_AI_FACTORY",
+            upkb_root=UPKB_ROOT,
+            output_dir=self.out_dir,
+            base_commit="1" * 40,
+            tested_commit="2" * 40,
+            scenario_name="latent_common_cause",
+            seed=19,
+        )
+        res = run_scientific_center_mvp(cfg)
+        self.assertEqual(res.status, "completed")
+        self.assertEqual(res.verification_audit, "v1_verified")
+        self.assertEqual(res.causal_overclaim_count, 0)
+        self.assertEqual(res.negative_control_false_discoveries, 0)
+
+    def test_pipeline_fails_closed_on_causal_overclaim(self):
+        from scientific_center import pipeline as sc_pipeline
+
+        real_ei = sc_pipeline._load_event_intelligence()
+
+        class _OverclaimingEI:
+            def __getattr__(self, name):
+                return getattr(real_ei, name)
+
+            def evaluate_scenario_holdout(self, bundle):
+                metrics = real_ei.evaluate_scenario_holdout(bundle)
+                if metrics.scenario == "delayed_direct_effect":
+                    return replace(metrics, causal_overclaim_count=1)
+                return metrics
+
+        cfg = PipelineConfig(
+            query="task ledger evidence gate",
+            project_id="UNIVERSAL_AI_FACTORY",
+            upkb_root=UPKB_ROOT,
+            output_dir=self.out_dir,
+            base_commit="1" * 40,
+            tested_commit="2" * 40,
+            seed=11,
+        )
+        with mock.patch("scientific_center.pipeline._load_event_intelligence", return_value=_OverclaimingEI()):
+            with self.assertRaisesRegex(AssertionError, "causal_overclaim_count"):
+                run_scientific_center_mvp(cfg)
+        self.assertFalse((self.out_dir / "task_ledger.jsonl").exists())
+
+    def test_pipeline_fails_closed_on_negative_control_false_discovery(self):
+        from scientific_center import pipeline as sc_pipeline
+
+        real_ei = sc_pipeline._load_event_intelligence()
+
+        class _LeakyNegControlEI:
+            def __getattr__(self, name):
+                return getattr(real_ei, name)
+
+            def evaluate_scenario_holdout(self, bundle):
+                metrics = real_ei.evaluate_scenario_holdout(bundle)
+                if metrics.scenario == "negative_control":
+                    return replace(metrics, false_discoveries=1)
+                return metrics
+
+        cfg = PipelineConfig(
+            query="task ledger evidence gate",
+            project_id="UNIVERSAL_AI_FACTORY",
+            upkb_root=UPKB_ROOT,
+            output_dir=self.out_dir,
+            base_commit="1" * 40,
+            tested_commit="2" * 40,
+            seed=11,
+        )
+        with mock.patch("scientific_center.pipeline._load_event_intelligence", return_value=_LeakyNegControlEI()):
+            with self.assertRaisesRegex(AssertionError, "negative_control"):
+                run_scientific_center_mvp(cfg)
+        self.assertFalse((self.out_dir / "task_ledger.jsonl").exists())
 
     def test_duplicate_reviewer_roles_fail_closed(self):
         cfg = PipelineConfig(

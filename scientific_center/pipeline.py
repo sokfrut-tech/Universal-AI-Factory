@@ -77,6 +77,10 @@ class PipelineResult:
     ledger_path: Path
     critic_report_sha256: str
     verification_report_sha256: str
+    holdout_f1: float
+    brier_skill_score: float
+    negative_control_false_discoveries: int
+    causal_overclaim_count: int
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -236,11 +240,13 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             "split_disjointness_and_monotonic_order",
             "tied_timestamp_non_splitting",
             "evaluator_only_ground_truth_isolation",
+            "heldout_predictive_metrics_and_calibration",
+            "paired_negative_control_and_causal_overclaim_gates",
             "artifact_sha256_reproducibility",
         ],
     }
 
-    # Stage 5: Execute E0 experiment
+    # Stage 5: Execute E0 experiment and held-out evaluation
     ei = _load_event_intelligence()
     exp_dir = out_dir / "e0_experiment"
     bundle = ei.generate_scenario(config.scenario_name, seed=config.seed)
@@ -263,12 +269,30 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
     if "hidden_common_driver" in events_text or "edges" in meta_text or bundle.metadata.get("ground_truth_separated") is not True:
         raise AssertionError("ground truth leaked into model input files")
 
+    holdout_metrics = ei.evaluate_scenario_holdout(bundle)
+    neg_control_bundle = ei.generate_scenario("negative_control", seed=config.seed)
+    neg_control_metrics = ei.evaluate_scenario_holdout(neg_control_bundle)
+    holdout_payload = {
+        **holdout_metrics.to_dict(),
+        "negative_control_false_discoveries": neg_control_metrics.false_discoveries,
+    }
+
     artifact_digests = {
         key: _sha256_file(Path(path_str)) for key, path_str in written_paths.items()
     }
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-    # Stage 6: Critic & Independent Verification Reports + Task Evidence v1
+    # Stage 6: Critic & Independent Verification Reports + Task Evidence v1 (fail-closed)
+    if holdout_metrics.causal_overclaim_count != 0:
+        raise AssertionError(
+            f"critic gate failed: causal_overclaim_count={holdout_metrics.causal_overclaim_count} (must be 0)"
+        )
+    if neg_control_metrics.false_discoveries != 0:
+        raise AssertionError(
+            "critic gate failed: paired negative_control false discoveries="
+            f"{neg_control_metrics.false_discoveries} (must be 0)"
+        )
+
     critic_report = {
         "critic_report_id": f"CRIT-{safe_task_id}",
         "research_id": f"RES-{safe_task_id}",
@@ -284,8 +308,19 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         "findings": [
             f"Checked {len(bundle.events)} E0 events across temporal splits ({len(train)}, {len(validation)}, {len(test)}).",
             "Confirmed evaluator_only/ground_truth.json isolation and zero tied-timestamp boundary crossing.",
+            (
+                f"Held-out E0 evaluation: F1={holdout_metrics.f1:.3f}, "
+                f"BrierSkill={holdout_metrics.brier_skill_score:.3f}, "
+                f"negative_control false discoveries={neg_control_metrics.false_discoveries}, "
+                f"causal overclaims={holdout_metrics.causal_overclaim_count}."
+            ),
         ],
-        "alternatives": ["Compared against negative_control baseline specification."],
+        "alternatives": [
+            (
+                f"Evaluated paired negative_control (seed={config.seed}) with "
+                f"{neg_control_metrics.false_discoveries} false discoveries."
+            )
+        ],
         "missing_assumptions": [],
         "counterexamples": [],
         "risks": (
@@ -322,6 +357,10 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         "evidence": [
             f"E0 events.jsonl SHA-256={artifact_digests['events']}",
             f"E0 metadata.json SHA-256={artifact_digests['metadata']}",
+            (
+                f"E0 holdout F1={holdout_metrics.f1:.3f} BrierSkill={holdout_metrics.brier_skill_score:.3f} "
+                f"NegCtrlFD={neg_control_metrics.false_discoveries} CausalOverclaims={holdout_metrics.causal_overclaim_count}"
+            ),
             f"Critic report SHA-256={critic_sha256}",
         ],
         "unverified": [],
@@ -419,6 +458,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             "event_count": len(bundle.events),
             "split_counts": [len(train), len(validation), len(test)],
             "artifact_digests": artifact_digests,
+            "holdout_metrics": holdout_payload,
         },
         "verification": {
             "critic_outcome": critic_report["outcome"],
@@ -437,6 +477,11 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         f"- `{h.record_id}` ({h.record_kind}, adapters={','.join(h.matched_adapters)}, rrf={h.rrf_score})"
         for h in search_resp.hits
     ) or "- *(no UPKB hits matched)*"
+    lead_text = (
+        f"{holdout_metrics.mean_lead_time_seconds:.2f}s"
+        if holdout_metrics.mean_lead_time_seconds is not None
+        else "n/a"
+    )
     report_md = (
         f"# Scientific Center MVP Report — `{safe_task_id}`\n\n"
         f"- **Project**: `{config.project_id}`\n"
@@ -449,6 +494,13 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         f"- Total events: `{len(bundle.events)}` (train=`{len(train)}`, validation=`{len(validation)}`, test=`{len(test)}`)\n"
         f"- Ground truth isolated: `{bundle.metadata['ground_truth_separated']}`\n"
         f"- `events.jsonl` SHA-256: `{artifact_digests['events']}`\n\n"
+        f"## Held-Out E0 Metrics\n"
+        f"- Precision / Recall / F1: `{holdout_metrics.precision:.3f}` / `{holdout_metrics.recall:.3f}` / `{holdout_metrics.f1:.3f}`\n"
+        f"- Brier Skill Score: `{holdout_metrics.brier_skill_score:.4f}`\n"
+        f"- Mean Lead Time: `{lead_text}`\n"
+        f"- False Alerts / 1k Events: `{holdout_metrics.false_alerts_per_1k_events:.2f}`\n"
+        f"- Paired `negative_control` False Discoveries: `{neg_control_metrics.false_discoveries}`\n"
+        f"- Causal Overclaim Count: `{holdout_metrics.causal_overclaim_count}`\n\n"
         f"## Independent Gates\n"
         f"- Critic (`{roles[1]}`): `{critic_report['outcome']}` (`{critic_sha256}`)\n"
         f"- Verifier (`{roles[2]}`): `{verification_report['outcome']}` (`{verif_sha256}`)\n"
@@ -547,4 +599,8 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         ledger_path=ledger_path,
         critic_report_sha256=critic_sha256,
         verification_report_sha256=verif_sha256,
+        holdout_f1=holdout_metrics.f1,
+        brier_skill_score=holdout_metrics.brier_skill_score,
+        negative_control_false_discoveries=neg_control_metrics.false_discoveries,
+        causal_overclaim_count=holdout_metrics.causal_overclaim_count,
     )
