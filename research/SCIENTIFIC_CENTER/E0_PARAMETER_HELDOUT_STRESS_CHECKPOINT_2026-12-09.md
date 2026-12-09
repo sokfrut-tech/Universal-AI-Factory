@@ -61,3 +61,44 @@ A second, separately implemented generator family is now included in the benchma
 ## Current verification boundary
 
 The independent-family code and tests have been pushed to Draft PR #42. GitHub Actions runs for the latest benchmark commits are in progress; numeric metrics and test verdicts are intentionally pending until the latest head completes. The family is independent at the generator/process level only: it is still synthetic and uses the same E0 baseline/evaluator. This is not real-world validation and does not provide event-level TEST precision/recall/F1.
+
+
+## Numerical results from GitHub Actions (run 48300770487)
+
+The 80-run parameter-held-out matrix completed successfully. These values are means across 10 seeds unless noted:
+
+| Profile | TRAIN graph F1 | False discoveries / run | TEST Brier skill | False alerts / 1k TEST events |
+|---|---:|---:|---:|---:|
+| delayed_sparse | 1.000 | 0.000 | 0.9990 | 0.00 |
+| delayed_dense | 1.000 | 0.000 | 0.9999 | 0.00 |
+| delayed_missing_duplicate | 1.000 | 0.000 | 0.5650 | 135.84 |
+| delayed_severe_missing | 1.000 | 0.000 | 0.4257 | 186.86 |
+| latent_common_cause_dense | 0.000 | 1.000 | 0.7591 | 80.56 |
+| negative_control_dense | 1.000* | 0.000 | 0.0000 | 0.00 |
+| regime_shift_early | 1.000 | 0.000 | 0.8337 | 0.00 |
+| regime_shift_late | 0.100 | 0.000 | 0.0503 | 0.00 |
+
+* For the negative control, F1=1.0 is the evaluator's correct empty-graph convention when no hypothesis is discovered and no ground-truth edge exists; it must not be interpreted as positive-edge detection accuracy.
+
+Additional observations:
+- Causal overclaims: **0 across all 80 runs**.
+- Negative-control false discoveries: **0**.
+- Both regime-shift profiles had a **1.0 detection rate**, but late regime-shift graph recovery was weak (mean TRAIN graph F1 0.10).
+- Missing/duplicate corruption preserves graph discovery in this synthetic setup but causes a substantial false-alert burden in TEST windows.
+- The dense latent-common-cause family produces one false discovery per run on average. This is a material confounding weakness, not a pass.
+- The Brier skill for negative control is 0 because there are no discovered hypotheses to forecast; not a model-quality score.
+
+## Independent generator-family results (run 48300770487)
+
+A separate renewal-cluster generator was evaluated on 10 seeds (3001–3010), 20 runs:
+- Negative-control false discoveries: **0**.
+- Negative-control causal overclaims: **0**.
+- Linked-case mean TRAIN graph F1: **1.000**.
+- Linked-case mean TEST Brier skill: **0.7734**.
+- Causal overclaims across both conditions: **0**.
+
+This is a genuine generator/process-family holdout relative to the original Poisson generator, but remains synthetic and uses the same E0 baseline/evaluator. It is not external data validation.
+
+## Workflow artifact storage correction
+
+The first run with result artifacts failed only at the upload step because the GitHub Actions artifact storage quota was exhausted; both benchmark commands and tests had completed successfully. The workflow now writes concise tables and metrics to `$GITHUB_STEP_SUMMARY` and no longer requires artifact storage. A later run on the next head is used to verify this correction.
