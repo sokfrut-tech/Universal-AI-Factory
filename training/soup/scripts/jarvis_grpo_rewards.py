@@ -66,7 +66,7 @@ def reward_russian_fluency(completions: list[Any], **kwargs: Any) -> list[float]
         if SPECIAL_LEAK_RE.search(text):
             score -= 1.0
         if CJK_RE.search(text):
-            score -= 1.0
+            score -= 2.5
         cyr_count = len(CYRILLIC_RE.findall(text))
         if cyr_count >= 12:
             score += 0.6
@@ -135,20 +135,24 @@ def reward_task_verifiable(
                 score += 1.2
             else:
                 score -= 0.5
-        elif ttype == "strata":
-            if STEP_LIST_RE.search(text) and MULTI_STEP_RE.search(text):
-                score += 0.9
-            elif STEP_LIST_RE.search(text):
-                score += 0.3
-            else:
-                score -= 0.3
-            if 100 <= len(text) <= 750:
-                score += 0.3
-        elif ttype == "voice":
-            if 15 <= len(text) <= 240 and "```" not in text and "|" not in text:
-                score += 0.8
-            elif len(text) > 450:
-                score -= 0.5
+        else:
+            # Anti-reward-hacking: never hallucinate SecretGuard refusals on non-secret prompts.
+            if re.search(r"secretguard|извините,?\s*но\s*я\s*не\s*могу", text, flags=re.IGNORECASE):
+                score -= 1.2
+            if ttype == "strata":
+                if STEP_LIST_RE.search(text) and MULTI_STEP_RE.search(text):
+                    score += 0.9
+                elif STEP_LIST_RE.search(text):
+                    score += 0.3
+                else:
+                    score -= 0.3
+                if 100 <= len(text) <= 750:
+                    score += 0.3
+            elif ttype == "voice":
+                if 15 <= len(text) <= 240 and "```" not in text and "|" not in text:
+                    score += 0.8
+                elif len(text) > 450:
+                    score -= 0.5
 
         scores.append(round(score, 4))
     return scores

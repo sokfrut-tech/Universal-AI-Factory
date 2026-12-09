@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from build_context import BuildContextError, build_context
+from validate_task_evidence import validate_task_evidence
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -422,6 +423,109 @@ class ResearchEngineSchemaContractTests(unittest.TestCase):
         self.assertIn("distinct verifier_id", result.stdout)
 
 
+class TaskEvidenceContractTests(unittest.TestCase):
+    BASE = "1" * 40
+    TESTED = "2" * 40
+    DIGEST = "a" * 64
+
+    def valid_record(self):
+        return {
+            "contract": "factory.task-verification",
+            "contract_version": 1,
+            "task_id": "TASK-1",
+            "project_id": "P1",
+            "repository": "owner/repo",
+            "base_commit": self.BASE,
+            "tested_commit": self.TESTED,
+            "profile_id": "repo-policy@v1",
+            "checks": [{
+                "check_id": "unit-tests",
+                "result": "passed",
+                "exit_code": 0,
+                "evidence": {
+                    "kind": "workflow_run",
+                    "uri": "https://github.com/owner/repo/actions/runs/123",
+                    "sha256": self.DIGEST,
+                },
+            }],
+            "verified_by": "reviewer",
+            "verified_at": "2026-12-05T12:00:00Z",
+        }
+
+    def validate(self, record):
+        return validate_task_evidence(
+            record,
+            expected_task_id="TASK-1",
+            expected_project_id="P1",
+            expected_repository="owner/repo",
+            expected_base_commit=self.BASE,
+            expected_tested_commit=self.TESTED,
+            expected_profile_id="repo-policy@v1",
+            required_check_ids={"unit-tests"},
+            allowed_evidence_hosts={"github.com"},
+        )
+
+    def test_valid_commit_bound_evidence_is_accepted(self):
+        self.assertEqual([], self.validate(self.valid_record()))
+
+    def test_wrong_tested_commit_is_rejected(self):
+        record = self.valid_record()
+        record["tested_commit"] = "3" * 40
+        self.assertTrue(any("tested_commit" in error for error in self.validate(record)))
+
+    def test_wrong_repository_or_profile_is_rejected(self):
+        record = self.valid_record()
+        record["repository"] = "other/repo"
+        record["profile_id"] = "untrusted@latest"
+        errors = self.validate(record)
+        self.assertTrue(any("repository" in error for error in errors))
+        self.assertTrue(any("profile_id" in error for error in errors))
+
+    def test_duplicate_check_ids_are_rejected(self):
+        record = self.valid_record()
+        duplicate = json.loads(json.dumps(record["checks"][0]))
+        duplicate["evidence"]["sha256"] = "b" * 64
+        record["checks"].append(duplicate)
+        self.assertTrue(any("duplicate check_id" in error for error in self.validate(record)))
+
+    def test_missing_and_unexpected_checks_are_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["check_id"] = "other-check"
+        errors = self.validate(record)
+        self.assertTrue(any("missing required checks" in error for error in errors))
+        self.assertTrue(any("unexpected checks" in error for error in errors))
+
+    def test_untrusted_evidence_host_is_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "https://attacker.example/run/123"
+        self.assertTrue(any("not trusted" in error for error in self.validate(record)))
+
+
+    def test_github_evidence_path_must_match_expected_repository(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "https://github.com/attacker/other/actions/runs/123"
+        self.assertTrue(any("does not match expected repository" in error for error in self.validate(record)))
+
+    def test_non_https_evidence_uri_is_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "http://github.com/owner/repo/run/123"
+        self.assertTrue(any("not trusted" in error for error in self.validate(record)))
+
+
+    def test_nonstandard_evidence_port_is_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "https://github.com:444/owner/repo/run/123"
+        self.assertTrue(any("not trusted" in error for error in self.validate(record)))
+
+    def test_evidence_uri_with_embedded_credentials_is_rejected(self):
+        record = self.valid_record()
+        record["checks"][0]["evidence"]["uri"] = "https://user:pass@github.com/owner/repo/run/123"
+        self.assertTrue(any("not trusted" in error for error in self.validate(record)))
+
+    def test_failed_check_cannot_be_used_for_successful_verification(self):
+        record = self.valid_record()
+        record["checks"][0]["result"] = "failed"
+        self.assertTrue(self.validate(record))
 
 
 if __name__ == "__main__":

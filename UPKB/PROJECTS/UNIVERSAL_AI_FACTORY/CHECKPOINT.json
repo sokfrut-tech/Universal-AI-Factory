@@ -14,7 +14,8 @@
   "active_tasks": [
     "Await user installation and testing of Gemeni PR #152 3D APK (362216E8...) and Soup GGUF models (jarvis-ru-3b-orpo-q8_0.gguf / jarvis-dolphin3-1.5b-dpo-q8_0.gguf) on physical OPPO PGEM10.",
     "Expand SFT/ORPO/RAFT corpus to 300+ samples and wire RAG context evaluation into Quality Gate.",
-    "Continue canonical source investigation for FOREST_LTE and IMAGE_TRANSLATOR_RU."
+    "Continue canonical source investigation for FOREST_LTE and IMAGE_TRANSLATOR_RU.",
+    "Implement FACTORY-CORE-001: append-only task ledger and staged Factory Intelligence Core roadmap in draft PR #34; awaiting runnable CI evidence and review."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
@@ -22,7 +23,7 @@
     "Populate UPKB RESEARCH_INDEX and ENVIRONMENT_INDEX with verified local worker & Soup workstation evidence.",
     "Diagnose AVTOY PR #78/#81 CI failures from detailed logs."
   ],
-  "next_action": "Validate updated UPKB checkpoints, ORPO config, and conversational ChatML DPO dataset via GitHub Actions UPKB validation on main.",
+  "next_action": "Resolve GitHub Actions startup_failure for PR #34 (both root unit tests and UPKB validation had zero jobs); obtain fresh passing test evidence, review lock/hash-chain behavior, then plan one manual non-production UPKB integration test. Do not merge automatically.",
   "required_files": [
     "UPKB/CORE/AGENT_START_PROTOCOL.md",
     "UPKB/CORE/RULES.md",
@@ -56,9 +57,10 @@
     "https://github.com/sokfrut-tech/Gemeni/actions/runs/46008128130",
     "https://github.com/sokfrut-tech/OGAM/actions/runs/45965021411",
     "coordination/qwen/outbox/REPORT_2026-11-25_JARVIS-QWEN-TECHNOLOGY-AND-FACTORY-ADAPTER-RESEARCH.md",
-    "training/soup/README.md"
+    "training/soup/README.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-11-27T15:01:00Z",
-  "updated_by": "Antigravity"
+  "updated_at": "2026-12-05T06:45:00Z",
+  "updated_by": "GPT"
 }
