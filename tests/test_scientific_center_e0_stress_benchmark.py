@@ -37,10 +37,10 @@ class E0StressBenchmarkTests(unittest.TestCase):
             self.assertEqual(result["run_count"], 2)
             self.assertIn("f1", result["train_graph_metrics"])
             self.assertIn("brier_skill_score", result["test_window_metrics"])
+            self.assertIn("false_alerts_per_1k_events", result["test_window_metrics"])
         negative_graph_f1 = report["profile_results"]["negative_control_dense"]["train_graph_metrics"]["f1"]
         self.assertEqual(negative_graph_f1["n"], 0)
         self.assertIsNone(negative_graph_f1["mean"])
-            self.assertIn("false_alerts_per_1k_events", result["test_window_metrics"])
         self.assertIn("not TEST-window", report["metric_semantics"]["train_graph_metrics"])
         self.assertIn("chronological TEST", report["metric_semantics"]["test_window_metrics"])
         self.assertIn("not independent scenario-family", report["metric_semantics"]["generalization_boundary"])
