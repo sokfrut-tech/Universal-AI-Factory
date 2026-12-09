@@ -42,6 +42,28 @@ jobs:
           mkdir -p benchmark-artifacts
           SEEDS="$(seq -s, 2001 2010)"
           python -m scientific_center.e0_stress_benchmark --seeds "$SEEDS" --output benchmark-artifacts/parameter-heldout.json
+          python - <<'PY'
+          import json
+          report = json.load(open("benchmark-artifacts/parameter-heldout.json", encoding="utf-8"))
+          print("## E0 parameter-held-out profile summary")
+          print("| Profile | TRAIN graph F1 | False discoveries | TEST Brier skill | False alerts / 1k |")
+          print("|---|---:|---:|---:|---:|")
+          for name, result in report["profile_results"].items():
+              train = result["train_graph_metrics"]
+              test = result["test_window_metrics"]
+              print(f"| {name} | {train['f1']['mean']:.4f} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
+          PY
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          report = json.load(open("benchmark-artifacts/parameter-heldout.json", encoding="utf-8"))
+          print("## E0 parameter-held-out profile summary")
+          print("| Profile | TRAIN graph F1 | False discoveries | TEST Brier skill | False alerts / 1k |")
+          print("|---|---:|---:|---:|---:|")
+          for name, result in report["profile_results"].items():
+              train = result["train_graph_metrics"]
+              test = result["test_window_metrics"]
+              print(f"| {name} | {train['f1']['mean']:.4f} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
+          PY
       - name: Run independent renewal-cluster family holdout
         env:
           PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
@@ -56,9 +78,13 @@ jobs:
           )
           print(json.dumps({key: value for key, value in report.items() if key != "runs"}, indent=2, sort_keys=True))
           PY
-      - name: Upload reproducible E0 benchmark reports
-        uses: actions/upload-artifact@v4
-        with:
-          name: scientific-center-e0-heldout-benchmarks
-          path: benchmark-artifacts/*.json
-          retention-days: 30
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          report = json.load(open("benchmark-artifacts/independent-family-heldout.json", encoding="utf-8"))
+          print("## Independent synthetic family holdout")
+          print(f"- Seeds: {report['seeds']}; runs: {report['total_runs']}")
+          print(f"- Negative-control false discoveries: {report['negative_control']['false_discoveries_total']}")
+          print(f"- Linked-case mean TRAIN graph F1: {report['linked_case']['mean_train_graph_f1']:.4f}")
+          print(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}")
+          print(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}")
+          PY
