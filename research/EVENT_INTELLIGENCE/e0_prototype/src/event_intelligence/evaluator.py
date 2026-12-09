@@ -173,6 +173,8 @@ def evaluate_event_level_test_predictions(
         "test_target_events": len(y_true),
         "positive_labels": sum(y_true),
         "predicted_positives": sum(y_pred),
+        "empty_positive_class": sum(y_true) == 0,
+        "empty_positive_prediction_set": sum(y_pred) == 0,
         "tp": tp,
         "fp": fp,
         "fn": fn,
