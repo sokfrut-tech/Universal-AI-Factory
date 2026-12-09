@@ -1,12 +1,12 @@
 {
   "checkpoint_id": "JARVIS_PRIMARY_2026-11-24",
   "project_id": "JARVIS_PRIMARY",
-  "last_successful_step": "PR #152 (feat/jarvis-drawer-ui-and-ogam-features, b05ef0726c6b16a9d0ef61997653539996963fd4) added game-engine 3D stage background, MECH_ARMOR 3D titanium/bronze theme with rotating gears, aperture ring, bolts & ruby LEDs, compact 38dp 3D beveled buttons/cards, 3D theme previews, SAF/ZIP/GZIP GGUF import + HEX diagnostics, dropdown Model UI, and free OGAM web/RAG/converter tools; green Build Jarvis CI 46008128130.",
-  "last_commit": "b05ef0726c6b16a9d0ef61997653539996963fd4",
-  "last_verified_build": "Gemeni Build Jarvis run 46008128130 (2026-11-27): debug APK 125366012 B, SHA-256 362216E8C8031CB877A51B5B78A4FDD1B4250909B559C54F9FF4C20F6E09AE39, artifact 46008128130 jarvis-debug-apk.",
-  "last_test_result": "Build Jarvis CI 46008128130: all JVM unit tests, ABI/16KB zipalign checks, and 7/7 Android 15 emulator smoke tests (0 skipped, 0 failed) PASSED. Physical OPPO runtime remains unverified.",
+  "last_successful_step": "PR #152 (feat/jarvis-drawer-ui-and-ogam-features, a93fdaa89b616be9187d6f6f0ee4af430cafbd4b) hardened native CPU inference on PGEM10 (disabled unstable Vulkan on arm64-v8a, C++ try/catch around JNI, onToken callback isolation, smaller batch cap), added onTrimMemory auto-unload and unload before Stable Diffusion, deduplicated GGUF storage, upgraded ColorOS phone actions & living 3D armor visor/spectrum UI, and added rolling Draft Release jarvis-dev-latest; Build Jarvis CI 47809624438 PASSED.",
+  "last_commit": "a93fdaa89b616be9187d6f6f0ee4af430cafbd4b",
+  "last_verified_build": "Gemeni Build Jarvis run 47809624438 (2026-12-07): debug APK 161907202 B, SHA-256 3c221f78a30cebdb40e94a88d83514d3548b9c86097a822aaa22bd39a727e3e4, rolling Draft Release jarvis-dev-latest.",
+  "last_test_result": "Build Jarvis CI 47809624438 PASSED on commit a93fdaa89b616be9187d6f6f0ee4af430cafbd4b. Physical OPPO PGEM10 runtime validation remains pending user device testing.",
   "known_problems": [
-    "Physical OPPO Find X6 Pro (PGEM10 / ColorOS) runtime, 3D MECH_ARMOR UI visual inspection, custom GGUF import UX, mic/ASR/speaker playback remain pending user installation and testing of latest PR #152 APK.",
+    "Physical OPPO Find X6 Pro (PGEM10 / ColorOS) runtime, crash isolation, low-RAM behavior, and updated 3D armor UI remain pending user installation and testing of latest PR #152 APK.",
     "PR #152 and PR #148 remain Draft/Open and unmerged pending device acceptance."
   ],
   "active_tasks": [
@@ -14,13 +14,13 @@
     "JARVIS-GEM-001"
   ],
   "blocked_tasks": [
-    "Physical device acceptance until user installs and validates PR #152 Jarvis-Ai-Core-arm64-debug.apk (SHA-256 362216E8C8031CB877A51B5B78A4FDD1B4250909B559C54F9FF4C20F6E09AE39) on OPPO PGEM10."
+    "Physical device acceptance until user installs and validates PR #152 Jarvis-Ai-Core-arm64-debug.apk (SHA-256 3c221f78a30cebdb40e94a88d83514d3548b9c86097a822aaa22bd39a727e3e4) on OPPO PGEM10."
   ],
   "pending_tasks": [
-    "Install and test PR #152 APK on OPPO Find X6 Pro (3D MECH_ARMOR theme, compact 3D buttons, GGUF import + Dolphin 1.5B DPO GGUF, free web search/RAG notes, streaming Piper TTS).",
-    "Reconcile/merge PR #152 after owner device verification."
+    "Install and test PR #152 APK on OPPO Find X6 Pro (inference stability, SD unload, Russian intents, storage cleanup).",
+    "Keep PR #152 Draft until owner device verification."
   ],
-  "next_action": "Install updated PR #152 APK (SHA-256 362216E8C8031CB877A51B5B78A4FDD1B4250909B559C54F9FF4C20F6E09AE39) on physical OPPO PGEM10, inspect 3D MECH_ARMOR UI and import verified Soup GGUF models before merging PR #152.",
+  "next_action": "Install updated PR #152 APK (SHA-256 3c221f78a30cebdb40e94a88d83514d3548b9c86097a822aaa22bd39a727e3e4) on physical OPPO PGEM10 and verify stability before any merge of PR #152.",
   "required_files": [
     "docs/CONTINUATION_STATE.md",
     "docs/CURRENT_STATUS.md",
@@ -30,14 +30,14 @@
     "Read/write access to Gemeni branches, PRs and Actions; physical OPPO validation from user."
   ],
   "environment_state": [
-    "Android 15 CI emulator smoke tests (7/7) and JVM unit tests verified on b05ef0726c6b16a9d0ef61997653539996963fd4; physical OPPO PGEM10 not tested."
+    "Build Jarvis CI run 47809624438 verified on a93fdaa89b616be9187d6f6f0ee4af430cafbd4b; physical OPPO PGEM10 not tested."
   ],
   "evidence": [
     "https://github.com/sokfrut-tech/Gemeni/pull/152",
-    "https://github.com/sokfrut-tech/Gemeni/actions/runs/46008128130",
-    "https://github.com/sokfrut-tech/Gemeni/commit/b05ef0726c6b16a9d0ef61997653539996963fd4"
+    "https://github.com/sokfrut-tech/Gemeni/actions/runs/47809624438",
+    "https://github.com/sokfrut-tech/Gemeni/commit/a93fdaa89b616be9187d6f6f0ee4af430cafbd4b"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-11-27T14:00:00Z",
+  "updated_at": "2026-12-09T09:40:00Z",
   "updated_by": "Antigravity"
 }

@@ -9,11 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 GENESIS_HASH = "0" * 64
 MAX_LEDGER_BYTES = 16 * 1024 * 1024
@@ -64,6 +65,81 @@ class LedgerSnapshot:
     events: tuple[TaskEvent, ...]
     status: str | None
     head_hash: str
+
+
+@dataclass(frozen=True)
+class VerificationContext:
+    """Trusted coordinator context required to validate Task Evidence v1."""
+
+    project_id: str
+    repository: str
+    base_commit: str
+    tested_commit: str
+    profile_id: str
+    required_check_ids: frozenset[str]
+    allowed_evidence_hosts: frozenset[str]
+
+
+_CACHED_VALIDATOR: Callable[..., list[str]] | None = None
+
+
+def _load_validate_task_evidence() -> Callable[..., list[str]]:
+    global _CACHED_VALIDATOR
+    if _CACHED_VALIDATOR is not None:
+        return _CACHED_VALIDATOR
+    tool_path = Path(__file__).resolve().parents[1] / "UPKB" / "tools" / "validate_task_evidence.py"
+    spec = importlib.util.spec_from_file_location("upkb_validate_task_evidence", tool_path)
+    if spec is None or spec.loader is None:
+        raise LedgerError("task verification validator module is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        raise LedgerError(f"task verification validator failed to load: {exc}") from exc
+    fn = getattr(module, "validate_task_evidence", None)
+    if not callable(fn):
+        raise LedgerError("validate_task_evidence entry point is missing")
+    _CACHED_VALIDATOR = fn
+    return fn
+
+
+def _validate_v1_evidence_payload(
+    payload: Mapping[str, Any],
+    task_id: str,
+    context: VerificationContext,
+) -> list[str]:
+    validator = _load_validate_task_evidence()
+    return validator(
+        dict(payload),
+        expected_task_id=task_id,
+        expected_project_id=context.project_id,
+        expected_repository=context.repository,
+        expected_base_commit=context.base_commit,
+        expected_tested_commit=context.tested_commit,
+        expected_profile_id=context.profile_id,
+        required_check_ids=set(context.required_check_ids),
+        allowed_evidence_hosts=set(context.allowed_evidence_hosts),
+    )
+
+
+def _is_v1_verification_shape(payload: Mapping[str, Any]) -> bool:
+    checks = payload.get("checks")
+    return (
+        payload.get("contract") == "factory.task-verification"
+        and payload.get("contract_version") == 1
+        and isinstance(checks, list)
+        and len(checks) > 0
+    )
+
+
+def audit_verification_status(snapshot: LedgerSnapshot) -> str:
+    """Classify latest verification event without mutating historical records."""
+    for event in reversed(snapshot.events):
+        if event.event_type == "task.verification_passed":
+            if _is_v1_verification_shape(event.payload):
+                return "v1_verified"
+            return "verification_unproven"
+    return "unverified"
 
 
 def _canonical(value: Mapping[str, Any]) -> bytes:
@@ -199,12 +275,20 @@ def append_event(
     expected_head: str,
     event_id: str,
     timestamp: str | None = None,
+    verification_context: VerificationContext | None = None,
+    require_v1_evidence: bool = False,
 ) -> LedgerSnapshot:
     """Append one event using compare-and-swap on the verified journal head.
 
     A lock-file collision or stale expected_head is rejected. A process crash
     may leave a lock behind; the implementation intentionally does not delete
     stale locks automatically because ownership cannot be proven safely.
+
+    When verification_context is supplied for task.verification_passed, the
+    payload must satisfy UPKB Task Evidence Contract v1 before acquiring the
+    lock and under the lock. When require_v1_evidence or verification_context is
+    supplied for task.completed, the latest verification event must likewise be
+    validated v1 evidence (legacy note-only events fail closed).
     """
     _validate_id(task_id, "task_id")
     _validate_id(actor, "actor")
@@ -225,6 +309,15 @@ def append_event(
         raise LedgerError("payload must contain JSON-safe values") from exc
     if len(encoded_payload) > MAX_EVENT_BYTES // 2:
         raise LedgerError("payload exceeds configured size limit")
+
+    if event_type == "task.verification_passed" and verification_context is not None:
+        evidence_errors = _validate_v1_evidence_payload(
+            safe_payload, task_id, verification_context
+        )
+        if evidence_errors:
+            raise LedgerError(
+                "task verification evidence v1 rejected: " + "; ".join(evidence_errors)
+            )
 
     ledger = Path(path)
     ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -252,6 +345,35 @@ def append_event(
             raise LedgerError(
                 f"illegal task transition: {snapshot.status!r} -> {event_type}"
             )
+        if event_type == "task.verification_passed" and verification_context is not None:
+            locked_errors = _validate_v1_evidence_payload(
+                safe_payload, task_id, verification_context
+            )
+            if locked_errors:
+                raise LedgerError(
+                    "task verification evidence v1 rejected under lock: "
+                    + "; ".join(locked_errors)
+                )
+        if event_type == "task.completed" and (
+            require_v1_evidence or verification_context is not None
+        ):
+            latest_verif = next(
+                (e for e in reversed(snapshot.events) if e.event_type == "task.verification_passed"),
+                None,
+            )
+            if latest_verif is None or not _is_v1_verification_shape(latest_verif.payload):
+                raise LedgerError(
+                    "task completion requires validated Task Evidence Contract v1 verification"
+                )
+            if verification_context is not None:
+                prior_errors = _validate_v1_evidence_payload(
+                    latest_verif.payload, task_id, verification_context
+                )
+                if prior_errors:
+                    raise LedgerError(
+                        "preceding verification evidence failed context check: "
+                        + "; ".join(prior_errors)
+                    )
         fields = {
             "task_id": task_id,
             "sequence": len(snapshot.events) + 1,

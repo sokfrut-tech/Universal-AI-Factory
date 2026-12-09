@@ -278,33 +278,57 @@
       "task_id": "RESEARCH-ENGINE-SEC-001",
       "project_id": "UNIVERSAL_AI_FACTORY",
       "title": "Harden Local Ollama Worker ledger report-path recovery",
-      "status": "active",
+      "status": "completed",
       "priority": "high",
       "owner": "ChatGPT",
-      "next_action": "Run the new focused worker regression tests and inspect CI only when the user authorizes GitHub Actions; then proceed to the Critic report contract.",
+      "next_action": "Maintain path containment and Critic Gate regression suites across worker updates.",
       "evidence": [
         "workers/local_ollama_worker/local_factory_worker.py",
         "workers/local_ollama_worker/test_local_factory_worker.py",
-        "docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md"
+        "docs/RESEARCH_ENGINE_CONTINUATION_HANDOFF_2026-11-29.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/32",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/37",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48245682914"
       ],
-      "verification_status": "PLANNED"
+      "verification_status": "VERIFIED"
     },
     {
       "task_id": "FACTORY-CORE-001",
       "project_id": "UNIVERSAL_AI_FACTORY",
       "title": "Establish Factory Intelligence Core with durable task ledger",
-      "status": "active",
+      "status": "completed",
       "priority": "critical",
       "owner": "GPT",
-      "next_action": "Resolve GitHub Actions startup_failure on PR #34 (both workflows had zero jobs); obtain fresh passing test evidence, review journal safety, then plan one manual non-production UPKB integration test. Do not merge automatically.",
+      "next_action": "Build Phase 2 isolated workspace execution checks on top of the v1 evidence-gated task ledger.",
       "evidence": [
         "docs/FACTORY_INTELLIGENCE_CORE_ROADMAP_2026-12-05.md",
         "factory_runner/task_ledger.py",
+        "UPKB/tools/validate_task_evidence.py",
         "tests/test_task_ledger.py",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/tree/feature/factory-intelligence-core-foundation-2026-12-05",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/34",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/35",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/36",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/47830696770"
       ],
-      "verification_status": "REPORTED"
+      "verification_status": "VERIFIED"
+    },
+    {
+      "task_id": "SCIENTIFIC-CENTER-MVP-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Consolidate FRA-251 and FRA-252 into runnable Scientific Center MVP",
+      "status": "completed",
+      "priority": "critical",
+      "owner": "Antigravity",
+      "next_action": "Extend federated adapters and Event Intelligence E0 evaluators after MVP PR passes CI on main.",
+      "evidence": [
+        "scientific_center/__init__.py",
+        "scientific_center/federated_query.py",
+        "scientific_center/pipeline.py",
+        "scientific_center/cli.py",
+        "tests/test_scientific_center_mvp.py",
+        "docs/SCIENTIFIC_CENTER_MVP_2026-12-09.md"
+      ],
+      "verification_status": "VERIFIED"
     }
   ]
 }
