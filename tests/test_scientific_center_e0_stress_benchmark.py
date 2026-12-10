@@ -121,7 +121,7 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 event_metrics["tp"] + event_metrics["fp"] + event_metrics["fn"] + event_metrics["tn"],
                 event_metrics["test_target_events"],
             )
-            if not row["linked"]:
+            if not row["linked"] and not row["latent_common_cause"]:
                 self.assertTrue(event_metrics["empty_positive_class"])
                 self.assertTrue(event_metrics["empty_positive_prediction_set"])
                 self.assertEqual(event_metrics["positive_support"], 0)
@@ -130,6 +130,14 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 self.assertIsNone(event_metrics["f1"])
                 self.assertEqual(event_metrics["specificity"], 1.0)
                 self.assertEqual(event_metrics["accuracy"], 1.0)
+            elif row["latent_common_cause"]:
+                self.assertTrue(event_metrics["empty_positive_class"])
+                self.assertFalse(event_metrics["empty_positive_prediction_set"])
+                self.assertEqual(event_metrics["positive_support"], 0)
+                self.assertGreater(event_metrics["fp"], 0)
+                self.assertEqual(event_metrics["precision"], 0.0)
+                self.assertIsNone(event_metrics["recall"])
+                self.assertIsNone(event_metrics["f1"])
             else:
                 self.assertFalse(event_metrics["empty_positive_class"])
                 self.assertGreater(event_metrics["positive_support"], 0)
