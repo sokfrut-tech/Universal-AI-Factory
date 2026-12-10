@@ -4,7 +4,7 @@
   "last_successful_step": "Expanded independent renewal-cluster family holdout to 30 runs: 10 independent negative controls, 10 latent-common-cause cases with no direct edge, and 10 direct-linked cases. Latent confounding is a confirmed failure: 10/10 false graph discoveries (1.0/run), TEST precision 0.0, 75.0 false alerts/1k TEST events, zero explicit causal-overclaim counter. Direct-linked TEST precision 0.9944, recall 1.0, F1 0.9971, Brier skill 0.7734. On exact code head c77b75b34e7f777d2486f6f1f05fbc91c477df18, E0 stress #48633520881, Factory Core #48633520851, standard E0 #48633520909, and UPKB #48633520898 all passed.",
   "last_commit": "c77b75b34e7f777d2486f6f1f05fbc91c477df18",
   "last_verified_build": null,
-  "last_test_result": "PASS on code head c77b75b34e7f777d2486f6f1f05fbc91c477df18: E0 stress #48633520881; Factory Core & Scientific Center #48633520851; standard E0 held-out #48633520909; UPKB validation #48633520898. Subsequent research-report documentation commit c8292bcbded30c1e93c1fb1adf18b133d51a6f1c records these results; rerun UPKB validation on the final docs/index head before claiming full-head verification.",
+  "last_test_result": "PASS on exact final checkpoint/index head 59afe5152cc8478d7ed44c301965a22ab0e74427: UPKB validation #48633706334; Factory Core & Scientific Center #48633706317; E0 parameter/family stress #48633706721; standard E0 held-out #48633706410. All four workflows completed SUCCESS. Code-level confounder implementation and tests were verified on preceding code head c77b75b34e7f777d2486f6f1f05fbc91c477df18.",
   "known_problems": [
     "E0 remains synthetic and shares the same discovery/evaluation implementation across generator families; this is not real-world validation.",
     "Independent reference scorer checks event-level metric implementation against the E0 scorer but uses the same synthetic stream, sidecar truth, and TRAIN-discovered hypotheses; it is not an independent discovery algorithm.",
@@ -40,7 +40,8 @@
   ],
   "environment_state": [
     "All changes remain on feat/scientific-center-e0-heldout-benchmark-2026-12-09b / Draft PR #42.",
-    "PR #42 remains open, draft and unmerged; latest verified head 3e52276fb34c004da50b98f02f46cbbe3f6921c8.",
+    "PR #42 remains open, draft and unmerged; latest verified checkpoint/index head 59afe5152cc8478d7ed44c301965a22ab0e74427.",
+    "Code-level independent confounder implementation and tests were verified on c77b75b34e7f777d2486f6f1f05fbc91c477df18.",
     "main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
   ],
   "evidence": [
@@ -56,6 +57,6 @@
     "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-12-10T20:05:00Z",
+  "updated_at": "2026-12-10T20:12:00Z",
   "updated_by": "GPT"
 }
