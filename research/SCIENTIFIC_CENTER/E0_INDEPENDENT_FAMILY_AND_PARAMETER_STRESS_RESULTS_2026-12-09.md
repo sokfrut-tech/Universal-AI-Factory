@@ -2,9 +2,9 @@
 
 Date: 2026-12-09  
 PR: [#42](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42) (Draft; not merged)  
-Latest evidence run: [Scientific Center E0 Parameter-Held-Out Stress #48395868214](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868214)  
-Core validation: [Factory Core & Scientific Center Tests #48395868301](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868301)  
-UPKB validation: [#48395868338](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48395868338)
+Latest evidence run: [Scientific Center E0 Parameter-Held-Out Stress #48396743441](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396743441)  
+Core validation: [Factory Core & Scientific Center Tests #48396743519](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396743519)  
+UPKB validation: [#48396743429](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396743429)
 
 ## Status
 
@@ -49,8 +49,8 @@ A second generator was implemented independently of the original E0 Poisson-styl
 | Metric | Linked cases (mean over 10) | Negative controls (mean over 10) |
 |---|---:|---:|
 | Event-level TEST precision | 0.9944 | undefined* |
-| Event-level TEST recall | 0.9938 | undefined* |
-| Event-level TEST F1 | 0.9939 | undefined* |
+| Event-level TEST recall | 1.0000 | undefined* |
+| Event-level TEST F1 | 0.9971 | undefined* |
 | TRAIN graph F1 | 1.0000 | not used as event-level score |
 | TEST Brier skill | 0.7734 | not included in summary |
 | False graph discoveries (total) | — | 0 |
@@ -72,7 +72,7 @@ The event generator is independently implemented and uses a different renewal/cl
 
 ## Reproducibility and next work
 
-The current workflow emits the full parameter and independent-family JSON reports as a downloadable Actions artifact on the next PR run. Until that run completes, the numeric summaries above are transcribed from the successful run log #48305339967; the full raw per-run JSON was not attached to that earlier run.
+The workflow writes both full JSON reports into the runner workspace and prints reproducible aggregate output into the Actions log. The repository's Actions artifact-storage quota was previously exhausted, so raw JSON upload is intentionally disabled; no downloadable raw artifact is claimed. The aggregate figures below are taken from the successful latest run log #48396743441.
 
 Next technical work:
 1. Preserve all raw benchmark JSON in Actions artifacts and record the artifact digest.
@@ -128,3 +128,16 @@ A separate reference scorer is now implemented in `scientific_center/e0_independ
 - Latest UPKB validation: [#48396533029](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396533029) — SUCCESS.
 
 This is an independently coded metric/prediction cross-check, not an independent scientific replication: it consumes the same synthetic stream, sidecar truth, and TRAIN-discovered hypotheses. External datasets and a separate discovery algorithm remain future work.
+
+
+## Verification refresh — 2026-12-10
+
+The latest PR head at this refresh is `d717cb1a7b3be245eb0e85bb186a26f472f90384`. On that exact head:
+- E0 stress workflow #48396743441 — SUCCESS (80 parameter-held-out + 20 independent-family runs).
+- Factory Core & Scientific Center workflow #48396743519 — SUCCESS.
+- UPKB validation #48396743429 — SUCCESS.
+- Linked-case event-level TEST precision **0.9944**, recall **1.0000**, F1 **0.9971**; mean TEST Brier skill **0.7734**; mean TRAIN graph F1 **1.0000**.
+- Negative controls: event-level positive-class precision/recall/F1 **undefined** (no positive labels), false graph discoveries **0**, causal overclaims **0**.
+- Parameter profile values in the table were re-read from the successful run's emitted JSON log. In particular, latent-common-cause graph F1 is undefined, with mean false discoveries **1.0** and false alerts **80.56/1k TEST events**.
+- Raw JSON artifact upload remains disabled because Actions artifact storage quota is exhausted; workflow logs preserve aggregate values. No raw artifact download is available.
+
