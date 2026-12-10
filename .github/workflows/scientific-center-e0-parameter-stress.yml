@@ -91,4 +91,11 @@ jobs:
               output.write(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}" + chr(10))
               output.write(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}" + chr(10))
           PY
+      - name: Upload reproducible E0 benchmark JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: scientific-center-e0-heldout-benchmarks
+          path: benchmark-artifacts/*.json
+          if-no-files-found: error
+          retention-days: 30
 
