@@ -1,32 +1,37 @@
 {
   "checkpoint_id": "SCIENTIFIC_CENTER_E0_HELDOUT_STRESS_2026-12-09",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Parameter-held-out E0 stress (80 runs) and independent renewal-cluster family holdout (20 runs) both passed at source head 1df32ff7345af0487ae9a919e592c7e38c172740. Latest workflow summary: independent family negative false discoveries 0; linked TRAIN graph F1 1.0000; linked TEST Brier skill 0.7734; causal overclaims 0. Profile weaknesses: latent common-cause dense 1 false discovery/run; late regime-shift TRAIN graph F1 0.10; missing/duplicate profiles 135.84 and 186.86 false alerts/1k TEST events. A separate CI regression was caused by CHECKPOINT_INDEX pointing to a Markdown file instead of schema-valid JSON; corrected by adding this JSON checkpoint and updating the index.",
-  "last_commit": "4601472cb794426796596f6a18dd4aaa4441870f",
+  "last_successful_step": "On PR head 3e52276fb34c004da50b98f02f46cbbe3f6921c8, the 80-run parameter-held-out benchmark and 20-run independent renewal-cluster family holdout passed. Independent reference scorer exactly matches E0 TP/FP/FN/TN in differential tests and rejects incomplete/tampered sidecar labels. Latest CI: E0 stress #48632927822, Factory Core #48632927848, standard held-out #48632927884, UPKB #48632927824 all SUCCESS. Linked event-level TEST precision 0.9944, recall 1.0000, F1 0.9971; Brier skill 0.7734; negative-control false discoveries and causal overclaims 0. Latent common-cause remains a failure profile (1 false graph discovery/run; 80.56 false alerts/1k TEST).",
+  "last_commit": "3e52276fb34c004da50b98f02f46cbbe3f6921c8",
   "last_verified_build": null,
-  "last_test_result": "PASS on PR head 4601472cb794426796596f6a18dd4aaa4441870f: UPKB validation run 48303754692; Factory Core & Scientific Center tests run 48303754697; standard E0 held-out benchmark run 48303754868; parameter-held-out stress + independent family run 48303754609. Checkpoint JSON path/index correction verified.",
+  "last_test_result": "PASS on PR head 3e52276fb34c004da50b98f02f46cbbe3f6921c8: E0 stress #48632927822; Factory Core & Scientific Center #48632927848; standard E0 held-out #48632927884; UPKB validation #48632927824. Previous upload attempt failed because Actions artifact storage quota was exhausted; raw JSON artifact is not retained, aggregate values are preserved in run logs and research report.",
   "known_problems": [
-    "E0 remains synthetic and uses the same evaluator/baseline across families; independent generator family is not real-world validation.",
-    "TRAIN graph F1 is not event-level TEST precision/recall/F1. Evaluator-only event/edge activity labels and leakage audit remain future work.",
-    "Dense latent-common-cause cases produce false discoveries; late regime-shift graph recovery is weak.",
-    "Previous 80-run profile metrics are documented in research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md; latest rerun metrics must be read from GitHub Actions job summary before claiming new values."
+    "E0 remains synthetic and shares the same discovery/evaluation implementation across generator families; this is not real-world validation.",
+    "Independent reference scorer checks event-level metric implementation against the E0 scorer but uses the same synthetic stream, sidecar truth, and TRAIN-discovered hypotheses; it is not an independent discovery algorithm.",
+    "TRAIN graph metrics are not event-level TEST metrics. Event-level TEST precision/recall/F1 are computed separately from evaluator-only sidecar labels.",
+    "Latent-common-cause dense cases still produce one false graph discovery/run and 80.56 false alerts per 1,000 TEST events; do not treat as a pass.",
+    "Missing/duplicate observation profiles degrade TEST forecasting; late regime-shift graph recovery is weak (TRAIN graph F1 0.10).",
+    "GitHub Actions artifact storage quota is exhausted; raw JSON uploads are disabled. Aggregate benchmark output remains in workflow logs and research report."
   ],
   "active_tasks": [
-    "Repair and re-run UPKB validation and Factory Core & Scientific Center tests after correcting the checkpoint index path.",
-    "Retrieve latest benchmark job summaries and compare profile metrics without tuning against held-out seeds.",
-    "Design evaluator-only event/edge activity labels with explicit train/validation/test leakage boundaries."
+    "Compare an independent discovery algorithm against E0 on the same held-out family without tuning against held-out seeds.",
+    "Add more adversarial confounding and missingness profiles, preserving evaluator-only truth and strict train/validation/test boundaries.",
+    "Restore raw benchmark JSON retention only after Actions artifact storage quota recovers.",
+    "Continue Scientific Center MVP vertical integration using the existing SQL/object-store and verification contracts; avoid creating another design-only FRA."
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Add real-world or externally generated event datasets only after provenance, licensing, privacy and labeling review.",
-    "Do not promote E0 benchmark claims beyond synthetic generator-level validation."
+    "Real-world or externally generated event datasets require provenance, licensing, privacy and labeling review before use.",
+    "Do not promote E0 synthetic benchmark claims to production or real-world causal validation."
   ],
-  "next_action": "Verify the checkpoint JSON/index correction by rerunning UPKB validation and Factory Core tests on the latest PR head; then continue with event/edge-level evaluator-only TEST labels.",
+  "next_action": "Implement a separately authored discovery baseline/algorithm comparator and adversarial confounding tests on independent generator families; keep all metrics split-scoped and report negative-control failure modes. Then continue the Scientific Center MVP vertical workflow.",
   "required_files": [
     "scientific_center/e0_stress_benchmark.py",
+    "scientific_center/e0_independent_event_audit.py",
     "tests/test_scientific_center_e0_stress_benchmark.py",
     ".github/workflows/scientific-center-e0-parameter-stress.yml",
-    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md",
+    "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md",
+    "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.json",
     "UPKB/INDEX/CHECKPOINT_INDEX.json",
     "UPKB/tools/validate_upkb.py"
   ],
@@ -35,24 +40,19 @@
   ],
   "environment_state": [
     "All changes remain on feat/scientific-center-e0-heldout-benchmark-2026-12-09b / Draft PR #42.",
+    "PR #42 remains open, draft and unmerged; latest verified head 3e52276fb34c004da50b98f02f46cbbe3f6921c8.",
     "main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
   ],
   "evidence": [
     "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267857",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267815",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267894",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267890",
-    "research/SCIENTIFIC_CENTER/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.md",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267815",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267894",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48301267890",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48303754692",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48303754697",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48303754868",
-    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48303754609"
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927822",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927848",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927884",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927824",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48396743441",
+    "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-12-09T12:52:00Z",
+  "updated_at": "2026-12-10T19:48:00Z",
   "updated_by": "GPT"
 }
