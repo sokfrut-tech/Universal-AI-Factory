@@ -83,14 +83,35 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 self.assertGreater(lag, 10.0)
                 self.assertLessEqual(lag, 14.0)
 
+    def test_latent_common_cause_family_has_no_direct_edge_or_positive_labels(self):
+        bundle = generate_clustered_family_scenario(3012, linked=False, latent_common_cause=True)
+        self.assertEqual(bundle.metadata["scenario"], "clustered_latent_common_cause")
+        self.assertEqual(bundle.ground_truth["edges"], [])
+        self.assertEqual(
+            bundle.ground_truth["latent_variables"],
+            [{"name": "latent.episode", "causes": ["source.x", "target.y"]}],
+        )
+        self.assertTrue(all(not label["is_positive"] for label in bundle.ground_truth["event_label_contract"]["labels"]))
+        self.assertTrue(all(event.attributes == {} for event in bundle.events))
+
     def test_independent_family_holdout_runs_real_evaluator(self):
         report = build_family_heldout_report((3001, 3002))
-        self.assertEqual(report["total_runs"], 4)
+        self.assertEqual(report["total_runs"], 6)
+        self.assertEqual(report["scenario_counts"], {
+            "independent_negative_control": 2,
+            "latent_common_cause": 2,
+            "direct_linked": 2,
+        })
         self.assertEqual(report["dataset_scope"], "independent_synthetic_generator_family_holdout")
         self.assertEqual(report["generator_family"], "stratified_renewal_episode_clusters_v1")
         self.assertEqual(report["negative_control"]["false_discoveries_total"], 0)
         self.assertEqual(report["negative_control"]["causal_overclaims_total"], 0)
         self.assertEqual(report["linked_case"]["causal_overclaims_total"], 0)
+        self.assertEqual(report["latent_common_cause"]["causal_overclaims_total"], 0)
+        self.assertEqual(report["latent_common_cause"]["false_discoveries_total"], sum(
+            row["train_graph"]["false_discoveries"]
+            for row in report["runs"] if row["latent_common_cause"]
+        ))
         for row in report["runs"]:
             event_metrics = row["event_level_test"]
             self.assertIsNotNone(event_metrics)
