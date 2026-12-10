@@ -141,3 +141,33 @@ The latest PR head at this refresh is `d717cb1a7b3be245eb0e85bb186a26f472f90384`
 - Parameter profile values in the table were re-read from the successful run's emitted JSON log. In particular, latent-common-cause graph F1 is undefined, with mean false discoveries **1.0** and false alerts **80.56/1k TEST events**.
 - Raw JSON artifact upload remains disabled because Actions artifact storage quota is exhausted; workflow logs preserve aggregate values. No raw artifact download is available.
 
+
+
+## Independent latent-common-cause adversarial family — 2026-12-10
+
+The renewal-cluster generator was extended with a third scenario class: source and target bursts share a hidden episode parent and similar 12-second timing, but there is **no direct source→target edge** in scenario truth. Event-level target labels remain negative. This is deliberately adversarial: observational lag correlation alone must not be interpreted as a direct causal relationship.
+
+- Seeds: 3001–3010.
+- Three scenarios per seed: independent negative control, latent common cause, direct linked effect.
+- Total independent-family runs: **30**.
+- Exact PR head: `c77b75b34e7f777d2486f6f1f05fbc91c477df18`.
+- [E0 stress workflow #48633520881](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520881) — SUCCESS.
+- [Factory Core & Scientific Center #48633520851](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520851) — SUCCESS.
+- [UPKB validation #48633520898](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520898) — SUCCESS.
+- [Standard E0 held-out benchmark #48633520909](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520909) — SUCCESS.
+
+| Scenario | Runs | TRAIN false graph discoveries | TEST event-level precision | TEST false alerts / 1k | Causal overclaims |
+|---|---:|---:|---:|---:|---:|
+| Independent negative control | 10 | 0 total | undefined (no predicted positives) | 0 | 0 |
+| Latent common cause (no direct edge) | 10 | **10 total / 1.0 per run** | **0.0** | **75.0** | 0 |
+| Direct linked effect | 10 | 0 total | 0.9944 | not summarized here | 0 |
+
+For latent common-cause runs, positive-class recall and F1 are undefined because the truth set has no positive target events. Precision is 0.0 because the model nevertheless predicts positives; there are 10 false graph discoveries across 10 runs and 75 false alerts per 1,000 TEST events on average. This is a clear failure mode, not a pass. The current causal-overclaim gate remains zero because the evaluator labels these as graph false discoveries rather than explicit overclaim events; the false-discovery and event-level false-alert metrics must therefore remain visible alongside the causal-overclaim counter.
+
+The direct-linked row remains at event-level TEST precision **0.9944**, recall **1.0000**, F1 **0.9971**, mean TEST Brier skill **0.7734**, mean TRAIN graph F1 **1.0000**.
+
+### Updated evidence boundary
+
+This new scenario class strengthens the independent-family stress suite but also confirms that E0 still confuses a hidden common episode parent with a direct lagged relationship in this constructed setting. It does not establish a general causal-identification result. The generator is independent; the E0 discovery/evaluation implementation is still shared. A separately implemented discovery algorithm and additional causal stress tests remain required.
+
+Raw benchmark JSON remains unretained because Actions artifact storage quota is exhausted; aggregate metrics above are transcribed from the successful workflow log. No downloadable raw benchmark artifact is claimed.
