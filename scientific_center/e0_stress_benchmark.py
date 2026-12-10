@@ -160,7 +160,9 @@ def _iso_to_seconds(value: str) -> float:
     from datetime import datetime
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
-def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBundle:
+def generate_clustered_family_scenario(
+    seed: int, *, linked: bool, latent_common_cause: bool = False
+) -> ScenarioBundle:
     """Independent renewal/cluster-process family, not produced by E0's Poisson generator.
 
     Parent episodes are sampled as a jittered renewal process. Each episode emits
@@ -169,6 +171,8 @@ def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBu
     """
     if seed < 0:
         raise ValueError("seed must be non-negative")
+    if linked and latent_common_cause:
+        raise ValueError("scenario cannot be both direct-linked and latent-confounded")
     rng = random.Random(seed)
     horizon = 3600.0
     episode_count = 42
@@ -176,7 +180,7 @@ def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBu
         (horizon * (index + 0.5 + rng.uniform(-0.25, 0.25)) / episode_count)
         for index in range(episode_count)
     )
-    target_parents = source_parents if linked else sorted(
+    target_parents = source_parents if (linked or latent_common_cause) else sorted(
         rng.uniform(0.0, horizon - 30.0) for _ in range(episode_count)
     )
     raw: list[tuple[float, str, dict[str, Any]]] = []
@@ -187,7 +191,7 @@ def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBu
                 raw.append((t, "source.x", {"process": "renewal_cluster", "episode": episode, "member": member}))
     for episode, parent in enumerate(target_parents):
         for member in range(2):
-            delay = 12.0 + rng.uniform(-0.8, 0.8) if linked else rng.uniform(0.0, 3.0)
+            delay = 12.0 + rng.uniform(-0.8, 0.8) if (linked or latent_common_cause) else rng.uniform(0.0, 3.0)
             t = parent + delay + rng.uniform(-1.0, 1.0)
             if 0.0 <= t < horizon:
                 raw.append((t, "target.y", {"process": "renewal_cluster", "episode": episode, "member": member}))
@@ -255,9 +259,16 @@ def generate_clustered_family_scenario(seed: int, *, linked: bool) -> ScenarioBu
         event_labels.append(label)
 
     truth = {
-        "scenario": "clustered_direct_effect" if linked else "clustered_negative_control",
+        "scenario": (
+            "clustered_direct_effect" if linked else
+            "clustered_latent_common_cause" if latent_common_cause else
+            "clustered_negative_control"
+        ),
         "edges": ([{"source": "source.x", "target": "target.y", "lag_seconds": [10.0, 14.0]}] if linked else []),
-        "latent_variables": [],
+        "latent_variables": (
+            [{"name": "latent.episode", "causes": ["source.x", "target.y"]}]
+            if latent_common_cause else []
+        ),
         "event_label_contract": {
             "schema_version": "1.0.0",
             "label_unit": "target_event",
@@ -285,14 +296,17 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
         raise ValueError("seeds must be non-empty and unique")
     rows: list[dict[str, Any]] = []
     for seed in seed_values:
-        for linked in (False, True):
-            bundle = generate_clustered_family_scenario(seed, linked=linked)
+        for linked, latent_common_cause in ((False, False), (False, True), (True, False)):
+            bundle = generate_clustered_family_scenario(
+                seed, linked=linked, latent_common_cause=latent_common_cause
+            )
             metrics = evaluate_scenario_holdout(bundle)
             rows.append({
                 "seed": seed,
                 "family": bundle.metadata["generator_family"],
                 "scenario": bundle.metadata["scenario"],
                 "linked": linked,
+                "latent_common_cause": latent_common_cause,
                 "event_count": metrics.total_events,
                 "train_events": metrics.train_events,
                 "validation_events": metrics.validation_events,
@@ -312,7 +326,8 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
                 "causal_overclaim_count": metrics.causal_overclaim_count,
                 "event_level_test": metrics.event_level_test_metrics,
             })
-    negative = [row for row in rows if not row["linked"]]
+    negative = [row for row in rows if not row["linked"] and not row["latent_common_cause"]]
+    confounded = [row for row in rows if row["latent_common_cause"]]
     positive = [row for row in rows if row["linked"]]
     def event_metric_mean(group: list[dict[str, Any]], key: str) -> float | None:
         values = [
@@ -329,12 +344,18 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
         "generator_family": "stratified_renewal_episode_clusters_v1",
         "seeds": list(seed_values),
         "total_runs": len(rows),
+        "scenario_counts": {
+            "independent_negative_control": len(negative),
+            "latent_common_cause": len(confounded),
+            "direct_linked": len(positive),
+        },
         "metric_semantics": {
             "train_graph_metrics": "TRAIN-discovered hypotheses matched against evaluator-only scenario truth; not event-level TEST precision/recall/F1. When scenario truth has no positive edges, positive-class precision/recall/F1 are null; inspect false_discoveries instead.",
             "test_window_metrics": "Trigger forecast metrics evaluated on chronological TEST events; calibration uses TRAIN plus VALIDATION.",
             "event_level_test_metrics": "Per-target-event binary precision/recall/F1 on TEST target events only. Event labels are evaluator-only sidecar records and are never passed to discovery or prediction. Positive-class precision/recall/F1 are null when TEST has no positive labels; inspect positive_support and specificity/accuracy instead.",
             "prediction_rule": "A TEST target event is predicted positive when a TRAIN-discovered source->target hypothesis has an observed prior source event in its (lag_low, lag_high] interval.",
             "independence_boundary": "The data generator is separately implemented and uses stratified renewal episode clusters rather than the original Poisson generator. It remains synthetic and uses the same E0 evaluator/baseline.",
+            "latent_common_cause": "Both source and target bursts share a hidden episode parent and similar lag, but scenario truth contains no direct source->target edge. Event-level target labels remain negative; any source->target discovery is a confounding false discovery.",
         },
         "negative_control": {
             "false_discoveries_total": sum(row["train_graph"]["false_discoveries"] for row in negative),
@@ -342,6 +363,15 @@ def build_family_heldout_report(seeds: Sequence[int]) -> dict[str, Any]:
             "mean_event_level_test_precision": event_metric_mean(negative, "precision"),
             "mean_event_level_test_recall": event_metric_mean(negative, "recall"),
             "mean_event_level_test_f1": event_metric_mean(negative, "f1"),
+        },
+        "latent_common_cause": {
+            "false_discoveries_total": sum(row["train_graph"]["false_discoveries"] for row in confounded),
+            "mean_false_discoveries_per_run": statistics.fmean(row["train_graph"]["false_discoveries"] for row in confounded),
+            "mean_test_false_alerts_per_1k": statistics.fmean(row["test_window"]["false_alerts_per_1k_events"] for row in confounded),
+            "causal_overclaims_total": sum(row["causal_overclaim_count"] for row in confounded),
+            "mean_event_level_test_precision": event_metric_mean(confounded, "precision"),
+            "mean_event_level_test_recall": event_metric_mean(confounded, "recall"),
+            "mean_event_level_test_f1": event_metric_mean(confounded, "f1"),
         },
         "linked_case": {
             "mean_train_graph_f1": statistics.fmean(row["train_graph"]["f1"] for row in positive),
