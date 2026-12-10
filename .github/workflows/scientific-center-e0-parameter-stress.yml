@@ -86,7 +86,9 @@ jobs:
           with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
               output.write("## Independent synthetic family holdout" + chr(10))
               output.write(f"- Seeds: {report['seeds']}; runs: {report['total_runs']}" + chr(10))
-              output.write(f"- Negative-control false discoveries: {report['negative_control']['false_discoveries_total']}" + chr(10))
+              output.write(f"- Independent negative-control false discoveries: {report['negative_control']['false_discoveries_total']}" + chr(10))
+              output.write(f"- Latent common-cause false discoveries: {report['latent_common_cause']['false_discoveries_total']} total / {report['latent_common_cause']['mean_false_discoveries_per_run']:.4f} per run" + chr(10))
+              output.write(f"- Latent common-cause TEST false alerts/1k: {report['latent_common_cause']['mean_test_false_alerts_per_1k']:.2f}" + chr(10))
               output.write(f"- Linked-case mean TRAIN graph F1: {report['linked_case']['mean_train_graph_f1']:.4f}" + chr(10))
               output.write(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}" + chr(10))
               output.write(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}" + chr(10))
