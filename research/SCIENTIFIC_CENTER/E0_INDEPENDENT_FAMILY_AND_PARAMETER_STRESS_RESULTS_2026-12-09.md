@@ -171,3 +171,32 @@ The direct-linked row remains at event-level TEST precision **0.9944**, recall *
 This new scenario class strengthens the independent-family stress suite but also confirms that E0 still confuses a hidden common episode parent with a direct lagged relationship in this constructed setting. It does not establish a general causal-identification result. The generator is independent; the E0 discovery/evaluation implementation is still shared. A separately implemented discovery algorithm and additional causal stress tests remain required.
 
 Raw benchmark JSON remains unretained because Actions artifact storage quota is exhausted; aggregate metrics above are transcribed from the successful workflow log. No downloadable raw benchmark artifact is claimed.
+
+
+## Latest exact-head verification — 2026-12-11
+
+PR #42 remains OPEN / DRAFT / NOT MERGED. The base main head remains `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`. Latest PR head: `3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e`.
+
+Fresh checks on that exact PR head:
+- [Scientific Center E0 Parameter-Held-Out Stress #48633831223](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831223) — SUCCESS.
+- [Factory Core & Scientific Center Tests #48633831275](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831275) — SUCCESS.
+- [UPKB validation #48633831216](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831216) — SUCCESS.
+- [Standard E0 held-out benchmark #48633831456](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831456) — SUCCESS.
+- The E0 stress contract suite ran **7 tests**, all passed. It executed **80 parameter-held-out runs** and **30 independent-family runs** (10 seeds × independent negative control / latent common cause / direct-linked case).
+- Full raw JSON is not retained as an Actions artifact because repository artifact storage is exhausted. The run log contains the emitted aggregate JSON; no downloadable artifact is claimed.
+
+### Independent-family results (30 runs)
+
+| Scenario | Runs | TRAIN false graph discoveries | TEST event-level precision | TEST false alerts / 1k | Causal overclaims |
+|---|---:|---:|---:|---:|---:|
+| Independent negative control | 10 | 0 total | undefined (no predicted positives) | 0 | 0 |
+| Latent common cause, no direct edge | 10 | **10 total / 1.0 per run** | **0.0** | **75.0** | 0 |
+| Direct linked effect | 10 | 0 total | 0.9944 | not summarized | 0 |
+
+For direct-linked cases, mean TEST event-level recall is **1.0000**, F1 **0.9971**, mean TEST Brier skill **0.7734**, and mean TRAIN graph F1 **1.0000**. For negative controls, positive-class precision/recall/F1 remain undefined where support is empty; false graph discoveries and false alerts are zero.
+
+The latent-common-cause family remains a confirmed failure mode: the shared E0 discovery baseline identifies a lagged predictive association where the generator truth has no direct source→target edge. The baseline emits hypotheses as `predictive_association` with `causal_identifiable=false`; this is not a causal claim, but it is still a false positive against the benchmark's direct-edge truth and must remain visible. The causal-overclaim counter stays zero because the output does not claim causal identification. Do not hide the 10 false graph discoveries or 75 false alerts/1k TEST events behind that zero counter.
+
+### Current evidence boundary
+
+This is synthetic, independently generated scenario-family stress with a separately implemented event-level reference scorer, but it is not external data or independent algorithm replication. It demonstrates strong performance on the direct-linked synthetic family and a reproducible confounding weakness on the latent-common-cause family. It does not establish causal identification or real-world generalization.
