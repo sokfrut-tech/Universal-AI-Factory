@@ -2,9 +2,9 @@
   "checkpoint_id": "SCIENTIFIC_CENTER_E0_EVENT_LEVEL_TEST_2026-12-09",
   "project_id": "UNIVERSAL_AI_FACTORY",
   "last_successful_step": "Added adversarial evaluator-only label-contract checks for target/event-type consistency and cause references (known, distinct, earlier event; no cause on negative labels). Added an exact lag-window boundary test for (lower, upper]: lower endpoint excluded, upper endpoint included, and near-boundary values checked against both production and independent scorers.",
-  "last_commit": "857df2ab25fd1020cdf73d8e7d76cfd6fd3826bf",
+  "last_commit": "c6e242302b48074267531f602b6cdb8beef1ed4b",
   "last_verified_build": null,
-  "last_test_result": "At prior head e500f08a, exact lag-boundary test passed; held-out benchmark and UPKB validation passed. Core and parameter-stress failed only because the adversarial target-type test expected the later mismatch error while the undeclared-type guard correctly fired first. Test fixture corrected at 857df2ab by declaring source.x as an allowed target type and providing complete labels, so it now reaches the actual event/type mismatch guard. CI for the corrected head is pending/not yet observed.",
+  "last_test_result": "At head c6e242302b48074267531f602b6cdb8beef1ed4b: E0 parameter-held-out stress and held-out benchmark passed; the lag-boundary and corrected label-contract tests passed in the E0 test suite. Core workflow failed in UPKB contract tests, and UPKB validation failed because this checkpoint used unsupported verification_status PENDING_CI. The code tests themselves passed; schema status is now represented as UNKNOWN until full CI is green. Fresh CI for the status correction is pending.",
   "known_problems": [
     "All event-level metrics are from synthetic data and a simulator-generated evaluator-only sidecar; no real-world validation.",
     "Negative-control precision/recall/F1=1.0 is an empty-positive-class convention because there are no positive labels and no positive predictions; not positive-class detection accuracy.",
@@ -20,7 +20,7 @@
     "Expand malformed-contract coverage for duplicate labels, unknown target event IDs, and target-label coverage edge cases if not already covered elsewhere.",
     "Evaluate on externally sourced, provenance-reviewed data before making real-world claims."
   ],
-  "next_action": "Check GitHub Actions for head 857df2ab25fd1020cdf73d8e7d76cfd6fd3826bf; inspect Core and parameter-stress results and only then update verification status.",
+  "next_action": "Verify fresh Actions after replacing unsupported PENDING_CI with schema-valid UNKNOWN; then set VERIFIED only if all required checks pass.",
   "required_files": [
     "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/evaluator.py",
     "scientific_center/e0_stress_benchmark.py",
@@ -43,7 +43,7 @@
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48737232311",
     "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/857df2ab25fd1020cdf73d8e7d76cfd6fd3826bf"
   ],
-  "verification_status": "PENDING_CI",
-  "updated_at": "2026-12-11T08:25:00Z",
+  "verification_status": "UNKNOWN",
+  "updated_at": "2026-12-11T08:30:00Z",
   "updated_by": "GPT"
 }
