@@ -182,6 +182,67 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 test_events,
             )
 
+    def test_event_label_contract_rejects_mismatched_target_and_invalid_causes(self):
+        bundle = generate_clustered_family_scenario(3013, linked=True)
+        metrics = evaluate_scenario_holdout(bundle)
+        _, _, test_raw = temporal_split(bundle.events)
+        test_events, _ = deduplicate_events(test_raw)
+        history, _ = deduplicate_events(bundle.events)
+        labels = bundle.ground_truth["event_label_contract"]["labels"]
+        positive_index = next(i for i, label in enumerate(labels) if label["is_positive"])
+        positive = labels[positive_index]
+        target = next(event for event in bundle.events if event.event_id == positive["event_id"])
+        source = next(event for event in bundle.events if event.event_id == positive["cause_event_id"])
+
+        mutations = []
+        wrong_type = [dict(item) for item in labels]
+        wrong_type[positive_index]["target_type"] = "source.x"
+        mutations.append((wrong_type, "target_type does not match"))
+        unknown_cause = [dict(item) for item in labels]
+        unknown_cause[positive_index]["cause_event_id"] = "missing-event-id"
+        mutations.append((unknown_cause, "unknown cause_event_id"))
+        missing_cause = [dict(item) for item in labels]
+        del missing_cause[positive_index]["cause_event_id"]
+        mutations.append((missing_cause, "must reference a cause_event_id"))
+        self_cause = [dict(item) for item in labels]
+        self_cause[positive_index]["cause_event_id"] = target.event_id
+        mutations.append((self_cause, "distinct earlier event"))
+        late_cause = [dict(item) for item in labels]
+        late_cause[positive_index]["cause_event_id"] = next(
+            event.event_id for event in bundle.events
+            if event.event_type == "target.y" and event.event_time > target.event_time
+        )
+        mutations.append((late_cause, "distinct earlier event"))
+
+        for mutated_labels, expected_error in mutations:
+            with self.subTest(expected_error=expected_error):
+                truth = dict(bundle.ground_truth)
+                contract = dict(bundle.ground_truth["event_label_contract"])
+                contract["labels"] = mutated_labels
+                truth["event_label_contract"] = contract
+                mutated_bundle = type(bundle)(bundle.events, bundle.metadata, truth)
+                with self.assertRaisesRegex(ValueError, expected_error):
+                    evaluate_scenario_holdout(mutated_bundle)
+                with self.assertRaisesRegex(ValueError, expected_error.replace("cause_event_id", "cause event").replace("target_type", "target type")):
+                    score_event_level_test_independently(
+                        mutated_bundle, metrics.discovered_hypotheses, history, test_events
+                    )
+
+        negative_index = next(i for i, label in enumerate(labels) if not label["is_positive"])
+        negative_with_cause = [dict(item) for item in labels]
+        negative_with_cause[negative_index]["cause_event_id"] = source.event_id
+        truth = dict(bundle.ground_truth)
+        contract = dict(bundle.ground_truth["event_label_contract"])
+        contract["labels"] = negative_with_cause
+        truth["event_label_contract"] = contract
+        mutated_bundle = type(bundle)(bundle.events, bundle.metadata, truth)
+        with self.assertRaisesRegex(ValueError, "negative event label"):
+            evaluate_scenario_holdout(mutated_bundle)
+        with self.assertRaisesRegex(ValueError, "negative event label"):
+            score_event_level_test_independently(
+                mutated_bundle, metrics.discovered_hypotheses, history, test_events
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
