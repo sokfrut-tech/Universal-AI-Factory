@@ -214,12 +214,15 @@ class E0StressBenchmarkTests(unittest.TestCase):
             target = make_event(f"target-{index}", "target.y", target_time)
             events.extend((source, target))
             targets.append(target)
-            labels.append({
+            is_positive = index in (1, 2)
+            label = {
                 "event_id": target.event_id,
                 "target_type": "target.y",
-                "is_positive": True,
-                "cause_event_id": source.event_id,
-            })
+                "is_positive": is_positive,
+            }
+            if is_positive:
+                label["cause_event_id"] = source.event_id
+            labels.append(label)
 
         bundle = ScenarioBundle(
             events=tuple(events),
@@ -254,14 +257,13 @@ class E0StressBenchmarkTests(unittest.TestCase):
         independent = score_event_level_test_independently(
             bundle, [hypothesis.to_dict()], events, targets,
         )
-        expected_predictions = [0, 1, 1, 0]
         self.assertEqual(
-            [production["tp"], production["fn"]],
-            [2, 2],
+            [production["tp"], production["fp"], production["fn"], production["tn"]],
+            [2, 0, 0, 2],
         )
         self.assertEqual(
-            [independent["tp"], independent["fn"]],
-            [2, 2],
+            [independent["tp"], independent["fp"], independent["fn"], independent["tn"]],
+            [2, 0, 0, 2],
         )
         self.assertEqual(production["tp"], independent["tp"])
         self.assertEqual(production["fn"], independent["fn"])
