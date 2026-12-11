@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from scientific_center.e0_stress_benchmark import (
     PROFILES,
@@ -12,6 +13,10 @@ from scientific_center.e0_stress_benchmark import (
     parse_seeds,
 )
 from event_intelligence import evaluate_scenario_holdout
+from event_intelligence.baseline import AssociationHypothesis
+from event_intelligence.generator import ScenarioBundle
+from event_intelligence.schema import Event
+from event_intelligence.evaluator import evaluate_event_level_test_predictions
 from event_intelligence.baseline import deduplicate_events
 from event_intelligence.splits import temporal_split
 from scientific_center.e0_independent_event_audit import score_event_level_test_independently
@@ -181,6 +186,85 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 history,
                 test_events,
             )
+
+    def test_event_prediction_lag_window_uses_open_lower_closed_upper_bounds(self):
+        origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        def make_event(event_id, event_type, seconds):
+            timestamp = (origin + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+            return Event(
+                event_id=event_id,
+                event_time=timestamp,
+                ingest_time=timestamp,
+                entity_id="boundary-test",
+                event_type=event_type,
+                source="synthetic-boundary-test",
+                attributes={},
+            )
+
+        # Lag == lower is excluded; lag == upper is included. Values just
+        # inside/outside those boundaries protect against floating-point drift.
+        lags = (10.0, 15.0, 10.001, 15.001)
+        events = []
+        targets = []
+        labels = []
+        for index, lag in enumerate(lags):
+            target_time = 100.0 + index * 100.0
+            source = make_event(f"source-{index}", "source.x", target_time - lag)
+            target = make_event(f"target-{index}", "target.y", target_time)
+            events.extend((source, target))
+            targets.append(target)
+            labels.append({
+                "event_id": target.event_id,
+                "target_type": "target.y",
+                "is_positive": True,
+                "cause_event_id": source.event_id,
+            })
+
+        bundle = ScenarioBundle(
+            events=tuple(events),
+            metadata={"time_origin": origin.isoformat().replace("+00:00", "Z")},
+            ground_truth={
+                "event_label_contract": {
+                    "schema_version": "1.0.0",
+                    "label_unit": "target_event",
+                    "target_event_types": ["target.y"],
+                    "labels": labels,
+                }
+            },
+        )
+        hypothesis = AssociationHypothesis(
+            source_type="source.x",
+            target_type="target.y",
+            lag_bin=(10.0, 15.0),
+            eligible_triggers=4,
+            positive_triggers=4,
+            empirical_prob=1.0,
+            smoothed_prob=0.8,
+            background_prob=0.5,
+            p_value=0.01,
+            adjusted_p_value=0.01,
+            mean_lead_time_seconds=12.5,
+        )
+
+        production = evaluate_event_level_test_predictions(
+            bundle, [hypothesis], events, targets,
+            origin=origin.isoformat().replace("+00:00", "Z"),
+        )
+        independent = score_event_level_test_independently(
+            bundle, [hypothesis.to_dict()], events, targets,
+        )
+        expected_predictions = [0, 1, 1, 0]
+        self.assertEqual(
+            [production["tp"], production["fn"]],
+            [2, 2],
+        )
+        self.assertEqual(
+            [independent["tp"], independent["fn"]],
+            [2, 2],
+        )
+        self.assertEqual(production["tp"], independent["tp"])
+        self.assertEqual(production["fn"], independent["fn"])
 
     def test_event_label_contract_rejects_mismatched_target_and_invalid_causes(self):
         bundle = generate_clustered_family_scenario(3013, linked=True)
