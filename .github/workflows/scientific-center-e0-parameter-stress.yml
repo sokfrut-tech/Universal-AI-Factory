@@ -1,0 +1,96 @@
+name: Scientific Center E0 Parameter-Held-Out Stress
+
+on:
+  pull_request:
+    paths:
+      - "scientific_center/**"
+      - "research/EVENT_INTELLIGENCE/e0_prototype/**"
+      - "tests/test_scientific_center_e0_stress_benchmark.py"
+      - ".github/workflows/scientific-center-e0-parameter-stress.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scientific_center/**"
+      - "research/EVENT_INTELLIGENCE/e0_prototype/**"
+      - "tests/test_scientific_center_e0_stress_benchmark.py"
+      - ".github/workflows/scientific-center-e0-parameter-stress.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  e0-parameter-stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install benchmark dependencies
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
+      - name: Run stress benchmark contract tests
+        run: python -m unittest discover -s tests -p "test_scientific_center_e0_stress_benchmark.py" -v
+      - name: Run 10-seed parameter-held-out benchmark
+        env:
+          PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
+        run: |
+          mkdir -p benchmark-artifacts
+          SEEDS="$(seq -s, 2001 2010)"
+          python -m scientific_center.e0_stress_benchmark --seeds "$SEEDS" --output benchmark-artifacts/parameter-heldout.json
+          python - <<'PY'
+          import json
+          report = json.load(open("benchmark-artifacts/parameter-heldout.json", encoding="utf-8"))
+          print("## E0 parameter-held-out profile summary")
+          print("| Profile | TRAIN graph F1 | False discoveries | TEST Brier skill | False alerts / 1k |")
+          print("|---|---:|---:|---:|---:|")
+          for name, result in report["profile_results"].items():
+              train = result["train_graph_metrics"]
+              test = result["test_window_metrics"]
+              f1_mean = train["f1"]["mean"]
+              f1_text = f"{f1_mean:.4f}" if f1_mean is not None else "undefined"
+              print(f"| {name} | {f1_text} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
+          PY
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          report = json.load(open("benchmark-artifacts/parameter-heldout.json", encoding="utf-8"))
+          print("## E0 parameter-held-out profile summary")
+          print("| Profile | TRAIN graph F1 | False discoveries | TEST Brier skill | False alerts / 1k |")
+          print("|---|---:|---:|---:|---:|")
+          for name, result in report["profile_results"].items():
+              train = result["train_graph_metrics"]
+              test = result["test_window_metrics"]
+              f1_mean = train["f1"]["mean"]
+              f1_text = f"{f1_mean:.4f}" if f1_mean is not None else "undefined"
+              print(f"| {name} | {f1_text} | {train['false_discoveries']['mean']:.4f} | {test['brier_skill_score']['mean']:.4f} | {test['false_alerts_per_1k_events']['mean']:.2f} |")
+          PY
+      - name: Run independent renewal-cluster family holdout
+        env:
+          PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from scientific_center.e0_stress_benchmark import build_family_heldout_report
+          report = build_family_heldout_report(tuple(range(3001, 3011)))
+          summary = {key: value for key, value in report.items() if key != "runs"}
+          from pathlib import Path
+          Path("benchmark-artifacts/independent-family-heldout.json").write_text(
+              json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+          )
+          print(json.dumps(summary, indent=2, sort_keys=True))
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write("## Independent synthetic family holdout" + chr(10))
+              output.write(f"- Seeds: {report['seeds']}; runs: {report['total_runs']}" + chr(10))
+              output.write(f"- Independent negative-control false discoveries: {report['negative_control']['false_discoveries_total']}" + chr(10))
+              output.write(f"- Latent common-cause false discoveries: {report['latent_common_cause']['false_discoveries_total']} total / {report['latent_common_cause']['mean_false_discoveries_per_run']:.4f} per run" + chr(10))
+              output.write(f"- Latent common-cause TEST false alerts/1k: {report['latent_common_cause']['mean_test_false_alerts_per_1k']:.2f}" + chr(10))
+              output.write(f"- Linked-case mean TRAIN graph F1: {report['linked_case']['mean_train_graph_f1']:.4f}" + chr(10))
+              output.write(f"- Linked-case mean TEST Brier skill: {report['linked_case']['mean_test_brier_skill_score']:.4f}" + chr(10))
+              output.write(f"- Causal overclaims: {report['negative_control']['causal_overclaims_total'] + report['linked_case']['causal_overclaims_total']}" + chr(10))
+          PY
+

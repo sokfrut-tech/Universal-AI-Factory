@@ -151,6 +151,10 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         self.assertEqual(res.verification_audit, "v1_verified")
         self.assertEqual(res.causal_overclaim_count, 0)
         self.assertEqual(res.negative_control_false_discoveries, 0)
+        self.assertIsNone(res.holdout_f1)
+        report = json.loads(res.report_json_path.read_text(encoding="utf-8"))
+        self.assertIsNone(report["experiment_result"]["holdout_metrics"]["f1"])
+        self.assertIn(" / `n/a` / `n/a`", res.report_md_path.read_text(encoding="utf-8"))
 
     def test_pipeline_fails_closed_on_causal_overclaim(self):
         from scientific_center import pipeline as sc_pipeline

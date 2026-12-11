@@ -1,0 +1,375 @@
+{
+  "schema_version": "1.0.0",
+  "benchmark_id": "EVENT-INTELLIGENCE-E0-HELDOUT",
+  "run_metadata": {
+    "executed_at_utc": "2026-12-09T08:21:19Z",
+    "workflow_run_id": 48260056632,
+    "workflow_job_id": 148151365661,
+    "workflow_run_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48260056632",
+    "benchmark_code_commit": "98e951153b682cbe4d79dd17eade6fef8b2dea00",
+    "seeds": [
+      1001,
+      1002,
+      1003,
+      1004,
+      1005,
+      1006,
+      1007,
+      1008,
+      1009,
+      1010,
+      1011,
+      1012,
+      1013,
+      1014,
+      1015,
+      1016,
+      1017,
+      1018,
+      1019,
+      1020,
+      1021,
+      1022,
+      1023,
+      1024,
+      1025,
+      1026,
+      1027,
+      1028,
+      1029,
+      1030
+    ],
+    "runs_per_scenario": 30,
+    "total_runs": 150,
+    "dataset_scope": "deterministic_synthetic_only",
+    "runner_python": "3.12.16",
+    "benchmark_step": "success",
+    "artifact_upload_step": "failed_due_to_github_actions_storage_quota",
+    "raw_report_artifact_uploaded": false
+  },
+  "metric_semantics": {
+    "precision_recall_f1": "Hypotheses discovered on TRAIN events are matched against scenario-level evaluator ground truth. These are graph-discovery metrics, not TEST-window label metrics.",
+    "brier_skill_score": "Forecast calibration on chronological TEST events; probabilities calibrated from TRAIN plus VALIDATION.",
+    "false_alerts_per_1k_events": "False alerts counted on chronological TEST events per 1000 test events.",
+    "mean_lead_time_seconds": "Lead time measured on chronological TEST events.",
+    "false_discoveries": "Discovered graph hypotheses unmatched to scenario-level evaluator ground truth.",
+    "causal_overclaim_count": "Discovered hypotheses violating predictive-association-only claim contract.",
+    "regime_shift_detection_rate": "Full-series regime-shift diagnostic; not held-out-only.",
+    "negative_control_f1": "Vacuous in this implementation when no ground-truth edges and no hypotheses are present; do not interpret as positive model quality."
+  },
+  "scenario_results": {
+    "negative_control": {
+      "runs": 30,
+      "precision": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "recall": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "f1": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "brier_skill_score": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "false_alerts_per_1k_events": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "false_discoveries": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "causal_overclaim_count": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "delayed_direct_effect": {
+      "runs": 30,
+      "precision": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "recall": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "f1": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "brier_skill_score": {
+        "mean": 0.9997439756955905,
+        "median": 0.9997646002094727,
+        "population_stdev": 0.00005366880182261729,
+        "min": 0.9996043475422252,
+        "max": 0.9998140678124642
+      },
+      "false_alerts_per_1k_events": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "mean_lead_time_seconds": {
+        "mean": 11.886116342089021,
+        "median": 11.83425418421057,
+        "population_stdev": 0.15368775254212869,
+        "min": 11.638789235294151,
+        "max": 12.303644100000042
+      },
+      "false_discoveries": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "causal_overclaim_count": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "delayed_direct_effect_faulty": {
+      "runs": 30,
+      "configured_faults": {
+        "missing_fraction": 0.15,
+        "duplicate_fraction": 0.25
+      },
+      "precision": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "recall": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "f1": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "brier_skill_score": {
+        "mean": 0.8170377363997282,
+        "median": 0.8343893318463158,
+        "population_stdev": 0.1050856496434036,
+        "min": 0.44690255346088514,
+        "max": 0.9983507233092416
+      },
+      "false_alerts_per_1k_events": {
+        "mean": 60.60402776582972,
+        "median": 57.142857142857146,
+        "population_stdev": 36.204872078156285,
+        "min": 0,
+        "max": 176.47058823529412
+      },
+      "mean_lead_time_seconds": {
+        "mean": 11.920301991899642,
+        "median": 11.91289889285716,
+        "population_stdev": 0.1642690855956658,
+        "min": 11.639545090909161,
+        "max": 12.287668727272665
+      },
+      "false_discoveries": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "causal_overclaim_count": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "latent_common_cause": {
+      "runs": 30,
+      "precision": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "recall": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "f1": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "brier_skill_score": {
+        "mean": 0.7708608539285403,
+        "median": 0.7745886951536405,
+        "population_stdev": 0.12349944999452761,
+        "min": 0.4805628266405333,
+        "max": 0.9768409782360915
+      },
+      "false_alerts_per_1k_events": {
+        "mean": 83.89928572751636,
+        "median": 81.93979933110367,
+        "population_stdev": 51.47777340518377,
+        "min": 0,
+        "max": 200
+      },
+      "mean_lead_time_seconds": {
+        "mean": 16.012004065675807,
+        "median": 16.01468793749998,
+        "population_stdev": 0.1616632510783552,
+        "min": 15.647567499999969,
+        "max": 16.27228400000007
+      },
+      "false_discoveries": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "causal_overclaim_count": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "regime_shift": {
+      "runs": 30,
+      "precision": {
+        "mean": 0.9833333333333333,
+        "median": 1,
+        "population_stdev": 0.08975274678557507,
+        "min": 0.5,
+        "max": 1
+      },
+      "recall": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "f1": {
+        "mean": 0.9888888888888889,
+        "median": 1,
+        "population_stdev": 0.05983516452371672,
+        "min": 0.6666666666666666,
+        "max": 1
+      },
+      "brier_skill_score": {
+        "mean": 0.6049014680530687,
+        "median": 0.600661906884313,
+        "population_stdev": 0.0725938523794667,
+        "min": 0.4634388590225974,
+        "max": 0.7951612844465239
+      },
+      "false_alerts_per_1k_events": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "mean_lead_time_seconds": {
+        "mean": 11.863264249321102,
+        "median": 11.845896788095263,
+        "population_stdev": 0.2483284535985095,
+        "min": 10.973337428571442,
+        "max": 12.349979500000055
+      },
+      "false_discoveries": {
+        "mean": 0.03333333333333333,
+        "median": 0,
+        "population_stdev": 0.17950549357115014,
+        "min": 0,
+        "max": 1
+      },
+      "causal_overclaim_count": {
+        "mean": 0,
+        "median": 0,
+        "population_stdev": 0,
+        "min": 0,
+        "max": 0
+      },
+      "regime_shift_detection_rate": {
+        "mean": 1,
+        "median": 1,
+        "population_stdev": 0,
+        "min": 1,
+        "max": 1
+      },
+      "regime_shift_localization_error_seconds": {
+        "mean": 21.672863366666668,
+        "median": 12.193827499999998,
+        "population_stdev": 25.927841582582403,
+        "min": 0.8939909999999145,
+        "max": 119.08523000000014
+      }
+    }
+  },
+  "interpretation": {
+    "clean_case": "Strong performance on this deterministic synthetic generator; not evidence of generalization to real operational streams.",
+    "faulty_case": "Graph discovery remains perfect under the scenario-level truth metric, but test false-alert rate rises materially and Brier skill has wide seed variability.",
+    "latent_common_cause": "The evaluator records one unmatched predictive association in every seed (F1=0); the system avoids causal overclaim but does not suppress the spurious association.",
+    "regime_shift": "Detection rate is 100% on full-series diagnostics; localization error is variable and is not measured on a separate held-out interval.",
+    "next_validation": "Add genuinely unseen generator parameter regimes and independent held-out scenario families; evaluate test-window precision/recall/F1 and calibration, not only graph truth matching."
+  }
+}

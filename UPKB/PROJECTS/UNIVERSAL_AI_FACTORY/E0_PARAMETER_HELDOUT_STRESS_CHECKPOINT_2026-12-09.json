@@ -1,0 +1,70 @@
+{
+  "checkpoint_id": "SCIENTIFIC_CENTER_E0_HELDOUT_STRESS_2026-12-09",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "Fresh exact-head verification on PR #42 head 3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e: 7/7 E0 stress tests, 80 parameter-held-out runs, 30 independent-family runs, Factory Core/Scientific Center, UPKB validation, and standard E0 benchmark all passed. Independent latent-common-cause family remains a confirmed failure: 10/10 false graph discoveries, 0.0 event-level TEST precision, 75.0 false alerts/1k TEST events; output is predictive association only, not a causal claim.",
+  "last_commit": "d27171c5abe2f10139242a925406ce8421637388",
+  "last_verified_build": null,
+  "last_test_result": "PASS on exact PR #42 head d27171c5abe2f10139242a925406ce8421637388: E0 parameter/family stress #48719979747; Factory Core & Scientific Center #48719979776; UPKB validation #48719979727; standard E0 held-out #48719979845. Seven stress contract tests passed; 80 parameter-held-out and 30 independent-family runs completed.",
+  "known_problems": [
+    "E0 remains synthetic and shares the same discovery/evaluation implementation across generator families; this is not real-world validation.",
+    "Independent reference scorer checks event-level metric implementation against the E0 scorer but uses the same synthetic stream, sidecar truth, and TRAIN-discovered hypotheses; it is not an independent discovery algorithm.",
+    "Latent common-cause renewal-cluster cases are a confirmed failure: 10/10 runs yield a false graph discovery, mean 1.0/run, TEST precision 0.0 and 75.0 false alerts/1k TEST events despite zero explicit causal-overclaim counter.",
+    "TRAIN graph metrics are not event-level TEST metrics. Event-level TEST precision/recall/F1 are computed separately from evaluator-only sidecar labels.",
+    "Missing/duplicate observation profiles degrade TEST forecasting; late regime-shift graph recovery is weak (TRAIN graph F1 0.10).",
+    "GitHub Actions artifact storage quota is exhausted; raw JSON uploads are disabled. Aggregate benchmark output remains in workflow logs and research report."
+  ],
+  "active_tasks": [
+    "Implement a separately authored discovery algorithm/baseline comparator to test whether it also mistakes shared latent episodes for direct lagged effects.",
+    "Improve E0's confounding controls using negative-control event types, conditional dependence checks, and latent common-cause stress tests; do not tune against held-out seeds.",
+    "Add adversarial missingness and regime-shift cases to the independent generator family.",
+    "Continue Scientific Center MVP vertical integration using existing SQL/object-store and verification contracts; avoid design-only expansion."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Real-world or externally generated event datasets require provenance, licensing, privacy and labeling review before use.",
+    "Do not promote E0 synthetic benchmark claims to production or real-world causal validation."
+  ],
+  "next_action": "Investigate the 10/10 false discoveries in the independent latent-common-cause family. Build a separately implemented baseline comparator and tests that distinguish direct edges from shared latent parents; require zero false graph discoveries on the confounded negative controls before broadening E0 claims.",
+  "required_files": [
+    "scientific_center/e0_stress_benchmark.py",
+    "scientific_center/e0_independent_event_audit.py",
+    "tests/test_scientific_center_e0_stress_benchmark.py",
+    ".github/workflows/scientific-center-e0-parameter-stress.yml",
+    "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md",
+    "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/E0_PARAMETER_HELDOUT_STRESS_CHECKPOINT_2026-12-09.json",
+    "UPKB/INDEX/CHECKPOINT_INDEX.json",
+    "UPKB/tools/validate_upkb.py"
+  ],
+  "required_access": [
+    "GitHub read/write access to sokfrut-tech/Universal-AI-Factory Actions and Draft PR #42."
+  ],
+  "environment_state": [
+    "All changes remain on feat/scientific-center-e0-heldout-benchmark-2026-12-09b / Draft PR #42.",
+    "PR #42 remains open, draft and unmerged; latest PR head d27171c5abe2f10139242a925406ce8421637388.",
+    "Exact PR-head CI green: stress #48633831223, Factory Core #48633831275, UPKB #48633831216, standard E0 #48633831456.",
+    "Main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520881",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520851",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520909",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633520898",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927822",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927848",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927884",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927824",
+    "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831223",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831275",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831216",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831456",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48719979747",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48719979776",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48719979727",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48719979845"
+  ],
+  "verification_status": "VERIFIED",
+  "updated_at": "2026-12-11T05:22:00Z",
+  "updated_by": "GPT"
+}

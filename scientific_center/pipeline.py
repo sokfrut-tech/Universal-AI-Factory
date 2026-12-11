@@ -77,7 +77,7 @@ class PipelineResult:
     ledger_path: Path
     critic_report_sha256: str
     verification_report_sha256: str
-    holdout_f1: float
+    holdout_f1: float | None
     brier_skill_score: float
     negative_control_false_discoveries: int
     causal_overclaim_count: int
@@ -270,6 +270,12 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         raise AssertionError("ground truth leaked into model input files")
 
     holdout_metrics = ei.evaluate_scenario_holdout(bundle)
+    def _metric_text(value: float | None, digits: int = 3) -> str:
+        return f"{value:.{digits}f}" if value is not None else "n/a"
+
+    precision_text = _metric_text(holdout_metrics.precision)
+    recall_text = _metric_text(holdout_metrics.recall)
+    f1_text = _metric_text(holdout_metrics.f1)
     neg_control_bundle = ei.generate_scenario("negative_control", seed=config.seed)
     neg_control_metrics = ei.evaluate_scenario_holdout(neg_control_bundle)
     holdout_payload = {
@@ -309,7 +315,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             f"Checked {len(bundle.events)} E0 events across temporal splits ({len(train)}, {len(validation)}, {len(test)}).",
             "Confirmed evaluator_only/ground_truth.json isolation and zero tied-timestamp boundary crossing.",
             (
-                f"Held-out E0 evaluation: F1={holdout_metrics.f1:.3f}, "
+                f"Held-out E0 evaluation: F1={f1_text}, "
                 f"BrierSkill={holdout_metrics.brier_skill_score:.3f}, "
                 f"negative_control false discoveries={neg_control_metrics.false_discoveries}, "
                 f"causal overclaims={holdout_metrics.causal_overclaim_count}."
@@ -358,7 +364,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             f"E0 events.jsonl SHA-256={artifact_digests['events']}",
             f"E0 metadata.json SHA-256={artifact_digests['metadata']}",
             (
-                f"E0 holdout F1={holdout_metrics.f1:.3f} BrierSkill={holdout_metrics.brier_skill_score:.3f} "
+                f"E0 holdout F1={f1_text} BrierSkill={holdout_metrics.brier_skill_score:.3f} "
                 f"NegCtrlFD={neg_control_metrics.false_discoveries} CausalOverclaims={holdout_metrics.causal_overclaim_count}"
             ),
             f"Critic report SHA-256={critic_sha256}",
@@ -495,7 +501,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         f"- Ground truth isolated: `{bundle.metadata['ground_truth_separated']}`\n"
         f"- `events.jsonl` SHA-256: `{artifact_digests['events']}`\n\n"
         f"## Held-Out E0 Metrics\n"
-        f"- Precision / Recall / F1: `{holdout_metrics.precision:.3f}` / `{holdout_metrics.recall:.3f}` / `{holdout_metrics.f1:.3f}`\n"
+        f"- Precision / Recall / F1: `{precision_text}` / `{recall_text}` / `{f1_text}`\n"
         f"- Brier Skill Score: `{holdout_metrics.brier_skill_score:.4f}`\n"
         f"- Mean Lead Time: `{lead_text}`\n"
         f"- False Alerts / 1k Events: `{holdout_metrics.false_alerts_per_1k_events:.2f}`\n"
