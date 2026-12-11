@@ -223,7 +223,8 @@ class E0StressBenchmarkTests(unittest.TestCase):
                 mutated_bundle = type(bundle)(bundle.events, bundle.metadata, truth)
                 with self.assertRaisesRegex(ValueError, expected_error):
                     evaluate_scenario_holdout(mutated_bundle)
-                with self.assertRaisesRegex(ValueError, expected_error.replace("cause_event_id", "cause event").replace("target_type", "target type")):
+                independent_error = expected_error.replace("cause_event_id", "cause event").replace("target_type", "target type").replace("distinct earlier event", "distinct and earlier")
+                with self.assertRaisesRegex(ValueError, independent_error):
                     score_event_level_test_independently(
                         mutated_bundle, metrics.discovered_hypotheses, history, test_events
                     )
