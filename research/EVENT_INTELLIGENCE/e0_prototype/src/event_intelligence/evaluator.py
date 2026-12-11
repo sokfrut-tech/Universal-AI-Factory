@@ -111,7 +111,8 @@ def evaluate_event_level_test_predictions(
     if not isinstance(labels, list):
         raise ValueError("event_label_contract labels must be an array")
 
-    known_event_ids = {event.event_id for event in bundle.events}
+    events_by_id = {event.event_id: event for event in bundle.events}
+    known_event_ids = set(events_by_id)
     label_by_id: dict[str, bool] = {}
     for item in labels:
         if not isinstance(item, dict):
@@ -125,8 +126,22 @@ def evaluate_event_level_test_predictions(
             raise ValueError("duplicate event label")
         if target_type not in target_types:
             raise ValueError("event label target_type is not declared")
+        if events_by_id[event_id].event_type != target_type:
+            raise ValueError("event label target_type does not match referenced event")
         if not isinstance(is_positive, bool):
             raise ValueError("event label is_positive must be boolean")
+        cause_event_id = item.get("cause_event_id")
+        if is_positive:
+            if not isinstance(cause_event_id, str) or not cause_event_id:
+                raise ValueError("positive event label must reference a cause_event_id")
+            if cause_event_id not in known_event_ids:
+                raise ValueError("event label references an unknown cause_event_id")
+            cause_event = events_by_id[cause_event_id]
+            target_event = events_by_id[event_id]
+            if cause_event_id == event_id or event_seconds(cause_event, origin=origin) >= event_seconds(target_event, origin=origin):
+                raise ValueError("cause_event_id must reference a distinct earlier event")
+        elif cause_event_id is not None:
+            raise ValueError("negative event label must not reference cause_event_id")
         label_by_id[event_id] = is_positive
 
     all_target_ids = {
