@@ -217,3 +217,22 @@ The initial event-level metric run and contract tests passed on an earlier imple
 - Latest code-tested head: `ed8ea18acda65a0a37293029f135d6d82f710350`; all four workflows passed on that exact head: stress #48396533019, Factory Core #48396532979, standard E0 #48396532976, UPKB #48396533029.
 - Latest PR head after report/checkpoint documentation-only commits: `8628fe08ec7733826858fb9a5fa1dea90af79b1a`. No source code changed after the green code-tested head.
 - PR #42 remains open Draft and unmerged. Main unchanged at `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`.
+
+
+## Exact PR-head verification refresh — 2026-12-11
+
+- PR #42 latest verified head before this checkpoint append: `3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e`; PR remains OPEN / DRAFT / NOT MERGED.
+- Base main remains `ac365f986b9cdae3f18bf32bc68a7d62d19801aa`.
+- E0 parameter/family stress [#48633831223](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831223): SUCCESS; **7/7 tests**, 80 parameter-held-out runs and 30 independent-family runs.
+- Factory Core & Scientific Center [#48633831275](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831275): SUCCESS.
+- UPKB validation [#48633831216](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831216): SUCCESS.
+- Standard E0 held-out [#48633831456](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831456): SUCCESS.
+
+### Independent family, 30-run summary
+
+- 10 independent negative controls: 0 false graph discoveries; 0 causal overclaims; no positive-class TEST metrics because there are no positive labels or predictions.
+- 10 latent common-cause cases: 10 false graph discoveries total (1.0/run), TEST event-level precision 0.0, 75.0 false alerts per 1,000 TEST events, zero explicit causal-overclaim counter.
+- 10 direct-linked cases: mean TEST event-level precision 0.9944, recall 1.0000, F1 0.9971; mean TEST Brier skill 0.7734; mean TRAIN graph F1 1.0000.
+- The latent-common-cause failure is retained as a visible limitation. The baseline outputs a predictive association with `causal_identifiable=false`; it does not make a causal claim, but its direct-edge benchmark false discovery is real and must not be hidden.
+
+The UPKB JSON checkpoint and `CHECKPOINT_INDEX.json` were refreshed to this exact-head evidence. Raw JSON files are still not uploaded because the repository Actions artifact quota is exhausted; all aggregate values above were parsed from the successful run log.
