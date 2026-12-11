@@ -283,7 +283,12 @@ class E0StressBenchmarkTests(unittest.TestCase):
         mutations = []
         wrong_type = [dict(item) for item in labels]
         wrong_type[positive_index]["target_type"] = "source.x"
-        mutations.append((wrong_type, "target_type does not match"))
+        wrong_type.extend({
+            "event_id": event.event_id,
+            "target_type": "source.x",
+            "is_positive": False,
+        } for event in bundle.events if event.event_type == "source.x")
+        mutations.append((wrong_type, "does not match referenced event", ["target.y", "source.x"]))
         unknown_cause = [dict(item) for item in labels]
         unknown_cause[positive_index]["cause_event_id"] = "missing-event-id"
         mutations.append((unknown_cause, "unknown cause_event_id"))
@@ -300,10 +305,13 @@ class E0StressBenchmarkTests(unittest.TestCase):
         )
         mutations.append((late_cause, "distinct earlier event"))
 
-        for mutated_labels, expected_error in mutations:
+        for mutation in mutations:
+            mutated_labels, expected_error = mutation[:2]
+            declared_target_types = mutation[2] if len(mutation) > 2 else ["target.y"]
             with self.subTest(expected_error=expected_error):
                 truth = dict(bundle.ground_truth)
                 contract = dict(bundle.ground_truth["event_label_contract"])
+                contract["target_event_types"] = declared_target_types
                 contract["labels"] = mutated_labels
                 truth["event_label_contract"] = contract
                 mutated_bundle = type(bundle)(bundle.events, bundle.metadata, truth)
