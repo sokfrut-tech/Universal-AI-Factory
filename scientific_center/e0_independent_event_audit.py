@@ -32,7 +32,8 @@ def score_event_level_test_independently(
     if not isinstance(labels, list):
         raise ValueError("event labels must be an array")
 
-    known_ids = {event.event_id for event in bundle.events}
+    events_by_id = {event.event_id: event for event in bundle.events}
+    known_ids = set(events_by_id)
     truth_by_id: dict[str, bool] = {}
     for item in labels:
         if not isinstance(item, dict):
@@ -42,11 +43,25 @@ def score_event_level_test_independently(
             raise ValueError("event label references an unknown event")
         if event_id in truth_by_id:
             raise ValueError("duplicate event label")
-        if item.get("target_type") not in target_types:
+        target_type = item.get("target_type")
+        if target_type not in target_types:
             raise ValueError("event label has undeclared target type")
-        if not isinstance(item.get("is_positive"), bool):
+        if events_by_id[event_id].event_type != target_type:
+            raise ValueError("event label target type does not match referenced event")
+        is_positive = item.get("is_positive")
+        if not isinstance(is_positive, bool):
             raise ValueError("event label outcome must be boolean")
-        truth_by_id[event_id] = item["is_positive"]
+        cause_event_id = item.get("cause_event_id")
+        if is_positive:
+            if not isinstance(cause_event_id, str) or not cause_event_id:
+                raise ValueError("positive event label must reference a cause event")
+            if cause_event_id not in known_ids:
+                raise ValueError("event label references an unknown cause event")
+            if cause_event_id == event_id or _seconds(events_by_id[cause_event_id]) >= _seconds(events_by_id[event_id]):
+                raise ValueError("cause event must be distinct and earlier than target")
+        elif cause_event_id is not None:
+            raise ValueError("negative event label must not reference a cause event")
+        truth_by_id[event_id] = is_positive
 
     target_ids = {
         event.event_id for event in bundle.events if event.event_type in target_types
