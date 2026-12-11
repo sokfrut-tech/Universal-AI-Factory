@@ -1,10 +1,10 @@
 {
   "checkpoint_id": "SCIENTIFIC_CENTER_E0_HELDOUT_STRESS_2026-12-09",
   "project_id": "UNIVERSAL_AI_FACTORY",
-  "last_successful_step": "Expanded independent renewal-cluster family holdout to 30 runs: 10 independent negative controls, 10 latent-common-cause cases with no direct edge, and 10 direct-linked cases. Latent confounding is a confirmed failure: 10/10 false graph discoveries (1.0/run), TEST precision 0.0, 75.0 false alerts/1k TEST events, zero explicit causal-overclaim counter. Direct-linked TEST precision 0.9944, recall 1.0, F1 0.9971, Brier skill 0.7734. On exact code head c77b75b34e7f777d2486f6f1f05fbc91c477df18, E0 stress #48633520881, Factory Core #48633520851, standard E0 #48633520909, and UPKB #48633520898 all passed.",
-  "last_commit": "c77b75b34e7f777d2486f6f1f05fbc91c477df18",
+  "last_successful_step": "Fresh exact-head verification on PR #42 head 3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e: 7/7 E0 stress tests, 80 parameter-held-out runs, 30 independent-family runs, Factory Core/Scientific Center, UPKB validation, and standard E0 benchmark all passed. Independent latent-common-cause family remains a confirmed failure: 10/10 false graph discoveries, 0.0 event-level TEST precision, 75.0 false alerts/1k TEST events; output is predictive association only, not a causal claim.",
+  "last_commit": "3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e",
   "last_verified_build": null,
-  "last_test_result": "PASS on exact final checkpoint/index head 59afe5152cc8478d7ed44c301965a22ab0e74427: UPKB validation #48633706334; Factory Core & Scientific Center #48633706317; E0 parameter/family stress #48633706721; standard E0 held-out #48633706410. All four workflows completed SUCCESS. Code-level confounder implementation and tests were verified on preceding code head c77b75b34e7f777d2486f6f1f05fbc91c477df18.",
+  "last_test_result": "PASS on exact PR #42 head 3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e: E0 parameter/family stress #48633831223; Factory Core & Scientific Center #48633831275; UPKB validation #48633831216; standard E0 held-out #48633831456. Seven stress contract tests passed; 80 parameter-held-out and 30 independent-family runs completed.",
   "known_problems": [
     "E0 remains synthetic and shares the same discovery/evaluation implementation across generator families; this is not real-world validation.",
     "Independent reference scorer checks event-level metric implementation against the E0 scorer but uses the same synthetic stream, sidecar truth, and TRAIN-discovered hypotheses; it is not an independent discovery algorithm.",
@@ -40,9 +40,9 @@
   ],
   "environment_state": [
     "All changes remain on feat/scientific-center-e0-heldout-benchmark-2026-12-09b / Draft PR #42.",
-    "PR #42 remains open, draft and unmerged; latest verified checkpoint/index head 59afe5152cc8478d7ed44c301965a22ab0e74427.",
-    "Code-level independent confounder implementation and tests were verified on c77b75b34e7f777d2486f6f1f05fbc91c477df18.",
-    "main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
+    "PR #42 remains open, draft and unmerged; latest PR head 3b6f34d1c1a4b4bd1744e34a419b6ae73f78a55e.",
+    "Exact PR-head CI green: stress #48633831223, Factory Core #48633831275, UPKB #48633831216, standard E0 #48633831456.",
+    "Main remains ac365f986b9cdae3f18bf32bc68a7d62d19801aa."
   ],
   "evidence": [
     "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/42",
@@ -54,9 +54,13 @@
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927848",
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927884",
     "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48632927824",
-    "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md"
+    "research/SCIENTIFIC_CENTER/E0_INDEPENDENT_FAMILY_AND_PARAMETER_STRESS_RESULTS_2026-12-09.md",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831223",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831275",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831216",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/48633831456"
   ],
   "verification_status": "VERIFIED",
-  "updated_at": "2026-12-10T20:12:00Z",
+  "updated_at": "2026-12-11T05:30:00Z",
   "updated_by": "GPT"
 }
