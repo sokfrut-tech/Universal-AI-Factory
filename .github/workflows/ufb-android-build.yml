@@ -291,8 +291,15 @@ jobs:
           find core -type f -not -path '*/build/*' -print | sort
           echo "### SELF-TEST TASK DEFINITIONS"
           grep -R -n -C 50 --exclude-dir=build 'selfTest' core || true
-          echo "### EXISTING TLS RESUME TEST SOURCE"
-          grep -R -n -C 100 --exclude-dir=build 'TLS transfer resumes from durable receiver offset' core || true
+          for source in \
+            core/src/test/kotlin/ru/ufb/core/network/TlsTransferIntegrationSelfTest.kt \
+            core/src/main/kotlin/ru/ufb/core/network/TlsTransferSession.kt \
+            core/src/main/kotlin/ru/ufb/core/network/UfbWireProtocol.kt \
+            core/src/main/kotlin/ru/ufb/core/IncomingTransferStore.kt \
+            core/src/main/kotlin/ru/ufb/core/TransferProtocol.kt; do
+            echo "### SOURCE: $source"
+            sed -n '1,320p' "$source"
+          done
 
       - name: Run portable Factory/UFB protocol self-tests
         working-directory: projects/universal-file-bridge
