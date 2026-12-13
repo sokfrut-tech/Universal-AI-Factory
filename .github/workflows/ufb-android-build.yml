@@ -316,7 +316,7 @@ jobs:
           from validate_task_evidence import validate_task_evidence
           errors = validate_task_evidence(
               record,
-              expected_task_id="UFB-0.12.7-ANDROID-CI",
+              expected_task_id="UFB-0.12.8-ANDROID-CI",
               expected_project_id="UNIVERSAL_FILE_BRIDGE",
               expected_repository=os.environ["GITHUB_REPOSITORY"],
               expected_base_commit=os.environ["BASE_SHA"],
