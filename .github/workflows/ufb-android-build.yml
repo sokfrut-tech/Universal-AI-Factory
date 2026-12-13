@@ -411,8 +411,8 @@ jobs:
           test -x "$SDKMANAGER"
           test -x "$AVDMANAGER"
           test -x "$ADB"
-          test -x "$EMULATOR"
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "emulator" "system-images;android-30;android-tv;x86"
+          test -x "$EMULATOR"
           echo "no" | "$AVDMANAGER" create avd --force --name ufb-tv-api30 --package "system-images;android-30;android-tv;x86" --device tv_1080p
 
           # Launch an explicit serial and never block indefinitely on adb wait-for-device.
