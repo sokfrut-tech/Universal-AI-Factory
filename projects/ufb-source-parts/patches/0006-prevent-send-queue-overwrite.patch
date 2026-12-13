@@ -1,0 +1,17 @@
+diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+--- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
++++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+@@ -361,6 +361,10 @@
+     private fun saveSendQueue(deviceId: String, uris: List<Uri>) {
+         require(uris.isNotEmpty() && uris.size <= MAX_SESSION_FILES) { "Недопустимый размер очереди" }
+         val encodedUris = JSONArray().apply { uris.forEach { put(it.toString()) } }
+         val record = JSONObject().put("version", 1).put("deviceId", deviceId).put("uris", encodedUris)
+-        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit()
++        val preferences = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE)
++        check(!preferences.contains(SEND_QUEUE_KEY)) {
++            "Уже есть сохранённая очередь. Сначала продолжите её или очистите вручную."
++        }
++        preferences.edit()
+             .putString(SEND_QUEUE_KEY, record.toString()).commit()
+             .also { if (!it) throw IllegalStateException("Не удалось записать очередь в память телефона") }
+     }
