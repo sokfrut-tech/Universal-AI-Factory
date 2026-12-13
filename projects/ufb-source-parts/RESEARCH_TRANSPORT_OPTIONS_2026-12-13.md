@@ -2,7 +2,7 @@
 
 ## Decision summary
 
-Keep the existing LAN + pinned-TLS transport as the primary, fully controlled path. The most promising additional transport is an optional **Google Nearby Connections direct peer-to-peer mode**. It can connect nearby Android devices without requiring the same Wi-Fi access point or Internet, and the official Google Play services dependency is listed as supported on Android TV. Use runtime capability checks and preserve the existing LAN path whenever Nearby is missing, denied, or unavailable.
+Keep UFB's existing LAN + pinned-TLS transport as the primary path. A ready-made open alternative now exists: **LocalSend's official Android app includes Android TV launcher support**, and its latest v1.19.1 changelog explicitly includes TV focus/navigation fixes. This is the first option to try on KIVI when the TV is available. For UFB itself, the next integration candidate is an optional LocalSend v2.2 HTTPS upload receiver, alongside—not instead of—the existing UFB TLS listener. Google Nearby Connections remains a later direct P2P mode for operation without a shared Wi-Fi access point; it needs separate runtime Play Services and permission checks.
 
 Do not attempt to implement the proprietary OPPO Share protocol. OPPO's own support page describes OPPO Share as a feature for OPPO smartphones, with only limited cross-brand phone support; it does not document an Android TV receiver interface or public app SDK.
 
@@ -53,11 +53,13 @@ References:
 - https://support.google.com/pixelphone/answer/9286773
 - https://www.samsung.com/us/support/answer/ANS10013550/
 
-### 4. LocalSend protocol v2.2 — useful future interoperability mode
+### 4. LocalSend — ready-made Android TV app and best open LAN integration candidate
 
 LocalSend publishes an open REST protocol that does not require external servers. It supports a receiver-hosted HTTP(S) upload API, per-file tokens, optional SHA-256 verification, TLS certificate fingerprints, multicast discovery, and an HTTP discovery fallback when multicast is unavailable. The documented default multicast endpoint is UDP 224.0.0.167:53317 and the HTTP port is 53317.
 
-This could make the UFB TV receiver visible to existing LocalSend clients on phones/desktops and broaden ecosystem compatibility. However, it is another protocol implementation, and the protocol's reverse/browser download path is explicitly unencrypted because browsers reject self-signed certificates. Any UFB-compatible implementation should keep HTTPS/fingerprint validation and not copy the unencrypted browser mode.
+An important discovery is that UFB does not need to develop the TV-side UX merely to try LocalSend: the official Android manifest includes the Leanback launcher category and marks the TV feature as optional; the v1.19.1 changelog includes a TV focus ring and Android TV navigation fixes. The current LocalSend Android app can therefore be tested as a separate application on KIVI, provided it appears in that exact model's Play Store. This does not prove installation availability on the exact KIVI firmware.
+
+For UFB integration, a LocalSend v2.2 HTTPS upload endpoint on the TV would let existing LocalSend clients on Android/desktop send into UFB's Downloads folder. It would be an optional compatibility listener alongside UFB's TLS listener. Important difference: LocalSend's one-request-per-file upload has no UFB-style receiver checkpoint/resume; retain the custom UFB TLS path for durable resume. The protocol's browser reverse/download path is explicitly unencrypted, so do not implement it.
 
 References:
 - https://github.com/localsend/protocol
@@ -76,12 +78,11 @@ Examples inspected:
 ## Recommended integration sequence
 
 1. Keep current pinned-TLS LAN transfer unchanged and default.
-2. Add a capability-gated **Direct Nearby** mode to both APKs. Display it only when Google Play services and the required permissions are available; otherwise keep it hidden or explain why unavailable.
-3. Use a one-to-one Nearby connection with explicit endpoint authentication and UFB manifest metadata.
-4. Send large files with FILE payloads (or STREAM where the file provider requires it), set the sender offset from a receiver-confirmed checkpoint, and persist receiver progress before acknowledging it.
-5. Verify the whole-file SHA-256 before publishing into `Downloads/Universal File Bridge`.
-6. Add tests for denied/missing Play services, connection rejection, interrupted payload, reconnect from offset, wrong file digest, and fallback to LAN TLS.
-7. Only mark Direct Nearby accepted after testing on OPPO Find X6 Pro and KIVI 55U79OLW (Android TV 11, build RT08.260427.001).
+2. First, when KIVI is available, check whether LocalSend is offered in its Play Store. If so, install the same current official LocalSend release on OPPO and KIVI, put both on the same Wi-Fi, and smoke-test a small file, a large file, Unicode names, duplicate names and checksum handling. This is a ready-made utility, not yet part of UFB.
+3. If native integration is still needed, add a separate TV-side **LocalSend v2.2 HTTPS upload receiver** with PIN, certificate fingerprint, per-file tokens, origin-IP binding, size/count/concurrency limits, private staging, and SHA-256 verification. Reuse UFB's safe completed-file publication path. Never expose the protocol's unencrypted HTTP browser mode.
+4. Keep UFB TLS for resumable transfers: LocalSend compatibility should not downgrade or replace its persistent queue and durable checkpoint mechanism.
+5. After LocalSend LAN compatibility, consider a capability-gated **Direct Nearby** mode for transfers that do not rely on the same Wi-Fi access point. Require Google Play services, Android-version-specific permissions, human-verifiable endpoint authentication, receiver-confirmed durable offsets and final SHA-256.
+6. Test the final modes on OPPO Find X6 Pro and KIVI 55U79OLW (Android TV 11, build RT08.260427.001). Do not mark the KIVI path accepted until tested on the actual TV.
 
 ## Current evidence
 
@@ -112,3 +113,19 @@ UFB must not reproduce these historical weaknesses. A LocalSend-compatibility re
 For the currently requested one-Wi-Fi-network use case, the lowest-risk open interoperability enhancement is a TV-side **LocalSend v2.2 HTTPS upload receiver** running alongside UFB's existing pinned-TLS listener. It can accept files from current LocalSend Android/desktop clients without replacing UFB's own sender/receiver protocol. A UFB mobile-side LocalSend sender could follow later.
 
 Google Nearby Connections remains the more ambitious optional P2P enhancement for direct device-to-device operation without relying on the local router. It should follow the LocalSend LAN interoperability phase, after runtime Play Services and permission detection is implemented and the exact KIVI image has been checked.
+
+
+## Official LocalSend Android TV support verified from upstream source
+
+The official Android manifest at `localsend/localsend/app/android/app/src/main/AndroidManifest.xml` includes:
+- `android.software.leanback` as an optional feature;
+- `android.hardware.touchscreen` as optional;
+- a `LEANBACK_LAUNCHER` category on the main activity;
+- the standard `SEND` and `SEND_MULTIPLE` share intents.
+
+The official changelog lists LocalSend **v1.19.1 on 2026-12-11**, with an Android TV focus ring and Android TV navigation fixes. This means upstream explicitly maintains TV navigation rather than merely permitting installation. It still cannot guarantee that the exact KIVI firmware lists the app in its Play Store; confirm on the physical TV.
+
+Sources:
+- https://github.com/localsend/localsend/blob/main/app/android/app/src/main/AndroidManifest.xml
+- https://localsend.org/changelog
+- https://github.com/localsend/protocol/blob/main/README.md
