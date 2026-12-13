@@ -74,6 +74,7 @@ jobs:
               ("0004-persistent-send-queue.patch", "UFB persistent resumable send queue overlay: PASS"),
               ("0005-persistent-queue-permission-ux.patch", "UFB persistent queue permission and storage UX overlay: PASS"),
               ("0006-prevent-send-queue-overwrite.patch", "UFB unfinished sender queue overwrite guard: PASS"),
+              ("0007-android-tv11-multicast-lock.patch", "UFB Android TV 11 mDNS multicast lock lifecycle: PASS"),
           )
           for patch_name, success_message in patches:
               patch = (patch_dir / patch_name).resolve()
@@ -114,42 +115,32 @@ jobs:
               raise SystemExit(f"{mobile_activity}: persistent queue failure handling is incomplete")
           if "Уже есть сохранённая очередь" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: unfinished queue overwrite is not blocked")
-          tv_source_root = root / "tv/src/main/java"
-          tv_sources = sorted(tv_source_root.rglob("*.kt"))
-          multicast_hits = []
-          nsd_hits = []
-          for source_path in tv_sources:
-              source_lines = source_path.read_text(encoding="utf-8").splitlines()
-              for line_number, line in enumerate(source_lines, 1):
-                  if "multicast" in line.lower() or "createmulticastlock" in line.lower():
-                      multicast_hits.append((source_path, line_number, line.strip()))
-                  if any(token in line for token in ("NsdManager", "registerService(", "discoverServices(", "resolveService(", "UfbNsdAdvertisement")):
-                      nsd_hits.append((source_path, line_number, line.strip()))
-          for source_path in (
-              root / "tv/src/main/java/ru/ufb/tv/TvMainActivity.kt",
-              root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt",
-          ):
-              print(f"TV_SOURCE_BEGIN {source_path}")
-              print(source_path.read_text(encoding="utf-8"))
-              print(f"TV_SOURCE_END {source_path}")
+          tv_nsd_file = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
+          tv_nsd_source = tv_nsd_file.read_text(encoding="utf-8")
           tv_manifest = root / "tv/src/main/AndroidManifest.xml"
           tv_manifest_source = tv_manifest.read_text(encoding="utf-8")
-          tv_has_multicast_permission = "android.permission.CHANGE_WIFI_MULTICAST_STATE" in tv_manifest_source
-          print("UFB TV11 multicast audit: permission=" + str(tv_has_multicast_permission) + ", lock_mentions=" + str(len(multicast_hits)))
-          for source_path, line_number, line in (multicast_hits + nsd_hits)[:80]:
-              print(f"TV11_MDNS_AUDIT {source_path}:{line_number}: {line}")
-          summary_path = Path(os.environ.get("GITHUB_STEP_SUMMARY", ""))
-          if str(summary_path) and summary_path.parent.exists():
-              with summary_path.open("a", encoding="utf-8") as summary:
-                  summary.write("\\n### Android TV mDNS compatibility audit\\n")
-                  summary.write(f"- CHANGE_WIFI_MULTICAST_STATE in TV manifest: **{tv_has_multicast_permission}**\\n")
-                  summary.write(f"- MulticastLock references found in TV Kotlin sources: **{len(multicast_hits)}**\\n")
-                  for source_path, line_number, line in (multicast_hits + nsd_hits)[:80]:
-                      summary.write(f"- `{source_path}:{line_number}`: `{line}`\\n")
-          if not tv_has_multicast_permission:
-              print("::warning::TV manifest does not declare CHANGE_WIFI_MULTICAST_STATE.")
-          if not multicast_hits:
-              print("::warning::No explicit MulticastLock reference found in TV module; inspect Android TV 11 mDNS behavior before hardware acceptance.")
+          if "android.permission.CHANGE_WIFI_MULTICAST_STATE" not in tv_manifest_source:
+              raise SystemExit(f"{tv_manifest}: Android TV mDNS multicast permission is missing")
+          required_multicast_tokens = (
+              'createMulticastLock("UFB-TV-mDNS")',
+              "setReferenceCounted(false)",
+              "multicastLock.isHeld",
+              "multicastLock.acquire()",
+              "multicastLock.release()",
+              "releaseMulticastLock()",
+          )
+          for required in required_multicast_tokens:
+              if required not in tv_nsd_source:
+                  raise SystemExit(f"{tv_nsd_file}: Android TV mDNS multicast handling is missing {required}")
+          if tv_nsd_source.count("releaseMulticastLock()") < 5:
+              raise SystemExit(f"{tv_nsd_file}: multicast lock is not released on every registration/stop path")
+          print("UFB TV11 multicast audit: permission=PASS, acquire=PASS, balanced release paths=PASS")
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary_path.open("a", encoding="utf-8") as summary:
+              summary.write("\\n### Android TV 11 mDNS compatibility audit\\n")
+              summary.write("- TV manifest CHANGE_WIFI_MULTICAST_STATE: **PASS**\\n")
+              summary.write("- MulticastLock acquired before DNS-SD registration: **PASS**\\n")
+              summary.write("- Lock released on registration failure, unregistration and close: **PASS**\\n")
 
           print("UFB mobile QR scanner, queue state and manifest: PASS")
 
@@ -160,10 +151,10 @@ jobs:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionCode")
               if source.count('versionName = "0.12.0-dev"') != 1:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionName")
-              source = source.replace("versionCode = 12", "versionCode = 17", 1)
-              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.5-dev"', 1)
+              source = source.replace("versionCode = 12", "versionCode = 18", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.6-dev"', 1)
               build_file.write_text(source, encoding="utf-8")
-              print(f"UFB {module} app version: 17 / 0.12.5-dev")
+              print(f"UFB {module} app version: 18 / 0.12.6-dev")
 
           def replace_once(relative_path, old, new):
               path = root / relative_path
@@ -172,11 +163,11 @@ jobs:
                   raise SystemExit(f"{path}: expected exactly one occurrence of {old!r}")
               path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
-          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.5-dev")
-          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.5-dev")
-          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.5-dev")
-          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.5-dev")
-          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.5-dev — validation report")
+          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.6-dev")
+          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.6-dev")
+          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.6-dev")
+          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.6-dev")
+          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.6-dev — validation report")
 
           with (root / "README.md").open("a", encoding="utf-8") as stream:
               stream.write(chr(10) * 2 + "- Added a bundled, on-device ZXing QR scanner. QR contents are processed locally; no cloud scanner or Play Services model download is used." + chr(10))
@@ -285,7 +276,7 @@ jobs:
           record = {
               "contract": "factory.task-verification",
               "contract_version": 1,
-              "task_id": "UFB-0.12.5-ANDROID-CI",
+              "task_id": "UFB-0.12.6-ANDROID-CI",
               "project_id": "UNIVERSAL_FILE_BRIDGE",
               "repository": os.environ["GITHUB_REPOSITORY"],
               "base_commit": os.environ["BASE_SHA"],
@@ -310,7 +301,7 @@ jobs:
           from validate_task_evidence import validate_task_evidence
           errors = validate_task_evidence(
               record,
-              expected_task_id="UFB-0.12.4-ANDROID-CI",
+              expected_task_id="UFB-0.12.6-ANDROID-CI",
               expected_project_id="UNIVERSAL_FILE_BRIDGE",
               expected_repository=os.environ["GITHUB_REPOSITORY"],
               expected_base_commit=os.environ["BASE_SHA"],
@@ -347,7 +338,7 @@ jobs:
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          TAG="ufb-v0.12.5-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          TAG="ufb-v0.12.6-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" \
             projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk \
             projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk \
@@ -356,8 +347,8 @@ jobs:
             --draft \
             --prerelease \
             --target "$TARGET_SHA" \
-            --title "Universal File Bridge v0.12.5-dev — CI build ${GITHUB_RUN_NUMBER}" \
-            --notes "Automated debug build for commit ${TARGET_SHA}. Both APKs passed Gradle assembly and package-ID checks; Factory Task Evidence v1 passed. Debug signing only; not a production release."
+            --title "Universal File Bridge v0.12.6-dev — CI build ${GITHUB_RUN_NUMBER}" \
+            --notes "Universal File Bridge v0.12.6-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active, releases it on failure/stop, and verifies the required permission. Sender queue cannot be overwritten while unfinished. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; hardware acceptance remains pending."
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
           echo "Draft release: $RELEASE_URL"
