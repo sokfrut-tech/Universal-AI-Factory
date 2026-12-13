@@ -121,7 +121,7 @@ jobs:
           share_method_start = mobile_source.find(share_method_marker)
           if share_method_start < 0:
               raise SystemExit(f"{mobile_activity}: generic Android Sharesheet entry point is missing")
-          share_method_end = mobile_source.find("\\n    private fun ", share_method_start + len(share_method_marker))
+          share_method_end = mobile_source.find("\n    private fun ", share_method_start + len(share_method_marker))
           if share_method_end < 0:
               share_method_end = len(mobile_source)
           share_method = mobile_source[share_method_start:share_method_end]
