@@ -306,6 +306,14 @@ jobs:
           find mobile/src/main/java tv/src/main/java -type f -print | sort
           echo "### TRANSPORT, RECEIVER LIFECYCLE AND UI ENTRY POINTS"
           grep -R -n -E 'class MainActivity|class .*Service|UfbNsd|startDiscovery|stopDiscovery|startReceiver|stopReceiver|toggleReceiver|setContentView|Button\(' mobile/src/main/java tv/src/main/java || true
+          for source in \
+            mobile/src/main/java/ru/ufb/mobile/MainActivity.kt \
+            mobile/src/main/java/ru/ufb/mobile/network/UfbNsdDiscovery.kt \
+            tv/src/main/java/ru/ufb/tv/TvMainActivity.kt \
+            tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt; do
+            echo "### FULL SOURCE: $source"
+            sed -n '1,680p' "$source"
+          done
 
       - name: Run portable Factory/UFB protocol self-tests
         working-directory: projects/universal-file-bridge
