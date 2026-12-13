@@ -56,3 +56,16 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +                }
              }
 *** End Patch
+
+@@
+-                clearSendQueue()
++                val clearResult = runCatching { clearSendQueue() }
+                 runOnUiThread {
+                     renderSavedQueue()
+-                    status.text = "Передача завершена. Приёмник подтвердил все ${manifests.size} файла(ов). Для следующей партии телевизор создаст новый QR-код."
++                    status.text = if (clearResult.isSuccess) {
++                        "Передача завершена. Приёмник подтвердил все ${manifests.size} файла(ов). Для следующей партии телевизор создаст новый QR-код."
++                    } else {
++                        "Передача завершена, но очередь не удалена: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}. Её можно очистить вручную."
++                    }
+                 }
