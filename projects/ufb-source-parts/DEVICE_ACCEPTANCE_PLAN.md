@@ -18,7 +18,7 @@ Scope: validate the first usable transfer direction, OPPO Android phone → KIVI
 
 ## Android TV 11 multicast / mDNS check
 
-Android 11 requires the TV app to hold a `WifiManager.MulticastLock` while receiving Wi‑Fi mDNS traffic. Verify that the receiver acquires the lock only while its NSD advertisement is active and releases it when the receiver stops or the activity/service is destroyed. Verify the app manifest includes `android.permission.CHANGE_WIFI_MULTICAST_STATE`. Also test that discovery still works after leaving and re-entering the receiver screen; no persistent lock should remain while UFB is idle.
+The TV NSD advertiser now holds a non-reference-counted `WifiManager.MulticastLock` before service registration and releases it on registration failure, unregistration, or close. CI verifies the code paths and the `android.permission.CHANGE_WIFI_MULTICAST_STATE` manifest permission. On KIVI, verify that the receiver is discoverable while active, becomes idle after stop, and still discovers correctly after leaving and re-entering the receiver screen; no multicast lock should remain while UFB is idle.
 
 ## Basic transfer
 
