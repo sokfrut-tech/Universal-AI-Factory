@@ -32,16 +32,45 @@ replacements = (
         '            return\n'
         '        }\n'
         '        val freshOfferExpiry = freshResumeExpiresAtEpochSeconds\n'
-        '        freshResumeDeviceId = null\n'
-        '        freshResumeExpiresAtEpochSeconds = 0L\n'
         '        if (persistQueue) {\n',
     ),
     (
-        '                val streams = mutableListOf<java.io.InputStream>()\n',
+        '        if (persistQueue) {\n'
+        '            try {\n'
+        '                saveSendQueue(deviceId, uris)\n'
+        '                renderSavedQueue()\n'
+        '            } catch (error: Exception) {\n'
+        '                status.text = "Не удалось сохранить очередь: ${error.message ?: error.javaClass.simpleName}"\n'
+        '                return\n'
+        '            }\n'
+        '        }\n'
+        '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
+        '        if (persistQueue) {\n'
+        '            try {\n'
+        '                saveSendQueue(deviceId, uris)\n'
+        '                renderSavedQueue()\n'
+        '            } catch (error: Exception) {\n'
+        '                status.text = "Не удалось сохранить очередь: ${error.message ?: error.javaClass.simpleName}"\n'
+        '                return\n'
+        '            }\n'
+        '        }\n'
+        '        freshResumeDeviceId = null\n'
+        '        freshResumeExpiresAtEpochSeconds = 0L\n'
+        '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
+    ),
+    (
+        '                val streams = mutableListOf<java.io.InputStream>()\n'
         '                if (freshOfferExpiry <= System.currentTimeMillis() / 1000L) {\n'
         '                    throw IllegalStateException("QR-код телевизора истёк во время подготовки файлов. Запустите приём и отсканируйте новый QR-код.")\n'
         '                }\n'
         '                val streams = mutableListOf<java.io.InputStream>()\n',
+    ),
+    (
+        '                    val socket = TlsContexts.pinnedClientContext(credentials.certificateSha256)\n',
+        '                    if (freshOfferExpiry <= System.currentTimeMillis() / 1000L) {\n'
+        '                        throw IllegalStateException("QR-код телевизора истёк перед подключением. Отсканируйте новый QR-код и продолжите очередь.")\n'
+        '                    }\n'
+        '                    val socket = TlsContexts.pinnedClientContext(credentials.certificateSha256)\n',
     ),
     (
         '        val (deviceId, uris) = queue\n'
@@ -72,4 +101,4 @@ for old, new in replacements:
     source = source.replace(old, new, 1)
 
 target.write_text(source, encoding="utf-8")
-print("UFB fresh QR gate: every send and queue resume requires the matching unexpired TV offer; expiry rechecked before network connection")
+print("UFB fresh QR gate: queue-save failures preserve QR authorization; matching unexpired TV offer checked after preparation and immediately before TLS connection")
