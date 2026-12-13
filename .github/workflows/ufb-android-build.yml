@@ -72,6 +72,7 @@ jobs:
               ("0003-live-transfer-progress.patch", "UFB receiver-confirmed live progress overlay: PASS"),
               ("0004-persistent-send-queue.patch", "UFB persistent resumable send queue overlay: PASS"),
               ("0005-persistent-queue-permission-ux.patch", "UFB persistent queue permission and storage UX overlay: PASS"),
+              ("0006-prevent-send-queue-overwrite.patch", "UFB unfinished sender queue overwrite guard: PASS"),
           )
           for patch_name, success_message in patches:
               patch = (patch_dir / patch_name).resolve()
@@ -97,7 +98,7 @@ jobs:
               raise SystemExit(f"{mobile_activity}: built-in QR scanner integration is incomplete")
           if "Объём подтверждён телевизором" not in mobile_source or "PROGRESS_UI_INTERVAL_MS = 500L" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: receiver-confirmed live transfer progress is incomplete")
-          for required in ("saveSendQueue", "readSendQueue", "resumeSavedQueue", "confirmClearSavedQueue", "SEND_QUEUE_PREFS", "countUrisWithoutPersistedReadGrant", "contentResolver.persistedUriPermissions"):
+          for required in ("saveSendQueue", "readSendQueue", "resumeSavedQueue", "confirmClearSavedQueue", "SEND_QUEUE_PREFS", "countUrisWithoutPersistedReadGrant", "contentResolver.persistedUriPermissions", "preferences.contains(SEND_QUEUE_KEY)"):
               if required not in mobile_source:
                   raise SystemExit(f"{mobile_activity}: persistent send queue integration is missing {required}")
           mobile_manifest = root / "mobile/src/main/AndroidManifest.xml"
@@ -110,6 +111,8 @@ jobs:
               raise SystemExit(f"{mobile_build}: bundled ZXing dependency is missing")
           if "check(cleared)" not in mobile_source or ("Очередь повреждена" not in mobile_source and "очередь повреждена" not in mobile_source):
               raise SystemExit(f"{mobile_activity}: persistent queue failure handling is incomplete")
+          if "Уже есть сохранённая очередь" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: unfinished queue overwrite is not blocked")
           print("UFB mobile QR scanner, queue state and manifest: PASS")
 
           for module in ("mobile", "tv"):
@@ -119,10 +122,10 @@ jobs:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionCode")
               if source.count('versionName = "0.12.0-dev"') != 1:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionName")
-              source = source.replace("versionCode = 12", "versionCode = 15", 1)
-              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.3-dev"', 1)
+              source = source.replace("versionCode = 12", "versionCode = 16", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.4-dev"', 1)
               build_file.write_text(source, encoding="utf-8")
-              print(f"UFB {module} app version: 15 / 0.12.3-dev")
+              print(f"UFB {module} app version: 16 / 0.12.4-dev")
 
           def replace_once(relative_path, old, new):
               path = root / relative_path
@@ -131,11 +134,11 @@ jobs:
                   raise SystemExit(f"{path}: expected exactly one occurrence of {old!r}")
               path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
-          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.3-dev")
-          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.3-dev")
-          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.3-dev")
-          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.3-dev")
-          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.3-dev — validation report")
+          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.4-dev")
+          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.4-dev")
+          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.4-dev")
+          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.4-dev")
+          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.4-dev — validation report")
 
           with (root / "README.md").open("a", encoding="utf-8") as stream:
               stream.write(chr(10) * 2 + "- Added a bundled, on-device ZXing QR scanner. QR contents are processed locally; no cloud scanner or Play Services model download is used." + chr(10))
@@ -244,7 +247,7 @@ jobs:
           record = {
               "contract": "factory.task-verification",
               "contract_version": 1,
-              "task_id": "UFB-0.12.3-ANDROID-CI",
+              "task_id": "UFB-0.12.4-ANDROID-CI",
               "project_id": "UNIVERSAL_FILE_BRIDGE",
               "repository": os.environ["GITHUB_REPOSITORY"],
               "base_commit": os.environ["BASE_SHA"],
@@ -306,7 +309,7 @@ jobs:
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          TAG="ufb-v0.12.3-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          TAG="ufb-v0.12.4-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" \
             projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk \
             projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk \
@@ -315,7 +318,7 @@ jobs:
             --draft \
             --prerelease \
             --target "$TARGET_SHA" \
-            --title "Universal File Bridge v0.12.3-dev — CI build ${GITHUB_RUN_NUMBER}" \
+            --title "Universal File Bridge v0.12.4-dev — CI build ${GITHUB_RUN_NUMBER}" \
             --notes "Automated debug build for commit ${TARGET_SHA}. Both APKs passed Gradle assembly and package-ID checks; Factory Task Evidence v1 passed. Debug signing only; not a production release."
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
