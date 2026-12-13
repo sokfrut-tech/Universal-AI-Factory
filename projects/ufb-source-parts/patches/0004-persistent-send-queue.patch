@@ -18,6 +18,7 @@ index 82899ef..e11bfde 100644
 +    private lateinit var queueStatus: TextView
 +    private lateinit var resumeQueueButton: Button
      private val pairingVault by lazy { AndroidPairingVault(this) }
+
 @@ -87,6 +91,18 @@ class MainActivity : Activity() {
              textSize = 14f
              setPadding(0, 12, 0, 16)
@@ -35,6 +36,8 @@ index 82899ef..e11bfde 100644
 +            setOnClickListener { confirmClearSavedQueue() }
 +        }
          discoverButton = Button(this).apply {
+             text = "Найти UFB-устройства в этой Wi-Fi сети"
+             setOnClickListener { toggleDiscovery() }
 @@ -111,11 +127,15 @@ class MainActivity : Activity() {
          root.addView(sendButton)
          root.addView(shareButton)
@@ -43,7 +46,8 @@ index 82899ef..e11bfde 100644
 +        root.addView(resumeQueueButton)
 +        root.addView(clearQueueButton)
          root.addView(discoverButton)
-@@ -125,6 +145,7 @@ class MainActivity : Activity() {
+         root.addView(peers)
+         root.addView(inboxTitle)
          root.addView(inbox)
          setContentView(ScrollView(this).apply { addView(root) })
 +        renderSavedQueue()
@@ -64,6 +68,7 @@ index 82899ef..e11bfde 100644
 +            }
 +        }
          status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"
+         worker.execute {
 @@ -316,7 +345,9 @@ class MainActivity : Activity() {
                  } finally {
                      streams.forEach { runCatching { it.close() } }
@@ -72,10 +77,12 @@ index 82899ef..e11bfde 100644
                  runOnUiThread {
 +                    renderSavedQueue()
                      status.text = "Передача завершена. Приёмник подтвердил все ${manifests.size} файла(ов). Для следующей партии телевизор создаст новый QR-код."
+                 }
 @@ -325,6 +356,84 @@ class MainActivity : Activity() {
          }
      }
- 
+
++
 +    /** Queue metadata is local only; pairing secrets remain exclusively in Android Keystore. */
 +    private fun saveSendQueue(deviceId: String, uris: List<Uri>) {
 +        require(uris.isNotEmpty() && uris.size <= MAX_SESSION_FILES) { "Недопустимый размер очереди" }
@@ -85,7 +92,7 @@ index 82899ef..e11bfde 100644
 +            .putString(SEND_QUEUE_KEY, record.toString()).commit()
 +            .also { if (!it) throw IllegalStateException("Не удалось записать очередь в память телефона") }
 +    }
-+
+
 +    private fun readSendQueue(): Pair<String, List<Uri>>? {
 +        val raw = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).getString(SEND_QUEUE_KEY, null)
 +            ?: return null
@@ -152,7 +159,7 @@ index 82899ef..e11bfde 100644
 +            .setNegativeButton("Отмена", null)
 +            .show()
 +    }
-+
+
      private fun formatBytes(value: Long): String {
 @@ -481,5 +590,7 @@ class MainActivity : Activity() {
          private const val SOCKET_TIMEOUT_MS = 30_000
