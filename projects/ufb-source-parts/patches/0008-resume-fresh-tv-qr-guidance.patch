@@ -1,0 +1,12 @@
+diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+--- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
++++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+@@ -424,7 +424,7 @@
+         val (deviceId, uris) = queue
+         val peer = discoveredPeers.values.firstOrNull { it.deviceId == deviceId }
+         if (peer == null) {
+-            status.text = "Сначала включите поиск устройств и дождитесь нужного сопряжённого телевизора. Очередь сохранена."
++            status.text = "Запустите приём на ТВ и отсканируйте его текущий QR-код. После обрыва предыдущий QR мог истечь или уже быть использован. Дождитесь UFB-устройства в списке и нажмите «Продолжить сохранённую очередь»; список файлов сохранён."
+             if (discovery == null) toggleDiscovery()
+             return
+         }
