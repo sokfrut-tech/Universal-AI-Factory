@@ -482,6 +482,23 @@ jobs:
           "$EMULATOR" -list-avds | tee "$RUNNER_TEMP/ufb-avd-list.txt"
           grep -Fxq "ufb-tv-api30" "$RUNNER_TEMP/ufb-avd-list.txt"
 
+          # GitHub-hosted Linux runners may expose /dev/kvm without granting the
+          # runner user access. x86 Android Emulator requires KVM hardware acceleration.
+          if [[ -e /dev/kvm ]]; then
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              sudo chmod 666 /dev/kvm
+            fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              echo "::error::/dev/kvm exists but is not accessible after permission setup."
+              ls -l /dev/kvm || true
+              exit 1
+            fi
+            echo "Android emulator KVM acceleration: available"
+          else
+            echo "::error::/dev/kvm is absent; the Android TV x86 emulator cannot run on this hosted runner."
+            exit 1
+          fi
+
           # Launch an explicit serial and never block indefinitely on adb wait-for-device.
           nohup "$EMULATOR" -avd ufb-tv-api30 -port 5554 -accel auto -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
           EMULATOR_PID=$!
