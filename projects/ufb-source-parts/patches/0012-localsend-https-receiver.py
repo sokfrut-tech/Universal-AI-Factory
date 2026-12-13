@@ -1,0 +1,999 @@
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+target = root / "tv/src/main/java/ru/ufb/tv/network/LocalSendHttpsReceiver.kt"
+activity = root / "tv/src/main/java/ru/ufb/tv/TvMainActivity.kt"
+target.parent.mkdir(parents=True, exist_ok=True)
+
+kotlin_source = r'''package ru.ufb.tv.network
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.SystemClock
+import org.json.JSONObject
+import ru.ufb.tv.security.AndroidTlsIdentity
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.BindException
+import java.net.DatagramPacket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+
+/**
+ * Optional LocalSend v2 HTTPS upload receiver.
+ *
+ * The UFB pinned-TLS listener remains separate and unchanged. This compatibility listener never
+ * opens plain HTTP, never exposes LocalSend's reverse/browser download API, and publishes only
+ * files that have passed the declared size and optional SHA-256 checks.
+ */
+class LocalSendHttpsReceiver(
+    context: Context,
+    private val storageDirectory: File,
+    private val onReady: (String, Int, String, String, Boolean) -> Unit,
+    private val onState: (String) -> Unit,
+    private val onFileComplete: (File) -> String,
+) : Closeable {
+    private val appContext = context.applicationContext
+    private val stopping = AtomicBoolean(false)
+    private val random = SecureRandom()
+    private val executor = ThreadPoolExecutor(
+        MAX_CONNECTIONS,
+        MAX_CONNECTIONS,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(MAX_QUEUED_CONNECTIONS),
+    )
+    private val activeSockets = ConcurrentHashMap.newKeySet<SSLSocket>()
+    private val pinAttempts = ConcurrentHashMap<String, AtomicInteger>()
+    private val sessionLock = Any()
+
+    @Volatile private var listener: SSLServerSocket? = null
+    @Volatile private var multicastSocket: MulticastSocket? = null
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile private var discoveryThread: Thread? = null
+    @Volatile private var announcementThread: Thread? = null
+    @Volatile private var activeSession: ReceiveSession? = null
+    @Volatile private var activePin: String = ""
+    @Volatile private var fingerprint: String = ""
+    @Volatile private var listenPort: Int = 0
+    @Volatile private var expiresAtElapsed: Long = 0L
+
+    private data class HttpRequest(
+        val method: String,
+        val target: String,
+        val headers: Map<String, String>,
+        val contentLength: Long,
+        val input: InputStream,
+    )
+
+    private data class UploadFile(
+        val id: String,
+        val fileName: String,
+        val size: Long,
+        val sha256: String?,
+        val token: String,
+        val started: AtomicBoolean = AtomicBoolean(false),
+        val completed: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var temporaryFile: File? = null,
+    )
+
+    private data class ReceiveSession(
+        val id: String,
+        val remoteAddress: String,
+        val directory: File,
+        val files: Map<String, UploadFile>,
+        val expiresAtElapsed: Long,
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+    )
+
+    private class ProtocolFailure(val status: Int, message: String) : Exception(message)
+
+    /**
+     * Runs until Stop is pressed or the 15-minute receive window expires.
+     * The LocalSend server is HTTPS-only and uses the same persisted Android TLS identity as UFB.
+     */
+    fun serve() {
+        var listening: SSLServerSocket? = null
+        try {
+            val identity = AndroidTlsIdentity().loadOrCreate()
+            fingerprint = identity.certificateSha256
+            val created = identity.serverSslContext.serverSocketFactory.createServerSocket() as SSLServerSocket
+            created.reuseAddress = true
+            try {
+                created.bind(InetSocketAddress(DEFAULT_TCP_PORT), MAX_CONNECTIONS)
+            } catch (_: BindException) {
+                // LocalSend allows a configurable port. Announce the selected ephemeral port.
+                created.bind(InetSocketAddress(0), MAX_CONNECTIONS)
+            }
+            created.soTimeout = ACCEPT_TIMEOUT_MS
+            listening = created
+            listener = created
+            listenPort = created.localPort
+            activePin = newPin()
+            expiresAtElapsed = SystemClock.elapsedRealtime() + SERVER_WINDOW_MS
+            storageDirectory.mkdirs()
+            require(storageDirectory.isDirectory && storageDirectory.canWrite()) {
+                "Каталог приёма LocalSend недоступен для записи"
+            }
+
+            val discoveryReady = startMulticast(identity.certificateSha256, created.localPort)
+            onReady(
+                localIpv4Address(),
+                created.localPort,
+                activePin,
+                identity.certificateSha256,
+                discoveryReady,
+            )
+            onState(
+                if (discoveryReady) {
+                    "LocalSend: защищённый приёмник и обнаружение в локальной сети активны."
+                } else {
+                    "LocalSend: HTTPS приёмник активен; обнаружение UDP недоступно, проверьте Wi-Fi multicast."
+                },
+            )
+
+            while (!stopping.get() && SystemClock.elapsedRealtime() < expiresAtElapsed) {
+                val peer = try {
+                    created.accept() as? SSLSocket ?: continue
+                } catch (_: SocketTimeoutException) {
+                    continue
+                } catch (_: java.net.SocketException) {
+                    if (stopping.get()) break else throw
+                }
+
+                if (executor.activeCount >= MAX_CONNECTIONS &&
+                    executor.queue.remainingCapacity() == 0
+                ) {
+                    runCatching { peer.close() }
+                    continue
+                }
+                activeSockets.add(peer)
+                try {
+                    executor.execute {
+                        try {
+                            handleConnection(peer)
+                        } finally {
+                            activeSockets.remove(peer)
+                            runCatching { peer.close() }
+                        }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    activeSockets.remove(peer)
+                    runCatching { peer.close() }
+                }
+            }
+            if (!stopping.get()) onState("LocalSend: время приёма истекло. Запустите режим заново.")
+        } catch (error: Exception) {
+            if (!stopping.get()) {
+                onState("LocalSend: ошибка запуска или приёма: " +
+                    (error.message ?: error.javaClass.simpleName))
+            }
+        } finally {
+            runCatching { listening?.close() }
+            listener = null
+            closeDiscovery()
+            activeSession?.let { cancelSession(it) }
+            activeSession = null
+            executor.shutdownNow()
+        }
+    }
+
+    private fun handleConnection(peer: SSLSocket) {
+        try {
+            peer.soTimeout = SOCKET_TIMEOUT_MS
+            peer.startHandshake()
+            val request = readRequest(peer)
+            val uri = runCatching { URI(request.target) }
+                .getOrElse { throw ProtocolFailure(400, "Invalid request target") }
+            val path = uri.rawPath ?: "/"
+            val query = parseQuery(uri.rawQuery.orEmpty())
+            when (path) {
+                "/api/localsend/v2/info" -> {
+                    if (request.method != "GET") throw ProtocolFailure(405, "Method not allowed")
+                    respond(peer, 200, localInfo().toString())
+                }
+                "/api/localsend/v2/register" -> {
+                    if (request.method != "POST") throw ProtocolFailure(405, "Method not allowed")
+                    readJsonBody(request, peer)
+                    respond(peer, 200, localInfo().toString())
+                }
+                "/api/localsend/v2/prepare-upload" -> {
+                    if (request.method != "POST") throw ProtocolFailure(405, "Method not allowed")
+                    prepareUpload(request, peer, query)
+                }
+                "/api/localsend/v2/upload" -> {
+                    if (request.method != "POST") throw ProtocolFailure(405, "Method not allowed")
+                    uploadFile(request, peer, query)
+                }
+                "/api/localsend/v2/cancel" -> {
+                    if (request.method != "POST") throw ProtocolFailure(405, "Method not allowed")
+                    cancelUpload(peer, query)
+                }
+                else -> throw ProtocolFailure(404, "Not found")
+            }
+        } catch (failure: ProtocolFailure) {
+            runCatching { respond(peer, failure.status, "") }
+        } catch (error: Exception) {
+            if (!stopping.get()) {
+                onState("LocalSend: запрос отклонён: " +
+                    (error.message ?: error.javaClass.simpleName))
+            }
+            runCatching { respond(peer, 500, "") }
+        }
+    }
+
+    private fun readRequest(peer: SSLSocket): HttpRequest {
+        val input = peer.inputStream
+        val requestLine = readAsciiLine(input) ?: throw ProtocolFailure(400, "Missing request line")
+        if (requestLine.length > MAX_REQUEST_LINE_BYTES) throw ProtocolFailure(400, "Request line too long")
+        val parts = requestLine.split(' ', limit = 3)
+        if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) {
+            throw ProtocolFailure(400, "Malformed request line")
+        }
+        val headers = linkedMapOf<String, String>()
+        var headerBytes = requestLine.length
+        while (true) {
+            val line = readAsciiLine(input) ?: throw ProtocolFailure(400, "Incomplete headers")
+            headerBytes += line.length + 2
+            if (headerBytes > MAX_HEADER_BYTES) throw ProtocolFailure(431, "Headers too large")
+            if (line.isEmpty()) break
+            val separator = line.indexOf(':')
+            if (separator <= 0) throw ProtocolFailure(400, "Malformed header")
+            val name = line.substring(0, separator).trim().lowercase()
+            val value = line.substring(separator + 1).trim()
+            if (name.isBlank() || headers.containsKey(name)) {
+                throw ProtocolFailure(400, "Duplicate or empty header")
+            }
+            headers[name] = value
+        }
+        if (headers.containsKey("transfer-encoding")) {
+            throw ProtocolFailure(400, "Transfer-Encoding is not supported")
+        }
+        val contentLength = if (headers.containsKey("content-length")) {
+            headers["content-length"]?.toLongOrNull()
+                ?: throw ProtocolFailure(400, "Invalid Content-Length")
+        } else 0L
+        if (contentLength < 0L) throw ProtocolFailure(400, "Negative Content-Length")
+        return HttpRequest(parts[0].uppercase(), parts[1], headers, contentLength, input)
+    }
+
+    private fun readAsciiLine(input: InputStream): String? {
+        val bytes = ByteArrayOutputStream()
+        while (true) {
+            val value = input.read()
+            if (value < 0) {
+                if (bytes.size() == 0) return null
+                throw ProtocolFailure(400, "Unexpected end of HTTP line")
+            }
+            if (value == 10) break
+            if (bytes.size() >= MAX_HEADER_BYTES) throw ProtocolFailure(431, "HTTP line too long")
+            if (value != 13) bytes.write(value)
+        }
+        return bytes.toString(StandardCharsets.US_ASCII.name())
+    }
+
+    private fun readJsonBody(request: HttpRequest, peer: SSLSocket): JSONObject {
+        if (request.contentLength !in 1..MAX_JSON_BYTES.toLong()) {
+            throw ProtocolFailure(413, "Invalid JSON body length")
+        }
+        if (request.headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+            peer.outputStream.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            peer.outputStream.flush()
+        }
+        val bytes = readExact(request.input, request.contentLength.toInt())
+        return runCatching { JSONObject(String(bytes, StandardCharsets.UTF_8)) }
+            .getOrElse { throw ProtocolFailure(400, "Invalid JSON body") }
+    }
+
+    private fun readExact(input: InputStream, expected: Int): ByteArray {
+        val result = ByteArray(expected)
+        var offset = 0
+        while (offset < expected) {
+            val count = input.read(result, offset, expected - offset)
+            if (count < 0) throw ProtocolFailure(400, "Truncated request body")
+            if (count == 0) continue
+            offset += count
+        }
+        return result
+    }
+
+    private fun prepareUpload(
+        request: HttpRequest,
+        peer: SSLSocket,
+        query: Map<String, String>,
+    ) {
+        val remote = addressKey(peer)
+        val pin = query["pin"].orEmpty()
+        val pinStatus = validatePin(remote, pin)
+        if (pinStatus != 0) throw ProtocolFailure(pinStatus, "PIN required or invalid")
+
+        val body = readJsonBody(request, peer)
+        val info = body.optJSONObject("info") ?: throw ProtocolFailure(400, "Missing sender info")
+        val senderVersion = info.optString("version", "")
+        if (!senderVersion.startsWith("2.") || info.optString("protocol", "") != "https") {
+            throw ProtocolFailure(400, "Only LocalSend v2 HTTPS senders are accepted")
+        }
+        val fileMap = body.optJSONObject("files") ?: throw ProtocolFailure(400, "Missing files")
+        val keys = mutableListOf<String>()
+        val iterator = fileMap.keys()
+        while (iterator.hasNext()) keys += iterator.next()
+        if (keys.isEmpty() || keys.size > MAX_FILES_PER_SESSION) {
+            throw ProtocolFailure(400, "File count outside allowed range")
+        }
+
+        val fileRecords = linkedMapOf<String, UploadFile>()
+        var totalBytes = 0L
+        for (fileId in keys) {
+            if (!FILE_ID_PATTERN.matches(fileId)) throw ProtocolFailure(400, "Invalid file ID")
+            val item = fileMap.optJSONObject(fileId) ?: throw ProtocolFailure(400, "Invalid file metadata")
+            if (item.optString("id", "") != fileId) throw ProtocolFailure(400, "File ID mismatch")
+            val fileName = validateFileName(item.optString("fileName", ""))
+            val size = try { item.getLong("size") } catch (_: Exception) {
+                throw ProtocolFailure(400, "Invalid file size")
+            }
+            if (size < 0L || size > MAX_FILE_BYTES) throw ProtocolFailure(413, "File exceeds size limit")
+            totalBytes = try { Math.addExact(totalBytes, size) } catch (_: ArithmeticException) {
+                throw ProtocolFailure(413, "Batch size overflow")
+            }
+            if (totalBytes > MAX_BATCH_BYTES) throw ProtocolFailure(413, "Batch exceeds size limit")
+            val suppliedHash = item.optString("sha256", "").trim()
+            val hash = if (suppliedHash.isEmpty()) null else suppliedHash.lowercase()
+            if (hash != null && !SHA256_PATTERN.matches(hash)) {
+                throw ProtocolFailure(400, "Invalid SHA-256 field")
+            }
+            fileRecords[fileId] = UploadFile(
+                id = fileId,
+                fileName = fileName,
+                size = size,
+                sha256 = hash,
+                token = randomHex(TOKEN_BYTES),
+            )
+        }
+
+        val free = storageDirectory.usableSpace
+        if (free > 0L && totalBytes > free - STORAGE_RESERVE_BYTES) {
+            throw ProtocolFailure(413, "Insufficient receiver storage")
+        }
+
+        val sessionId = randomHex(SESSION_ID_BYTES)
+        val directory = File(storageDirectory, "session-" + sessionId)
+        if (!directory.mkdirs() && !directory.isDirectory) {
+            throw ProtocolFailure(500, "Cannot create staging directory")
+        }
+        val created = ReceiveSession(
+            id = sessionId,
+            remoteAddress = remote,
+            directory = directory,
+            files = fileRecords,
+            expiresAtElapsed = minOf(
+                SystemClock.elapsedRealtime() + SESSION_WINDOW_MS,
+                expiresAtElapsed,
+            ),
+        )
+        synchronized(sessionLock) {
+            val old = activeSession
+            if (old != null && old.expiresAtElapsed > SystemClock.elapsedRealtime() &&
+                !old.files.values.all { it.completed.get() }
+            ) {
+                directory.deleteRecursively()
+                throw ProtocolFailure(409, "Another LocalSend session is active")
+            }
+            activeSession = created
+        }
+
+        val responseFiles = JSONObject()
+        fileRecords.forEach { (id, file) -> responseFiles.put(id, file.token) }
+        val response = JSONObject()
+            .put("sessionId", sessionId)
+            .put("files", responseFiles)
+        respond(peer, 200, response.toString())
+        onState("LocalSend: принята подготовка пакета из " + fileRecords.size + " файла(ов).")
+    }
+
+    private fun uploadFile(
+        request: HttpRequest,
+        peer: SSLSocket,
+        query: Map<String, String>,
+    ) {
+        val sessionId = query["sessionId"].orEmpty()
+        val fileId = query["fileId"].orEmpty()
+        val token = query["token"].orEmpty()
+        if (sessionId.isBlank() || fileId.isBlank() || token.isBlank()) {
+            throw ProtocolFailure(400, "Missing upload parameters")
+        }
+        val current = activeSession ?: throw ProtocolFailure(409, "No active session")
+        if (current.expiresAtElapsed <= SystemClock.elapsedRealtime() ||
+            current.cancelled.get() || current.id != sessionId
+        ) throw ProtocolFailure(409, "Session expired or cancelled")
+        if (current.remoteAddress != addressKey(peer)) throw ProtocolFailure(403, "IP address mismatch")
+        val file = current.files[fileId] ?: throw ProtocolFailure(403, "Unknown file token")
+        if (!constantTimeEquals(file.token, token)) throw ProtocolFailure(403, "Invalid file token")
+        if (file.completed.get() || !file.started.compareAndSet(false, true)) {
+            throw ProtocolFailure(409, "File upload already started or completed")
+        }
+        if (request.contentLength != file.size || request.contentLength > MAX_FILE_BYTES) {
+            file.started.set(false)
+            throw ProtocolFailure(400, "Content-Length does not match the prepared file")
+        }
+
+        val temporary = File(current.directory, randomHex(TOKEN_BYTES) + ".part")
+        file.temporaryFile = temporary
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileOutputStream(temporary).use { output ->
+                val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+                var remaining = file.size
+                while (remaining > 0L) {
+                    if (current.cancelled.get() || stopping.get()) {
+                        throw ProtocolFailure(409, "Session cancelled")
+                    }
+                    val wanted = minOf(buffer.size.toLong(), remaining).toInt()
+                    val count = request.input.read(buffer, 0, wanted)
+                    if (count < 0) throw ProtocolFailure(400, "Truncated file body")
+                    if (count == 0) continue
+                    digest.update(buffer, 0, count)
+                    output.write(buffer, 0, count)
+                    remaining -= count.toLong()
+                }
+                output.fd.sync()
+            }
+
+            val actualHash = toHex(digest.digest())
+            if (file.sha256 != null && !constantTimeEquals(file.sha256, actualHash)) {
+                temporary.delete()
+                file.temporaryFile = null
+                file.started.set(false)
+                throw ProtocolFailure(422, "SHA-256 mismatch")
+            }
+
+            val finalFile = uniqueStagingFile(current.directory, file.fileName)
+            if (!temporary.renameTo(finalFile)) {
+                throw ProtocolFailure(500, "Cannot finalize verified staging file")
+            }
+            file.temporaryFile = null
+            file.completed.set(true)
+
+            val result = runCatching { onFileComplete(finalFile) }
+                .getOrElse { "Файл проверен, но не опубликован: " + finalFile.absolutePath }
+            if (result.startsWith("Downloads/")) runCatching { finalFile.delete() }
+            onState("LocalSend: " + result)
+
+            if (current.files.values.all { it.completed.get() }) {
+                synchronized(sessionLock) {
+                    if (activeSession === current) activeSession = null
+                }
+                runCatching { current.directory.delete() }
+                onState("LocalSend: пакет полностью принят; SHA-256 проверен для файлов с контрольной суммой.")
+            }
+            respond(peer, 200, "")
+        } catch (failure: ProtocolFailure) {
+            runCatching { temporary.delete() }
+            file.temporaryFile = null
+            if (!file.completed.get()) file.started.set(false)
+            throw failure
+        } catch (error: Exception) {
+            runCatching { temporary.delete() }
+            file.temporaryFile = null
+            if (!file.completed.get()) file.started.set(false)
+            throw ProtocolFailure(500, error.message ?: "Upload failed")
+        }
+    }
+
+    private fun cancelUpload(peer: SSLSocket, query: Map<String, String>) {
+        val sessionId = query["sessionId"].orEmpty()
+        if (sessionId.isBlank()) throw ProtocolFailure(400, "Missing session ID")
+        val current = activeSession ?: throw ProtocolFailure(409, "No active session")
+        if (current.id != sessionId) throw ProtocolFailure(403, "Unknown session")
+        if (current.remoteAddress != addressKey(peer)) throw ProtocolFailure(403, "IP address mismatch")
+        cancelSession(current)
+        synchronized(sessionLock) {
+            if (activeSession === current) activeSession = null
+        }
+        respond(peer, 200, "")
+        onState("LocalSend: отправитель отменил незавершённый пакет.")
+    }
+
+    private fun cancelSession(session: ReceiveSession) {
+        session.cancelled.set(true)
+        session.files.values.forEach { record ->
+            record.temporaryFile?.let { runCatching { it.delete() } }
+        }
+        runCatching { session.directory.deleteRecursively() }
+    }
+
+    private fun validatePin(remote: String, supplied: String): Int {
+        val attempts = pinAttempts.computeIfAbsent(remote) { AtomicInteger(0) }
+        if (attempts.get() >= MAX_PIN_ATTEMPTS) return 429
+        if (SystemClock.elapsedRealtime() >= expiresAtElapsed ||
+            !constantTimeEquals(activePin, supplied)
+        ) {
+            val updated = attempts.incrementAndGet()
+            return if (updated >= MAX_PIN_ATTEMPTS) 429 else 401
+        }
+        pinAttempts.remove(remote)
+        return 0
+    }
+
+    private fun validateFileName(value: String): String {
+        if (value.isBlank() || value.length > MAX_FILE_NAME_CHARS ||
+            value == "." || value == ".." ||
+            value.contains('/') || value.contains('\\') || value.contains(':') ||
+            value.any { Character.isISOControl(it) }
+        ) throw ProtocolFailure(400, "Unsafe file name")
+        return value
+    }
+
+    private fun uniqueStagingFile(directory: File, requested: String): File {
+        var candidate = File(directory, requested)
+        if (!candidate.exists()) return candidate
+        val dot = requested.lastIndexOf('.')
+        val base = if (dot > 0) requested.substring(0, dot) else requested
+        val extension = if (dot > 0) requested.substring(dot) else ""
+        var suffix = 1
+        while (suffix < 10_000) {
+            candidate = File(directory, base + " (" + suffix + ")" + extension)
+            if (!candidate.exists()) return candidate
+            suffix++
+        }
+        throw ProtocolFailure(500, "Unable to choose a unique staging name")
+    }
+
+    private fun localInfo(): JSONObject = JSONObject()
+        .put("alias", DEVICE_ALIAS)
+        .put("version", "2.0")
+        .put("deviceModel", "Android TV " + Build.MODEL)
+        .put("deviceType", "server")
+        .put("fingerprint", fingerprint)
+        .put("port", listenPort)
+        .put("protocol", "https")
+        .put("download", false)
+
+    private fun startMulticast(certificateFingerprint: String, port: Int): Boolean {
+        return try {
+            val wifi = appContext.getSystemService(WifiManager::class.java)
+            val lock = checkNotNull(wifi).createMulticastLock("UFB-LocalSend-mDNS").apply {
+                setReferenceCounted(false)
+            }
+            if (!lock.isHeld) lock.acquire()
+            multicastLock = lock
+
+            val socket = MulticastSocket(null)
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress(MULTICAST_PORT))
+            socket.soTimeout = MULTICAST_TIMEOUT_MS
+            val group = InetAddress.getByName(MULTICAST_GROUP)
+            @Suppress("DEPRECATION")
+            socket.joinGroup(group)
+            socket.timeToLive = 1
+            multicastSocket = socket
+
+            val receiver = Thread({
+                val buffer = ByteArray(MAX_ANNOUNCEMENT_BYTES)
+                while (!stopping.get() && !socket.isClosed) {
+                    try {
+                        val packet = DatagramPacket(buffer, buffer.size)
+                        socket.receive(packet)
+                        if (packet.length <= 0 || packet.length > MAX_ANNOUNCEMENT_BYTES) continue
+                        val incoming = runCatching {
+                            JSONObject(String(packet.data, packet.offset, packet.length, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: continue
+                        if (!incoming.optBoolean("announce", false)) continue
+                        if (incoming.optString("fingerprint", "") == certificateFingerprint) continue
+                        val answer = localInfo().put("announce", false).toString()
+                            .toByteArray(StandardCharsets.UTF_8)
+                        socket.send(DatagramPacket(
+                            answer,
+                            answer.size,
+                            InetAddress.getByName(MULTICAST_GROUP),
+                            MULTICAST_PORT,
+                        ))
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (error: Exception) {
+                        if (!stopping.get()) onState("LocalSend multicast: " +
+                            (error.message ?: error.javaClass.simpleName))
+                    }
+                }
+            }, "ufb-localsend-discovery").apply { isDaemon = true }
+            discoveryThread = receiver
+            receiver.start()
+
+            val announcer = Thread({
+                val firstDelays = longArrayOf(100L, 500L, 2_000L)
+                for (delay in firstDelays) {
+                    if (stopping.get()) return@Thread
+                    try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
+                    sendAnnouncement(socket, port)
+                }
+                while (!stopping.get() && !socket.isClosed) {
+                    try { Thread.sleep(ANNOUNCE_INTERVAL_MS) } catch (_: InterruptedException) { return@Thread }
+                    sendAnnouncement(socket, port)
+                }
+            }, "ufb-localsend-announce").apply { isDaemon = true }
+            announcementThread = announcer
+            announcer.start()
+            true
+        } catch (error: Exception) {
+            closeDiscovery()
+            onState("LocalSend UDP discovery unavailable: " +
+                (error.message ?: error.javaClass.simpleName) + ". HTTPS listener remains active.")
+            false
+        }
+    }
+
+    private fun sendAnnouncement(socket: MulticastSocket, port: Int) {
+        if (socket.isClosed || stopping.get()) return
+        val info = localInfo()
+            .put("port", port)
+            .put("protocol", "https")
+            .put("announce", true)
+        val bytes = info.toString().toByteArray(StandardCharsets.UTF_8)
+        runCatching {
+            socket.send(DatagramPacket(
+                bytes,
+                bytes.size,
+                InetAddress.getByName(MULTICAST_GROUP),
+                MULTICAST_PORT,
+            ))
+        }.onFailure {
+            if (!stopping.get()) onState("LocalSend: не удалось отправить объявление в локальную сеть.")
+        }
+    }
+
+    private fun closeDiscovery() {
+        runCatching { multicastSocket?.close() }
+        multicastSocket = null
+        discoveryThread?.interrupt()
+        discoveryThread = null
+        announcementThread?.interrupt()
+        announcementThread = null
+        val lock = multicastLock
+        multicastLock = null
+        if (lock?.isHeld == true) runCatching { lock.release() }
+    }
+
+    private fun parseQuery(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        raw.split('&').forEach { segment ->
+            if (segment.isBlank()) return@forEach
+            val separator = segment.indexOf('=')
+            val rawKey = if (separator >= 0) segment.substring(0, separator) else segment
+            val rawValue = if (separator >= 0) segment.substring(separator + 1) else ""
+            val key = URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name())
+            val value = URLDecoder.decode(rawValue, StandardCharsets.UTF_8.name())
+            if (result.containsKey(key)) throw ProtocolFailure(400, "Duplicate query parameter")
+            result[key] = value
+        }
+        return result
+    }
+
+    private fun addressKey(socket: Socket): String =
+        socket.inetAddress.hostAddress.orEmpty().substringBefore('%')
+
+    private fun localIpv4Address(): String {
+        return runCatching {
+            val interfaces = java.net.NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val network = interfaces.nextElement()
+                if (!network.isUp || network.isLoopback) continue
+                val addresses = network.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (address is java.net.Inet4Address && address.isSiteLocalAddress) {
+                        return@runCatching address.hostAddress ?: "локальная сеть"
+                    }
+                }
+            }
+            "локальная сеть"
+        }.getOrDefault("локальная сеть")
+    }
+
+    private fun validateRequestContentLength(request: HttpRequest, expected: Long) {
+        if (request.contentLength != expected) throw ProtocolFailure(400, "Content-Length mismatch")
+    }
+
+    private fun respond(peer: SSLSocket, status: Int, body: String) {
+        val reason = when (status) {
+            200 -> "OK"
+            204 -> "No Content"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            409 -> "Conflict"
+            413 -> "Payload Too Large"
+            422 -> "Unprocessable Entity"
+            429 -> "Too Many Requests"
+            431 -> "Request Header Fields Too Large"
+            else -> "Internal Server Error"
+        }
+        val bytes = body.toByteArray(StandardCharsets.UTF_8)
+        val headers = buildString {
+            append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Content-Length: ").append(bytes.size).append("\r\n")
+            append("Connection: close\r\n")
+            append("Cache-Control: no-store\r\n\r\n")
+        }
+        peer.outputStream.write(headers.toByteArray(StandardCharsets.US_ASCII))
+        peer.outputStream.write(bytes)
+        peer.outputStream.flush()
+    }
+
+    private fun newPin(): String = (100_000 + random.nextInt(900_000)).toString()
+
+    private fun randomHex(byteCount: Int): String {
+        val bytes = ByteArray(byteCount)
+        random.nextBytes(bytes)
+        return toHex(bytes)
+    }
+
+    private fun toHex(bytes: ByteArray): String {
+        val alphabet = "0123456789abcdef"
+        val output = StringBuilder(bytes.size * 2)
+        bytes.forEach { value ->
+            val number = value.toInt() and 0xff
+            output.append(alphabet[number ushr 4])
+            output.append(alphabet[number and 0x0f])
+        }
+        return output.toString()
+    }
+
+    private fun constantTimeEquals(expected: String, actual: String): Boolean =
+        MessageDigest.isEqual(
+            expected.toByteArray(StandardCharsets.UTF_8),
+            actual.toByteArray(StandardCharsets.UTF_8),
+        )
+
+    override fun close() {
+        if (!stopping.compareAndSet(false, true)) return
+        runCatching { listener?.close() }
+        activeSockets.forEach { runCatching { it.close() } }
+        multicastSocket?.close()
+        closeDiscovery()
+        executor.shutdownNow()
+        activeSession?.let { cancelSession(it) }
+        activeSession = null
+    }
+
+    companion object {
+        private const val DEVICE_ALIAS = "UFB Android TV"
+        private const val DEFAULT_TCP_PORT = 53317
+        private const val MULTICAST_GROUP = "224.0.0.167"
+        private const val MULTICAST_PORT = 53317
+        private const val MAX_CONNECTIONS = 3
+        private const val MAX_QUEUED_CONNECTIONS = 6
+        private const val ACCEPT_TIMEOUT_MS = 1_000
+        private const val SOCKET_TIMEOUT_MS = 30_000
+        private const val MULTICAST_TIMEOUT_MS = 1_000
+        private const val SERVER_WINDOW_MS = 15 * 60 * 1000L
+        private const val SESSION_WINDOW_MS = 10 * 60 * 1000L
+        private const val ANNOUNCE_INTERVAL_MS = 15_000L
+        private const val MAX_ANNOUNCEMENT_BYTES = 4_096
+        private const val MAX_HEADER_BYTES = 16_384
+        private const val MAX_REQUEST_LINE_BYTES = 4_096
+        private const val MAX_JSON_BYTES = 64 * 1024
+        private const val MAX_FILES_PER_SESSION = 16
+        private const val MAX_FILE_BYTES = 2L * 1024L * 1024L * 1024L
+        private const val MAX_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
+        private const val STORAGE_RESERVE_BYTES = 32L * 1024L * 1024L
+        private const val TRANSFER_BUFFER_BYTES = 128 * 1024
+        private const val MAX_PIN_ATTEMPTS = 5
+        private const val MAX_FILE_NAME_CHARS = 240
+        private const val TOKEN_BYTES = 24
+        private const val SESSION_ID_BYTES = 18
+        private val FILE_ID_PATTERN = Regex("[A-Za-z0-9._-]{1,128}")
+        private val SHA256_PATTERN = Regex("[a-fA-F0-9]{64}")
+    }
+}
+'''
+
+activity_source = activity.read_text(encoding="utf-8")
+if target.exists():
+    raise SystemExit(f"{target}: LocalSend receiver source already exists; refusing to overwrite")
+
+def replace_once(source: str, old: str, new: str, label: str) -> str:
+    count = source.count(old)
+    if count != 1:
+        raise SystemExit(f"{activity}: {label}: expected exactly one anchor, found {count}")
+    return source.replace(old, new, 1)
+
+activity_source = replace_once(
+    activity_source,
+    "import ru.ufb.tv.network.UfbNsdAdvertisement\n",
+    "import ru.ufb.tv.network.UfbNsdAdvertisement\n"
+    "import ru.ufb.tv.network.LocalSendHttpsReceiver\n",
+    "LocalSend import",
+)
+activity_source = replace_once(
+    activity_source,
+    "    @Volatile private var advertisement: UfbNsdAdvertisement? = null\n",
+    "    @Volatile private var advertisement: UfbNsdAdvertisement? = null\n"
+    "    @Volatile private var localSendReceiver: LocalSendHttpsReceiver? = null\n",
+    "LocalSend receiver lifecycle field",
+)
+activity_source = replace_once(
+    activity_source,
+    "    private lateinit var stopButton: Button\n",
+    "    private lateinit var stopButton: Button\n"
+    "    private lateinit var localSendButton: Button\n",
+    "LocalSend button field",
+)
+activity_source = replace_once(
+    activity_source,
+    '''        stopButton = Button(this).apply {
+            text = "Остановить приём"
+            isEnabled = false
+            setOnClickListener { stopReceiver("Приём остановлен пользователем.") }
+        }
+''',
+    '''        localSendButton = Button(this).apply {
+            text = "Запустить LocalSend HTTPS приём"
+            setOnClickListener { startLocalSendReceiver() }
+        }
+        stopButton = Button(this).apply {
+            text = "Остановить приём"
+            isEnabled = false
+            setOnClickListener { stopReceiver("Приём остановлен пользователем.") }
+        }
+''',
+    "LocalSend button creation",
+)
+activity_source = replace_once(
+    activity_source,
+    '''        root.addView(qrImage, LinearLayout.LayoutParams(420, 420))
+        root.addView(startButton)
+        root.addView(stopButton)
+''',
+    '''        root.addView(qrImage, LinearLayout.LayoutParams(420, 420))
+        root.addView(startButton)
+        root.addView(localSendButton)
+        root.addView(stopButton)
+''',
+    "LocalSend button layout",
+)
+activity_source = replace_once(
+    activity_source,
+    "        if (listenerSocket != null) return\n",
+    "        if (listenerSocket != null || localSendReceiver != null) return\n",
+    "prevent simultaneous receiver modes",
+)
+activity_source = replace_once(
+    activity_source,
+    "        startButton.isEnabled = false\n        stopButton.isEnabled = true\n",
+    "        startButton.isEnabled = false\n        localSendButton.isEnabled = false\n        stopButton.isEnabled = true\n",
+    "disable LocalSend button during UFB receive",
+)
+activity_source = replace_once(
+    activity_source,
+    "                startButton.isEnabled = true\n                stopButton.isEnabled = false\n",
+    "                startButton.isEnabled = true\n                localSendButton.isEnabled = true\n                stopButton.isEnabled = false\n",
+    "restore receive mode choices after UFB server",
+)
+
+localsend_method = r'''    private fun startLocalSendReceiver() {
+        if (listenerSocket != null || localSendReceiver != null) return
+        stopping.set(false)
+        startButton.isEnabled = false
+        localSendButton.isEnabled = false
+        stopButton.isEnabled = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        qrImage.visibility = View.GONE
+        status.text = "Запускаю совместимый LocalSend HTTPS приёмник…"
+
+        val baseDirectory = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+        val receiver = LocalSendHttpsReceiver(
+            context = this,
+            storageDirectory = File(baseDirectory, "UFB-LocalSend-Staging"),
+            onReady = { host, port, pin, certFingerprint, discoveryReady ->
+                runOnUiThread {
+                    status.text = "LocalSend HTTPS приёмник запущен. В LocalSend на телефоне выберите этот телевизор и введите PIN с экрана."
+                    details.text = "Адрес: https://" + host + ":" + port +
+                        "\nPIN: " + pin +
+                        "\nTLS SHA-256: " + certFingerprint +
+                        "\nОбнаружение в сети: " + if (discoveryReady) "активно" else "недоступно; проверьте Wi-Fi"
+                        + "\nОкно приёма: 15 минут; максимум 16 файлов."
+                }
+            },
+            onState = { message ->
+                runOnUiThread { details.text = message }
+            },
+            onFileComplete = { file ->
+                val saved = runCatching { publishInDownloads(file) }
+                    .getOrElse { file.name + ": не удалось перенести в Downloads; копия в " + file.absolutePath }
+                if (saved.startsWith("Downloads/")) runCatching { file.delete() }
+                saved
+            },
+        )
+        localSendReceiver = receiver
+        worker.execute {
+            try {
+                receiver.serve()
+            } finally {
+                if (localSendReceiver === receiver) localSendReceiver = null
+                runOnUiThread {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    startButton.isEnabled = true
+                    localSendButton.isEnabled = true
+                    stopButton.isEnabled = false
+                }
+            }
+        }
+    }
+
+'''
+activity_source = replace_once(
+    activity_source,
+    "    private fun stopReceiver(message: String) {\n",
+    localsend_method + "    private fun stopReceiver(message: String) {\n",
+    "LocalSend start method",
+)
+activity_source = replace_once(
+    activity_source,
+    "        runCatching { advertisement?.close() }\n",
+    "        runCatching { advertisement?.close() }\n"
+    "        runCatching { localSendReceiver?.close() }\n",
+    "stop both receiver modes",
+)
+
+# Refuse to write an implementation missing any mandatory safety boundary.
+required_tokens = (
+    "startHandshake()",
+    "DEFAULT_TCP_PORT = 53317",
+    "MULTICAST_GROUP = \"224.0.0.167\"",
+    "put(\"protocol\", \"https\")",
+    "validatePin(",
+    "MAX_PIN_ATTEMPTS = 5",
+    "current.remoteAddress != addressKey(peer)",
+    "constantTimeEquals(file.token, token)",
+    "request.contentLength != file.size",
+    "MessageDigest.getInstance(\"SHA-256\")",
+    "ProtocolFailure(422, \"SHA-256 mismatch\")",
+    "MAX_FILES_PER_SESSION = 16",
+    "MAX_FILE_BYTES",
+    "MAX_BATCH_BYTES",
+    "Transfer-Encoding is not supported",
+    "headers.containsKey(\"transfer-encoding\")",
+    "validateFileName(",
+    "temporary.renameTo(finalFile)",
+    "onFileComplete(finalFile)",
+    "activeSockets.forEach",
+    "WifiManager.MulticastLock",
+    "createMulticastLock(\"UFB-LocalSend-mDNS\")",
+)
+for token in required_tokens:
+    if token not in kotlin_source:
+        raise SystemExit("LocalSend implementation lacks required safety token: " + token)
+for forbidden in ("/api/localsend/v2/prepare-download", "http://"):
+    if forbidden in kotlin_source:
+        raise SystemExit("LocalSend compatibility listener must not expose unencrypted/reverse API: " + forbidden)
+
+if "LocalSendHttpsReceiver" not in activity_source or "Запустить LocalSend HTTPS приём" not in activity_source:
+    raise SystemExit("LocalSend receiver is not connected to the Android TV UI")
+
+target.write_text(kotlin_source, encoding="utf-8")
+activity.write_text(activity_source, encoding="utf-8")
+print("UFB LocalSend v2 HTTPS receiver overlay installed: TLS-only listener, multicast discovery, TV PIN gate, IP-bound one-time tokens, bounded sessions/uploads, safe staging, size and SHA-256 verification, and verified Downloads publication.")
