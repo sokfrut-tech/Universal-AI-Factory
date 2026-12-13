@@ -12,12 +12,21 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ufb-android-build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  startup-probe:
+    name: Hosted runner startup probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm runner assignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "UFB_STARTUP_PROBE_OK"
+          date -u
+
   android-build:
+    needs: startup-probe
     name: Core tests + phone APK + TV APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
