@@ -399,35 +399,73 @@ jobs:
       - name: Run LocalSend protocol behaviour on Android TV 11 emulator
         working-directory: projects/universal-file-bridge
         shell: bash
-        timeout-minutes: 18
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           SDK_ROOT="$ANDROID_SDK_ROOT"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
           AVDMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name avdmanager -print -quit)"
+          ADB="$SDK_ROOT/platform-tools/adb"
+          EMULATOR="$SDK_ROOT/emulator/emulator"
+          EMULATOR_LOG="$RUNNER_TEMP/ufb-tv-emulator.log"
           test -x "$SDKMANAGER"
           test -x "$AVDMANAGER"
+          test -x "$ADB"
+          test -x "$EMULATOR"
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "emulator" "system-images;android-30;android-tv;x86"
           echo "no" | "$AVDMANAGER" create avd --force --name ufb-tv-api30 --package "system-images;android-30;android-tv;x86" --device tv_1080p
-          nohup "$SDK_ROOT/emulator/emulator" -avd ufb-tv-api30 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/ufb-tv-emulator.log" 2>&1 &
-          ADB="$SDK_ROOT/platform-tools/adb"
-          "$ADB" wait-for-device
+
+          # Launch an explicit serial and never block indefinitely on adb wait-for-device.
+          nohup "$EMULATOR" -avd ufb-tv-api30 -port 5554 -accel auto -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
+          EMULATOR_PID=$!
+          DEVICE="emulator-5554"
+          DEVICE_READY=0
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "::error::Android TV emulator process exited before registering with adb."
+              cat "$EMULATOR_LOG" || true
+              exit 1
+            fi
+            if "$ADB" devices 2>/dev/null | awk '$1 == "emulator-5554" && $2 == "device" { found=1 } END { exit !found }'; then
+              DEVICE_READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$DEVICE_READY" -ne 1 ]]; then
+            echo "::error::Android TV emulator did not register as emulator-5554 within 180 seconds."
+            "$ADB" devices || true
+            ps -ef | grep '[e]mulator' || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
           BOOTED=0
           for attempt in $(seq 1 90); do
-            BOOT_STATUS="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            BOOT_STATUS="$(timeout 10 "$ADB" -s "$DEVICE" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [[ "$BOOT_STATUS" == "1" ]]; then BOOTED=1; break; fi
             sleep 2
           done
           if [[ "$BOOTED" -ne 1 ]]; then
-            cat "$RUNNER_TEMP/ufb-tv-emulator.log"
-            echo "::error::Android TV API 30 emulator did not finish booting."
+            echo "::error::Android TV API 30 emulator registered but did not finish booting within 180 seconds."
+            "$ADB" -s "$DEVICE" logcat -d -t 1000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            tail -200 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
             exit 1
           fi
-          "$ADB" shell settings put global window_animation_scale 0
-          "$ADB" shell settings put global transition_animation_scale 0
-          "$ADB" shell settings put global animator_duration_scale 0
-          "$ADB" shell input keyevent 82
-          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :tv:connectedDebugAndroidTest | tee "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
+
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global window_animation_scale 0
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global transition_animation_scale 0
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global animator_duration_scale 0
+          timeout 20 "$ADB" -s "$DEVICE" shell input keyevent 82
+
+          if ! "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :tv:connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"; then
+            "$ADB" -s "$DEVICE" logcat -d -t 2000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            tail -250 "$RUNNER_TEMP/ufb-localsend-instrumented-test.log" || true
+            tail -250 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
           grep -q "BUILD SUCCESSFUL" "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
           grep -q "LocalSendHttpsReceiverInstrumentedTest" "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
 
