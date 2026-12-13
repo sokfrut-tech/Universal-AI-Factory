@@ -147,7 +147,7 @@ jobs:
               "testSslContext()", "expectedFingerprint", "127.0.0.2", "100-continue",
               "A mismatched SHA-256 must return 422", "An empty file map must return 204",
               "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
-              "CountDownLatch", "parallel upload errors", "/api/localsend/v2/register",
+              "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
           )
           for required in required_behavioural_tests:
               if required not in localsend_test_source:
