@@ -85,18 +85,12 @@ replace_once(
 )
 
 replace_once(
-    """        freshResumeDeviceId = null
-        freshResumeExpiresAtEpochSeconds = 0L
-        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"
-""",
-    """        freshResumeDeviceId = null
-        freshResumeExpiresAtEpochSeconds = 0L
-        sendCancellationRequested.set(false)
-        sendInProgress.set(true)
-        pauseButton.isEnabled = true
-        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"
-""",
-    "start sender state",
+    '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\\n',
+    '        sendCancellationRequested.set(false)\\n'
+    '        sendInProgress.set(true)\\n'
+    '        pauseButton.isEnabled = true\\n'
+    '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\\n',
+    "start sender state immediately before worker enqueue",
 )
 
 replace_once(
