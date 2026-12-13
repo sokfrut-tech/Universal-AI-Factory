@@ -1,7 +1,7 @@
 diff --git a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt b/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
 --- a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
 +++ b/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
-@@ -1,17 +1,24 @@
+@@ -1,17 +1,21 @@
  package ru.ufb.tv.network
  
  import android.content.Context
@@ -24,7 +24,7 @@ diff --git a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt b/tv/src/
      @Synchronized
      fun start(deviceId: String, port: Int) {
          if (registration != null) return
-@@ -19,16 +26,19 @@
+@@ -25,11 +29,16 @@
              override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
 -                synchronized(this@UfbNsdAdvertisement) { registration = null }
 +                synchronized(this@UfbNsdAdvertisement) {
@@ -42,7 +42,7 @@ diff --git a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt b/tv/src/
                  onState("Ошибка остановки объявления UFB (код $errorCode).")
              }
          }
-@@ -40,17 +50,27 @@
+@@ -40,21 +49,29 @@
          }
          registration = listener
          try {
