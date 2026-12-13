@@ -3,6 +3,7 @@
 This directory contains the deterministic Base64 source archive for UFB v0.12.0-dev and the ordered overlays used to build UFB v0.12.10-dev.
 
 - Archive format: xz-compressed tar
+- Transport research (2026-12-13): `RESEARCH_TRANSPORT_OPTIONS_2026-12-13.md` — Google Nearby Connections P2P, OPPO Share, Quick Share, LocalSend compatibility, and recommended fallback architecture
 - Archive SHA-256: `d0881b5857ee8419c79393097170ee175e8634b12bfe18259db22c7fdc32fb35`
 - Parts: `part-000.b64` through `part-010.b64`
 - Part size: 5,000 Base64 characters, except the final part
