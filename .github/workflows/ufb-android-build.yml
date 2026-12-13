@@ -117,6 +117,19 @@ jobs:
 
           mobile_activity = root / "mobile/src/main/java/ru/ufb/mobile/MainActivity.kt"
           mobile_source = mobile_activity.read_text(encoding="utf-8")
+          share_method_marker = "private fun openSystemShareSheet("
+          share_method_start = mobile_source.find(share_method_marker)
+          if share_method_start < 0:
+              raise SystemExit(f"{mobile_activity}: generic Android Sharesheet entry point is missing")
+          share_method_end = mobile_source.find("\\n    private fun ", share_method_start + len(share_method_marker))
+          if share_method_end < 0:
+              share_method_end = len(mobile_source)
+          share_method = mobile_source[share_method_start:share_method_end]
+          for required in ("Intent.ACTION_SEND", "Intent.ACTION_SEND_MULTIPLE", "Intent.EXTRA_STREAM", "FLAG_GRANT_READ_URI_PERMISSION", "Intent.createChooser"):
+              if required not in share_method:
+                  raise SystemExit(f"{mobile_activity}: Android Sharesheet handoff is missing {required}")
+          if "ClipData" not in share_method:
+              raise SystemExit(f"{mobile_activity}: Android Sharesheet must attach ClipData for URI grants")
           if "private fun scanPairingQr()" not in mobile_source or "IntentIntegrator.parseActivityResult" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: built-in QR scanner integration is incomplete")
           if "Объём подтверждён телевизором" not in mobile_source or "PROGRESS_UI_INTERVAL_MS = 500L" not in mobile_source:
