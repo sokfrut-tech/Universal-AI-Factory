@@ -14,7 +14,15 @@ replacements = (
         '    private var freshResumeExpiresAtEpochSeconds: Long = 0L\n',
     ),
     (
-        '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
+        '        val deviceId = peer.deviceId ?: run {\n'
+        '            status.text = "Приёмник не передал идентификатор устройства."\n'
+        '            return\n'
+        '        }\n'
+        '        if (persistQueue) {\n',
+        '        val deviceId = peer.deviceId ?: run {\n'
+        '            status.text = "Приёмник не передал идентификатор устройства."\n'
+        '            return\n'
+        '        }\n'
         '        val nowSeconds = System.currentTimeMillis() / 1000L\n'
         '        if (freshResumeDeviceId != deviceId || freshResumeExpiresAtEpochSeconds <= nowSeconds) {\n'
         '            freshResumeDeviceId = null\n'
@@ -26,7 +34,7 @@ replacements = (
         '        val freshOfferExpiry = freshResumeExpiresAtEpochSeconds\n'
         '        freshResumeDeviceId = null\n'
         '        freshResumeExpiresAtEpochSeconds = 0L\n'
-        '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
+        '        if (persistQueue) {\n',
     ),
     (
         '                val streams = mutableListOf<java.io.InputStream>()\n',
@@ -64,4 +72,4 @@ for old, new in replacements:
     source = source.replace(old, new, 1)
 
 target.write_text(source, encoding="utf-8")
-print("UFB fresh QR gate: every send and queue resume requires the matching unexpired TV offer; expiry rechecked before connect")
+print("UFB fresh QR gate: every send and queue resume requires the matching unexpired TV offer; expiry rechecked before network connection")
