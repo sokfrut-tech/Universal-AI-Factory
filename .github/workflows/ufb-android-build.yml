@@ -77,6 +77,11 @@ jobs:
               patch = (patch_dir / patch_name).resolve()
               if not patch.is_file() or patch.stat().st_size == 0:
                   raise SystemExit(f"missing overlay patch: {patch}")
+              if patch_name == "0005-persistent-queue-permission-ux.patch":
+                  mobile = root / "mobile/src/main/java/ru/ufb/mobile/MainActivity.kt"
+                  for line_no, line in enumerate(mobile.read_text(encoding="utf-8").splitlines(), 1):
+                      if 338 <= line_no <= 455:
+                          print(f"UFB_QUEUE_CONTEXT {line_no}: {line}")
               for args in (
                   ["git", "apply", "--recount", "--check", "--directory=projects/universal-file-bridge", str(patch)],
                   ["git", "apply", "--recount", "--directory=projects/universal-file-bridge", str(patch)],
