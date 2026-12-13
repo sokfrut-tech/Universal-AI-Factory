@@ -13,12 +13,12 @@ index 82899ef..e11bfde 100644
  import android.widget.Button
 @@ -41,6 +43,8 @@ class MainActivity : Activity() {
      private val discoveredPeers = linkedMapOf<String, UfbNsdDiscovery.Peer>()
-     private lateinit var peers: TextView
+     private val peers: TextView
      private lateinit var discoverButton: Button
 +    private lateinit var queueStatus: TextView
 +    private lateinit var resumeQueueButton: Button
      private val pairingVault by lazy { AndroidPairingVault(this) }
-
+ 
 @@ -87,6 +91,18 @@ class MainActivity : Activity() {
              textSize = 14f
              setPadding(0, 12, 0, 16)
@@ -81,7 +81,7 @@ index 82899ef..e11bfde 100644
 @@ -325,6 +356,84 @@ class MainActivity : Activity() {
          }
      }
-
+ 
 +
 +    /** Queue metadata is local only; pairing secrets remain exclusively in Android Keystore. */
 +    private fun saveSendQueue(deviceId: String, uris: List<Uri>) {
@@ -92,7 +92,7 @@ index 82899ef..e11bfde 100644
 +            .putString(SEND_QUEUE_KEY, record.toString()).commit()
 +            .also { if (!it) throw IllegalStateException("Не удалось записать очередь в память телефона") }
 +    }
-
++
 +    private fun readSendQueue(): Pair<String, List<Uri>>? {
 +        val raw = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).getString(SEND_QUEUE_KEY, null)
 +            ?: return null
@@ -159,7 +159,7 @@ index 82899ef..e11bfde 100644
 +            .setNegativeButton("Отмена", null)
 +            .show()
 +    }
-
++
      private fun formatBytes(value: Long): String {
 @@ -481,5 +590,7 @@ class MainActivity : Activity() {
          private const val SOCKET_TIMEOUT_MS = 30_000
