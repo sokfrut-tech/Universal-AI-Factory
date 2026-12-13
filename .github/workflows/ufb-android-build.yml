@@ -19,7 +19,7 @@ concurrency:
 jobs:
   android-build:
     name: Core tests + phone APK + TV APK
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout Factory and UFB project
@@ -160,7 +160,7 @@ jobs:
             echo "- Tested commit: \`${TESTED_SHA}\`"
             echo "- Factory Task Evidence v1: **PASS**"
             echo
-            echo '\`\`\`json'
+            echo "Evidence JSON follows:"
             cat verification-evidence.json
             echo '\`\`\`'
             echo
