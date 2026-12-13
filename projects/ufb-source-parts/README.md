@@ -1,6 +1,6 @@
 # Universal File Bridge source bundle
 
-This directory contains the deterministic Base64 source archive for UFB v0.12.0-dev and the ordered overlays used to build UFB v0.12.7-dev.
+This directory contains the deterministic Base64 source archive for UFB v0.12.0-dev and the ordered overlays used to build UFB v0.12.8-dev.
 
 - Archive format: xz-compressed tar
 - Archive SHA-256: `d0881b5857ee8419c79393097170ee175e8634b12bfe18259db22c7fdc32fb35`
@@ -16,6 +16,7 @@ This directory contains the deterministic Base64 source archive for UFB v0.12.0-
   - `patches/0006-prevent-send-queue-overwrite.patch` — prevents a second send from overwriting an unfinished saved queue
   - `patches/0007-android-tv11-multicast-lock.patch` — holds the Android TV Wi-Fi multicast lock while DNS-SD advertisement is active and releases it on failure/stop
   - `patches/0008-resume-fresh-tv-qr-guidance.patch` — explains that a fresh TV QR may need to be scanned before resuming a saved queue
+  - `patches/0009-require-fresh-qr-for-resume.py` — requires a freshly scanned, unexpired QR for the exact saved receiver before queue resume, even when the TV is already discovered
 
 The parts are source payload, not executable scripts. The workflow concatenates them in lexical order, decodes the archive, verifies its xz integrity, extracts the source into a temporary project directory, and applies all eight reviewed overlays. CI verifies the scanner, receiver-confirmed progress, persistent queue and Android persisted-URI permission state, checks the Android TV 11 multicast permission and balanced MulticastLock acquire/release paths, runs the portable core tests, builds both APKs as version code 19 / `0.12.7-dev`, validates Factory Task Evidence v1, and publishes installable debug APKs plus evidence as an unpublished private draft GitHub Release.
 
@@ -26,3 +27,6 @@ Actions artifact upload is intentionally omitted because this repository has rea
 Do not edit individual Base64 parts. To replace the underlying UFB source, create a new versioned archive, split it again, and update the complete parts set in one reviewed pull request.
 
 Android TV 11 acceptance additionally checks the TV receiver's mDNS multicast behavior. Android 12 and lower require an explicitly held `WifiManager.MulticastLock` for Wi‑Fi mDNS reception. The TV NSD advertiser now acquires it before registering the service, uses a non-reference-counted lock, and releases it when registration fails, the service is unregistered, or the advertiser closes. The lock is therefore not held while the receiver is idle. CI verifies the manifest permission and all acquire/release paths; the real KIVI test remains authoritative.
+
+
+The v0.12.8-dev recovery gate binds the fresh pairing offer to the saved queue's receiver ID and its expiration timestamp. Every transfer attempt clears the in-memory recovery authorization; a new valid QR scan authorizes resuming only for that same receiver and only before the offer expires. The state is memory-only, so process restart conservatively requires another QR scan. CI applies the deterministic overlay script and checks the receiver-ID and expiry guards.
