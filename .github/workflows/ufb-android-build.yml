@@ -77,8 +77,8 @@ jobs:
               if not patch.is_file() or patch.stat().st_size == 0:
                   raise SystemExit(f"missing overlay patch: {patch}")
               for args in (
-                  ["git", "apply", "--check", "--directory=projects/universal-file-bridge", str(patch)],
-                  ["git", "apply", "--directory=projects/universal-file-bridge", str(patch)],
+                  ["git", "apply", "--recount", "--check", "--directory=projects/universal-file-bridge", str(patch)],
+                  ["git", "apply", "--recount", "--directory=projects/universal-file-bridge", str(patch)],
               ):
                   result = subprocess.run(args, text=True, capture_output=True)
                   if result.returncode:
