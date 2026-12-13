@@ -15,25 +15,25 @@ def replace_once(old: str, new: str, label: str) -> None:
 
 
 replace_once(
-    "import java.util.concurrent.Executors\\n",
-    "import java.util.concurrent.CancellationException\\n"
-    "import java.util.concurrent.Executors\\n"
-    "import java.util.concurrent.atomic.AtomicBoolean\\n",
+    "import java.util.concurrent.Executors\n",
+    "import java.util.concurrent.CancellationException\n"
+    "import java.util.concurrent.Executors\n"
+    "import java.util.concurrent.atomic.AtomicBoolean\n",
     "concurrency imports",
 )
 
 replace_once(
-    "    private var freshResumeExpiresAtEpochSeconds: Long = 0L\\n",
-    "    private var freshResumeExpiresAtEpochSeconds: Long = 0L\\n"
-    "    private val sendCancellationRequested = AtomicBoolean(false)\\n"
-    "    private val sendInProgress = AtomicBoolean(false)\\n"
-    "    @Volatile private var activeSendSocket: SSLSocket? = null\\n"
-    "    private lateinit var pauseButton: Button\\n",
+    "    private var freshResumeExpiresAtEpochSeconds: Long = 0L\n",
+    "    private var freshResumeExpiresAtEpochSeconds: Long = 0L\n"
+    "    private val sendCancellationRequested = AtomicBoolean(false)\n"
+    "    private val sendInProgress = AtomicBoolean(false)\n"
+    "    @Volatile private var activeSendSocket: SSLSocket? = null\n"
+    "    private lateinit var pauseButton: Button\n",
     "sender pause state",
 )
 
 replace_once(
-    "        val shareButton = Button(this).apply {\\n",
+    "        val shareButton = Button(this).apply {\n",
     """        pauseButton = Button(this).apply {
             text = "Приостановить и сохранить очередь"
             isEnabled = false
@@ -45,13 +45,13 @@ replace_once(
 )
 
 replace_once(
-    "        root.addView(sendButton)\\n",
-    "        root.addView(sendButton)\\n        root.addView(pauseButton)\\n",
+    "        root.addView(sendButton)\n",
+    "        root.addView(sendButton)\n        root.addView(pauseButton)\n",
     "pause button layout",
 )
 
 replace_once(
-    "    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>, persistQueue: Boolean = true) {\\n",
+    "    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>, persistQueue: Boolean = true) {\n",
     """    private fun pauseActiveTransfer() {
         if (!sendInProgress.get() || !sendCancellationRequested.compareAndSet(false, true)) return
         runCatching { activeSendSocket?.close() }
@@ -100,7 +100,7 @@ replace_once(
 )
 
 replace_once(
-    "                val paired = pairingVault.load(deviceId)\\n",
+    "                val paired = pairingVault.load(deviceId)\n",
     """                if (sendCancellationRequested.get()) throw CancellationException("Передача приостановлена пользователем")
                 val paired = pairingVault.load(deviceId)
 """,
@@ -108,13 +108,13 @@ replace_once(
 )
 
 replace_once(
-    "                    val (size, digest) = digestUri(uri)\\n",
-    "                    val (size, digest) = digestUri(uri) { sendCancellationRequested.get() }\\n",
+    "                    val (size, digest) = digestUri(uri)\n",
+    "                    val (size, digest) = digestUri(uri) { sendCancellationRequested.get() }\n",
     "cancellable source hashing",
 )
 
 replace_once(
-    "                val streams = mutableListOf<java.io.InputStream>()\\n",
+    "                val streams = mutableListOf<java.io.InputStream>()\n",
     """                if (sendCancellationRequested.get()) throw CancellationException("Передача приостановлена пользователем")
                 val streams = mutableListOf<java.io.InputStream>()
 """,
@@ -122,7 +122,7 @@ replace_once(
 )
 
 replace_once(
-    "                    socket.use { client ->\\n",
+    "                    socket.use { client ->\n",
     """                    activeSendSocket = socket
                     socket.use { client ->
                         if (sendCancellationRequested.get()) throw CancellationException("Передача приостановлена пользователем")
@@ -171,8 +171,8 @@ replace_once(
 )
 
 replace_once(
-    "    private fun digestUri(uri: Uri): Pair<Long, String> {\\n",
-    "    private fun digestUri(uri: Uri, shouldCancel: () -> Boolean = { false }): Pair<Long, String> {\\n",
+    "    private fun digestUri(uri: Uri): Pair<Long, String> {\n",
+    "    private fun digestUri(uri: Uri, shouldCancel: () -> Boolean = { false }): Pair<Long, String> {\n",
     "cancellable digest signature",
 )
 
