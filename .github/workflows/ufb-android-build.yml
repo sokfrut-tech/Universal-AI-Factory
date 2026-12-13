@@ -282,24 +282,12 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/gradle-8.9/bin/gradle" --version
 
-      - name: Inspect portable core test entry points
+      - name: Install real TLS interruption/resume regression test
         working-directory: projects/universal-file-bridge
         shell: bash
         run: |
           set -euo pipefail
-          echo "### CORE FILES"
-          find core -type f -not -path '*/build/*' -print | sort
-          echo "### SELF-TEST TASK DEFINITIONS"
-          grep -R -n -C 50 --exclude-dir=build 'selfTest' core || true
-          for source in \
-            core/src/test/kotlin/ru/ufb/core/network/TlsTransferIntegrationSelfTest.kt \
-            core/src/main/kotlin/ru/ufb/core/network/TlsTransferSession.kt \
-            core/src/main/kotlin/ru/ufb/core/network/UfbWireProtocol.kt \
-            core/src/main/kotlin/ru/ufb/core/IncomingTransferStore.kt \
-            core/src/main/kotlin/ru/ufb/core/TransferProtocol.kt; do
-            echo "### SOURCE: $source"
-            sed -n '1,320p' "$source"
-          done
+          python3 "$GITHUB_WORKSPACE/projects/ufb-source-parts/patches/0011-tls-active-interruption-resume.py" "$PWD"
 
       - name: Run portable Factory/UFB protocol self-tests
         working-directory: projects/universal-file-bridge
@@ -307,7 +295,7 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
-          grep -q "RESULT 38 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
+          grep -q "RESULT 39 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
 
       - name: Build phone and Android TV debug APKs
         working-directory: projects/universal-file-bridge
