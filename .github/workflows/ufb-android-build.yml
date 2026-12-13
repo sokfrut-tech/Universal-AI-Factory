@@ -164,6 +164,12 @@ jobs:
               raise SystemExit(f"{mobile_activity}: queue clearing must remain on the success path, not the pause/error path")
           if "sendInProgress.set(false)" not in send_method[pause_catch:]:
               raise SystemExit(f"{mobile_activity}: send state is not released after pause/error")
+          if "sendCancellationRequested.set(false)" not in send_method or "sendCancellationRequested.set(true)" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: pause cancellation state is not initialized and activated")
+          if "digestUri(uri) { sendCancellationRequested.get() }" not in send_method:
+              raise SystemExit(f"{mobile_activity}: file hashing must observe pause requests")
+          if "activeSendSocket = null" not in send_method:
+              raise SystemExit(f"{mobile_activity}: active TLS socket reference is not cleared after pause/completion")
           tv_nsd_file = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           tv_nsd_source = tv_nsd_file.read_text(encoding="utf-8")
           tv_manifest = root / "tv/src/main/AndroidManifest.xml"
@@ -355,7 +361,7 @@ jobs:
           from validate_task_evidence import validate_task_evidence
           errors = validate_task_evidence(
               record,
-              expected_task_id="UFB-0.12.8-ANDROID-CI",
+              expected_task_id="UFB-0.12.9-ANDROID-CI",
               expected_project_id="UNIVERSAL_FILE_BRIDGE",
               expected_repository=os.environ["GITHUB_REPOSITORY"],
               expected_base_commit=os.environ["BASE_SHA"],
@@ -402,7 +408,7 @@ jobs:
             --prerelease \
             --target "$TARGET_SHA" \
             --title "Universal File Bridge v0.12.9-dev — CI build ${GITHUB_RUN_NUMBER}" \
-            --notes "Universal File Bridge v0.12.9-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. Saved-queue resume guidance instructs the user to scan the current TV QR after an expired or consumed pairing offer. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
+            --notes "Universal File Bridge v0.12.9-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. The phone pause control closes the active TLS session while retaining the sender queue and receiver checkpoint; resuming requires a fresh TV QR. All new sends and resumes require a fresh unexpired TV offer. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
           echo "Draft release: $RELEASE_URL"
