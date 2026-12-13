@@ -56,17 +56,17 @@ CI currently covers portable protocol self-tests, both Android Gradle APK builds
 
 ## Current product boundary
 
-The current release is one-way (OPPO → Android TV). Folder recursion, TV → phone sending, background service transfer, pause/cancel UI, and Windows/Linux clients are not yet part of the v0.12.x acceptance scope.
+The current release is one-way (OPPO → Android TV). Folder recursion, TV → phone sending, background service transfer, and Windows/Linux clients are not yet part of the v0.12.x acceptance scope.
 
 ## v0.12.8-dev software recovery gate
 
-- After any send attempt, the phone clears its in-memory authorization to resume the saved queue.
+- Once a send attempt is actually accepted and its queue is safely persisted, the phone clears its in-memory authorization to resume the saved queue.
 - A valid QR scan re-authorizes resume only for the scanned TV's device ID and only until that offer's expiration time.
 - App process restart deliberately loses this authorization and requires scanning the current TV QR again.
 - CI verifies the deterministic source overlay is applied and that both receiver-ID and expiry checks are present. Device acceptance must still verify the complete interrupted-transfer flow on OPPO and KIVI.
 
 
-## v0.12.9 pause / resume acceptance
+## v0.12.10 pause / resume and fresh-QR acceptance
 
 1. On OPPO, select a multi-gigabyte file and start sending it to the KIVI receiver.
 2. During transfer, confirm that the button **«Приостановить и сохранить очередь»** is enabled. Press it while progress is changing.
@@ -77,3 +77,13 @@ The current release is one-way (OPPO → Android TV). Folder recursion, TV → p
 7. Negative case: allow the QR to expire after scanning but before file preparation finishes. The phone must stop before connecting, preserve the queue, and require a fresh QR.
 
 This pause UI is software-verified through CI only; its timing and real checkpoint durability must be accepted on the physical KIVI/OPPO pair before describing it as hardware-validated.
+
+## v0.12.10 QR / queue ordering acceptance
+
+1. Create an unfinished saved queue. Scan a fresh TV QR, then deliberately attempt to start a second new batch.
+2. Confirm that the app rejects the second batch because the old queue exists, does not overwrite the queue, and does not lose the scanned QR authorization needed to resume the original queue.
+3. Press “Продолжить сохранённую очередь” for the original queue and verify that it starts normally with the same unexpired QR.
+4. Scan a TV QR, wait until just before expiry, and start preparation of a large file set. The phone must check expiry after preparation and again immediately before creating the TLS socket.
+5. Let the QR expire after preparation has completed but before the connection attempt. The phone must not create/connect the TLS socket, must retain the saved queue, and must request a new QR.
+
+These are software/CI checks plus explicit hardware acceptance cases. A green build does not replace observing the behaviour on the physical KIVI/OPPO pair.
