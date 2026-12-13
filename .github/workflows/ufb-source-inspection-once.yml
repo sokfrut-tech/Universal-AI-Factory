@@ -46,7 +46,7 @@ jobs:
               rel = path.relative_to(root).as_posix()
               if "/src/main/" not in rel:
                   continue
-              if path.name == "MainActivity.kt" or any(part in {"network", "security", "transfer", "service"} for part in path.parts):
+              if path.name == "MainActivity.kt" or rel.startswith("tv/src/main/") or any(part in {"network", "security", "transfer", "service"} for part in path.parts):
                   selected.append(path)
           print(f"UFB_SELECTED_SOURCE_COUNT={len(selected)}")
           for path in selected:
