@@ -64,3 +64,16 @@ The current release is one-way (OPPO → Android TV). Folder recursion, TV → p
 - A valid QR scan re-authorizes resume only for the scanned TV's device ID and only until that offer's expiration time.
 - App process restart deliberately loses this authorization and requires scanning the current TV QR again.
 - CI verifies the deterministic source overlay is applied and that both receiver-ID and expiry checks are present. Device acceptance must still verify the complete interrupted-transfer flow on OPPO and KIVI.
+
+
+## v0.12.9 pause / resume acceptance
+
+1. On OPPO, select a multi-gigabyte file and start sending it to the KIVI receiver.
+2. During transfer, confirm that the button **«Приостановить и сохранить очередь»** is enabled. Press it while progress is changing.
+3. Confirm that OPPO reports the transfer paused and retains the saved queue. The TV may report that its one-time QR session has been consumed; already committed chunks must remain in its private UFB receiver store.
+4. Start a fresh receiver session on the KIVI, scan the new QR on OPPO, wait for the same TV device ID to appear, and choose **«Продолжить сохранённую очередь»**.
+5. Confirm that the receiver starts from its committed offset rather than requiring already accepted chunks again. At completion, compare SHA-256 of the delivered file with the source file.
+6. Repeat pausing during file hashing / preparation and immediately after pressing Send. No second parallel transfer may start; the saved queue must remain available until a complete receiver acknowledgement.
+7. Negative case: allow the QR to expire after scanning but before file preparation finishes. The phone must stop before connecting, preserve the queue, and require a fresh QR.
+
+This pause UI is software-verified through CI only; its timing and real checkpoint durability must be accepted on the physical KIVI/OPPO pair before describing it as hardware-validated.
