@@ -16,6 +16,10 @@ Scope: validate the first usable transfer direction, OPPO Android phone → KIVI
 3. Install `mobile-debug.apk` on OPPO. Allow the camera permission when scanning the TV pairing QR.
 4. These are debug-signed builds, intended for controlled acceptance testing, not a Play Store or production-signed release.
 
+## Android TV 11 multicast / mDNS check
+
+Android 11 requires the TV app to hold a `WifiManager.MulticastLock` while receiving Wi‑Fi mDNS traffic. Verify that the receiver acquires the lock only while its NSD advertisement is active and releases it when the receiver stops or the activity/service is destroyed. Verify the app manifest includes `android.permission.CHANGE_WIFI_MULTICAST_STATE`. Also test that discovery still works after leaving and re-entering the receiver screen; no persistent lock should remain while UFB is idle.
+
 ## Basic transfer
 
 1. Connect the phone and TV to the same Wi‑Fi network.
