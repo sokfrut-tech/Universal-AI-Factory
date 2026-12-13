@@ -1,0 +1,90 @@
+# UFB transport research — 2026-12-13
+
+## Decision summary
+
+Keep the existing LAN + pinned-TLS transport as the primary, fully controlled path. The most promising additional transport is an optional **Google Nearby Connections direct peer-to-peer mode**. It can connect nearby Android devices without requiring the same Wi-Fi access point or Internet, and the official Google Play services dependency is listed as supported on Android TV. Use runtime capability checks and preserve the existing LAN path whenever Nearby is missing, denied, or unavailable.
+
+Do not attempt to implement the proprietary OPPO Share protocol. OPPO's own support page describes OPPO Share as a feature for OPPO smartphones, with only limited cross-brand phone support; it does not document an Android TV receiver interface or public app SDK.
+
+## Options investigated
+
+### 1. Google Nearby Connections — recommended optional P2P transport
+
+Official documentation describes a fully offline, encrypted peer-to-peer connection layer using Bluetooth/BLE and Wi-Fi, with discovery, connection acceptance, authentication tokens, and BYTES/FILE/STREAM payloads. Google lists `com.google.android.gms:play-services-nearby:19.5.1` for Phone, Tablet and Android TV, supported from Android 5.0/API 21. The Android TV 11 API level is therefore within the documented OS range.
+
+For this one-phone/one-TV workload, use `Strategy.P2P_POINT_TO_POINT`: Google's reference describes it as one-to-one and the highest-throughput strategy. Require an authenticated connection: show/compare the Nearby authentication token or bind the connection to a fresh UFB QR; never auto-accept unknown endpoints silently.
+
+Useful transfer API details:
+- BYTES payloads are suitable for small manifests/control messages (maximum 32 KiB).
+- FILE and STREAM payloads support large data.
+- `Payload.setOffset(long)` is documented for resuming FILE/STREAM transfer.
+- FILE payloads arrive through an app-accessible content URI on modern Android; the app must use ContentResolver under scoped storage.
+- The API reports payload completion/error and progress callbacks.
+
+Implementation constraints and safeguards:
+- Check Google Play services on each device before showing the direct-mode control. Google documents `isGooglePlayServicesAvailable()`; devices without Play Store/Play services do not have these APIs.
+- Add the version-specific Bluetooth/location/nearby permissions and runtime handling. Android TV 11 (API 30) uses the legacy Bluetooth and location permission family; the OPPO Android 16 build requires the modern nearby-device permission family.
+- Do not silently downgrade to unencrypted transfers. If Nearby cannot start, explain the reason and return to existing pinned-TLS LAN mode.
+- For resume, the sender must use the persisted receiver-confirmed offset, the receiver must preserve a durable partial file/checkpoint, and completion must still require the UFB SHA-256 check. The API documents offset support, but persistence across a new Nearby connection must be proven in an Android integration test before the feature is called production-ready.
+- Test on the actual KIVI firmware: Google lists Android TV as a supported device category, but this does not prove that this particular TV image contains compatible Google Play services or that its radio/permission implementation works.
+
+Google references:
+- https://developers.google.com/nearby/connections/overview
+- https://developers.google.com/nearby/connections/android/get-started
+- https://developers.google.com/nearby/connections/android/manage-connections
+- https://developers.google.com/nearby/connections/android/exchange-data
+- https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/Payload
+- https://developers.google.com/android/reference/com/google/android/gms/nearby/connection/Strategy
+- https://developers.google.com/android/guides/setup
+- https://developers.google.com/android/guides/releases
+
+### 2. OPPO Share — not a suitable receiver protocol
+
+OPPO's support documentation says OPPO Share is intended for OPPO smartphones; ColorOS versions with cross-brand support mention selected Vivo/Xiaomi phones. No public receiver API or Android TV support was found. UFB may continue to use Android's generic Sharesheet, but should not attempt to impersonate or reverse-engineer OPPO Share.
+
+Reference: https://support.oppo.com/au/answer/?aid=neu10948
+
+### 3. Quick Share — not a dependable KIVI receiver dependency
+
+Google's current end-user documentation lists Android devices (Android 6+), Chromebooks and selected Windows PCs; it does not document generic Android TV 11 receiver support. Samsung separately documents Quick Share for only specified 2025/2026 Samsung TV models and firmware. That is not evidence that KIVI supports it. Keep Quick Share as a possible system Sharesheet destination on the phone, not as UFB's required transport.
+
+References:
+- https://support.google.com/android/answer/9286773
+- https://support.google.com/pixelphone/answer/9286773
+- https://www.samsung.com/us/support/answer/ANS10013550/
+
+### 4. LocalSend protocol v2.2 — useful future interoperability mode
+
+LocalSend publishes an open REST protocol that does not require external servers. It supports a receiver-hosted HTTP(S) upload API, per-file tokens, optional SHA-256 verification, TLS certificate fingerprints, multicast discovery, and an HTTP discovery fallback when multicast is unavailable. The documented default multicast endpoint is UDP 224.0.0.167:53317 and the HTTP port is 53317.
+
+This could make the UFB TV receiver visible to existing LocalSend clients on phones/desktops and broaden ecosystem compatibility. However, it is another protocol implementation, and the protocol's reverse/browser download path is explicitly unencrypted because browsers reject self-signed certificates. Any UFB-compatible implementation should keep HTTPS/fingerprint validation and not copy the unencrypted browser mode.
+
+References:
+- https://github.com/localsend/protocol
+- https://github.com/localsend/protocol/blob/main/README.md
+
+### 5. Browser-first TV transfer apps
+
+Current Play listings show several Android TV transfer utilities using a TV-hosted browser/QR portal. Some advertise local HTTP transfers with no encryption; others advertise encrypted local transfer. These listings demonstrate user demand for a no-companion-app path, but do not establish reliability on the KIVI model. UFB already has authenticated QR pairing, so a browser mode is lower priority than a genuinely offline P2P path.
+
+Examples inspected:
+- https://play.google.com/store/apps/details?id=com.pigeoncast.transfer.androidtv
+- https://play.google.com/store/apps/details?id=com.askt.sharefiles
+- https://play.google.com/store/apps/details?id=com.sendtotv.app
+- https://play.google.com/store/apps/details?id=com.lanfiles.tv
+
+## Recommended integration sequence
+
+1. Keep current pinned-TLS LAN transfer unchanged and default.
+2. Add a capability-gated **Direct Nearby** mode to both APKs. Display it only when Google Play services and the required permissions are available; otherwise keep it hidden or explain why unavailable.
+3. Use a one-to-one Nearby connection with explicit endpoint authentication and UFB manifest metadata.
+4. Send large files with FILE payloads (or STREAM where the file provider requires it), set the sender offset from a receiver-confirmed checkpoint, and persist receiver progress before acknowledging it.
+5. Verify the whole-file SHA-256 before publishing into `Downloads/Universal File Bridge`.
+6. Add tests for denied/missing Play services, connection rejection, interrupted payload, reconnect from offset, wrong file digest, and fallback to LAN TLS.
+7. Only mark Direct Nearby accepted after testing on OPPO Find X6 Pro and KIVI 55U79OLW (Android TV 11, build RT08.260427.001).
+
+## Current evidence
+
+The existing LAN transport has 39 passing portable JVM self-tests as of CI run #115, including a real loopback TLS disconnect after a receiver ACK, reopening the durable receiver store, a second TLS connection resuming from the confirmed offset, and final byte/SHA-256 verification. That evidence applies to the LAN TLS core, not the unimplemented Nearby mode or physical Android UI/lifecycle behaviour.
+
+CI run #115: https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/49148231962
