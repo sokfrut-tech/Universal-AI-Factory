@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ufb-android-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   startup-probe:
     name: Hosted runner startup probe
@@ -126,9 +130,16 @@ jobs:
               raise SystemExit(f"{mobile_activity}: unfinished queue overwrite is not blocked")
           if "отсканируйте его текущий QR-код" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: fresh TV QR guidance for queue resume is missing")
-          for required in ("freshResumeDeviceId", "freshResumeExpiresAtEpochSeconds", "freshResumeDeviceId != deviceId", "freshResumeExpiresAtEpochSeconds <= nowSeconds"):
+          for required in ("freshResumeDeviceId", "freshResumeExpiresAtEpochSeconds", "freshResumeDeviceId != deviceId", "freshResumeExpiresAtEpochSeconds <= nowSeconds", "val freshOfferExpiry = freshResumeExpiresAtEpochSeconds", "freshOfferExpiry <= System.currentTimeMillis() / 1000L", "Перед отправкой отсканируйте действующий QR-код именно этого телевизора."):
               if required not in mobile_source:
-                  raise SystemExit(f"{mobile_activity}: device-bound, expiry-checked fresh QR resume gate is missing {required}")
+                  raise SystemExit(f"{mobile_activity}: device-bound, expiry-checked fresh QR transfer gate is missing {required}")
+          send_method_start = mobile_source.index("private fun sendFilesToPeer(")
+          send_method_end = mobile_source.index("private fun saveSendQueue(", send_method_start)
+          send_method = mobile_source[send_method_start:send_method_end]
+          if send_method.index("freshResumeDeviceId != deviceId") > send_method.index("saveSendQueue(deviceId, uris)"):
+              raise SystemExit(f"{mobile_activity}: fresh QR validation must happen before the sender queue is persisted")
+          if send_method.index("freshOfferExpiry <= System.currentTimeMillis() / 1000L") > send_method.index("TlsContexts.pinnedClientContext"):
+              raise SystemExit(f"{mobile_activity}: QR expiry must be rechecked before network connection")
           tv_nsd_file = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           tv_nsd_source = tv_nsd_file.read_text(encoding="utf-8")
           tv_manifest = root / "tv/src/main/AndroidManifest.xml"
