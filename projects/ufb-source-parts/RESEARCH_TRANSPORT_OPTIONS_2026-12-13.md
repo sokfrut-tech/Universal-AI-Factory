@@ -88,3 +88,27 @@ Examples inspected:
 The existing LAN transport has 39 passing portable JVM self-tests as of CI run #115, including a real loopback TLS disconnect after a receiver ACK, reopening the durable receiver store, a second TLS connection resuming from the confirmed offset, and final byte/SHA-256 verification. That evidence applies to the LAN TLS core, not the unimplemented Nearby mode or physical Android UI/lifecycle behaviour.
 
 CI run #115: https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/49148231962
+
+
+## Current LocalSend client security position — checked 2026-12-13
+
+The official LocalSend changelog currently lists **v1.19.1, released 2026-12-11**. Its security entries include verification of saved fingerprints when sending to favourite devices, limiting simultaneous incoming connections, and preventing senders without a client certificate from impersonating favourite devices during “Share via Link”. The F-Droid page still surfaced v1.19.0 (added 2026-12-02), so distribution channels may not update at exactly the same time.
+
+Older advisories are relevant to implementation discipline:
+- CVE-2025-54792 / GHSA-424h-5f6m-x63f describes unauthenticated UDP discovery spoofing in LocalSend versions up to 1.17.0.
+- GHSA-f7jp-p6j4-3522 describes path traversal in upload handling in versions up to 1.16.1; the advisory lists 1.17.0 as patched.
+
+UFB must not reproduce these historical weaknesses. A LocalSend-compatibility receiver should:
+- announce the SHA-256 fingerprint of the exact HTTPS certificate used by the receiver and use that same certificate during the HTTP/TLS handshake;
+- never trust a UDP-discovered IP or alias as authentication by itself;
+- require a short-lived TV-displayed PIN for `prepare-upload`, generate unpredictable per-file upload tokens, bind the session to the initiating peer IP, expire sessions, and cap simultaneous requests;
+- sanitize file names to a single leaf name and generate internal staging names independently of user-supplied names (no client path is ever used as a path);
+- enforce file-count and size limits, read exactly the declared content length, compute the received SHA-256 and reject mismatches before publishing;
+- use HTTPS only. Do not implement LocalSend's browser reverse-download fallback, because the protocol explicitly documents that route as unencrypted HTTP to work around browser rejection of self-signed certificates;
+- implement only the v2.2 REST upload endpoints required for inbound transfer. Do not claim compatibility with other or future API versions without separate tests.
+
+### Updated implementation priority
+
+For the currently requested one-Wi-Fi-network use case, the lowest-risk open interoperability enhancement is a TV-side **LocalSend v2.2 HTTPS upload receiver** running alongside UFB's existing pinned-TLS listener. It can accept files from current LocalSend Android/desktop clients without replacing UFB's own sender/receiver protocol. A UFB mobile-side LocalSend sender could follow later.
+
+Google Nearby Connections remains the more ambitious optional P2P enhancement for direct device-to-device operation without relying on the local router. It should follow the LocalSend LAN interoperability phase, after runtime Play Services and permission detection is implemented and the exact KIVI image has been checked.
