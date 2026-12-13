@@ -105,12 +105,12 @@ jobs:
           for module in ("mobile", "tv"):
               build_file = root / module / "build.gradle.kts"
               source = build_file.read_text(encoding="utf-8")
-              if source.count("versionCode = 13") != 1:
-                  raise SystemExit(f"{build_file}: expected exactly one v0.12.1 versionCode")
-              if source.count('versionName = "0.12.1-dev"') != 1:
-                  raise SystemExit(f"{build_file}: expected exactly one v0.12.1 versionName")
-              source = source.replace("versionCode = 13", "versionCode = 14", 1)
-              source = source.replace('versionName = "0.12.1-dev"', 'versionName = "0.12.2-dev"', 1)
+              if source.count("versionCode = 12") != 1:
+                  raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionCode")
+              if source.count('versionName = "0.12.0-dev"') != 1:
+                  raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionName")
+              source = source.replace("versionCode = 12", "versionCode = 14", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.2-dev"', 1)
               build_file.write_text(source, encoding="utf-8")
               print(f"UFB {module} app version: 14 / 0.12.2-dev")
 
