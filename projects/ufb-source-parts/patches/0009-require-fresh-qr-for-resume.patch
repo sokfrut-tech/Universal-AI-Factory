@@ -1,27 +1,19 @@
 diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
 --- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
 +++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
-@@
+@@ -46,3 +46,5 @@
      private lateinit var queueStatus: TextView
      private lateinit var resumeQueueButton: Button
      private val pairingVault by lazy { AndroidPairingVault(this) }
 +    /** A new one-time QR offer must be scanned after every transfer attempt before resuming. */
 +    private var freshPairingQrAvailableForResume = false
-@@
-         if (persistQueue) {
-             try {
-                 saveSendQueue(deviceId, uris)
-                 renderSavedQueue()
-@@
-                 return
+@@ -291,3 +293,5 @@
              }
          }
 +        // Starting any attempt consumes the current one-time pairing offer for recovery purposes.
 +        freshPairingQrAvailableForResume = false
          status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"
-         worker.execute {
-@@
-         }
+@@ -433,2 +437,6 @@
          val (deviceId, uris) = queue
 +        if (!freshPairingQrAvailableForResume) {
 +            status.text = "Перед продолжением сохранённой очереди после обрыва отсканируйте текущий QR-код на телевизоре. Одноразовые данные предыдущего сопряжения могли быть уже использованы или истечь."
@@ -29,9 +21,7 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +            return
 +        }
          val peer = discoveredPeers.values.firstOrNull { it.deviceId == deviceId }
-         if (peer == null) {
-             status.text = "Запустите приём на ТВ и отсканируйте его текущий QR-код. После обрыва предыдущий QR мог истечь или уже быть использован. Дождитесь UFB-устройства в списке и нажмите «Продолжить сохранённую очередь»; список файлов сохранён."
-@@
+@@ -529,3 +537,4 @@
                  val offer = PairingQrOffer.parse(incoming.data.toString(), System.currentTimeMillis() / 1000L)
                  pairingVault.save(offer.deviceId, offer.credentials())
 +                freshPairingQrAvailableForResume = true
