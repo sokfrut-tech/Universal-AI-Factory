@@ -1,0 +1,61 @@
+name: UFB one-time source inspection
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ufb-source-inspection-once.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reassemble, apply overlays, and print implementation sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ufb-source" "$RUNNER_TEMP/ufb-project"
+          cat projects/ufb-source-parts/part-*.b64 | base64 --decode > "$RUNNER_TEMP/ufb-source.tar.xz"
+          xz --test "$RUNNER_TEMP/ufb-source.tar.xz"
+          tar -xJf "$RUNNER_TEMP/ufb-source.tar.xz" -C "$RUNNER_TEMP/ufb-source"
+          if [[ -s "$RUNNER_TEMP/ufb-source/settings.gradle.kts" ]]; then
+            SOURCE_ROOT="$RUNNER_TEMP/ufb-source"
+          else
+            SOURCE_ROOT="$RUNNER_TEMP/ufb-source/ufb-v0.12.0-dev"
+          fi
+          cp -a "$SOURCE_ROOT/." "$RUNNER_TEMP/ufb-project/"
+          for patch in projects/ufb-source-parts/patches/*.patch; do
+            git apply --recount --directory="$RUNNER_TEMP/ufb-project" "$GITHUB_WORKSPACE/$patch"
+          done
+          python3 - "$RUNNER_TEMP/ufb-project" <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path(sys.argv[1])
+          files = sorted(root.rglob("*.kt"))
+          print(f"UFB_SOURCE_FILE_COUNT={len(files)}")
+          selected = []
+          for path in files:
+              rel = path.relative_to(root).as_posix()
+              if "/src/main/" not in rel:
+                  continue
+              if path.name == "MainActivity.kt" or any(part in {"network", "security", "transfer", "service"} for part in path.parts):
+                  selected.append(path)
+          print(f"UFB_SELECTED_SOURCE_COUNT={len(selected)}")
+          for path in selected:
+              rel = path.relative_to(root).as_posix()
+              lines = path.read_text(encoding="utf-8").splitlines()
+              print(f"\n===== BEGIN {rel} ({len(lines)} lines) =====")
+              for i, line in enumerate(lines[:600], 1):
+                  print(f"{i:04d}: {line}")
+              if len(lines) > 600:
+                  print(f"... truncated, total_lines={len(lines)}")
+              print(f"===== END {rel} =====")
+          print("UFB_SOURCE_INSPECTION_COMPLETE")
+          PY
