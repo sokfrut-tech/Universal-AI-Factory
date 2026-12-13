@@ -16,7 +16,7 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +                        "Передача завершена, но очередь не удалена: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}. Её можно очистить вручную."
 +                    }
                  }
-@@ -380,25 +384,37 @@
+@@ -382,14 +386,26 @@
      private fun clearSendQueue() {
 -        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit().remove(SEND_QUEUE_KEY).commit()
 +        val cleared = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE)
@@ -57,7 +57,7 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +        return uris.count { it.scheme == "content" && it !in persistedReadUris }
 +    }
 +
-@@ -430,7 +442,13 @@
+@@ -427,7 +443,13 @@
              .setMessage("Список файлов будет удалён с телефона. Уже принятые телевизором части файлов не удаляются.")
              .setPositiveButton("Очистить") { _, _ ->
 -                clearSendQueue()
