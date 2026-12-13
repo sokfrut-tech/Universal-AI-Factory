@@ -32,6 +32,15 @@ jobs:
           fi
           cp -a "$SOURCE_ROOT/." "$RUNNER_TEMP/ufb-project/"
           for patch in projects/ufb-source-parts/patches/*.patch; do
+            if [[ "$patch" == *0009* ]]; then
+              python3 - "$RUNNER_TEMP/ufb-project/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt" <<'PYDEBUG'
+          from pathlib import Path
+          import sys
+          lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+          for number in range(40, 54):
+              print(f"DEBUG_SOURCE_LINE_{number}={lines[number-1]!r}")
+          PYDEBUG
+            fi
             (cd "$RUNNER_TEMP/ufb-project" && git apply --recount "$GITHUB_WORKSPACE/$patch")
           done
           python3 - "$RUNNER_TEMP/ufb-project" <<'PY'
