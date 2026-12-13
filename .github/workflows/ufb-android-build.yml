@@ -60,10 +60,27 @@ jobs:
           cp -a "$SOURCE_ROOT/." projects/universal-file-bridge/
           test -s projects/universal-file-bridge/settings.gradle.kts
 
-          PATCH_FILE="$GITHUB_WORKSPACE/projects/ufb-source-parts/patches/0001-v0.12.1-overlay.patch"
+          PATCH_FILE="$GITHUB_WORKSPACE/projects/ufb-source-parts/patches/0001-tv-nsd-attribute.patch"
           test -s "$PATCH_FILE"
           git apply --check --directory=projects/universal-file-bridge "$PATCH_FILE"
           git apply --directory=projects/universal-file-bridge "$PATCH_FILE"
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("projects/universal-file-bridge")
+          for module in ("mobile", "tv"):
+              path = root / module / "build.gradle.kts"
+              source = path.read_text(encoding="utf-8")
+              if source.count("versionCode = 12") != 1:
+                  raise SystemExit(f"{path}: expected exactly one v0.12.0 versionCode")
+              if source.count('versionName = "0.12.0-dev"') != 1:
+                  raise SystemExit(f"{path}: expected exactly one v0.12.0 versionName")
+              source = source.replace("versionCode = 12", "versionCode = 13", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.1-dev"', 1)
+              path.write_text(source, encoding="utf-8")
+          PY
+
           grep -Fq 'setAttribute("device", deviceId)' projects/universal-file-bridge/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
           grep -Fq 'versionName = "0.12.1-dev"' projects/universal-file-bridge/mobile/build.gradle.kts
           grep -Fq 'versionName = "0.12.1-dev"' projects/universal-file-bridge/tv/build.gradle.kts
