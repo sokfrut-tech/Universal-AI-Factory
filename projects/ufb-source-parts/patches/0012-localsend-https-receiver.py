@@ -338,7 +338,11 @@ class LocalSendHttpsReceiver(
         val keys = mutableListOf<String>()
         val iterator = fileMap.keys()
         while (iterator.hasNext()) keys += iterator.next()
-        if (keys.isEmpty() || keys.size > MAX_FILES_PER_SESSION) {
+        if (keys.isEmpty()) {
+            respond(peer, 204, "")
+            return
+        }
+        if (keys.size > MAX_FILES_PER_SESSION) {
             throw ProtocolFailure(400, "File count outside allowed range")
         }
 
@@ -436,6 +440,10 @@ class LocalSendHttpsReceiver(
         if (request.contentLength != file.size || request.contentLength > MAX_FILE_BYTES) {
             file.started.set(false)
             throw ProtocolFailure(400, "Content-Length does not match the prepared file")
+        }
+        if (request.headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+            peer.outputStream.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            peer.outputStream.flush()
         }
 
         val temporary = File(current.directory, randomHex(TOKEN_BYTES) + ".part")
@@ -985,6 +993,8 @@ required_tokens = (
     "MAX_BATCH_BYTES",
     "current.expiresAtElapsed <= SystemClock.elapsedRealtime()",
     "MAX_JSON_BYTES = 2 * 1024 * 1024",
+    'respond(peer, 204, "")',
+    'request.headers["expect"]?.equals("100-continue", ignoreCase = true)',
     "Transfer-Encoding is not supported",
     "headers.containsKey(\"transfer-encoding\")",
     "validateFileName(",
