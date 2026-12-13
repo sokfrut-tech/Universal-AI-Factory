@@ -1,0 +1,169 @@
+name: UFB Android Build and Factory Evidence
+
+on:
+  pull_request:
+    paths:
+      - "projects/ufb-source-parts/**"
+      - ".github/workflows/ufb-android-build.yml"
+      - "UPKB/SCHEMA/task_verification_evidence.schema.json"
+      - "UPKB/tools/validate_task_evidence.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ufb-android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-build:
+    name: Core tests + phone APK + TV APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Factory and UFB project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout v4.2.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Reassemble and extract versioned UFB source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat projects/ufb-source-parts/part-*.b64 | base64 --decode > "$RUNNER_TEMP/ufb-source.tar.xz"
+          xz --test "$RUNNER_TEMP/ufb-source.tar.xz"
+          mkdir -p projects/universal-file-bridge
+          tar -xJf "$RUNNER_TEMP/ufb-source.tar.xz" -C projects/universal-file-bridge
+          test -s projects/universal-file-bridge/settings.gradle.kts
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # actions/setup-java v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Provision Gradle compatible with Android Gradle Plugin 8.7.3
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # gradle/actions v6.5.0
+        with:
+          gradle-version: "8.9"
+          cache-provider: basic
+
+      - name: Run portable Factory/UFB protocol self-tests
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
+          grep -q "RESULT 38 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
+
+      - name: Build phone and Android TV debug APKs
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace --console=plain :mobile:assembleDebug :tv:assembleDebug
+          test -s mobile/build/outputs/apk/debug/mobile-debug.apk
+          test -s tv/build/outputs/apk/debug/tv-debug.apk
+          sha256sum mobile/build/outputs/apk/debug/mobile-debug.apk tv/build/outputs/apk/debug/tv-debug.apk | tee "$RUNNER_TEMP/ufb-apk-sha256.txt"
+
+      - name: Validate Factory Task Evidence v1
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          TESTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'jsonschema>=4.22,<5'
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import sys
+
+          project = Path("projects/universal-file-bridge")
+          core_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-core-self-test.log"
+          apks = {
+              "mobile-apk-build": project / "mobile/build/outputs/apk/debug/mobile-debug.apk",
+              "tv-apk-build": project / "tv/build/outputs/apk/debug/tv-debug.apk",
+          }
+          def digest(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as stream:
+                  for block in iter(lambda: stream.read(1024 * 1024), b""):
+                      h.update(block)
+              return h.hexdigest()
+
+          run_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+          evidence_items = [
+              ("core-self-tests", core_log),
+              ("mobile-apk-build", apks["mobile-apk-build"]),
+              ("tv-apk-build", apks["tv-apk-build"]),
+          ]
+          record = {
+              "contract": "factory.task-verification",
+              "contract_version": 1,
+              "task_id": "UFB-0.12-ANDROID-CI",
+              "project_id": "UNIVERSAL_FILE_BRIDGE",
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "base_commit": os.environ["BASE_SHA"],
+              "tested_commit": os.environ["TESTED_SHA"],
+              "profile_id": "ufb-android-gradle-ci-v1",
+              "checks": [
+                  {
+                      "check_id": check_id,
+                      "result": "passed",
+                      "exit_code": 0,
+                      "evidence": {"kind": "workflow_run", "uri": run_url, "sha256": digest(path)},
+                  }
+                  for check_id, path in evidence_items
+              ],
+              "verified_by": "github-actions/ufb-android-build",
+              "verified_at": datetime.now(timezone.utc).isoformat(),
+          }
+          output = Path("verification-evidence.json")
+          output.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          sys.path.insert(0, str(Path("UPKB/tools").resolve()))
+          from validate_task_evidence import validate_task_evidence
+          errors = validate_task_evidence(
+              record,
+              expected_task_id="UFB-0.12-ANDROID-CI",
+              expected_project_id="UNIVERSAL_FILE_BRIDGE",
+              expected_repository=os.environ["GITHUB_REPOSITORY"],
+              expected_base_commit=os.environ["BASE_SHA"],
+              expected_tested_commit=os.environ["TESTED_SHA"],
+              expected_profile_id="ufb-android-gradle-ci-v1",
+              required_check_ids={"core-self-tests", "mobile-apk-build", "tv-apk-build"},
+              allowed_evidence_hosts={"github.com"},
+          )
+          if errors:
+              raise SystemExit("Factory Task Evidence v1 rejected the build evidence:\n" + "\n".join(errors))
+          print("Factory Task Evidence v1: PASS")
+          print("Evidence SHA-256:", digest(output))
+          PY
+
+          {
+            echo "## Universal File Bridge — verification evidence"
+            echo
+            echo "- Base commit: \`${BASE_SHA}\`"
+            echo "- Tested commit: \`${TESTED_SHA}\`"
+            echo "- Factory Task Evidence v1: **PASS**"
+            echo
+            echo '\`\`\`json'
+            cat verification-evidence.json
+            echo '\`\`\`'
+            echo
+            echo "### Debug APK SHA-256"
+            cat "$RUNNER_TEMP/ufb-apk-sha256.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
