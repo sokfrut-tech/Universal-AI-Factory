@@ -138,6 +138,21 @@ jobs:
           if "LocalSendHttpsReceiver" not in tv_activity_source or "Запустить LocalSend HTTPS приём" not in tv_activity_source:
               raise SystemExit("TV UI is not wired to the separate LocalSend HTTPS mode")
           print("UFB LocalSend v2 HTTPS receiver security/source gate: PASS")
+          localsend_test = root / "tv/src/androidTest/java/ru/ufb/tv/LocalSendHttpsReceiverInstrumentedTest.kt"
+          if not localsend_test.is_file():
+              raise SystemExit(f"{localsend_test}: real LocalSend protocol instrumentation suite is missing")
+          localsend_test_source = localsend_test.read_text(encoding="utf-8")
+          required_behavioural_tests = (
+              "localSendHttpsReceiver_enforcesPinTokenIpChecksumAndPublishesVerifiedFiles",
+              "testSslContext()", "expectedFingerprint", "127.0.0.2", "100-continue",
+              "A mismatched SHA-256 must return 422", "An empty file map must return 204",
+              "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
+          )
+          for required in required_behavioural_tests:
+              if required not in localsend_test_source:
+                  raise SystemExit(f"{localsend_test}: required behavioural test is missing {required}")
+          print("UFB LocalSend real HTTPS instrumentation coverage: PASS")
+
 
           nsd = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           nsd_source = nsd.read_text(encoding="utf-8")
@@ -379,6 +394,41 @@ jobs:
           "$AAPT" dump badging tv/build/outputs/apk/debug/tv-debug.apk | grep -q "package: name='ru.ufb.tv'"
           "$AAPT" dump permissions mobile/build/outputs/apk/debug/mobile-debug.apk | grep -q "android.permission.CAMERA"
           "$AAPT" dump xmltree mobile/build/outputs/apk/debug/mobile-debug.apk AndroidManifest.xml | grep -q "com.journeyapps.barcodescanner.CaptureActivity"
+
+      - name: Run LocalSend protocol behaviour on Android TV 11 emulator
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          AVDMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name avdmanager -print -quit)"
+          test -x "$SDKMANAGER"
+          test -x "$AVDMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "emulator" "system-images;android-30;android-tv;x86"
+          echo "no" | "$AVDMANAGER" create avd --force --name ufb-tv-api30 --package "system-images;android-30;android-tv;x86" --device tv_1080p
+          nohup "$SDK_ROOT/emulator/emulator" -avd ufb-tv-api30 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/ufb-tv-emulator.log" 2>&1 &
+          ADB="$SDK_ROOT/platform-tools/adb"
+          "$ADB" wait-for-device
+          BOOTED=0
+          for attempt in $(seq 1 90); do
+            BOOT_STATUS="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            if [[ "$BOOT_STATUS" == "1" ]]; then BOOTED=1; break; fi
+            sleep 2
+          done
+          if [[ "$BOOTED" -ne 1 ]]; then
+            cat "$RUNNER_TEMP/ufb-tv-emulator.log"
+            echo "::error::Android TV API 30 emulator did not finish booting."
+            exit 1
+          fi
+          "$ADB" shell settings put global window_animation_scale 0
+          "$ADB" shell settings put global transition_animation_scale 0
+          "$ADB" shell settings put global animator_duration_scale 0
+          "$ADB" shell input keyevent 82
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :tv:connectedDebugAndroidTest | tee "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
+          grep -q "BUILD SUCCESSFUL" "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
+          grep -q "LocalSendHttpsReceiverInstrumentedTest" "$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
 
       - name: Validate Factory Task Evidence v1
         shell: bash
