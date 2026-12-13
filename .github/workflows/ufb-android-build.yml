@@ -70,6 +70,7 @@ jobs:
               ("0001-v0.12.1-overlay.patch", "UFB v0.12.1 NSD overlay: PASS"),
               ("0002-v0.12.2-qr-scanner.patch", "UFB v0.12.2 in-app QR scanner overlay: PASS"),
               ("0003-live-transfer-progress.patch", "UFB receiver-confirmed live progress overlay: PASS"),
+              ("0004-persistent-send-queue.patch", "UFB persistent resumable send queue overlay: PASS"),
           )
           for patch_name, success_message in patches:
               patch = (patch_dir / patch_name).resolve()
@@ -95,6 +96,9 @@ jobs:
               raise SystemExit(f"{mobile_activity}: built-in QR scanner integration is incomplete")
           if "Объём подтверждён телевизором" not in mobile_source or "PROGRESS_UI_INTERVAL_MS = 500L" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: receiver-confirmed live transfer progress is incomplete")
+          for required in ("saveSendQueue", "readSendQueue", "resumeSavedQueue", "confirmClearSavedQueue", "SEND_QUEUE_PREFS"):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: persistent send queue integration is missing {required}")
           mobile_manifest = root / "mobile/src/main/AndroidManifest.xml"
           manifest_source = mobile_manifest.read_text(encoding="utf-8")
           if "android.permission.CAMERA" not in manifest_source:
