@@ -121,3 +121,18 @@ This is **not yet implemented or KIVI-verified**. The first implementation gate 
 If the service or permissions are missing, the UI must retain the existing LAN + pinned-TLS path and report why Direct Nearby is unavailable. The receiver must keep its own durable offset and final SHA-256 verification; sender-side payload progress alone is not treated as a durable receiver acknowledgement.
 
 OPPO Share is not a documented Android TV protocol. Quick Share is not documented as a generic Android TV 11 receiver. LocalSend v2.2 is a separate open interoperability option for a future TV-side HTTP(S) receiver; it must not replace UFB's pinned-TLS path with unencrypted browser upload.
+
+
+## LocalSend v2.2 interoperability acceptance (planned, not implemented)
+
+The research priority for the current single-Wi-Fi setup is a separate TV-side HTTPS-compatible LocalSend v2.2 receive endpoint, with UFB's existing pinned-TLS protocol still kept as the default. Before this feature is called implemented, CI and device tests must cover:
+
+1. Current LocalSend client discovers the TV by UDP multicast on 224.0.0.167:53317 and verifies the advertised HTTPS certificate fingerprint; manual-IP registration remains a fallback.
+2. Missing/incorrect PIN is rejected; a valid short-lived TV PIN is required at prepare-upload.
+3. Every file gets an independent unpredictable token; the upload is bound to the sessionId, file ID, token, and originating IP.
+4. Requests above the file-count/size limits, missing/incorrect content length, path-like file names, repeated tokens, expired sessions, and excess concurrent connections are rejected.
+5. The receiver writes only to an internal randomly-named staging file, computes SHA-256, rejects a mismatch, and only then publishes through the same TV Downloads publication routine. Client-supplied paths are never used as filesystem paths.
+6. HTTPS is mandatory. Do not expose LocalSend browser reverse-download/HTTP mode.
+7. Test with current LocalSend 1.19.1 or later on OPPO and with a desktop client, in addition to the existing custom UFB TLS transfer regression suite.
+
+The current source bundle does not yet include this LocalSend server. The above is an implementation/acceptance plan, not a feature claim.
