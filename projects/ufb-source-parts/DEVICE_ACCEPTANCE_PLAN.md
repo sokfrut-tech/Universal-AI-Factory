@@ -34,7 +34,7 @@ The TV NSD advertiser now holds a non-reference-counted `WifiManager.MulticastLo
 1. Select files using the system document picker and confirm the app reports a saved queue.
 2. Verify whether Android retained read grants for every selected content URI. The app warns when one or more grants are absent.
 3. Start a transfer, interrupt the app or Wi‑Fi during a file, then reopen UFB Mobile.
-4. Start the TV receiver again. Because a QR offer is one-time and expires, scan the current TV QR on OPPO to refresh the pairing credentials, wait for the same TV device ID to appear in discovery, and then press “Продолжить сохранённую очередь”. The saved file list remains on the phone.
+4. Start the TV receiver again. Because a QR offer is one-time and expires, scan the current TV QR on OPPO to refresh the pairing credentials. The app binds this fresh offer to the saved queue's TV device ID and expiry; pressing “Продолжить сохранённую очередь” is blocked until a valid current QR for that exact TV has been scanned, even when the TV is already visible in discovery. The saved file list remains on the phone.
 5. Confirm the receiver resumes from its durable checkpoint and validates each chunk and the final file SHA-256.
 6. Confirm the queue is cleared only after all files are confirmed. If cleanup fails, the app must report that the queue remains.
 7. Clear a test queue manually and verify that this removes queue metadata only; it must not delete partial receiver data.
@@ -57,3 +57,10 @@ CI currently covers portable protocol self-tests, both Android Gradle APK builds
 ## Current product boundary
 
 The current release is one-way (OPPO → Android TV). Folder recursion, TV → phone sending, background service transfer, pause/cancel UI, and Windows/Linux clients are not yet part of the v0.12.x acceptance scope.
+
+## v0.12.8-dev software recovery gate
+
+- After any send attempt, the phone clears its in-memory authorization to resume the saved queue.
+- A valid QR scan re-authorizes resume only for the scanned TV's device ID and only until that offer's expiration time.
+- App process restart deliberately loses this authorization and requires scanning the current TV QR again.
+- CI verifies the deterministic source overlay is applied and that both receiver-ID and expiry checks are present. Device acceptance must still verify the complete interrupted-transfer flow on OPPO and KIVI.
