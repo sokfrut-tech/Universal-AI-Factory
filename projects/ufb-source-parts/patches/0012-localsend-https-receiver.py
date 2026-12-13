@@ -446,8 +446,10 @@ class LocalSendHttpsReceiver(
                 val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
                 var remaining = file.size
                 while (remaining > 0L) {
-                    if (current.cancelled.get() || stopping.get()) {
-                        throw ProtocolFailure(409, "Session cancelled")
+                    if (current.cancelled.get() || stopping.get() ||
+                        current.expiresAtElapsed <= SystemClock.elapsedRealtime()
+                    ) {
+                        throw ProtocolFailure(409, "Session cancelled or expired")
                     }
                     val wanted = minOf(buffer.size.toLong(), remaining).toInt()
                     val count = request.input.read(buffer, 0, wanted)
@@ -800,7 +802,7 @@ class LocalSendHttpsReceiver(
         private const val MAX_ANNOUNCEMENT_BYTES = 4_096
         private const val MAX_HEADER_BYTES = 16_384
         private const val MAX_REQUEST_LINE_BYTES = 4_096
-        private const val MAX_JSON_BYTES = 64 * 1024
+        private const val MAX_JSON_BYTES = 2 * 1024 * 1024
         private const val MAX_FILES_PER_SESSION = 16
         private const val MAX_FILE_BYTES = 2L * 1024L * 1024L * 1024L
         private const val MAX_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
@@ -981,6 +983,8 @@ required_tokens = (
     "MAX_FILES_PER_SESSION = 16",
     "MAX_FILE_BYTES",
     "MAX_BATCH_BYTES",
+    "current.expiresAtElapsed <= SystemClock.elapsedRealtime()",
+    "MAX_JSON_BYTES = 2 * 1024 * 1024",
     "Transfer-Encoding is not supported",
     "headers.containsKey(\"transfer-encoding\")",
     "validateFileName(",
