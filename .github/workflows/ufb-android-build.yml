@@ -152,7 +152,7 @@ jobs:
           if send_method.rindex(expiry_guard) > send_method.index("TlsContexts.pinnedClientContext"):
               raise SystemExit(f"{mobile_activity}: final QR expiry check must precede TLS socket creation")
           save_queue_gate = send_method.index("saveSendQueue(deviceId, uris)")
-          qr_state_reset = send_method.index("freshResumeDeviceId = null")
+          qr_state_reset = send_method.rindex("freshResumeDeviceId = null")
           if qr_state_reset < save_queue_gate:
               raise SystemExit(f"{mobile_activity}: failed queue persistence must not consume the fresh QR authorization")
           for required in ("pauseActiveTransfer()", "activeSendSocket?.close()", "sendCancellationRequested", "sendInProgress", "Приостановить и сохранить очередь", "Передача приостановлена. Очередь и подтверждённый прогресс сохранены.", "CancellationException"):
