@@ -126,6 +126,7 @@ jobs:
               "Content-Length does not match the prepared file", "SHA-256 mismatch",
               "MAX_FILES_PER_SESSION = 16", "MAX_FILE_BYTES", "MAX_BATCH_BYTES",
               "current.expiresAtElapsed <= SystemClock.elapsedRealtime()", "MAX_JSON_BYTES = 2 * 1024 * 1024",
+              'respond(peer, 204, "")', 'request.headers["expect"]?.equals("100-continue", ignoreCase = true)',
               "224.0.0.167", "53317", "createMulticastLock", "temporary.renameTo(finalFile)",
           )
           for required in required_localsend:
