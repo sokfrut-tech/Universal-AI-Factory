@@ -282,6 +282,18 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/gradle-8.9/bin/gradle" --version
 
+      - name: Inspect portable core test entry points
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "### CORE FILES"
+          find core -type f -not -path '*/build/*' -print | sort
+          echo "### SELF-TEST TASK DEFINITIONS"
+          grep -R -n -C 50 --exclude-dir=build 'selfTest' core || true
+          echo "### EXISTING TLS RESUME TEST SOURCE"
+          grep -R -n -C 100 --exclude-dir=build 'TLS transfer resumes from durable receiver offset' core || true
+
       - name: Run portable Factory/UFB protocol self-tests
         working-directory: projects/universal-file-bridge
         shell: bash
