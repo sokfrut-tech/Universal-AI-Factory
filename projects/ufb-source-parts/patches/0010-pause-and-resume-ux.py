@@ -54,7 +54,7 @@ replacements = (
         "        val deviceId = peer.deviceId ?: run {\n"
         "            status.text = \"Приёмник не передал идентификатор устройства.\"\n"
         "            return\n"
-        }\n"
+        "        }\n"
         "        if (sendInProgress.get()) {\n"
         "            status.text = \"Предыдущая передача ещё останавливается. Повторите после её завершения.\"\n"
         "            return\n"
