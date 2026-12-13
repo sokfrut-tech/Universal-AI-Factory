@@ -1,6 +1,6 @@
 # Universal File Bridge source bundle
 
-This directory contains the deterministic Base64 source archive for UFB v0.12.0-dev and the ordered overlays used to build UFB v0.12.8-dev.
+This directory contains the deterministic Base64 source archive for UFB v0.12.0-dev and the ordered overlays used to build UFB v0.12.9-dev.
 
 - Archive format: xz-compressed tar
 - Archive SHA-256: `d0881b5857ee8419c79393097170ee175e8634b12bfe18259db22c7fdc32fb35`
@@ -17,8 +17,9 @@ This directory contains the deterministic Base64 source archive for UFB v0.12.0-
   - `patches/0007-android-tv11-multicast-lock.patch` — holds the Android TV Wi-Fi multicast lock while DNS-SD advertisement is active and releases it on failure/stop
   - `patches/0008-resume-fresh-tv-qr-guidance.patch` — explains that a fresh TV QR may need to be scanned before resuming a saved queue
   - `patches/0009-require-fresh-qr-for-resume.py` — requires a freshly scanned, unexpired QR for the exact saved receiver before queue resume, even when the TV is already discovered
+  - `patches/0010-pause-and-resume-ux.py` — adds a user pause control that closes the active TLS session while retaining the saved sender queue and receiver checkpoint; resuming requires a new TV QR
 
-The parts are source payload, not executable scripts. The workflow concatenates them in lexical order, decodes the archive, verifies its xz integrity, extracts the source into a temporary project directory, and applies the eight reviewed Git patches and the ninth deterministic Kotlin source overlay. CI verifies the scanner, receiver-confirmed progress, persistent queue and Android persisted-URI permission state, checks the Android TV 11 multicast permission and balanced MulticastLock acquire/release paths, runs the portable core tests, builds both APKs as version code 20 / `0.12.8-dev`, validates Factory Task Evidence v1, and publishes installable debug APKs plus evidence as an unpublished private draft GitHub Release.
+The parts are source payload, not executable scripts. The workflow concatenates them in lexical order, decodes the archive, verifies its xz integrity, extracts the source into a temporary project directory, and applies the eight reviewed Git patches and the two deterministic Kotlin source overlays. CI verifies the scanner, receiver-confirmed progress, persistent queue and Android persisted-URI permission state, checks the Android TV 11 multicast permission and balanced MulticastLock acquire/release paths, runs the portable core tests, builds both APKs as version code 21 / `0.12.9-dev`, validates Factory Task Evidence v1, and publishes installable debug APKs plus evidence as an unpublished private draft GitHub Release.
 
 The sender queue stores references to selected SAF documents, not copies of file contents. When resuming after a receiver restart or interrupted authenticated session, the TV may have consumed or expired its previous one-time QR offer; the app now instructs the user to start the receiver, scan its current QR, wait for the same UFB device to appear, and then continue the saved queue. A queue can be resumed after an app-process restart only when each source document remains available and Android has retained the required read permission. The app warns when a content URI lacks a persisted read grant. Corrupt queue metadata is shown as an error instead of being silently represented as an empty queue. Queue deletion is checked and failures are surfaced to the user. A new send is rejected while a previous saved queue exists, preventing an active or interrupted batch from being overwritten; the user must resume or explicitly clear it. Pairing secrets remain in Android Keystore and are not written into the queue.
 
@@ -30,3 +31,6 @@ Android TV 11 acceptance additionally checks the TV receiver's mDNS multicast be
 
 
 The v0.12.8-dev recovery gate binds the fresh pairing offer to the saved queue's receiver ID and its expiration timestamp. Every transfer attempt clears the in-memory recovery authorization; a new valid QR scan authorizes resuming only for that same receiver and only before the offer expires. The state is memory-only, so process restart conservatively requires another QR scan. CI applies the deterministic overlay script and checks the receiver-ID and expiry guards.
+
+
+The v0.12.9 pause control closes the active sender TLS socket and cancels file hashing at read boundaries. It does not delete the local queue; the TV retains its last committed chunk offset. To resume, restart/keep the TV receiver active, scan its current QR on OPPO, wait for the same device ID to be discovered, and continue the saved queue. Receiver checkpoints and final SHA-256 verification remain the authority for resumed data; verify the interruption/restart flow on the physical KIVI before production use.
