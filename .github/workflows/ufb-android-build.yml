@@ -289,6 +289,24 @@ jobs:
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/projects/ufb-source-parts/patches/0011-tls-active-interruption-resume.py" "$PWD"
 
+      - name: Inspect Android transport integration points
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          for source in \
+            mobile/build.gradle.kts \
+            tv/build.gradle.kts \
+            mobile/src/main/AndroidManifest.xml \
+            tv/src/main/AndroidManifest.xml; do
+            echo "### SOURCE: $source"
+            sed -n '1,260p' "$source"
+          done
+          echo "### JAVA/KOTLIN SOURCE FILES"
+          find mobile/src/main/java tv/src/main/java -type f -print | sort
+          echo "### TRANSPORT, RECEIVER LIFECYCLE AND UI ENTRY POINTS"
+          grep -R -n -E 'class MainActivity|class .*Service|UfbNsd|startDiscovery|stopDiscovery|startReceiver|stopReceiver|toggleReceiver|setContentView|Button\(' mobile/src/main/java tv/src/main/java || true
+
       - name: Run portable Factory/UFB protocol self-tests
         working-directory: projects/universal-file-bridge
         shell: bash
