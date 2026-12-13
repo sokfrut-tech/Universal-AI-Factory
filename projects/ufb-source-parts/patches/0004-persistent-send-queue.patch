@@ -13,12 +13,13 @@ index 82899ef..e11bfde 100644
  import android.widget.Button
 @@ -41,6 +43,8 @@ class MainActivity : Activity() {
      private val discoveredPeers = linkedMapOf<String, UfbNsdDiscovery.Peer>()
-     private val peers: TextView
+     private lateinit var peers: TextView
      private lateinit var discoverButton: Button
 +    private lateinit var queueStatus: TextView
 +    private lateinit var resumeQueueButton: Button
      private val pairingVault by lazy { AndroidPairingVault(this) }
  
+     override fun onCreate(savedInstanceState: Bundle?) {
 @@ -87,6 +91,18 @@ class MainActivity : Activity() {
              textSize = 14f
              setPadding(0, 12, 0, 16)
@@ -51,7 +52,13 @@ index 82899ef..e11bfde 100644
          root.addView(inbox)
          setContentView(ScrollView(this).apply { addView(root) })
 +        renderSavedQueue()
+     }
+ 
+     private fun toggleDiscovery() {
 @@ -258,11 +278,20 @@ class MainActivity : Activity() {
+         }
+     }
+ 
 -    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>) {
 +    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>, persistQueue: Boolean = true) {
          val deviceId = peer.deviceId ?: run {
@@ -161,7 +168,10 @@ index 82899ef..e11bfde 100644
 +    }
 +
      private fun formatBytes(value: Long): String {
+         if (value < 1024L) return "$value Б"
+         val units = arrayOf("КБ", "МБ", "ГБ", "ТБ")
 @@ -481,5 +590,7 @@ class MainActivity : Activity() {
+         private const val CONNECT_TIMEOUT_MS = 10_000
          private const val SOCKET_TIMEOUT_MS = 30_000
          private const val PROGRESS_UI_INTERVAL_MS = 500L
 +        private const val SEND_QUEUE_PREFS = "ufb_send_queue_v1"
