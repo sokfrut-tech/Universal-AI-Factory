@@ -1,0 +1,58 @@
+diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+--- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
++++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+@@
+     private fun clearSendQueue() {
+-        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit().remove(SEND_QUEUE_KEY).commit()
++        val cleared = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE)
++            .edit().remove(SEND_QUEUE_KEY).commit()
++        check(cleared) { "Не удалось удалить сохранённую очередь из памяти телефона" }
+     }
+ 
+     private fun renderSavedQueue() {
+-        val queue = runCatching { readSendQueue() }.getOrNull()
+-        queueStatus.text = if (queue == null) {
+-            "Сохранённая очередь: нет"
+-        } else {
+-            "Сохранённая очередь: ${queue.second.size} файл(ов). После перезапуска можно продолжить, если доступ к исходным файлам сохранён."
++        val queueResult = runCatching { readSendQueue() }
++        val queue = queueResult.getOrNull()
++        queueStatus.text = when {
++            queueResult.isFailure ->
++                "Сохранённая очередь повреждена или имеет неизвестный формат. Очистите её перед новой передачей."
++            queue == null -> "Сохранённая очередь: нет"
++            else -> {
++                val withoutPersistentGrant = countUrisWithoutPersistedReadGrant(queue.second)
++                if (withoutPersistentGrant > 0) {
++                    "Сохранённая очередь: ${queue.second.size} файл(ов). Для ${withoutPersistentGrant} исходных файлов Android не сохранил постоянное разрешение; после перезапуска доступ может пропасть."
++                } else {
++                    "Сохранённая очередь: ${queue.second.size} файл(ов). Постоянные разрешения Android обнаружены; продолжение также зависит от доступности исходных документов."
++                }
++            }
+         }
+         resumeQueueButton.isEnabled = queue != null
+     }
+ 
++    private fun countUrisWithoutPersistedReadGrant(uris: List<Uri>): Int {
++        val persistedReadUris = contentResolver.persistedUriPermissions
++            .asSequence()
++            .filter { it.isReadPermission }
++            .map { it.uri }
++            .toSet()
++        return uris.count { it.scheme == "content" && it !in persistedReadUris }
++    }
++
+@@
+             .setMessage("Список файлов будет удалён с телефона. Уже принятые телевизором части файлов не удаляются.")
+             .setPositiveButton("Очистить") { _, _ ->
+-                clearSendQueue()
++                val clearResult = runCatching { clearSendQueue() }
+                 renderSavedQueue()
+-                status.text = "Сохранённая очередь очищена."
++                status.text = if (clearResult.isSuccess) {
++                    "Сохранённая очередь очищена."
++                } else {
++                    "Не удалось очистить очередь: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}"
++                }
+             }
+*** End Patch
