@@ -399,6 +399,7 @@ class LocalSendHttpsReceiver(
                 directory.deleteRecursively()
                 throw ProtocolFailure(409, "Another LocalSend session is active")
             }
+            if (old != null) cancelSession(old)
             activeSession = created
         }
 
@@ -519,10 +520,14 @@ class LocalSendHttpsReceiver(
         session.files.values.forEach { record ->
             record.temporaryFile?.let { runCatching { it.delete() } }
         }
-        runCatching { session.directory.deleteRecursively() }
+        // Keep already verified files if MediaStore publication failed; remove only partial chunks.
+        session.directory.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }
+            ?.forEach { runCatching { it.delete() } }
+        runCatching { session.directory.delete() }
     }
 
     private fun validatePin(remote: String, supplied: String): Int {
+        if (!pinAttempts.containsKey(remote) && pinAttempts.size >= MAX_TRACKED_PIN_IPS) return 429
         val attempts = pinAttempts.computeIfAbsent(remote) { AtomicInteger(0) }
         if (attempts.get() >= MAX_PIN_ATTEMPTS) return 429
         if (SystemClock.elapsedRealtime() >= expiresAtElapsed ||
@@ -802,6 +807,7 @@ class LocalSendHttpsReceiver(
         private const val STORAGE_RESERVE_BYTES = 32L * 1024L * 1024L
         private const val TRANSFER_BUFFER_BYTES = 128 * 1024
         private const val MAX_PIN_ATTEMPTS = 5
+        private const val MAX_TRACKED_PIN_IPS = 64
         private const val MAX_FILE_NAME_CHARS = 240
         private const val TOKEN_BYTES = 24
         private const val SESSION_ID_BYTES = 18
@@ -914,8 +920,8 @@ localsend_method = r'''    private fun startLocalSendReceiver() {
                     details.text = "Адрес: https://" + host + ":" + port +
                         "\nPIN: " + pin +
                         "\nTLS SHA-256: " + certFingerprint +
-                        "\nОбнаружение в сети: " + if (discoveryReady) "активно" else "недоступно; проверьте Wi-Fi"
-                        + "\nОкно приёма: 15 минут; максимум 16 файлов."
+                        "\nОбнаружение в сети: " + (if (discoveryReady) "активно" else "недоступно; проверьте Wi-Fi") +
+                        "\nОкно приёма: 15 минут; максимум 16 файлов."
                 }
             },
             onState = { message ->
