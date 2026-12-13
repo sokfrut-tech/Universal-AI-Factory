@@ -413,7 +413,74 @@ jobs:
           test -x "$ADB"
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "emulator" "system-images;android-30;android-tv;x86"
           test -x "$EMULATOR"
-          echo "no" | "$AVDMANAGER" create avd --force --name ufb-tv-api30 --package "system-images;android-30;android-tv;x86" --device tv_1080p
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          DEVICE_LIST="$RUNNER_TEMP/ufb-avd-device-list.txt"
+          "$AVDMANAGER" list device -c | tee "$DEVICE_LIST"
+          if grep -Fxq "tv_1080p" "$DEVICE_LIST"; then
+            echo "no" | "$AVDMANAGER" create avd --force --name ufb-tv-api30 --package "system-images;android-30;android-tv;x86" --device tv_1080p
+          else
+            echo "::warning::avdmanager does not expose the tv_1080p profile; creating a minimal Android TV AVD definition directly."
+          fi
+
+          # Some command-line-tools versions return success when a missing hardware profile is
+          # declined, without creating an AVD. Verify the name and use the known Android TV
+          # hardware definition as a deterministic fallback instead of starting a nonexistent AVD.
+          if ! "$AVDMANAGER" list avd -c | grep -Fxq "ufb-tv-api30"; then
+            AVD_DIR="$ANDROID_AVD_HOME/ufb-tv-api30.avd"
+            mkdir -p "$AVD_DIR"
+            cat > "$AVD_DIR/config.ini" <<'AVD_CONFIG'
+          AvdId=ufb-tv-api30
+          PlayStore.enabled=false
+          abi.type=x86
+          avd.ini.displayname=UFB Android TV API 30
+          disk.dataPartition.size=2G
+          hw.accelerometer=no
+          hw.audioInput=yes
+          hw.battery=no
+          hw.camera.back=None
+          hw.camera.front=None
+          hw.cpu.arch=x86
+          hw.cpu.ncore=4
+          hw.dPad=yes
+          hw.device.manufacturer=Google
+          hw.device.name=tv_1080p
+          hw.gps=no
+          hw.gpu.enabled=yes
+          hw.gpu.mode=swiftshader_indirect
+          hw.initialOrientation=landscape
+          hw.keyboard=yes
+          hw.lcd.density=320
+          hw.lcd.height=1080
+          hw.lcd.width=1920
+          hw.mainKeys=no
+          hw.ramSize=1536
+          hw.sdCard=no
+          hw.sensors.orientation=no
+          hw.sensors.proximity=no
+          hw.trackBall=no
+          image.sysdir.1=system-images/android-30/android-tv/x86/
+          runtime.network.latency=none
+          runtime.network.speed=full
+          showDeviceFrame=no
+          skin.dynamic=yes
+          skin.path=_no_skin
+          tag.display=Android TV
+          tag.id=android-tv
+          target=android-30
+          AVD_CONFIG
+            cat > "$ANDROID_AVD_HOME/ufb-tv-api30.ini" <<AVD_INI
+          avd.ini.encoding=UTF-8
+          path=$AVD_DIR
+          path.rel=avd/ufb-tv-api30.avd
+          target=android-30
+          AVD_INI
+          fi
+
+          test -s "$ANDROID_AVD_HOME/ufb-tv-api30.ini"
+          test -s "$ANDROID_AVD_HOME/ufb-tv-api30.avd/config.ini"
+          "$EMULATOR" -list-avds | tee "$RUNNER_TEMP/ufb-avd-list.txt"
+          grep -Fxq "ufb-tv-api30" "$RUNNER_TEMP/ufb-avd-list.txt"
 
           # Launch an explicit serial and never block indefinitely on adb wait-for-device.
           nohup "$EMULATOR" -avd ufb-tv-api30 -port 5554 -accel auto -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
