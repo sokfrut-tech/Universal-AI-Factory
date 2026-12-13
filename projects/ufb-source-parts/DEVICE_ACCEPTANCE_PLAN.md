@@ -89,19 +89,21 @@ This pause UI is software-verified through CI only; its timing and real checkpoi
 These are software/CI checks plus explicit hardware acceptance cases. A green build does not replace observing the behaviour on the physical KIVI/OPPO pair.
 
 
-## CI coverage audit — v0.12.10-dev, workflow run #109
+## CI coverage audit — v0.12.10-dev, workflow run #115
 
-The run log records 38 passing portable JVM self-tests. The coverage is more substantial than static protocol checks alone:
+The run records **39 passing portable JVM self-tests**, successful phone and Android TV APK builds, and Factory Task Evidence v1 validation.
 
-- Receiver and storage: durable checkpoint survives store restart; data beyond the last durable checkpoint is truncated; out-of-order or incorrectly sized chunks are rejected; completion requires the expected whole-file SHA-256; incomplete data is retained after a wrong final digest.
-- Pairing QR: valid round-trip; secret redaction; expired or future/overlong offers and malformed, duplicate, unknown, oversized, or invalid URI fields are rejected.
-- TLS/authentication: only the paired leaf certificate passes pinning; a mismatched pin is rejected before pairing; a wrong pairing secret is rejected before accepting a manifest.
-- Transfer sessions: an authenticated TLS session transfers a batch and consumes one offer; a TLS transfer resumes from a durable receiver offset and verifies the final file.
+- Receiver and storage: durable checkpoints survive store restart; uncommitted tail data is truncated; out-of-order or incorrectly sized chunks are rejected; completion requires the manifest's whole-file SHA-256; incomplete data is retained after a wrong final digest.
+- Pairing QR: valid round-trip and secret redaction; expired, future/overlong, malformed, duplicate, unknown, oversized, and invalid URI fields are rejected.
+- TLS/authentication: certificate pinning accepts only the paired leaf certificate; mismatched pins and wrong pairing secrets are rejected before transfer data is accepted.
+- Batch transfer: one authenticated TLS session transfers a batch and consumes one offer.
+- Resume from checkpoint: the existing single-session resume case verifies continuation from a durable receiver offset.
+- **Active interruption/recovery regression:** the test uses real loopback `SSLServerSocket`/`SSLSocket` and the production `TlsTransferSender`/`TlsTransferReceiver`. The sender's test stream supplies one full chunk then throws only when the sender requests the next chunk; because the sender requests it after reading the receiver ACK, the first chunk is already committed. The test verifies the exact committed offset, reopens `IncomingTransferStore` to model receiver process restart, establishes a second TLS connection, resumes from the receiver-returned offset, and checks byte-for-byte equality plus final SHA-256.
 
-The same workflow also builds both Android APKs and applies static source gates for the mobile pause control, active-socket closure, cancellation checks, persistent sender queue, and fresh-QR receiver/expiry validation.
+The same workflow builds both Android APKs and applies static source gates for the mobile pause control, active-socket closure, cancellation checks, persistent sender queue, and fresh-QR receiver/expiry validation.
 
 ### Remaining evidence gaps
 
-The JVM TLS cases do not, by themselves, verify Android framework behaviour or the complete UI-driven recovery path. The current run does not provide instrumented Android evidence for: pressing Pause during an active app transfer; observing the resulting socket teardown and receiver checkpoint; process restart and SAF persisted-URI grants; scanning a fresh TV QR in the app; and completing the resumed transfer through the Android UI. Android TV 11 mDNS discovery and multicast-lock behaviour also remain device-acceptance items.
+The JVM regression proves the portable core's interruption/checkpoint/reconnect behaviour. It does **not** prove the complete Android UI-driven flow, and its second TLS session does not exercise QR scanning or the mobile in-memory recovery authorization. Instrumented Android evidence is still needed for pressing Pause during an active app transfer, observing socket teardown, process restart and SAF persisted-URI grants, scanning a fresh TV QR for the same receiver, and completing the saved queue through the Android UI. Android TV 11 mDNS discovery and multicast-lock behaviour also remain device-acceptance items.
 
-Accordingly, do not add a second generic TLS batch/resume test that duplicates the existing core tests. The next worthwhile automated test is a focused interruption test that exercises the existing transfer implementation: interrupt an active authenticated session after a committed chunk, reconnect with a fresh offer, verify the receiver-confirmed offset, and compare the final SHA-256. It must use the production core transfer path rather than a mock protocol. Android UI/lifecycle acceptance remains separate and must still be run on OPPO and KIVI.
+Physical acceptance is still pending on the actual OPPO Find X6 Pro and KIVI 55U79OLW. Do not mark the app production-accepted until this checklist is run on both devices and records the TV ABI/firmware, discovery and pairing results, a successful transfer, a mid-transfer pause/disconnect, and a resumed transfer with matching SHA-256.
