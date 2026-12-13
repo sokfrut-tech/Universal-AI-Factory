@@ -65,7 +65,7 @@ jobs:
           import subprocess
 
           root = Path("projects/universal-file-bridge")
-          patch = Path("projects/ufb-source-parts/patches/0001-tv-nsd-attribute.patch").resolve()
+          patch = Path("projects/ufb-source-parts/patches/0001-v0.12.1-overlay.patch").resolve()
           if not patch.is_file() or patch.stat().st_size == 0:
               raise SystemExit(f"missing overlay patch: {patch}")
           for args in (
