@@ -85,11 +85,11 @@ replace_once(
 )
 
 replace_once(
-    '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\\n',
-    '        sendCancellationRequested.set(false)\\n'
-    '        sendInProgress.set(true)\\n'
-    '        pauseButton.isEnabled = true\\n'
-    '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\\n',
+    '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
+    '        sendCancellationRequested.set(false)\n'
+    '        sendInProgress.set(true)\n'
+    '        pauseButton.isEnabled = true\n'
+    '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
     "start sender state immediately before worker enqueue",
 )
 
