@@ -147,6 +147,23 @@ jobs:
 
           print("UFB mobile QR scanner, queue state and manifest: PASS")
 
+          # One-run source inspection for the next scoped implementation pass.
+          print("UFB_SOURCE_INSPECTION_BEGIN")
+          for module in ("core", "mobile", "tv"):
+              source_root = root / module / "src"
+              if not source_root.exists():
+                  continue
+              for source_file in sorted(source_root.rglob("*.kt")):
+                  if any(part in {"build", ".gradle"} for part in source_file.parts):
+                      continue
+                  print(f"\\n===== UFB_SOURCE_FILE {source_file.relative_to(root)} =====")
+                  for line_number, line in enumerate(source_file.read_text(encoding="utf-8").splitlines(), 1):
+                      if line_number > 500:
+                          print(f"... truncated after 500 lines ({line_number} total)")
+                          break
+                      print(f"{line_number:04d}: {line}")
+          print("UFB_SOURCE_INSPECTION_END")
+
           for module in ("mobile", "tv"):
               build_file = root / module / "build.gradle.kts"
               source = build_file.read_text(encoding="utf-8")
