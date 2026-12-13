@@ -41,13 +41,23 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
          val deviceId = record.getString("deviceId")
          val encoded = record.getJSONArray("uris")
          require(encoded.length() in 1..MAX_SESSION_FILES) { "Повреждённая очередь: неверное число файлов" }
--        val uris = (0 until encoded.length()).map { Uri.parse(encoded.getString(it)) }
--        return deviceId to uris
-+    private fun clearSendQueue() {
+         val uris = (0 until encoded.length()).map { Uri.parse(encoded.getString(it)) }
+         return deviceId to uris
+     }
+ 
+     private fun clearSendQueue() {
+-        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit().remove(SEND_QUEUE_KEY).commit()
 +        val cleared = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE)
 +            .edit().remove(SEND_QUEUE_KEY).commit()
 +        check(cleared) { "Не удалось удалить сохранённую очередь из памяти телефона" }
-+    private fun renderSavedQueue() {
+     }
+ 
+     private fun renderSavedQueue() {
+-        val queue = runCatching { readSendQueue() }.getOrNull()
+-        queueStatus.text = if (queue == null) {
+-            "Сохранённая очередь: нет"
+-        } else {
+-            "Сохранённая очередь: ${queue.second.size} файл(ов). После перезапуска можно продолжить, если доступ к исходным файлам сохранён."
 +        val queueResult = runCatching { readSendQueue() }
 +        val queue = queueResult.getOrNull()
 +        queueStatus.text = when {
@@ -62,12 +72,10 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +                    "Сохранённая очередь: ${queue.second.size} файл(ов). Постоянные разрешения Android обнаружены; продолжение также зависит от доступности исходных документов."
 +                }
 +            }
-+        }
-+        resumeQueueButton.isEnabled = queue != null
+         }
+         resumeQueueButton.isEnabled = queue != null
      }
  
--    private fun clearSendQueue() {
--        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit().remove(SEND_QUEUE_KEY).commit()
 +    private fun countUrisWithoutPersistedReadGrant(uris: List<Uri>): Int {
 +        val persistedReadUris = contentResolver.persistedUriPermissions
 +            .asSequence()
@@ -75,18 +83,9 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +            .map { it.uri }
 +            .toSet()
 +        return uris.count { it.scheme == "content" && it !in persistedReadUris }
-     }
- 
--    private fun renderSavedQueue() {
--        val queue = runCatching { readSendQueue() }.getOrNull()
--        queueStatus.text = if (queue == null) {
-             "Сохранённая очередь: нет"
-         } else {
-             "Сохранённая очередь: ${queue.second.size} файл(ов). После перезапуска можно продолжить, если доступ к исходным файлам сохранён."
-         }
-         resumeQueueButton.isEnabled = queue != null
-     }
- 
++    }
++
++
      private fun resumeSavedQueue() {
          val queue = try { readSendQueue() } catch (error: Exception) {
              status.text = "Не удалось прочитать очередь: ${error.message ?: error.javaClass.simpleName}"
@@ -94,20 +93,11 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
          } ?: run {
              renderSavedQueue()
              status.text = "Сохранённой очереди нет."
--            return
--        }
--        val (deviceId, uris) = queue
--        val peer = discoveredPeers.values.firstOrNull { it.deviceId == deviceId }
--        if (peer == null) {
-+            .setPositiveButton("Очистить") { _, _ ->
-+                val clearResult = runCatching { clearSendQueue() }
-+                renderSavedQueue()
-+                status.text = if (clearResult.isSuccess) {
-+                    "Сохранённая очередь очищена."
-+                } else {
-+                    "Не удалось очистить очередь: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}"
-+                }
-+            }
+             return
+         }
+         val (deviceId, uris) = queue
+         val peer = discoveredPeers.values.firstOrNull { it.deviceId == deviceId }
+         if (peer == null) {
              status.text = "Сначала включите поиск устройств и дождитесь нужного сопряжённого телевизора. Очередь сохранена."
              if (discovery == null) toggleDiscovery()
              return
@@ -129,7 +119,13 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
              .setTitle("Очистить очередь?")
              .setMessage("Список файлов будет удалён с телефона. Уже принятые телевизором части файлов не удаляются.")
              .setPositiveButton("Очистить") { _, _ ->
-                 clearSendQueue()
+-                clearSendQueue()
++                val clearResult = runCatching { clearSendQueue() }
                  renderSavedQueue()
-                 status.text = "Сохранённая очередь очищена."
+-                status.text = "Сохранённая очередь очищена."
++                status.text = if (clearResult.isSuccess) {
++                    "Сохранённая очередь очищена."
++                } else {
++                    "Не удалось очистить очередь: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}"
++                }
              }
