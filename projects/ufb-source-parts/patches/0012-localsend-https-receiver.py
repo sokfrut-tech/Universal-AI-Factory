@@ -23,6 +23,8 @@ import java.net.BindException
 import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.net.MulticastSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -1032,6 +1034,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.BufferedInputStream
@@ -1056,6 +1059,8 @@ class LocalSendHttpsReceiverInstrumentedTest {
         val scenario = ActivityScenario.launch(TvMainActivity::class.java)
         val validFileName = "localsend-integration-${System.currentTimeMillis()}.txt"
         val badHashFileName = "localsend-bad-hash-${System.currentTimeMillis()}.txt"
+        val parallelFileOneName = "localsend-parallel-a-${System.currentTimeMillis()}.bin"
+        val parallelFileTwoName = "localsend-parallel-b-${System.currentTimeMillis()}.bin"
         try {
             scenario.onActivity { activity ->
                 val button = findButton(activity.window.decorView, "Запустить LocalSend HTTPS приём")
@@ -1133,6 +1138,79 @@ class LocalSendHttpsReceiverInstrumentedTest {
             assertEquals("A complete file with matching SHA-256 must be accepted", 200, uploaded.status)
             val stored = awaitPublishedFile(scenario, validFileName)
             assertArrayEquals("Published Downloads bytes must equal the sender bytes", payload, stored)
+
+            // The protocol allows multiple file uploads in parallel within one prepared session.
+            val parallelBytesA = ByteArray(128 * 1024) { (it * 17 % 251).toByte() }
+            val parallelBytesB = ByteArray(96 * 1024) { (it * 29 % 251).toByte() }
+            val parallelFiles = JSONObject()
+                .put(
+                    "parallel-a",
+                    JSONObject()
+                        .put("id", "parallel-a")
+                        .put("fileName", parallelFileOneName)
+                        .put("size", parallelBytesA.size)
+                        .put("fileType", "application/octet-stream")
+                        .put("sha256", sha256(parallelBytesA)),
+                )
+                .put(
+                    "parallel-b",
+                    JSONObject()
+                        .put("id", "parallel-b")
+                        .put("fileName", parallelFileTwoName)
+                        .put("size", parallelBytesB.size)
+                        .put("fileType", "application/octet-stream")
+                        .put("sha256", sha256(parallelBytesB)),
+                )
+            val parallelPrepared = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                JSONObject().put("info", senderInfo()).put("files", parallelFiles)
+                    .toString().toByteArray(Charsets.UTF_8),
+            )
+            assertEquals(200, parallelPrepared.status)
+            val parallelJson = JSONObject(parallelPrepared.body)
+            val parallelSession = parallelJson.getString("sessionId")
+            val parallelTokens = parallelJson.getJSONObject("files")
+            val startTogether = CountDownLatch(1)
+            val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+            val parallelStatuses = arrayOfNulls<Int>(2)
+            val parallelThreads = listOf(
+                Thread {
+                    try {
+                        startTogether.await()
+                        parallelStatuses[0] = request(
+                            client, config.port, "127.0.0.1",
+                            uploadPath(parallelSession, "parallel-a", parallelTokens.getString("parallel-a")),
+                            parallelBytesA,
+                            contentType = "application/octet-stream",
+                        ).status
+                    } catch (failure: Throwable) {
+                        failures += failure
+                    }
+                },
+                Thread {
+                    try {
+                        startTogether.await()
+                        parallelStatuses[1] = request(
+                            client, config.port, "127.0.0.1",
+                            uploadPath(parallelSession, "parallel-b", parallelTokens.getString("parallel-b")),
+                            parallelBytesB,
+                            contentType = "application/octet-stream",
+                        ).status
+                    } catch (failure: Throwable) {
+                        failures += failure
+                    }
+                },
+            )
+            parallelThreads.forEach { it.start() }
+            startTogether.countDown()
+            parallelThreads.forEach { it.join(20_000) }
+            assertTrue("Parallel upload workers must finish", parallelThreads.none { it.isAlive })
+            assertTrue("Parallel upload errors: ${failures.joinToString()}", failures.isEmpty())
+            assertEquals(200, parallelStatuses[0])
+            assertEquals(200, parallelStatuses[1])
+            assertArrayEquals(parallelBytesA, awaitPublishedFile(scenario, parallelFileOneName))
+            assertArrayEquals(parallelBytesB, awaitPublishedFile(scenario, parallelFileTwoName))
 
             // A checksum mismatch must return 422 and must never create a Downloads item.
             val badHashBody = prepareBody(
@@ -1238,10 +1316,20 @@ class LocalSendHttpsReceiverInstrumentedTest {
             assertEquals(200, info.status)
             assertEquals("https", JSONObject(info.body).getString("protocol"))
             assertFalse(JSONObject(info.body).getBoolean("download"))
+
+            val registration = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/register",
+                senderInfo().toString().toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Peer registration must return TV device information", 200, registration.status)
+            assertEquals("UFB Android TV", JSONObject(registration.body).getString("alias"))
         } finally {
             scenario.onActivity { activity ->
                 cleanupDownload(activity.contentResolver, validFileName)
                 cleanupDownload(activity.contentResolver, badHashFileName)
+                cleanupDownload(activity.contentResolver, parallelFileOneName)
+                cleanupDownload(activity.contentResolver, parallelFileTwoName)
             }
             scenario.close()
         }
