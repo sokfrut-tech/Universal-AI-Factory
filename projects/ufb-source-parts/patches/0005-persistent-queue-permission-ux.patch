@@ -1,7 +1,7 @@
 diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
 --- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
 +++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
-@@ -345,7 +345,11 @@
+@@ -345,8 +345,12 @@
                  } finally {
                      streams.forEach { runCatching { it.close() } }
                  }
@@ -23,7 +23,7 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +            .edit().remove(SEND_QUEUE_KEY).commit()
 +        check(cleared) { "Не удалось удалить сохранённую очередь из памяти телефона" }
      }
-@@ -386,9 +392,16 @@
+@@ -386,9 +392,26 @@
      private fun renderSavedQueue() {
 -        val queue = runCatching { readSendQueue() }.getOrNull()
 -        queueStatus.text = if (queue == null) {
@@ -47,9 +47,6 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
          }
          resumeQueueButton.isEnabled = queue != null
      }
-@@ -394,2 +409,11 @@
-         resumeQueueButton.isEnabled = queue != null
-     }
 +
 +    private fun countUrisWithoutPersistedReadGrant(uris: List<Uri>): Int {
 +        val persistedReadUris = contentResolver.persistedUriPermissions
@@ -59,7 +56,8 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +            .toSet()
 +        return uris.count { it.scheme == "content" && it !in persistedReadUris }
 +    }
-@@ -427,5 +451,9 @@
++
+@@ -428,5 +451,9 @@
              .setPositiveButton("Очистить") { _, _ ->
 -                clearSendQueue()
 +                val clearResult = runCatching { clearSendQueue() }
