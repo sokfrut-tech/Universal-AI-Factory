@@ -935,7 +935,7 @@ localsend_method = r'''    private fun startLocalSendReceiver() {
                 }
             },
             onState = { message ->
-                runOnUiThread { details.text = message }
+                runOnUiThread { status.text = message }
             },
             onFileComplete = { file ->
                 val saved = runCatching { publishInDownloads(file) }
@@ -974,6 +974,498 @@ activity_source = replace_once(
     "        runCatching { localSendReceiver?.close() }\n",
     "stop both receiver modes",
 )
+
+
+# Add a real Android instrumentation suite for the LocalSend listener. These tests run
+# against the actual Activity, AndroidKeyStore certificate, SSLServerSocket and MediaStore.
+activity_source = activity_source.replace(
+    "                runOnUiThread { details.text = message }",
+    "                runOnUiThread { status.text = message }",
+)
+if "runOnUiThread { status.text = message }" not in activity_source:
+    raise SystemExit(f"{activity}: LocalSend status callback must not overwrite the PIN details")
+
+gradle_file = root / "tv/build.gradle.kts"
+gradle_source = gradle_file.read_text(encoding="utf-8")
+runner_anchor = '        versionName = "0.12.0-dev"\n'
+if gradle_source.count(runner_anchor) != 1:
+    raise SystemExit(f"{gradle_file}: expected one base versionName to add instrumentation runner")
+gradle_source = gradle_source.replace(
+    runner_anchor,
+    runner_anchor + '        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n',
+    1,
+)
+dependency_anchor = '    implementation("com.google.zxing:core:3.5.3")\n'
+if gradle_source.count(dependency_anchor) != 1:
+    raise SystemExit(f"{gradle_file}: expected one ZXing dependency anchor")
+gradle_source = gradle_source.replace(
+    dependency_anchor,
+    dependency_anchor
+    + '\n    androidTestImplementation("androidx.test:core:1.6.1")\n'
+    + '    androidTestImplementation("androidx.test:runner:1.6.2")\n'
+    + '    androidTestImplementation("androidx.test:rules:1.6.1")\n'
+    + '    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n',
+    1,
+)
+gradle_file.write_text(gradle_source, encoding="utf-8")
+
+test_file = root / "tv/src/androidTest/java/ru/ufb/tv/LocalSendHttpsReceiverInstrumentedTest.kt"
+test_file.parent.mkdir(parents=True, exist_ok=True)
+TEST_SOURCE = r'''package ru.ufb.tv
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.Environment
+import android.provider.BaseColumns
+import android.provider.MediaStore
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+@RunWith(AndroidJUnit4::class)
+class LocalSendHttpsReceiverInstrumentedTest {
+    private data class HttpResponse(val status: Int, val body: String)
+    private data class ConnectionConfig(val port: Int, val pin: String, val fingerprint: String)
+
+    @Test
+    fun localSendHttpsReceiver_enforcesPinTokenIpChecksumAndPublishesVerifiedFiles() {
+        val scenario = ActivityScenario.launch(TvMainActivity::class.java)
+        val validFileName = "localsend-integration-${System.currentTimeMillis()}.txt"
+        val badHashFileName = "localsend-bad-hash-${System.currentTimeMillis()}.txt"
+        try {
+            scenario.onActivity { activity ->
+                val button = findButton(activity.window.decorView, "Запустить LocalSend HTTPS приём")
+                assertNotNull("LocalSend start button is missing", button)
+                button!!.performClick()
+            }
+
+            val config = awaitConnectionConfig(scenario)
+            val client = testSslContext()
+            val payload = "LocalSend v2.2 over pinned HTTPS".toByteArray(Charsets.UTF_8)
+            val payloadHash = sha256(payload)
+            val validBody = prepareBody("valid-file-01", validFileName, payload.size.toLong(), payloadHash)
+
+            // Four wrong PINs must return 401; the fifth must be rate-limited with 429.
+            repeat(4) {
+                val response = request(
+                    client, config.port, "127.0.0.3",
+                    "/api/localsend/v2/prepare-upload?pin=000000",
+                    validBody.toByteArray(Charsets.UTF_8),
+                )
+                assertEquals("Wrong PIN must be rejected", 401, response.status)
+            }
+            val blocked = request(
+                client, config.port, "127.0.0.3",
+                "/api/localsend/v2/prepare-upload?pin=000000",
+                validBody.toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Excessive PIN attempts must be rate-limited", 429, blocked.status)
+
+            val prepared = request(
+                client,
+                config.port,
+                "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                validBody.toByteArray(Charsets.UTF_8),
+                expectContinue = true,
+                expectedFingerprint = config.fingerprint,
+            )
+            assertEquals("Valid PIN must create a session", 200, prepared.status)
+            val preparation = JSONObject(prepared.body)
+            val sessionId = preparation.getString("sessionId")
+            val token = preparation.getJSONObject("files").getString("valid-file-01")
+
+            val invalidToken = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(sessionId, "valid-file-01", "not-the-token"),
+                payload,
+            )
+            assertEquals("A forged file token must be rejected", 403, invalidToken.status)
+
+            val otherIp = request(
+                client, config.port, "127.0.0.2",
+                uploadPath(sessionId, "valid-file-01", token),
+                payload,
+            )
+            assertEquals("A session must be bound to the preparing sender IP", 403, otherIp.status)
+
+            val wrongLength = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(sessionId, "valid-file-01", token),
+                payload,
+                declaredLength = payload.size - 1,
+                sendBody = false,
+            )
+            assertEquals("Upload Content-Length must match metadata", 400, wrongLength.status)
+
+            val uploaded = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(sessionId, "valid-file-01", token),
+                payload,
+                expectContinue = true,
+                expectedFingerprint = config.fingerprint,
+                contentType = "application/octet-stream",
+            )
+            assertEquals("A complete file with matching SHA-256 must be accepted", 200, uploaded.status)
+            val stored = awaitPublishedFile(scenario, validFileName)
+            assertArrayEquals("Published Downloads bytes must equal the sender bytes", payload, stored)
+
+            // A checksum mismatch must return 422 and must never create a Downloads item.
+            val badHashBody = prepareBody(
+                "bad-hash-file",
+                badHashFileName,
+                payload.size.toLong(),
+                "0".repeat(64),
+            )
+            val badPrepared = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                badHashBody.toByteArray(Charsets.UTF_8),
+            )
+            assertEquals(200, badPrepared.status)
+            val badJson = JSONObject(badPrepared.body)
+            val badSession = badJson.getString("sessionId")
+            val badToken = badJson.getJSONObject("files").getString("bad-hash-file")
+            val checksumRejected = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(badSession, "bad-hash-file", badToken),
+                payload,
+                contentType = "application/octet-stream",
+            )
+            assertEquals("A mismatched SHA-256 must return 422", 422, checksumRejected.status)
+            assertFalse("Checksum-rejected file must not be published", mediaStoreContains(scenario, badHashFileName))
+            assertEquals(
+                "The failed upload session should remain cancellable",
+                200,
+                request(
+                    client, config.port, "127.0.0.1",
+                    "/api/localsend/v2/cancel?sessionId=${badSession}",
+                    ByteArray(0),
+                ).status,
+            )
+
+            // Unsafe client filenames are rejected before a session is created.
+            val unsafeBody = prepareBody("unsafe-file", "../escape.txt", 1L, null)
+            val unsafe = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                unsafeBody.toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Path-like names must be rejected", 400, unsafe.status)
+
+            // Oversized files must be rejected before staging or allocating file buffers.
+            val tooLargeBody = prepareBody(
+                "oversized-file",
+                "too-large.bin",
+                2L * 1024L * 1024L * 1024L + 1L,
+                null,
+            )
+            val tooLarge = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                tooLargeBody.toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Files above the receiver limit must be rejected", 413, tooLarge.status)
+
+            // LocalSend's v2 contract defines 204 when there is no file to transfer.
+            val empty = JSONObject()
+                .put("info", senderInfo())
+                .put("files", JSONObject())
+            val noFiles = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                empty.toString().toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("An empty file map must return 204", 204, noFiles.status)
+
+            // Cancellation invalidates the session token before any upload is accepted.
+            val cancelName = "localsend-cancel-${System.currentTimeMillis()}.txt"
+            val cancelBody = prepareBody("cancel-file", cancelName, payload.size.toLong(), payloadHash)
+            val cancelPrepared = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                cancelBody.toByteArray(Charsets.UTF_8),
+            )
+            assertEquals(200, cancelPrepared.status)
+            val cancelJson = JSONObject(cancelPrepared.body)
+            val cancelSession = cancelJson.getString("sessionId")
+            val cancelToken = cancelJson.getJSONObject("files").getString("cancel-file")
+            assertEquals(
+                200,
+                request(
+                    client, config.port, "127.0.0.1",
+                    "/api/localsend/v2/cancel?sessionId=${cancelSession}",
+                    ByteArray(0),
+                ).status,
+            )
+            val cancelledUpload = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(cancelSession, "cancel-file", cancelToken),
+                payload,
+            )
+            assertEquals("Cancelled session tokens must not remain usable", 409, cancelledUpload.status)
+
+            val info = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/info",
+                ByteArray(0),
+                method = "GET",
+            )
+            assertEquals(200, info.status)
+            assertEquals("https", JSONObject(info.body).getString("protocol"))
+            assertFalse(JSONObject(info.body).getBoolean("download"))
+        } finally {
+            scenario.onActivity { activity ->
+                cleanupDownload(activity.contentResolver, validFileName)
+                cleanupDownload(activity.contentResolver, badHashFileName)
+            }
+            scenario.close()
+        }
+    }
+
+    private fun senderInfo(): JSONObject = JSONObject()
+        .put("alias", "UFB LocalSend Instrumented Test")
+        .put("version", "2.2")
+        .put("deviceModel", "Android TV Emulator")
+        .put("deviceType", "mobile")
+        .put("fingerprint", "ignored-in-https-mode")
+        .put("port", 53317)
+        .put("protocol", "https")
+        .put("download", false)
+
+    private fun prepareBody(fileId: String, fileName: String, size: Long, sha256: String?): String {
+        val metadata = JSONObject()
+            .put("id", fileId)
+            .put("fileName", fileName)
+            .put("size", size)
+            .put("fileType", "text/plain")
+        if (sha256 != null) metadata.put("sha256", sha256)
+        return JSONObject()
+            .put("info", senderInfo())
+            .put("files", JSONObject().put(fileId, metadata))
+            .toString()
+    }
+
+    private fun uploadPath(sessionId: String, fileId: String, token: String): String =
+        "/api/localsend/v2/upload?sessionId=${sessionId}&fileId=${fileId}&token=${token}"
+
+    private fun testSslContext(): SSLContext {
+        val trustAll = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        return SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+        }
+    }
+
+    private fun request(
+        context: SSLContext,
+        port: Int,
+        sourceIp: String,
+        path: String,
+        body: ByteArray,
+        method: String = "POST",
+        expectContinue: Boolean = false,
+        declaredLength: Int? = null,
+        sendBody: Boolean = true,
+        expectedFingerprint: String? = null,
+        contentType: String = "application/json",
+    ): HttpResponse {
+        val socket = context.socketFactory.createSocket() as SSLSocket
+        socket.bind(InetSocketAddress(InetAddress.getByName(sourceIp), 0))
+        socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 10_000)
+        socket.soTimeout = 10_000
+        socket.use { tls ->
+            tls.startHandshake()
+            val peerCertificate = tls.session.peerCertificates.first() as X509Certificate
+            if (expectedFingerprint != null) {
+                assertEquals(
+                    "The HTTPS certificate must match the fingerprint displayed by the TV",
+                    expectedFingerprint.lowercase().replace(":", ""),
+                    sha256(peerCertificate.encoded),
+                )
+            }
+            val headers = buildString {
+                append("$method $path HTTP/1.1\r\n")
+                append("Host: 127.0.0.1:$port\r\n")
+                append("Content-Type: ").append(contentType).append("\r\n")
+                append("Content-Length: ").append(declaredLength ?: body.size).append("\r\n")
+                if (expectContinue) append("Expect: 100-continue\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            tls.outputStream.write(headers.toByteArray(Charsets.US_ASCII))
+            tls.outputStream.flush()
+            val input = BufferedInputStream(tls.inputStream)
+            if (expectContinue) {
+                val interim = readResponse(input)
+                assertEquals("Server must acknowledge Expect: 100-continue", 100, interim.status)
+            }
+            if (sendBody && body.isNotEmpty()) {
+                tls.outputStream.write(body)
+                tls.outputStream.flush()
+            }
+            return readResponse(input)
+        }
+    }
+
+    private fun readResponse(input: BufferedInputStream): HttpResponse {
+        val statusLine = readLine(input) ?: error("Missing HTTP response status")
+        val status = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+            ?: error("Malformed HTTP status line: $statusLine")
+        var contentLength = 0
+        while (true) {
+            val line = readLine(input) ?: error("Incomplete HTTP response headers")
+            if (line.isEmpty()) break
+            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                contentLength = line.substringAfter(':').trim().toInt()
+            }
+        }
+        val bytes = ByteArray(contentLength)
+        var offset = 0
+        while (offset < bytes.size) {
+            val count = input.read(bytes, offset, bytes.size - offset)
+            if (count < 0) error("Truncated HTTP response body")
+            offset += count
+        }
+        return HttpResponse(status, String(bytes, Charsets.UTF_8))
+    }
+
+    private fun readLine(input: BufferedInputStream): String? {
+        val bytes = ByteArrayOutputStream()
+        while (true) {
+            val next = input.read()
+            if (next < 0) return if (bytes.size() == 0) null else String(bytes.toByteArray(), Charsets.US_ASCII)
+            if (next == 10) break
+            if (next != 13) bytes.write(next)
+            if (bytes.size() > 16 * 1024) error("HTTP line exceeds test limit")
+        }
+        return String(bytes.toByteArray(), Charsets.US_ASCII)
+    }
+
+    private fun awaitConnectionConfig(scenario: ActivityScenario<TvMainActivity>): ConnectionConfig {
+        val deadline = System.currentTimeMillis() + 30_000
+        var latest = ""
+        while (System.currentTimeMillis() < deadline) {
+            scenario.onActivity { activity ->
+                latest = readDetails(activity)
+            }
+            val pin = Regex("PIN: (\\d{6})").find(latest)?.groupValues?.get(1)
+            val port = Regex("https://[^\\s:]+:(\\d+)").find(latest)?.groupValues?.get(1)?.toIntOrNull()
+            val fingerprint = Regex("TLS SHA-256: ([0-9a-fA-F:]{64,95})").find(latest)?.groupValues?.get(1)
+            if (pin != null && port != null && fingerprint != null) {
+                return ConnectionConfig(port, pin, fingerprint.lowercase().replace(":", ""))
+            }
+            Thread.sleep(100)
+        }
+        error("LocalSend receiver did not expose its PIN/certificate details. Last text: $latest")
+    }
+
+    private fun readDetails(activity: TvMainActivity): String {
+        val field = TvMainActivity::class.java.getDeclaredField("details")
+        field.isAccessible = true
+        return (field.get(activity) as TextView).text.toString()
+    }
+
+    private fun findButton(root: View, text: String): Button? {
+        if (root is Button && root.text.toString() == text) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                findButton(root.getChildAt(index), text)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun awaitPublishedFile(
+        scenario: ActivityScenario<TvMainActivity>,
+        fileName: String,
+    ): ByteArray {
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            var bytes: ByteArray? = null
+            scenario.onActivity { activity ->
+                queryDownload(activity.contentResolver, fileName)?.let { uri ->
+                    bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }
+            }
+            if (bytes != null) return bytes!!
+            Thread.sleep(100)
+        }
+        error("Verified LocalSend file was not published to Downloads: $fileName")
+    }
+
+    private fun mediaStoreContains(
+        scenario: ActivityScenario<TvMainActivity>,
+        fileName: String,
+    ): Boolean {
+        var found = false
+        scenario.onActivity { activity ->
+            found = queryDownload(activity.contentResolver, fileName) != null
+        }
+        return found
+    }
+
+    private fun queryDownload(resolver: ContentResolver, fileName: String): Uri? {
+        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/Universal File Bridge/"
+        val selection = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " +
+            MediaStore.MediaColumns.RELATIVE_PATH + "=?"
+        return resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(BaseColumns._ID),
+            selection,
+            arrayOf(fileName, relativePath),
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) null
+            else Uri.withAppendedPath(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                cursor.getLong(0).toString(),
+            )
+        }
+    }
+
+    private fun cleanupDownload(resolver: ContentResolver, fileName: String) {
+        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/Universal File Bridge/"
+        val selection = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " +
+            MediaStore.MediaColumns.RELATIVE_PATH + "=?"
+        resolver.delete(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            selection,
+            arrayOf(fileName, relativePath),
+        )
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+}
+'''
+
+test_file.write_text(TEST_SOURCE, encoding="utf-8")
 
 # Refuse to write an implementation missing any mandatory safety boundary.
 required_tokens = (
