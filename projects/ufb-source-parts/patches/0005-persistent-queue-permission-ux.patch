@@ -1,7 +1,7 @@
 diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
 --- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
 +++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
-@@ -350,9 +350,13 @@
+@@ -345,7 +345,11 @@
                  } finally {
                      streams.forEach { runCatching { it.close() } }
                  }
@@ -16,14 +16,14 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +                        "Передача завершена, но очередь не удалена: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}. Её можно очистить вручную."
 +                    }
                  }
-@@ -382,14 +386,26 @@
+@@ -382,3 +386,5 @@
      private fun clearSendQueue() {
 -        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit().remove(SEND_QUEUE_KEY).commit()
 +        val cleared = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE)
 +            .edit().remove(SEND_QUEUE_KEY).commit()
 +        check(cleared) { "Не удалось удалить сохранённую очередь из памяти телефона" }
      }
- 
+@@ -386,9 +392,16 @@
      private fun renderSavedQueue() {
 -        val queue = runCatching { readSendQueue() }.getOrNull()
 -        queueStatus.text = if (queue == null) {
@@ -47,7 +47,10 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
          }
          resumeQueueButton.isEnabled = queue != null
      }
- 
+@@ -394,2 +409,11 @@
+         resumeQueueButton.isEnabled = queue != null
+     }
++
 +    private fun countUrisWithoutPersistedReadGrant(uris: List<Uri>): Int {
 +        val persistedReadUris = contentResolver.persistedUriPermissions
 +            .asSequence()
@@ -56,9 +59,7 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +            .toSet()
 +        return uris.count { it.scheme == "content" && it !in persistedReadUris }
 +    }
-+
-@@ -427,7 +443,13 @@
-             .setMessage("Список файлов будет удалён с телефона. Уже принятые телевизором части файлов не удаляются.")
+@@ -427,5 +451,9 @@
              .setPositiveButton("Очистить") { _, _ ->
 -                clearSendQueue()
 +                val clearResult = runCatching { clearSendQueue() }
