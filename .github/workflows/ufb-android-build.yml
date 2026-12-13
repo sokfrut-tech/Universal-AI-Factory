@@ -164,7 +164,7 @@ jobs:
               raise SystemExit(f"{mobile_activity}: queue clearing must remain on the success path, not the pause/error path")
           if "sendInProgress.set(false)" not in send_method[pause_catch:]:
               raise SystemExit(f"{mobile_activity}: send state is not released after pause/error")
-          if "sendCancellationRequested.set(false)" not in send_method or "sendCancellationRequested.set(true)" not in mobile_source:
+          if "sendCancellationRequested.set(false)" not in send_method or "sendCancellationRequested.compareAndSet(false, true)" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: pause cancellation state is not initialized and activated")
           if "digestUri(uri) { sendCancellationRequested.get() }" not in send_method:
               raise SystemExit(f"{mobile_activity}: file hashing must observe pause requests")
