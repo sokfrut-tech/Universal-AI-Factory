@@ -152,3 +152,17 @@ Official manifest, changelog, release and Play listing reviewed:
 - https://github.com/localsend/localsend/blob/main/app/android/app/src/main/AndroidManifest.xml
 - https://localsend.org/changelog
 - https://play.google.com/store/apps/details?id=org.localsend.localsend_app
+
+
+## Lowest-risk integration already available in UFB: Android Sharesheet → LocalSend
+
+The current UFB phone source already implements a generic system-share action:
+- It creates `Intent.ACTION_SEND` for one URI and `Intent.ACTION_SEND_MULTIPLE` for a batch.
+- It adds `EXTRA_STREAM`, a `ClipData`, and `FLAG_GRANT_READ_URI_PERMISSION`.
+- It launches the Android chooser with `Intent.createChooser(...)`.
+
+The official LocalSend Android manifest registers both `android.intent.action.SEND` and `android.intent.action.SEND_MULTIPLE` for `*/*`. Therefore, once the official LocalSend app is installed on OPPO, the existing UFB button **«Открыть системное меню обмена (OPPO Share и другие)»** can hand selected files to LocalSend through Android's standard contract. LocalSend then handles peer discovery, receiver acceptance and transfer to the LocalSend app on KIVI.
+
+This is the first route to test because it requires **no new UFB transport implementation or dependency**. It is an OS-level app handoff, not the UFB TLS transfer engine. It still needs a physical test to confirm that ColorOS displays LocalSend in the chooser for both one-file and multi-file sends and that KIVI accepts the transfer.
+
+If users require a single UFB-branded receive UI without a separate LocalSend application on KIVI, the second-stage integration is a dedicated LocalSend v2.2 HTTPS upload listener inside UFB TV. Keep it optional and separate from the existing resumable TLS endpoint.
