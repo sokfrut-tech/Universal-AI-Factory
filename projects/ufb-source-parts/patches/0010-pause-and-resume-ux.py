@@ -46,11 +46,19 @@ replacements = (
         "    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>, persistQueue: Boolean = true) {\n",
     ),
     (
+        "        val deviceId = peer.deviceId ?: run {\n"
+        "            status.text = \"Приёмник не передал идентификатор устройства.\"\n"
+        "            return\n"
+        "        }\n"
         "        val nowSeconds = System.currentTimeMillis() / 1000L\n",
+        "        val deviceId = peer.deviceId ?: run {\n"
+        "            status.text = \"Приёмник не передал идентификатор устройства.\"\n"
+        "            return\n"
+        }\n"
         "        if (sendInProgress.get()) {\n"
         "            status.text = \"Предыдущая передача ещё останавливается. Повторите после её завершения.\"\n"
         "            return\n"
-        "        }\n"
+        }\n"
         "        val nowSeconds = System.currentTimeMillis() / 1000L\n",
     ),
     (
