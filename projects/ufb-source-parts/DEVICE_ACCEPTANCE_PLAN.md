@@ -1,0 +1,55 @@
+# Universal File Bridge — device acceptance plan
+
+Scope: validate the first usable transfer direction, OPPO Android phone → KIVI Android TV, on one local Wi‑Fi network. This checklist is intentionally separate from CI: a green hosted build does not prove compatibility with the physical TV.
+
+## Hardware profile to verify
+
+- Sender: OPPO Find X6 Pro, Android / ColorOS as installed on the device.
+- Receiver: KIVI 55U79OLW, Android TV 11, kernel 4.9.243+, build RT08.260427.001.
+- Network: both clients on the same Wi‑Fi LAN; client/AP isolation must be disabled.
+- The TV CPU ABI, available RAM, and vendor-specific package installer behaviour are not assumed. Record them during the first TV-side check.
+
+## Install
+
+1. Download `mobile-debug.apk` and `tv-debug.apk` from the same CI draft release. Do not mix APKs from different builds.
+2. Install `tv-debug.apk` on KIVI using its file manager and a USB drive, or by ADB after enabling the TV's developer/network debugging options. Android 11 wireless ADB pairing uses the address and pairing port displayed by the TV; do not assume port 5555.
+3. Install `mobile-debug.apk` on OPPO. Allow the camera permission when scanning the TV pairing QR.
+4. These are debug-signed builds, intended for controlled acceptance testing, not a Play Store or production-signed release.
+
+## Basic transfer
+
+1. Connect the phone and TV to the same Wi‑Fi network.
+2. Open UFB TV, start the receiver, and keep its pairing QR visible. The offer lasts 120 seconds and is intended for one authenticated batch of at most 16 files.
+3. Open UFB Mobile on OPPO, scan the TV QR, and select files in the system document picker. The OPPO Share sheet is an alternative for one-off sends.
+4. Confirm the sender reports receiver-acknowledged bytes, not merely bytes read locally.
+5. On KIVI, verify the completed files in `Downloads/Universal File Bridge`. Compare at least one source/received SHA-256 digest.
+6. Repeat with a zero-byte file, a file larger than one transfer chunk, Unicode names, and a duplicate destination filename.
+
+## Queue and recovery
+
+1. Select files using the system document picker and confirm the app reports a saved queue.
+2. Verify whether Android retained read grants for every selected content URI. The app warns when one or more grants are absent.
+3. Start a transfer, interrupt the app or Wi‑Fi during a file, then reopen UFB Mobile.
+4. Start TV receiver/discovery again if needed, find the same paired receiver, and press “Продолжить сохранённую очередь”.
+5. Confirm the receiver resumes from its durable checkpoint and validates each chunk and the final file SHA-256.
+6. Confirm the queue is cleared only after all files are confirmed. If cleanup fails, the app must report that the queue remains.
+7. Clear a test queue manually and verify that this removes queue metadata only; it must not delete partial receiver data.
+
+Important: the persistent queue stores SAF URI references, not copies of source file contents. Resume after process restart depends on the source document still existing and Android retaining the corresponding permission. For a provider that does not grant persistable access, use the app's document picker again before relying on restart recovery.
+
+## Negative and network tests
+
+- Expired QR offer is rejected.
+- Wrong pairing secret and mismatched certificate pin are rejected before accepting a manifest.
+- A device on a different Wi‑Fi/LAN cannot be discovered as a local peer.
+- A batch above 16 files is rejected before transfer.
+- Corrupt chunk checksum and incorrect whole-file digest do not produce a completed destination file.
+- A disconnected transfer retains receiver checkpoint data for a later retry.
+
+## Release gate
+
+CI currently covers portable protocol self-tests, both Android Gradle APK builds, APK package identifiers, the QR scanner manifest entry, and Factory Task Evidence v1. Physical acceptance remains pending until this checklist is run on the actual OPPO and KIVI devices. Record device firmware, TV ABI, installation path, results, and any logs before calling the TV compatibility verified.
+
+## Current product boundary
+
+The current release is one-way (OPPO → Android TV). Folder recursion, TV → phone sending, background service transfer, pause/cancel UI, and Windows/Linux clients are not yet part of the v0.12.x acceptance scope.
