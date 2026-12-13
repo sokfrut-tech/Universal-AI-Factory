@@ -40,11 +40,17 @@ jobs:
           set -o pipefail
           test "$LICENSE_STATUS" -eq 0
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-      - name: Provision Gradle 8.9
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
-        with:
-          gradle-version: "8.9"
-          cache-provider: basic
+      - name: Provision Gradle 8.9 from official distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIST="$RUNNER_TEMP/gradle-8.9-bin.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$DIST"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $DIST" | sha256sum --check
+          unzip -q "$DIST" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+          gradle --version
       - name: Confirm GitHub-hosted runner starts
         shell: bash
         run: |
