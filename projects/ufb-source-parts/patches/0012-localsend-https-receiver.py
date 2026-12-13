@@ -483,11 +483,14 @@ class LocalSendHttpsReceiver(
                 throw ProtocolFailure(500, "Cannot finalize verified staging file")
             }
             file.temporaryFile = null
-            file.completed.set(true)
 
             val result = runCatching { onFileComplete(finalFile) }
                 .getOrElse { "Файл проверен, но не опубликован: " + finalFile.absolutePath }
             if (result.startsWith("Downloads/")) runCatching { finalFile.delete() }
+            // Mark the file complete only after Downloads publication has returned. LocalSend
+            // permits parallel uploads; otherwise another finishing thread could delete the
+            // staging directory while this file is still being published.
+            file.completed.set(true)
             onState("LocalSend: " + result)
 
             if (current.files.values.all { it.completed.get() }) {
