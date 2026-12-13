@@ -102,6 +102,14 @@ jobs:
               raise SystemExit("fresh-QR resume overlay failed:\\n" + result.stdout + result.stderr)
           print(result.stdout.strip())
 
+          pause_overlay = patch_dir / "0010-pause-and-resume-ux.py"
+          if not pause_overlay.is_file():
+              raise SystemExit(f"missing UFB overlay script: {pause_overlay}")
+          result = subprocess.run(["python3", str(pause_overlay), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("pause/resume UX overlay failed:\\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
           nsd = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           nsd_source = nsd.read_text(encoding="utf-8")
           if 'setAttribute("device", deviceId)' not in nsd_source:
@@ -140,6 +148,22 @@ jobs:
               raise SystemExit(f"{mobile_activity}: fresh QR validation must happen before the sender queue is persisted")
           if send_method.index("freshOfferExpiry <= System.currentTimeMillis() / 1000L") > send_method.index("TlsContexts.pinnedClientContext"):
               raise SystemExit(f"{mobile_activity}: QR expiry must be rechecked before network connection")
+          for required in ("pauseActiveTransfer()", "activeSendSocket?.close()", "sendCancellationRequested", "sendInProgress", "Приостановить и сохранить очередь", "Передача приостановлена. Очередь и подтверждённый прогресс сохранены.", "CancellationException"):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: safe pause/resume UI is missing {required}")
+          pause_method_start = mobile_source.index("private fun pauseActiveTransfer()")
+          pause_method_end = mobile_source.index("private fun sendFilesToPeer(", pause_method_start)
+          if "activeSendSocket?.close()" not in mobile_source[pause_method_start:pause_method_end]:
+              raise SystemExit(f"{mobile_activity}: pause must close the active TLS socket")
+          send_method_start = mobile_source.index("private fun sendFilesToPeer(")
+          send_method_end = mobile_source.index("private fun saveSendQueue(", send_method_start)
+          send_method = mobile_source[send_method_start:send_method_end]
+          success_clear = send_method.index("val clearResult = runCatching { clearSendQueue() }")
+          pause_catch = send_method.index("val wasPaused = sendCancellationRequested.get()")
+          if success_clear > pause_catch:
+              raise SystemExit(f"{mobile_activity}: queue clearing must remain on the success path, not the pause/error path")
+          if "sendInProgress.set(false)" not in send_method[pause_catch:]:
+              raise SystemExit(f"{mobile_activity}: send state is not released after pause/error")
           tv_nsd_file = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           tv_nsd_source = tv_nsd_file.read_text(encoding="utf-8")
           tv_manifest = root / "tv/src/main/AndroidManifest.xml"
@@ -177,10 +201,10 @@ jobs:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionCode")
               if source.count('versionName = "0.12.0-dev"') != 1:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionName")
-              source = source.replace("versionCode = 12", "versionCode = 20", 1)
-              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.8-dev"', 1)
+              source = source.replace("versionCode = 12", "versionCode = 21", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.9-dev"', 1)
               build_file.write_text(source, encoding="utf-8")
-              print(f"UFB {module} app version: 20 / 0.12.8-dev")
+              print(f"UFB {module} app version: 21 / 0.12.9-dev")
 
           def replace_once(relative_path, old, new):
               path = root / relative_path
@@ -189,16 +213,20 @@ jobs:
                   raise SystemExit(f"{path}: expected exactly one occurrence of {old!r}")
               path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
-          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.8-dev")
-          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.8-dev")
-          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.8-dev")
-          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.8-dev")
-          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.8-dev — validation report")
+          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.9-dev")
+          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.9-dev")
+          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.9-dev")
+          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.9-dev")
+          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.9-dev — validation report")
 
           with (root / "README.md").open("a", encoding="utf-8") as stream:
               stream.write(chr(10) * 2 + "- Added a bundled, on-device ZXing QR scanner. QR contents are processed locally; no cloud scanner or Play Services model download is used." + chr(10))
           with (root / "docs/PAIRING_QR_V1.md").open("a", encoding="utf-8") as stream:
               stream.write(chr(10) * 2 + "The phone app now includes **Сканировать QR-код телевизора**, powered by the bundled ZXing scanner. The QR payload remains on-device and is passed to the existing strict UFB pairing parser." + chr(10))
+          with (root / "README.md").open("a", encoding="utf-8") as stream:
+              stream.write(chr(10) * 2 + "- Added a pause control. Closing the active TLS connection interrupts the current session while preserving the sender queue and receiver checkpoint; resuming requires a fresh TV QR." + chr(10))
+          with (root / "docs/PAIRING_QR_V1.md").open("a", encoding="utf-8") as stream:
+              stream.write(chr(10) * 2 + "The phone can pause an active transfer by closing its TLS socket. The sender queue remains saved and the receiver retains committed chunks; resume starts a new authenticated session with a freshly scanned TV QR and continues from the receiver ACK offset." + chr(10))
 
           PY
 
@@ -302,7 +330,7 @@ jobs:
           record = {
               "contract": "factory.task-verification",
               "contract_version": 1,
-              "task_id": "UFB-0.12.8-ANDROID-CI",
+              "task_id": "UFB-0.12.9-ANDROID-CI",
               "project_id": "UNIVERSAL_FILE_BRIDGE",
               "repository": os.environ["GITHUB_REPOSITORY"],
               "base_commit": os.environ["BASE_SHA"],
@@ -364,7 +392,7 @@ jobs:
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          TAG="ufb-v0.12.8-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          TAG="ufb-v0.12.9-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" \
             projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk \
             projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk \
@@ -373,8 +401,8 @@ jobs:
             --draft \
             --prerelease \
             --target "$TARGET_SHA" \
-            --title "Universal File Bridge v0.12.8-dev — CI build ${GITHUB_RUN_NUMBER}" \
-            --notes "Universal File Bridge v0.12.8-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. Saved-queue resume guidance instructs the user to scan the current TV QR after an expired or consumed pairing offer. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
+            --title "Universal File Bridge v0.12.9-dev — CI build ${GITHUB_RUN_NUMBER}" \
+            --notes "Universal File Bridge v0.12.9-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. Saved-queue resume guidance instructs the user to scan the current TV QR after an expired or consumed pairing offer. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
           echo "Draft release: $RELEASE_URL"
@@ -383,5 +411,5 @@ jobs:
             echo "### Installable APKs"
             echo "Draft release (requires repository access): $RELEASE_URL"
             echo
-            echo "Target source commit: `$TARGET_SHA`"
+            echo "Target source commit: \`$TARGET_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
