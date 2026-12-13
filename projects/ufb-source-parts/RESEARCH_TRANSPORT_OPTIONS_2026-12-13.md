@@ -129,3 +129,26 @@ Sources:
 - https://github.com/localsend/localsend/blob/main/app/android/app/src/main/AndroidManifest.xml
 - https://localsend.org/changelog
 - https://github.com/localsend/protocol/blob/main/README.md
+
+
+## Practical Android TV availability check
+
+The Google Play listing for the official package `org.localsend.localsend_app` is:
+https://play.google.com/store/apps/details?id=org.localsend.localsend_app
+
+The Play listing says “Android TV fixes”. It includes a user review describing installation on an Android TV and successful phone-to-TV file transfer; the developer replied that the TV control-navigation issue was fixed in v1.19.1. Treat this as corroborating user evidence, not a guarantee for every firmware.
+
+Official GitHub release v1.19.1 was published 2026-12-11. Its assets include:
+- Android ARM32 APK SHA-256: `a58b36731b6a93b33c25519dfc3843b30a6c84ea49c0867f4fbfde759e122354`
+- Android ARM64 APK SHA-256: `9e392521bab55d38a893b506da66700a5712b874fea63182932ed0b8aa8ccf2d`
+- Android Google Play APK SHA-256: `3ea72a4b691bd0feb576d010541b82300547673e0ac854e6f5d20a906e123060`
+
+Official release page:
+https://github.com/localsend/localsend/releases/tag/v1.19.1
+
+Prefer installing from Google Play on both OPPO and KIVI because it chooses the correct package variant and maintains updates. Only sideload an official APK when Play Store is not available, and choose the correct CPU ABI after checking it on the TV. The UFB project has not yet measured KIVI's ABI.
+
+Official manifest, changelog, release and Play listing reviewed:
+- https://github.com/localsend/localsend/blob/main/app/android/app/src/main/AndroidManifest.xml
+- https://localsend.org/changelog
+- https://play.google.com/store/apps/details?id=org.localsend.localsend_app
