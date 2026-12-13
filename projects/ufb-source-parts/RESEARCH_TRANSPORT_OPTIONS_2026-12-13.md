@@ -166,3 +166,22 @@ The official LocalSend Android manifest registers both `android.intent.action.SE
 This is the first route to test because it requires **no new UFB transport implementation or dependency**. It is an OS-level app handoff, not the UFB TLS transfer engine. It still needs a physical test to confirm that ColorOS displays LocalSend in the chooser for both one-file and multi-file sends and that KIVI accepts the transfer.
 
 If users require a single UFB-branded receive UI without a separate LocalSend application on KIVI, the second-stage integration is a dedicated LocalSend v2.2 HTTPS upload listener inside UFB TV. Keep it optional and separate from the existing resumable TLS endpoint.
+
+## Implementation update — UFB LocalSend v2 HTTPS receiver
+
+The research recommendation has now been implemented as a separate optional Android TV receive mode in the UFB source overlay `0012-localsend-https-receiver.py`. This is a new inbound transport, not a replacement for the existing UFB pinned-TLS protocol.
+
+The TV mode:
+- creates a TLS-only HTTPS listener using the persisted UFB Android certificate identity and advertises its SHA-256 fingerprint;
+- announces the TV over UDP multicast `224.0.0.167:53317`, listens for peer announcements, and responds with its HTTPS LocalSend device metadata;
+- binds TCP to LocalSend's default `53317` when available and announces an ephemeral port if that TCP port is occupied;
+- displays a fresh six-digit PIN on the TV for the 15-minute listener window and rate-limits invalid PIN attempts;
+- implements the v2 `/register`, `/info`, `/prepare-upload`, `/upload`, and `/cancel` routes;
+- permits one active sender session, binds that session to the originating IP, and issues a cryptographically random token per file;
+- limits a batch to 16 files, 2 GiB per file, 4 GiB total, three active connections and a bounded request queue; validates file IDs, file names, Content-Length and optional SHA-256;
+- writes to random app-private staging files and publishes only fully received, size-checked and (when declared) SHA-256-verified files through UFB's existing Downloads publisher.
+
+The listener deliberately does **not** implement LocalSend's reverse/browser download API or plain HTTP. It has no durable chunk-resume capability; use UFB's original pinned-TLS receiver when interruption recovery is needed. The TV can run only one receive mode at a time; each mode has its own explicit start/stop control.
+
+The source overlay adds deterministic workflow checks for the TLS, PIN, token/IP, size, staging, checksum, discovery and UI entry points. A successful Gradle build will prove source compilation, not network interoperability. The physical OPPO Find X6 Pro → KIVI 55U79OLW transfer, PIN prompt behaviour in the current LocalSend sender app, multicast discovery, and all negative cases remain unverified until the device checklist is executed.
+
