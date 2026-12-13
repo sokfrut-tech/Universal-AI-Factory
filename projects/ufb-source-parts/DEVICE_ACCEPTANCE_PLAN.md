@@ -123,7 +123,7 @@ If the service or permissions are missing, the UI must retain the existing LAN +
 OPPO Share is not a documented Android TV protocol. Quick Share is not documented as a generic Android TV 11 receiver. LocalSend v2.2 is a separate open interoperability option for a future TV-side HTTP(S) receiver; it must not replace UFB's pinned-TLS path with unencrypted browser upload.
 
 
-## LocalSend v2.2 interoperability acceptance (planned, not implemented)
+## LocalSend v2.2 HTTPS receive mode (implemented in source; CI and physical acceptance pending)
 
 The research priority for the current single-Wi-Fi setup is a separate TV-side HTTPS-compatible LocalSend v2.2 receive endpoint, with UFB's existing pinned-TLS protocol still kept as the default. Before this feature is called implemented, CI and device tests must cover:
 
@@ -135,7 +135,20 @@ The research priority for the current single-Wi-Fi setup is a separate TV-side H
 6. HTTPS is mandatory. Do not expose LocalSend browser reverse-download/HTTP mode.
 7. Test with current LocalSend 1.19.1 or later on OPPO and with a desktop client, in addition to the existing custom UFB TLS transfer regression suite.
 
-The current source bundle does not yet include this LocalSend server. The above is an implementation/acceptance plan, not a feature claim.
+The source bundle now includes `patches/0012-localsend-https-receiver.py`, which adds a separate TV-side LocalSend v2 HTTPS listener and TV UI entry point. The current workflow checks its security gates and compiles the TV APK. This is **source/CI evidence only**; no OPPO-to-UFB LocalSend network transfer has yet been run on physical devices.
+
+### UFB LocalSend receiver acceptance
+
+1. Install the same current LocalSend release (1.19.1 or later) on OPPO. The KIVI does **not** need the separate LocalSend app when using UFB's native compatibility receiver.
+2. Open UFB on KIVI and select **«Запустить LocalSend HTTPS приём»**. Keep the screen awake and record the displayed HTTPS address, certificate SHA-256, and 6-digit PIN. The receive window is 15 minutes.
+3. On OPPO, open LocalSend and refresh discovery. Select the UFB Android TV device, provide the PIN when prompted, and send one small file.
+4. Repeat with multiple files, a zero-byte file, a large file, Unicode names, and duplicate names. Confirm all received files appear under `Downloads/Universal File Bridge` and compare source/received SHA-256.
+5. Enter an incorrect PIN repeatedly and verify the listener rejects it and rate-limits the source. Confirm that a prepared upload from a different source IP is rejected; file tokens must not be reusable.
+6. Confirm a path-like filename, incorrect declared size, and a checksum mismatch cannot be published as a completed file.
+7. Stop LocalSend mode and verify the multicast lock is released. Restart UFB's ordinary receiver and re-run one QR/pinned-TLS transfer to prove the two modes remain independent.
+8. Repeat using a desktop LocalSend client if available. Record exact client version, KIVI firmware, address/port, discovery result, PIN flow, and file hashes.
+
+The TV's PIN is the explicit receive authorization. The native receiver uses HTTPS only, random per-file tokens, origin-IP binding, bounded file count/size/concurrency, private staging and final SHA-256 verification. LocalSend reverse/browser download and unencrypted HTTP are intentionally absent. LocalSend protocol v2 does not provide UFB's durable chunk-resume semantics; keep the existing UFB TLS path for resumable transfers.
 
 
 ## Ready-made LocalSend Android TV smoke test (not a UFB feature)
