@@ -90,6 +90,14 @@ jobs:
                       raise SystemExit("overlay application failed: " + " ".join(args) + "\\n" + result.stdout + result.stderr)
               print(success_message)
 
+          fresh_qr_script = patch_dir / "0009-require-fresh-qr-for-resume.py"
+          if not fresh_qr_script.is_file():
+              raise SystemExit(f"missing UFB overlay script: {fresh_qr_script}")
+          result = subprocess.run(["python3", str(fresh_qr_script), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("fresh-QR resume overlay failed:\\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
           nsd = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           nsd_source = nsd.read_text(encoding="utf-8")
           if 'setAttribute("device", deviceId)' not in nsd_source:
@@ -118,6 +126,9 @@ jobs:
               raise SystemExit(f"{mobile_activity}: unfinished queue overwrite is not blocked")
           if "отсканируйте его текущий QR-код" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: fresh TV QR guidance for queue resume is missing")
+          for required in ("freshResumeDeviceId", "freshResumeExpiresAtEpochSeconds", "freshResumeDeviceId != deviceId", "freshResumeExpiresAtEpochSeconds <= nowSeconds"):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: device-bound, expiry-checked fresh QR resume gate is missing {required}")
           tv_nsd_file = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           tv_nsd_source = tv_nsd_file.read_text(encoding="utf-8")
           tv_manifest = root / "tv/src/main/AndroidManifest.xml"
@@ -147,22 +158,6 @@ jobs:
 
           print("UFB mobile QR scanner, queue state and manifest: PASS")
 
-          # One-run source inspection for the next scoped implementation pass.
-          print("UFB_SOURCE_INSPECTION_BEGIN")
-          for module in ("core", "mobile", "tv"):
-              source_root = root / module / "src"
-              if not source_root.exists():
-                  continue
-              for source_file in sorted(source_root.rglob("*.kt")):
-                  if any(part in {"build", ".gradle"} for part in source_file.parts):
-                      continue
-                  print(f"\\n===== UFB_SOURCE_FILE {source_file.relative_to(root)} =====")
-                  for line_number, line in enumerate(source_file.read_text(encoding="utf-8").splitlines(), 1):
-                      if line_number > 500:
-                          print(f"... truncated after 500 lines ({line_number} total)")
-                          break
-                      print(f"{line_number:04d}: {line}")
-          print("UFB_SOURCE_INSPECTION_END")
 
           for module in ("mobile", "tv"):
               build_file = root / module / "build.gradle.kts"
@@ -171,10 +166,10 @@ jobs:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionCode")
               if source.count('versionName = "0.12.0-dev"') != 1:
                   raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionName")
-              source = source.replace("versionCode = 12", "versionCode = 19", 1)
-              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.7-dev"', 1)
+              source = source.replace("versionCode = 12", "versionCode = 20", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.8-dev"', 1)
               build_file.write_text(source, encoding="utf-8")
-              print(f"UFB {module} app version: 19 / 0.12.7-dev")
+              print(f"UFB {module} app version: 20 / 0.12.8-dev")
 
           def replace_once(relative_path, old, new):
               path = root / relative_path
@@ -183,11 +178,11 @@ jobs:
                   raise SystemExit(f"{path}: expected exactly one occurrence of {old!r}")
               path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
-          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.7-dev")
-          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.7-dev")
-          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.7-dev")
-          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.7-dev")
-          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.7-dev — validation report")
+          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.8-dev")
+          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.8-dev")
+          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.8-dev")
+          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.8-dev")
+          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.8-dev — validation report")
 
           with (root / "README.md").open("a", encoding="utf-8") as stream:
               stream.write(chr(10) * 2 + "- Added a bundled, on-device ZXing QR scanner. QR contents are processed locally; no cloud scanner or Play Services model download is used." + chr(10))
@@ -296,7 +291,7 @@ jobs:
           record = {
               "contract": "factory.task-verification",
               "contract_version": 1,
-              "task_id": "UFB-0.12.7-ANDROID-CI",
+              "task_id": "UFB-0.12.8-ANDROID-CI",
               "project_id": "UNIVERSAL_FILE_BRIDGE",
               "repository": os.environ["GITHUB_REPOSITORY"],
               "base_commit": os.environ["BASE_SHA"],
@@ -358,7 +353,7 @@ jobs:
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          TAG="ufb-v0.12.7-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          TAG="ufb-v0.12.8-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$TAG" \
             projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk \
             projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk \
@@ -367,8 +362,8 @@ jobs:
             --draft \
             --prerelease \
             --target "$TARGET_SHA" \
-            --title "Universal File Bridge v0.12.7-dev — CI build ${GITHUB_RUN_NUMBER}" \
-            --notes "Universal File Bridge v0.12.7-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. Saved-queue resume guidance instructs the user to scan the current TV QR after an expired or consumed pairing offer. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
+            --title "Universal File Bridge v0.12.8-dev — CI build ${GITHUB_RUN_NUMBER}" \
+            --notes "Universal File Bridge v0.12.8-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. Saved-queue resume guidance instructs the user to scan the current TV QR after an expired or consumed pairing offer. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
           echo "Draft release: $RELEASE_URL"
