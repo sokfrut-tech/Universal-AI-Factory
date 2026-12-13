@@ -152,3 +152,17 @@ When KIVI 55U79OLW is physically available, first check whether the official Loc
 ## Future UFB LocalSend compatibility gate
 
 A separate optional LocalSend v2.2 HTTPS upload listener on KIVI may allow existing LocalSend clients to send into UFB's Downloads folder. It is not implemented yet. It must keep the existing custom TLS protocol intact for durable resume and meet the security acceptance criteria in the transport research note: HTTPS fingerprint, TV PIN, random per-file tokens, IP binding, bounded file count/size/concurrency, safe staging filenames and final SHA-256 verification. The unencrypted browser download/upload fallback must not be added.
+
+
+## UFB → LocalSend Sharesheet interop smoke test
+
+This is the lowest-risk interoperability check and requires no new UFB transport code. The current OPPO app already sends one or multiple SAF URIs through Android ACTION_SEND / ACTION_SEND_MULTIPLE with read permission and ClipData. The official LocalSend Android app declares both share intents in its manifest.
+
+1. Install the official LocalSend app on OPPO from [Google Play](https://play.google.com/store/apps/details?id=org.localsend.localsend_app).
+2. Install the same current official release on KIVI from Google Play (when the TV is available). Verify the app appears in the TV launcher and that D-pad focus works.
+3. Put both devices on the same Wi-Fi and open LocalSend on the TV.
+4. In UFB Mobile, press **«Открыть системное меню обмена (OPPO Share и другие)»** and select LocalSend in the Android chooser.
+5. Send one file, then a multiple-file batch. Confirm KIVI appears and accepts them; verify file contents, names, duplicates and received SHA-256 where available.
+6. If LocalSend does not appear in the OPPO chooser for multiple files, record ColorOS version, LocalSend version and the chooser result; do not assume the system will expose the target merely because its manifest declares the intent.
+
+This validates the Android Sharesheet handoff path only. It does not change or validate UFB's own pinned-TLS listener and durable resume protocol.
