@@ -60,6 +60,14 @@ jobs:
           cp -a "$SOURCE_ROOT/." projects/universal-file-bridge/
           test -s projects/universal-file-bridge/settings.gradle.kts
 
+          PATCH_FILE="$GITHUB_WORKSPACE/projects/ufb-source-parts/patches/0001-v0.12.1-overlay.patch"
+          test -s "$PATCH_FILE"
+          git apply --check --directory=projects/universal-file-bridge "$PATCH_FILE"
+          git apply --directory=projects/universal-file-bridge "$PATCH_FILE"
+          grep -Fq 'setAttribute("device", deviceId)' projects/universal-file-bridge/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
+          grep -Fq 'versionName = "0.12.1-dev"' projects/universal-file-bridge/mobile/build.gradle.kts
+          grep -Fq 'versionName = "0.12.1-dev"' projects/universal-file-bridge/tv/build.gradle.kts
+
       - name: Set up Java 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # actions/setup-java v6
         with:
@@ -97,14 +105,14 @@ jobs:
           echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $DIST" | sha256sum --check
           unzip -q "$DIST" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
-          gradle --version
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --version
 
       - name: Run portable Factory/UFB protocol self-tests
         working-directory: projects/universal-file-bridge
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
           grep -q "RESULT 38 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
 
       - name: Build phone and Android TV debug APKs
@@ -112,10 +120,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace --console=plain :mobile:assembleDebug :tv:assembleDebug
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleDebug :tv:assembleDebug
           test -s mobile/build/outputs/apk/debug/mobile-debug.apk
           test -s tv/build/outputs/apk/debug/tv-debug.apk
-          sha256sum mobile/build/outputs/apk/debug/mobile-debug.apk tv/build/outputs/apk/debug/tv-debug.apk | tee "$RUNNER_TEMP/ufb-apk-sha256.txt"
+          sha256sum mobile/build/outputs/apk/debug/mobile-debug.apk tv/build/outputs/apk/debug/tv-debug.apk | tee "$GITHUB_WORKSPACE/ufb-apk-sha256.txt"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging mobile/build/outputs/apk/debug/mobile-debug.apk | grep -q "package: name=\x27ru.ufb.mobile\x27"
+          "$AAPT" dump badging tv/build/outputs/apk/debug/tv-debug.apk | grep -q "package: name=\x27ru.ufb.tv\x27"
 
       - name: Validate Factory Task Evidence v1
         shell: bash
@@ -155,7 +166,7 @@ jobs:
           record = {
               "contract": "factory.task-verification",
               "contract_version": 1,
-              "task_id": "UFB-0.12-ANDROID-CI",
+              "task_id": "UFB-0.12.1-ANDROID-CI",
               "project_id": "UNIVERSAL_FILE_BRIDGE",
               "repository": os.environ["GITHUB_REPOSITORY"],
               "base_commit": os.environ["BASE_SHA"],
@@ -209,3 +220,15 @@ jobs:
             echo "### Debug APK SHA-256"
             cat "$RUNNER_TEMP/ufb-apk-sha256.txt"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload installable debug APKs and verification evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4.6.2
+        with:
+          name: universal-file-bridge-v0.12.1-debug
+          path: |
+            projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk
+            projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk
+            verification-evidence.json
+            ufb-apk-sha256.txt
+          if-no-files-found: error
+          retention-days: 14
