@@ -1,0 +1,22 @@
+name: UFB Startup Probe
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ufb-startup-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm GitHub-hosted runner starts
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "UFB_STARTUP_PROBE_OK"
+          date -u
