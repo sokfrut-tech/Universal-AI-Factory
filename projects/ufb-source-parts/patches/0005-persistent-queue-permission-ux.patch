@@ -70,4 +70,3 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +                    "Не удалось очистить очередь: ${clearResult.exceptionOrNull()?.message ?: "ошибка записи"}"
 +                }
              }
-*** End Patch
