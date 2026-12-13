@@ -34,7 +34,7 @@ The TV NSD advertiser now holds a non-reference-counted `WifiManager.MulticastLo
 1. Select files using the system document picker and confirm the app reports a saved queue.
 2. Verify whether Android retained read grants for every selected content URI. The app warns when one or more grants are absent.
 3. Start a transfer, interrupt the app or Wi‑Fi during a file, then reopen UFB Mobile.
-4. Start TV receiver/discovery again if needed, find the same paired receiver, and press “Продолжить сохранённую очередь”.
+4. Start the TV receiver again. Because a QR offer is one-time and expires, scan the current TV QR on OPPO to refresh the pairing credentials, wait for the same TV device ID to appear in discovery, and then press “Продолжить сохранённую очередь”. The saved file list remains on the phone.
 5. Confirm the receiver resumes from its durable checkpoint and validates each chunk and the final file SHA-256.
 6. Confirm the queue is cleared only after all files are confirmed. If cleanup fails, the app must report that the queue remains.
 7. Clear a test queue manually and verify that this removes queue metadata only; it must not delete partial receiver data.
