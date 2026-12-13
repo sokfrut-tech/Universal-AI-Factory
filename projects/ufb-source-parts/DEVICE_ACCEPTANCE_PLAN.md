@@ -136,3 +136,19 @@ The research priority for the current single-Wi-Fi setup is a separate TV-side H
 7. Test with current LocalSend 1.19.1 or later on OPPO and with a desktop client, in addition to the existing custom UFB TLS transfer regression suite.
 
 The current source bundle does not yet include this LocalSend server. The above is an implementation/acceptance plan, not a feature claim.
+
+
+## Ready-made LocalSend Android TV smoke test (not a UFB feature)
+
+When KIVI 55U79OLW is physically available, first check whether the official LocalSend app is offered in that TV's Google Play Store. Upstream's official Android manifest includes LEANBACK_LAUNCHER and optional touchscreen support; LocalSend v1.19.1 (2026-12-11) includes TV focus/navigation fixes. This confirms Android TV is an upstream target, but does not guarantee Play Store availability on the exact KIVI firmware.
+
+1. Install the same current official LocalSend version on OPPO and KIVI from Google Play (avoid an old APK from an unrelated mirror).
+2. Connect both devices to the same Wi-Fi and open LocalSend on each.
+3. From OPPO, send a small file and accept it on KIVI.
+4. Repeat with a large file, Unicode filename and duplicate filename; compare the original and received SHA-256 where available.
+5. Note whether the TV remains discoverable after leaving/reopening LocalSend and whether D-pad focus works on all accept/decline controls.
+6. Record exact LocalSend version, KIVI firmware, install source and results. This proves LocalSend standalone compatibility only; it does not prove UFB compatibility.
+
+## Future UFB LocalSend compatibility gate
+
+A separate optional LocalSend v2.2 HTTPS upload listener on KIVI may allow existing LocalSend clients to send into UFB's Downloads folder. It is not implemented yet. It must keep the existing custom TLS protocol intact for durable resume and meet the security acceptance criteria in the transport research note: HTTPS fingerprint, TV PIN, random per-file tokens, IP binding, bounded file count/size/concurrency, safe staging filenames and final SHA-256 verification. The unencrypted browser download/upload fallback must not be added.
