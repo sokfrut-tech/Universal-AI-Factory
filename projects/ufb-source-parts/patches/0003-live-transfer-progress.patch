@@ -28,8 +28,8 @@ diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/mai
 +                                lastProgressFileIndex = fileIndex
 +                                lastProgressPercent = percent
 +                                lastProgressUiAt = now
-+                                val message = "Файл ${fileIndex + 1}/${outgoing.size}: ${manifests[fileIndex].fileName}\\n" +
-+                                    "$percent% • ${formatBytes(progress.confirmedBytes)} / ${formatBytes(progress.totalBytes)}\\n" +
++                                val message = "Файл ${fileIndex + 1}/${outgoing.size}: ${manifests[fileIndex].fileName}\n" +
++                                    "$percent% • ${formatBytes(progress.confirmedBytes)} / ${formatBytes(progress.totalBytes)}\n" +
 +                                    "Объём подтверждён телевизором"
 +                                runOnUiThread { status.text = message }
                              }
