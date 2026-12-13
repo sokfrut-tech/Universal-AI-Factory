@@ -110,6 +110,33 @@ jobs:
               raise SystemExit("pause/resume UX overlay failed:\\n" + result.stdout + result.stderr)
           print(result.stdout.strip())
 
+          localsend_overlay = patch_dir / "0012-localsend-https-receiver.py"
+          if not localsend_overlay.is_file():
+              raise SystemExit(f"missing LocalSend HTTPS receiver overlay: {localsend_overlay}")
+          result = subprocess.run([ "python3", str(localsend_overlay), str(root) ], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("LocalSend HTTPS receiver overlay failed:\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
+          localsend_file = root / "tv/src/main/java/ru/ufb/tv/network/LocalSendHttpsReceiver.kt"
+          localsend_source = localsend_file.read_text(encoding="utf-8")
+          required_localsend = (
+              "startHandshake()", "prepare-upload", "MAX_PIN_ATTEMPTS = 5",
+              "constantTimeEquals(file.token, token)", "current.remoteAddress != addressKey(peer)",
+              "Content-Length does not match the prepared file", "SHA-256 mismatch",
+              "MAX_FILES_PER_SESSION = 16", "MAX_FILE_BYTES", "MAX_BATCH_BYTES",
+              "224.0.0.167", "53317", "createMulticastLock", "temporary.renameTo(finalFile)",
+          )
+          for required in required_localsend:
+              if required not in localsend_source:
+                  raise SystemExit(f"{localsend_file}: LocalSend security/interop gate missing {required}")
+          if "http://" in localsend_source or "/api/localsend/v2/prepare-download" in localsend_source:
+              raise SystemExit(f"{localsend_file}: cleartext or reverse/browser transfer must not be exposed")
+          tv_activity_source = (root / "tv/src/main/java/ru/ufb/tv/TvMainActivity.kt").read_text(encoding="utf-8")
+          if "LocalSendHttpsReceiver" not in tv_activity_source or "Запустить LocalSend HTTPS приём" not in tv_activity_source:
+              raise SystemExit("TV UI is not wired to the separate LocalSend HTTPS mode")
+          print("UFB LocalSend v2 HTTPS receiver security/source gate: PASS")
+
           nsd = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
           nsd_source = nsd.read_text(encoding="utf-8")
           if 'setAttribute("device", deviceId)' not in nsd_source:
