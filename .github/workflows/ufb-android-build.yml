@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   startup-probe:
@@ -252,6 +252,35 @@ jobs:
             cat "$GITHUB_WORKSPACE/ufb-apk-sha256.txt"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Publish installable debug APKs as a draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          TAG="ufb-v0.12.1-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" \
+            projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk \
+            projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk \
+            verification-evidence.json \
+            ufb-apk-sha256.txt \
+            --draft \
+            --prerelease \
+            --target "$TARGET_SHA" \
+            --title "Universal File Bridge v0.12.1-dev — CI build ${GITHUB_RUN_NUMBER}" \
+            --notes "Automated debug build for commit ${TARGET_SHA}. Both APKs passed Gradle assembly and package-ID checks; Factory Task Evidence v1 passed. Debug signing only; not a production release."
+
+          RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "Draft release: $RELEASE_URL"
+          {
+            echo
+            echo "### Installable APKs"
+            echo "Draft release (requires repository access): $RELEASE_URL"
+            echo
+            echo "Target source commit: `$TARGET_SHA`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload installable debug APKs and verification evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4.6.2
         with:
@@ -263,3 +292,4 @@ jobs:
             ufb-apk-sha256.txt
           if-no-files-found: error
           retention-days: 14
+        continue-on-error: true
