@@ -59,7 +59,7 @@ replacements = (
         '        status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"\n',
     ),
     (
-        '                val streams = mutableListOf<java.io.InputStream>()\n'
+        '                val streams = mutableListOf<java.io.InputStream>()\n',
         '                if (freshOfferExpiry <= System.currentTimeMillis() / 1000L) {\n'
         '                    throw IllegalStateException("QR-код телевизора истёк во время подготовки файлов. Запустите приём и отсканируйте новый QR-код.")\n'
         '                }\n'
