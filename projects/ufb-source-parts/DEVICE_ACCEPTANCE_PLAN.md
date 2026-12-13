@@ -107,3 +107,17 @@ The same workflow builds both Android APKs and applies static source gates for t
 The JVM regression proves the portable core's interruption/checkpoint/reconnect behaviour. It does **not** prove the complete Android UI-driven flow, and its second TLS session does not exercise QR scanning or the mobile in-memory recovery authorization. Instrumented Android evidence is still needed for pressing Pause during an active app transfer, observing socket teardown, process restart and SAF persisted-URI grants, scanning a fresh TV QR for the same receiver, and completing the saved queue through the Android UI. Android TV 11 mDNS discovery and multicast-lock behaviour also remain device-acceptance items.
 
 Physical acceptance is still pending on the actual OPPO Find X6 Pro and KIVI 55U79OLW. Do not mark the app production-accepted until this checklist is run on both devices and records the TV ABI/firmware, discovery and pairing results, a successful transfer, a mid-transfer pause/disconnect, and a resumed transfer with matching SHA-256.
+
+
+## Transport research — 2026-12-13
+
+See `RESEARCH_TRANSPORT_OPTIONS_2026-12-13.md` for the source review. The highest-value optional extension is Google Nearby Connections direct P2P, using `Strategy.P2P_POINT_TO_POINT` for one OPPO-to-TV connection. Google lists `play-services-nearby:19.5.1` for Android TV and documents offline encrypted communication, FILE/STREAM payloads, and resumable payload offsets.
+
+This is **not yet implemented or KIVI-verified**. The first implementation gate is runtime detection on both devices:
+- Google Play services/API availability;
+- required Android 11 TV and Android 16 phone permissions;
+- successful Nearby advertising/discovery and authenticated connection acceptance.
+
+If the service or permissions are missing, the UI must retain the existing LAN + pinned-TLS path and report why Direct Nearby is unavailable. The receiver must keep its own durable offset and final SHA-256 verification; sender-side payload progress alone is not treated as a durable receiver acknowledgement.
+
+OPPO Share is not a documented Android TV protocol. Quick Share is not documented as a generic Android TV 11 receiver. LocalSend v2.2 is a separate open interoperability option for a future TV-side HTTP(S) receiver; it must not replace UFB's pinned-TLS path with unencrypted browser upload.
