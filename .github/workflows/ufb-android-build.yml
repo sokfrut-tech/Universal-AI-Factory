@@ -69,6 +69,7 @@ jobs:
           patches = (
               ("0001-v0.12.1-overlay.patch", "UFB v0.12.1 NSD overlay: PASS"),
               ("0002-v0.12.2-qr-scanner.patch", "UFB v0.12.2 in-app QR scanner overlay: PASS"),
+              ("0003-live-transfer-progress.patch", "UFB receiver-confirmed live progress overlay: PASS"),
           )
           for patch_name, success_message in patches:
               patch = (patch_dir / patch_name).resolve()
@@ -92,6 +93,8 @@ jobs:
           mobile_source = mobile_activity.read_text(encoding="utf-8")
           if "private fun scanPairingQr()" not in mobile_source or "IntentIntegrator.parseActivityResult" not in mobile_source:
               raise SystemExit(f"{mobile_activity}: built-in QR scanner integration is incomplete")
+          if "Объём подтверждён телевизором" not in mobile_source or "PROGRESS_UI_INTERVAL_MS = 500L" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: receiver-confirmed live transfer progress is incomplete")
           mobile_manifest = root / "mobile/src/main/AndroidManifest.xml"
           manifest_source = mobile_manifest.read_text(encoding="utf-8")
           if "android.permission.CAMERA" not in manifest_source:
