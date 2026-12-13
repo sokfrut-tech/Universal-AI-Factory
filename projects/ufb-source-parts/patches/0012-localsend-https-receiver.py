@@ -158,8 +158,8 @@ class LocalSendHttpsReceiver(
                     created.accept() as? SSLSocket ?: continue
                 } catch (_: SocketTimeoutException) {
                     continue
-                } catch (_: java.net.SocketException) {
-                    if (stopping.get()) break else throw
+                } catch (error: java.net.SocketException) {
+                    if (stopping.get()) break else throw error
                 }
 
                 if (executor.activeCount >= MAX_CONNECTIONS &&
