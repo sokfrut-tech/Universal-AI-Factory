@@ -73,7 +73,6 @@ class LocalSendHttpsReceiver(
     @Volatile private var listener: SSLServerSocket? = null
     @Volatile private var multicastSocket: MulticastSocket? = null
     @Volatile private var multicastLock: WifiManager.MulticastLock? = null
-    @Volatile private var discoveryThread: Thread? = null
     @Volatile private var announcementThread: Thread? = null
     @Volatile private var activeSession: ReceiveSession? = null
     @Volatile private var activePin: String = ""
@@ -143,7 +142,7 @@ class LocalSendHttpsReceiver(
                 "Каталог приёма LocalSend недоступен для записи"
             }
 
-            val discoveryReady = startMulticast(identity.certificateSha256, created.localPort)
+            val discoveryReady = startMulticast(created.localPort)
             onReady(
                 localIpv4Address(),
                 created.localPort,
@@ -611,7 +610,7 @@ class LocalSendHttpsReceiver(
 
     private fun localInfo(): JSONObject = JSONObject()
         .put("alias", DEVICE_ALIAS)
-        .put("version", "2.0")
+        .put("version", "2.2")
         .put("deviceModel", "Android TV " + Build.MODEL)
         .put("deviceType", "server")
         .put("fingerprint", fingerprint)
@@ -619,7 +618,7 @@ class LocalSendHttpsReceiver(
         .put("protocol", "https")
         .put("download", false)
 
-    private fun startMulticast(certificateFingerprint: String, port: Int): Boolean {
+    private fun startMulticast(port: Int): Boolean {
         return try {
             val wifi = appContext.getSystemService(WifiManager::class.java)
             val lock = checkNotNull(wifi).createMulticastLock("UFB-LocalSend-mDNS").apply {
@@ -631,43 +630,10 @@ class LocalSendHttpsReceiver(
             val socket = MulticastSocket(null)
             socket.reuseAddress = true
             socket.bind(InetSocketAddress(MULTICAST_PORT))
-            socket.soTimeout = MULTICAST_TIMEOUT_MS
-            val group = InetAddress.getByName(MULTICAST_GROUP)
-            @Suppress("DEPRECATION")
-            socket.joinGroup(group)
+            // LocalSend v2.2 uses UDP only for announcements. Peers answer with
+            // POST /api/localsend/v2/register to this device over the advertised HTTPS port.
             socket.timeToLive = 1
             multicastSocket = socket
-
-            val receiver = Thread({
-                val buffer = ByteArray(MAX_ANNOUNCEMENT_BYTES)
-                while (!stopping.get() && !socket.isClosed) {
-                    try {
-                        val packet = DatagramPacket(buffer, buffer.size)
-                        socket.receive(packet)
-                        if (packet.length <= 0 || packet.length > MAX_ANNOUNCEMENT_BYTES) continue
-                        val incoming = runCatching {
-                            JSONObject(String(packet.data, packet.offset, packet.length, StandardCharsets.UTF_8))
-                        }.getOrNull() ?: continue
-                        if (!incoming.optBoolean("announce", false)) continue
-                        if (incoming.optString("fingerprint", "") == certificateFingerprint) continue
-                        val answer = localInfo().put("announce", false).toString()
-                            .toByteArray(StandardCharsets.UTF_8)
-                        socket.send(DatagramPacket(
-                            answer,
-                            answer.size,
-                            InetAddress.getByName(MULTICAST_GROUP),
-                            MULTICAST_PORT,
-                        ))
-                    } catch (_: SocketTimeoutException) {
-                        continue
-                    } catch (error: Exception) {
-                        if (!stopping.get()) onState("LocalSend multicast: " +
-                            (error.message ?: error.javaClass.simpleName))
-                    }
-                }
-            }, "ufb-localsend-discovery").apply { isDaemon = true }
-            discoveryThread = receiver
-            receiver.start()
 
             val announcer = Thread({
                 val firstDelays = longArrayOf(100L, 500L, 2_000L)
@@ -714,8 +680,6 @@ class LocalSendHttpsReceiver(
     private fun closeDiscovery() {
         runCatching { multicastSocket?.close() }
         multicastSocket = null
-        discoveryThread?.interrupt()
-        discoveryThread = null
         announcementThread?.interrupt()
         announcementThread = null
         val lock = multicastLock
@@ -838,11 +802,9 @@ class LocalSendHttpsReceiver(
         private const val MAX_QUEUED_CONNECTIONS = 6
         private const val ACCEPT_TIMEOUT_MS = 1_000
         private const val SOCKET_TIMEOUT_MS = 30_000
-        private const val MULTICAST_TIMEOUT_MS = 1_000
         private const val SERVER_WINDOW_MS = 15 * 60 * 1000L
         private const val SESSION_WINDOW_MS = 10 * 60 * 1000L
         private const val ANNOUNCE_INTERVAL_MS = 15_000L
-        private const val MAX_ANNOUNCEMENT_BYTES = 4_096
         private const val MAX_HEADER_BYTES = 16_384
         private const val MAX_REQUEST_LINE_BYTES = 4_096
         private const val MAX_JSON_BYTES = 2 * 1024 * 1024
@@ -1354,8 +1316,12 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 method = "GET",
             )
             assertEquals(200, info.status)
-            assertEquals("https", JSONObject(info.body).getString("protocol"))
-            assertFalse(JSONObject(info.body).getBoolean("download"))
+            val infoJson = JSONObject(info.body)
+            assertEquals("https", infoJson.getString("protocol"))
+            assertEquals("LocalSend info must advertise protocol v2.2", "2.2", infoJson.getString("version"))
+            assertEquals("server", infoJson.getString("deviceType"))
+            assertEquals(config.fingerprint, infoJson.getString("fingerprint").lowercase().replace(":", ""))
+            assertFalse(infoJson.getBoolean("download"))
 
             val registration = request(
                 client, config.port, "127.0.0.1",
@@ -1363,7 +1329,11 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 senderInfo().toString().toByteArray(Charsets.UTF_8),
             )
             assertEquals("Peer registration must return TV device information", 200, registration.status)
-            assertEquals("UFB Android TV", JSONObject(registration.body).getString("alias"))
+            val registrationJson = JSONObject(registration.body)
+            assertEquals("UFB Android TV", registrationJson.getString("alias"))
+            assertEquals("LocalSend register must advertise protocol v2.2", "2.2", registrationJson.getString("version"))
+            assertEquals("server", registrationJson.getString("deviceType"))
+            assertEquals(config.fingerprint, registrationJson.getString("fingerprint").lowercase().replace(":", ""))
 
             // Real LocalSend clients can send explicit JSON null for optional sha256.
             val nullHashBytes = "LocalSend null sha256 payload".toByteArray(Charsets.UTF_8)
@@ -1648,6 +1618,8 @@ required_tokens = (
     "DEFAULT_TCP_PORT = 53317",
     "MULTICAST_GROUP = \"224.0.0.167\"",
     "put(\"protocol\", \"https\")",
+    "put(\"version\", \"2.2\")",
+    "put(\"announce\", true)",
     "validatePin(",
     "MAX_PIN_ATTEMPTS = 5",
     "current.remoteAddress != addressKey(peer)",
@@ -1676,6 +1648,8 @@ required_tokens = (
 for token in required_tokens:
     if token not in kotlin_source:
         raise SystemExit("LocalSend implementation lacks required safety token: " + token)
+if '.put("announce", false)' in kotlin_source:
+    raise SystemExit("LocalSend v2.2 multicast is announce-only; registration replies must use HTTPS POST /register")
 for forbidden in ("/api/localsend/v2/prepare-download", "http://"):
     if forbidden in kotlin_source:
         raise SystemExit("LocalSend compatibility listener must not expose unencrypted/reverse API: " + forbidden)
