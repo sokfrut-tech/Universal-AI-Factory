@@ -2,7 +2,7 @@
 
 ## Decision summary
 
-Keep UFB's existing LAN + pinned-TLS transport as the primary path. A ready-made open alternative now exists: **LocalSend's official Android app includes Android TV launcher support**, and its latest v1.19.1 changelog explicitly includes TV focus/navigation fixes. This is the first option to try on KIVI when the TV is available. For UFB itself, the next integration candidate is an optional LocalSend v2.2 HTTPS upload receiver, alongside—not instead of—the existing UFB TLS listener. Google Nearby Connections remains a later direct P2P mode for operation without a shared Wi-Fi access point; it needs separate runtime Play Services and permission checks.
+Keep UFB's existing LAN + pinned-TLS transport as the primary path. **LocalSend's official Android app includes Android TV launcher support**, and its v1.19.1 changelog includes TV focus/navigation fixes. The UFB branch now contains a separate LocalSend v2.2 HTTPS upload receiver alongside—not instead of—the UFB TLS listener. Android TV 11 emulator endpoint tests passed in CI #156 and #157; real OPPO↔KIVI discovery and official-client transfers remain untested. Google Nearby Connections remains a later direct P2P mode for operation without a shared Wi-Fi access point; it needs separate runtime Play Services and permission checks.
 
 Do not attempt to implement the proprietary OPPO Share protocol. OPPO's own support page describes OPPO Share as a feature for OPPO smartphones, with only limited cross-brand phone support; it does not document an Android TV receiver interface or public app SDK.
 
@@ -86,9 +86,9 @@ Examples inspected:
 
 ## Current evidence
 
-The existing LAN transport has 39 passing portable JVM self-tests as of CI run #115, including a real loopback TLS disconnect after a receiver ACK, reopening the durable receiver store, a second TLS connection resuming from the confirmed offset, and final byte/SHA-256 verification. That evidence applies to the LAN TLS core, not the unimplemented Nearby mode or physical Android UI/lifecycle behaviour.
+The existing LAN transport retains 39 passing portable JVM self-tests, including a real loopback TLS disconnect after a receiver ACK, reopening the durable receiver store, a second TLS connection resuming from the confirmed offset, and final byte/SHA-256 verification. CI #156 and #157 also build both APKs and run the UFB LocalSend HTTPS endpoint test on an Android TV 11 API 30 emulator. The instrumentation suite uses a purpose-built TLS request fixture: it validates the certificate fingerprint displayed by the receiver and checks PIN/rate-limit, IP/token binding, Content-Length, `Expect: 100-continue`, concurrent uploads, SHA-256 rejection, `sha256: null`, path/size limits, cancellation, `info`/`register`, and MediaStore publication. CI #157 additionally asserts that the empty-transfer `204 No Content` response omits `Content-Length`.
 
-CI run #115: https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/49148231962
+These runs do **not** prove that the official LocalSend Android app has sent a file to UFB, that multicast discovery works across a real Wi-Fi access point, or that KIVI firmware accepts the APK. Physical acceptance on OPPO Find X6 Pro + KIVI 55U79OLW remains pending. CI #157: https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/49300007648
 
 
 ## Current LocalSend client security position — checked 2026-12-13
