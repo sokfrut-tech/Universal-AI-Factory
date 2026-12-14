@@ -12,6 +12,7 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONObject
 import ru.ufb.tv.security.AndroidTlsIdentity
 import java.io.ByteArrayOutputStream
@@ -201,9 +202,11 @@ class LocalSendHttpsReceiver(
     }
 
     private fun handleConnection(peer: SSLSocket) {
+        var handshakeComplete = false
         try {
             peer.soTimeout = SOCKET_TIMEOUT_MS
             peer.startHandshake()
+            handshakeComplete = true
             val request = readRequest(peer)
             val uri = runCatching { URI(request.target) }
                 .getOrElse { throw ProtocolFailure(400, "Invalid request target") }
@@ -234,13 +237,22 @@ class LocalSendHttpsReceiver(
                 else -> throw ProtocolFailure(404, "Not found")
             }
         } catch (failure: ProtocolFailure) {
-            runCatching { respond(peer, failure.status, "") }
+            if (handshakeComplete) {
+                runCatching { respond(peer, failure.status, "") }
+            }
         } catch (error: Exception) {
             if (!stopping.get()) {
+                Log.w(
+                    "LocalSendHttpsReceiver",
+                    "Request rejected: " + (error.message ?: error.javaClass.simpleName),
+                    error,
+                )
                 onState("LocalSend: запрос отклонён: " +
                     (error.message ?: error.javaClass.simpleName))
             }
-            runCatching { respond(peer, 500, "") }
+            if (handshakeComplete) {
+                runCatching { respond(peer, 500, "") }
+            }
         }
     }
 
@@ -1647,6 +1659,112 @@ for forbidden in ("/api/localsend/v2/prepare-download", "http://"):
 
 if "LocalSendHttpsReceiver" not in activity_source or "Запустить LocalSend HTTPS приём" not in activity_source:
     raise SystemExit("LocalSend receiver is not connected to the Android TV UI")
+
+# Upgrade Android Keystore TLS identity generation in both tv and mobile so Android 10/11+
+# Conscrypt TLS 1.3 (RSA-PSS + CryptoUpcalls DIGEST_NONE/ENCRYPTION_PADDING_NONE) succeeds.
+for identity_rel in (
+    "tv/src/main/java/ru/ufb/tv/security/AndroidTlsIdentity.kt",
+    "mobile/src/main/java/ru/ufb/mobile/security/AndroidTlsIdentity.kt",
+):
+    identity_file = root / identity_rel
+    identity_src = identity_file.read_text(encoding="utf-8")
+    identity_src = replace_once(
+        identity_src,
+        "import android.security.keystore.KeyGenParameterSpec\nimport android.security.keystore.KeyProperties\nimport java.math.BigInteger\nimport java.security.KeyPairGenerator\n",
+        "import android.security.keystore.KeyGenParameterSpec\nimport android.security.keystore.KeyInfo\nimport android.security.keystore.KeyProperties\nimport java.math.BigInteger\nimport java.security.KeyFactory\nimport java.security.KeyPairGenerator\nimport java.security.PrivateKey\n",
+        f"{identity_rel} TLS imports",
+    )
+    identity_src = replace_once(
+        identity_src,
+        '''    @Synchronized
+    fun loadOrCreate(): ReadyIdentity {
+        val keyStore = loadKeyStore()
+        if (!keyStore.containsAlias(alias)) generateIdentity()
+        val refreshed = loadKeyStore()
+        val certificate = refreshed.getCertificate(alias) as? X509Certificate
+            ?: throw IllegalStateException("UFB TLS certificate is missing; reset the device identity and pair again")
+        certificate.checkValidity()
+        val privateKey = refreshed.getKey(alias, null)
+            ?: throw IllegalStateException("UFB private key is missing; reset the device identity and pair again")
+        require(privateKey.algorithm.equals("RSA", ignoreCase = true)) {
+            "Unsupported UFB TLS key algorithm: ${privateKey.algorithm}"
+        }''',
+        '''    @Synchronized
+    fun loadOrCreate(): ReadyIdentity {
+        val keyStore = loadKeyStore()
+        if (!keyStore.containsAlias(alias)) generateIdentity()
+        var refreshed = loadKeyStore()
+        var loadedKey = refreshed.getKey(alias, null)
+        if (loadedKey !is PrivateKey || !hasRequiredTlsCapabilities(loadedKey)) {
+            reset()
+            generateIdentity()
+            refreshed = loadKeyStore()
+            loadedKey = refreshed.getKey(alias, null)
+        }
+        val certificate = refreshed.getCertificate(alias) as? X509Certificate
+            ?: throw IllegalStateException("UFB TLS certificate is missing; reset the device identity and pair again")
+        certificate.checkValidity()
+        val privateKey = loadedKey
+            ?: throw IllegalStateException("UFB private key is missing; reset the device identity and pair again")
+        require(privateKey.algorithm.equals("RSA", ignoreCase = true)) {
+            "Unsupported UFB TLS key algorithm: ${privateKey.algorithm}"
+        }''',
+        f"{identity_rel} loadOrCreate capability upgrade",
+    )
+    identity_src = replace_once(
+        identity_src,
+        '''        val spec = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+        )
+            .setKeySize(RSA_BITS)
+            .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+            .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)''',
+        '''        val spec = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_SIGN or
+                KeyProperties.PURPOSE_VERIFY or
+                KeyProperties.PURPOSE_DECRYPT or
+                KeyProperties.PURPOSE_ENCRYPT,
+        )
+            .setKeySize(RSA_BITS)
+            .setDigests(
+                KeyProperties.DIGEST_NONE,
+                KeyProperties.DIGEST_SHA256,
+                KeyProperties.DIGEST_SHA384,
+                KeyProperties.DIGEST_SHA512,
+            )
+            .setSignaturePaddings(
+                KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
+                KeyProperties.SIGNATURE_PADDING_RSA_PSS,
+            )
+            .setEncryptionPaddings(
+                KeyProperties.ENCRYPTION_PADDING_NONE,
+                KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1,
+            )''',
+        f"{identity_rel} TLS 1.3 KeyGenParameterSpec",
+    )
+    identity_src = replace_once(
+        identity_src,
+        "    private fun loadKeyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }\n",
+        '''    private fun hasRequiredTlsCapabilities(privateKey: PrivateKey): Boolean = runCatching {
+        val info = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
+            .getKeySpec(privateKey, KeyInfo::class.java)
+        val digests = info.digests.toSet()
+        val sigPaddings = info.signaturePaddings.toSet()
+        val encPaddings = info.encryptionPaddings.toSet()
+        KeyProperties.DIGEST_NONE in digests &&
+            KeyProperties.DIGEST_SHA256 in digests &&
+            KeyProperties.SIGNATURE_PADDING_RSA_PSS in sigPaddings &&
+            KeyProperties.SIGNATURE_PADDING_RSA_PKCS1 in sigPaddings &&
+            KeyProperties.ENCRYPTION_PADDING_NONE in encPaddings
+    }.getOrDefault(false)
+
+    private fun loadKeyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+''',
+        f"{identity_rel} capability check helper",
+    )
+    identity_file.write_text(identity_src, encoding="utf-8")
 
 target.write_text(kotlin_source, encoding="utf-8")
 activity.write_text(activity_source, encoding="utf-8")

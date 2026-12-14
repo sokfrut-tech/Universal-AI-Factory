@@ -138,6 +138,14 @@ jobs:
           tv_activity_source = (root / "tv/src/main/java/ru/ufb/tv/TvMainActivity.kt").read_text(encoding="utf-8")
           if "LocalSendHttpsReceiver" not in tv_activity_source or "Запустить LocalSend HTTPS приём" not in tv_activity_source:
               raise SystemExit("TV UI is not wired to the separate LocalSend HTTPS mode")
+          for tls_rel in (
+              "tv/src/main/java/ru/ufb/tv/security/AndroidTlsIdentity.kt",
+              "mobile/src/main/java/ru/ufb/mobile/security/AndroidTlsIdentity.kt",
+          ):
+              tls_src = (root / tls_rel).read_text(encoding="utf-8")
+              for tok in ("SIGNATURE_PADDING_RSA_PSS", "DIGEST_NONE", "ENCRYPTION_PADDING_NONE"):
+                  if tok not in tls_src:
+                      raise SystemExit(f"{tls_rel}: missing Android 10/11+ TLS 1.3 KeyStore capability {tok}")
           print("UFB LocalSend v2 HTTPS receiver security/source gate: PASS")
           localsend_test = root / "tv/src/androidTest/java/ru/ufb/tv/LocalSendHttpsReceiverInstrumentedTest.kt"
           if not localsend_test.is_file():
