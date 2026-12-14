@@ -126,6 +126,7 @@ jobs:
               "Content-Length does not match the prepared file", "SHA-256 mismatch",
               "MAX_FILES_PER_SESSION = 16", "MAX_FILE_BYTES", "MAX_BATCH_BYTES",
               "current.expiresAtElapsed <= SystemClock.elapsedRealtime()", "MAX_JSON_BYTES = 2 * 1024 * 1024",
+              'put("version", "2.2")', 'put("announce", true)',
               'respond(peer, 204, "")', 'request.headers["expect"]?.equals("100-continue", ignoreCase = true)',
               "224.0.0.167", "53317", "createMulticastLock", "temporary.renameTo(finalFile)",
               'item.isNull("sha256")', "publishLock",
@@ -135,6 +136,8 @@ jobs:
                   raise SystemExit(f"{localsend_file}: LocalSend security/interop gate missing {required}")
           if "http://" in localsend_source or "/api/localsend/v2/prepare-download" in localsend_source:
               raise SystemExit(f"{localsend_file}: cleartext or reverse/browser transfer must not be exposed")
+          if '.put("announce", false)' in localsend_source:
+              raise SystemExit(f"{localsend_file}: LocalSend v2.2 multicast must be announce-only; use HTTPS POST /register")
           tv_activity_source = (root / "tv/src/main/java/ru/ufb/tv/TvMainActivity.kt").read_text(encoding="utf-8")
           if "LocalSendHttpsReceiver" not in tv_activity_source or "Запустить LocalSend HTTPS приём" not in tv_activity_source:
               raise SystemExit("TV UI is not wired to the separate LocalSend HTTPS mode")
@@ -163,6 +166,8 @@ jobs:
               "testSslContext()", "expectedFingerprint", "127.0.0.2", "100-continue",
               "A mismatched SHA-256 must return 422", "An empty file map must return 204",
               "HTTP 204 must omit Content-Length",
+              "LocalSend info must advertise protocol v2.2",
+              "LocalSend register must advertise protocol v2.2",
               "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
               "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
               "JSONObject.NULL",
