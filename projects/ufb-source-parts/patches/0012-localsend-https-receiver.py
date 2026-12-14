@@ -784,12 +784,12 @@ class LocalSendHttpsReceiver(
         val headers = buildString {
             append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
-            append("Content-Length: ").append(bytes.size).append("\r\n")
+            if (status != 204) append("Content-Length: ").append(bytes.size).append("\r\n")
             append("Connection: close\r\n")
             append("Cache-Control: no-store\r\n\r\n")
         }
         peer.outputStream.write(headers.toByteArray(StandardCharsets.US_ASCII))
-        peer.outputStream.write(bytes)
+        if (status != 204 && bytes.isNotEmpty()) peer.outputStream.write(bytes)
         peer.outputStream.flush()
     }
 
@@ -1085,7 +1085,7 @@ import javax.net.ssl.X509TrustManager
 
 @RunWith(AndroidJUnit4::class)
 class LocalSendHttpsReceiverInstrumentedTest {
-    private data class HttpResponse(val status: Int, val body: String)
+    private data class HttpResponse(val status: Int, val body: String, val hasContentLength: Boolean)
     private data class ConnectionConfig(val port: Int, val pin: String, val fingerprint: String)
 
     @Test
@@ -1318,6 +1318,7 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 empty.toString().toByteArray(Charsets.UTF_8),
             )
             assertEquals("An empty file map must return 204", 204, noFiles.status)
+            assertFalse("HTTP 204 must omit Content-Length", noFiles.hasContentLength)
 
             // Cancellation invalidates the session token before any upload is accepted.
             val cancelName = "localsend-cancel-${System.currentTimeMillis()}.txt"
@@ -1497,10 +1498,12 @@ class LocalSendHttpsReceiverInstrumentedTest {
         val status = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
             ?: error("Malformed HTTP status line: $statusLine")
         var contentLength = 0
+        var hasContentLength = false
         while (true) {
             val line = readLine(input) ?: error("Incomplete HTTP response headers")
             if (line.isEmpty()) break
             if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                hasContentLength = true
                 contentLength = line.substringAfter(':').trim().toInt()
             }
         }
@@ -1511,7 +1514,7 @@ class LocalSendHttpsReceiverInstrumentedTest {
             if (count < 0) error("Truncated HTTP response body")
             offset += count
         }
-        return HttpResponse(status, String(bytes, Charsets.UTF_8))
+        return HttpResponse(status, String(bytes, Charsets.UTF_8), hasContentLength)
     }
 
     private fun readLine(input: BufferedInputStream): String? {
