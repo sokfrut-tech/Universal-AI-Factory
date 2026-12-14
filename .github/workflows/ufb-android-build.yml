@@ -162,6 +162,7 @@ jobs:
               "localSendHttpsReceiver_enforcesPinTokenIpChecksumAndPublishesVerifiedFiles",
               "testSslContext()", "expectedFingerprint", "127.0.0.2", "100-continue",
               "A mismatched SHA-256 must return 422", "An empty file map must return 204",
+              "HTTP 204 must omit Content-Length",
               "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
               "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
               "JSONObject.NULL",
