@@ -128,6 +128,7 @@ jobs:
               "current.expiresAtElapsed <= SystemClock.elapsedRealtime()", "MAX_JSON_BYTES = 2 * 1024 * 1024",
               'respond(peer, 204, "")', 'request.headers["expect"]?.equals("100-continue", ignoreCase = true)',
               "224.0.0.167", "53317", "createMulticastLock", "temporary.renameTo(finalFile)",
+              'item.isNull("sha256")', "publishLock",
           )
           for required in required_localsend:
               if required not in localsend_source:
@@ -148,6 +149,7 @@ jobs:
               "A mismatched SHA-256 must return 422", "An empty file map must return 204",
               "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
               "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
+              "JSONObject.NULL",
           )
           for required in required_behavioural_tests:
               if required not in localsend_test_source:
@@ -386,9 +388,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleDebug :tv:assembleDebug
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleDebug :tv:assembleDebug :tv:assembleDebugAndroidTest
           test -s mobile/build/outputs/apk/debug/mobile-debug.apk
           test -s tv/build/outputs/apk/debug/tv-debug.apk
+          test -s tv/build/outputs/apk/androidTest/debug/tv-debug-androidTest.apk
           sha256sum mobile/build/outputs/apk/debug/mobile-debug.apk tv/build/outputs/apk/debug/tv-debug.apk | tee "$GITHUB_WORKSPACE/ufb-apk-sha256.txt"
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           "$AAPT" dump badging mobile/build/outputs/apk/debug/mobile-debug.apk | grep -q "package: name='ru.ufb.mobile'"
@@ -571,6 +574,7 @@ jobs:
 
           project = Path("projects/universal-file-bridge")
           core_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-core-self-test.log"
+          tv11_emulator_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-localsend-instrumented-test.log"
           apks = {
               "mobile-apk-build": project / "mobile/build/outputs/apk/debug/mobile-debug.apk",
               "tv-apk-build": project / "tv/build/outputs/apk/debug/tv-debug.apk",
@@ -587,6 +591,7 @@ jobs:
               ("core-self-tests", core_log),
               ("mobile-apk-build", apks["mobile-apk-build"]),
               ("tv-apk-build", apks["tv-apk-build"]),
+              ("localsend-tv11-emulator-tests", tv11_emulator_log),
           ]
           record = {
               "contract": "factory.task-verification",
@@ -622,7 +627,7 @@ jobs:
               expected_base_commit=os.environ["BASE_SHA"],
               expected_tested_commit=os.environ["TESTED_SHA"],
               expected_profile_id="ufb-android-gradle-ci-v1",
-              required_check_ids={"core-self-tests", "mobile-apk-build", "tv-apk-build"},
+              required_check_ids={"core-self-tests", "mobile-apk-build", "tv-apk-build", "localsend-tv11-emulator-tests"},
               allowed_evidence_hosts={"github.com"},
           )
           if errors:
@@ -663,7 +668,7 @@ jobs:
             --prerelease \
             --target "$TARGET_SHA" \
             --title "Universal File Bridge v0.12.10-dev — CI build ${GITHUB_RUN_NUMBER}" \
-            --notes "Universal File Bridge v0.12.10-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. The phone pause control closes the active TLS session while retaining the sender queue and receiver checkpoint; resuming requires a fresh TV QR. All new sends and resumes require a fresh unexpired TV offer. A rejected new queue write does not consume the QR authorization, and expiry is rechecked immediately before TLS socket creation. Both APKs and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
+            --notes "Universal File Bridge v0.12.10-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. The phone pause control closes the active TLS session while retaining the sender queue and receiver checkpoint; resuming requires a fresh TV QR. All new sends and resumes require a fresh unexpired TV offer. A rejected new queue write does not consume the QR authorization, and expiry is rechecked immediately before TLS socket creation. Both APKs, Android TV 11 emulator LocalSend HTTPS behavioural instrumentation tests, and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
           echo "Draft release: $RELEASE_URL"

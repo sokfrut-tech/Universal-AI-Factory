@@ -23,8 +23,6 @@ import java.net.BindException
 import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.Collections
-import java.util.concurrent.CountDownLatch
 import java.net.MulticastSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -69,6 +67,7 @@ class LocalSendHttpsReceiver(
     private val activeSockets = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val pinAttempts = ConcurrentHashMap<String, AtomicInteger>()
     private val sessionLock = Any()
+    private val publishLock = Any()
 
     @Volatile private var listener: SSLServerSocket? = null
     @Volatile private var multicastSocket: MulticastSocket? = null
@@ -264,10 +263,18 @@ class LocalSendHttpsReceiver(
             if (separator <= 0) throw ProtocolFailure(400, "Malformed header")
             val name = line.substring(0, separator).trim().lowercase()
             val value = line.substring(separator + 1).trim()
-            if (name.isBlank() || headers.containsKey(name)) {
+            if (name.isBlank()) {
                 throw ProtocolFailure(400, "Duplicate or empty header")
             }
-            headers[name] = value
+            val existing = headers[name]
+            if (existing != null) {
+                if (name == "content-length" || name == "transfer-encoding" || name == "host" || name == "expect") {
+                    throw ProtocolFailure(400, "Duplicate or empty header")
+                }
+                headers[name] = "$existing, $value"
+            } else {
+                headers[name] = value
+            }
         }
         if (headers.containsKey("transfer-encoding")) {
             throw ProtocolFailure(400, "Transfer-Encoding is not supported")
@@ -363,7 +370,7 @@ class LocalSendHttpsReceiver(
                 throw ProtocolFailure(413, "Batch size overflow")
             }
             if (totalBytes > MAX_BATCH_BYTES) throw ProtocolFailure(413, "Batch exceeds size limit")
-            val suppliedHash = item.optString("sha256", "").trim()
+            val suppliedHash = if (item.isNull("sha256")) "" else item.optString("sha256", "").trim()
             val hash = if (suppliedHash.isEmpty()) null else suppliedHash.lowercase()
             if (hash != null && !SHA256_PATTERN.matches(hash)) {
                 throw ProtocolFailure(400, "Invalid SHA-256 field")
@@ -486,8 +493,10 @@ class LocalSendHttpsReceiver(
             }
             file.temporaryFile = null
 
-            val result = runCatching { onFileComplete(finalFile) }
-                .getOrElse { "Файл проверен, но не опубликован: " + finalFile.absolutePath }
+            val result = synchronized(publishLock) {
+                runCatching { onFileComplete(finalFile) }
+                    .getOrElse { "Файл проверен, но не опубликован: " + finalFile.absolutePath }
+            }
             if (result.startsWith("Downloads/")) runCatching { finalFile.delete() }
             // Mark the file complete only after Downloads publication has returned. LocalSend
             // permits parallel uploads; otherwise another finishing thread could delete the
@@ -905,13 +914,13 @@ activity_source = replace_once(
 activity_source = replace_once(
     activity_source,
     "        startButton.isEnabled = false\n        stopButton.isEnabled = true\n",
-    "        startButton.isEnabled = false\n        localSendButton.isEnabled = false\n        stopButton.isEnabled = true\n",
+    "        startButton.isEnabled = false\n        localSendButton.isEnabled = false\n        stopButton.isEnabled = true\n        stopButton.requestFocus()\n",
     "disable LocalSend button during UFB receive",
 )
 activity_source = replace_once(
     activity_source,
     "                startButton.isEnabled = true\n                stopButton.isEnabled = false\n",
-    "                startButton.isEnabled = true\n                localSendButton.isEnabled = true\n                stopButton.isEnabled = false\n",
+    "                startButton.isEnabled = true\n                localSendButton.isEnabled = true\n                stopButton.isEnabled = false\n                startButton.requestFocus()\n",
     "restore receive mode choices after UFB server",
 )
 
@@ -921,6 +930,7 @@ localsend_method = r'''    private fun startLocalSendReceiver() {
         startButton.isEnabled = false
         localSendButton.isEnabled = false
         stopButton.isEnabled = true
+        stopButton.requestFocus()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         qrImage.visibility = View.GONE
         status.text = "Запускаю совместимый LocalSend HTTPS приёмник…"
@@ -960,6 +970,7 @@ localsend_method = r'''    private fun startLocalSendReceiver() {
                     startButton.isEnabled = true
                     localSendButton.isEnabled = true
                     stopButton.isEnabled = false
+                    localSendButton.requestFocus()
                 }
             }
         }
@@ -1044,6 +1055,8 @@ import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -1061,11 +1074,16 @@ class LocalSendHttpsReceiverInstrumentedTest {
         val badHashFileName = "localsend-bad-hash-${System.currentTimeMillis()}.txt"
         val parallelFileOneName = "localsend-parallel-a-${System.currentTimeMillis()}.bin"
         val parallelFileTwoName = "localsend-parallel-b-${System.currentTimeMillis()}.bin"
+        val nullHashFileName = "localsend-null-hash-${System.currentTimeMillis()}.txt"
         try {
             scenario.onActivity { activity ->
                 val button = findButton(activity.window.decorView, "Запустить LocalSend HTTPS приём")
                 assertNotNull("LocalSend start button is missing", button)
                 button!!.performClick()
+                val stopBtn = findButton(activity.window.decorView, "Остановить приём")
+                assertNotNull("Stop button is missing", stopBtn)
+                assertTrue("Stop button must be enabled after starting receiver", stopBtn!!.isEnabled)
+                assertFalse("LocalSend button must be disabled while active", button.isEnabled)
             }
 
             val config = awaitConnectionConfig(scenario)
@@ -1324,12 +1342,43 @@ class LocalSendHttpsReceiverInstrumentedTest {
             )
             assertEquals("Peer registration must return TV device information", 200, registration.status)
             assertEquals("UFB Android TV", JSONObject(registration.body).getString("alias"))
+
+            // Real LocalSend clients can send explicit JSON null for optional sha256.
+            val nullHashBytes = "LocalSend null sha256 payload".toByteArray(Charsets.UTF_8)
+            val nullHashMeta = JSONObject()
+                .put("id", "null-hash-01")
+                .put("fileName", nullHashFileName)
+                .put("size", nullHashBytes.size.toLong())
+                .put("fileType", "text/plain")
+                .put("sha256", JSONObject.NULL)
+            val nullHashPrepare = JSONObject()
+                .put("info", senderInfo())
+                .put("files", JSONObject().put("null-hash-01", nullHashMeta))
+                .toString()
+            val nullHashPrepared = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                nullHashPrepare.toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Explicit JSON null sha256 must be accepted", 200, nullHashPrepared.status)
+            val nullHashJson = JSONObject(nullHashPrepared.body)
+            val nullHashSession = nullHashJson.getString("sessionId")
+            val nullHashToken = nullHashJson.getJSONObject("files").getString("null-hash-01")
+            val nullHashUploaded = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(nullHashSession, "null-hash-01", nullHashToken),
+                nullHashBytes,
+                contentType = "application/octet-stream",
+            )
+            assertEquals("Upload without sha256 must succeed", 200, nullHashUploaded.status)
+            assertArrayEquals(nullHashBytes, awaitPublishedFile(scenario, nullHashFileName))
         } finally {
             scenario.onActivity { activity ->
                 cleanupDownload(activity.contentResolver, validFileName)
                 cleanupDownload(activity.contentResolver, badHashFileName)
                 cleanupDownload(activity.contentResolver, parallelFileOneName)
                 cleanupDownload(activity.contentResolver, parallelFileTwoName)
+                cleanupDownload(activity.contentResolver, nullHashFileName)
             }
             scenario.close()
         }
@@ -1464,7 +1513,7 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 latest = readDetails(activity)
             }
             val pin = Regex("PIN: (\\d{6})").find(latest)?.groupValues?.get(1)
-            val port = Regex("https://[^\\s:]+:(\\d+)").find(latest)?.groupValues?.get(1)?.toIntOrNull()
+            val port = Regex("https://[^\\r\\n]+:(\\d+)").find(latest)?.groupValues?.get(1)?.toIntOrNull()
             val fingerprint = Regex("TLS SHA-256: ([0-9a-fA-F:]{64,95})").find(latest)?.groupValues?.get(1)
             if (pin != null && port != null && fingerprint != null) {
                 return ConnectionConfig(port, pin, fingerprint.lowercase().replace(":", ""))
@@ -1586,6 +1635,8 @@ required_tokens = (
     "activeSockets.forEach",
     "WifiManager.MulticastLock",
     "createMulticastLock(\"UFB-LocalSend-mDNS\")",
+    'item.isNull("sha256")',
+    "publishLock",
 )
 for token in required_tokens:
     if token not in kotlin_source:
