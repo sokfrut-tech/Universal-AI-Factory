@@ -121,6 +121,10 @@ class LocalSendHttpsReceiver(
             val identity = AndroidTlsIdentity().loadOrCreate()
             fingerprint = identity.certificateSha256
             val created = identity.serverSslContext.serverSocketFactory.createServerSocket() as SSLServerSocket
+            val enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in created.supportedProtocols }
+            if (enabledProtocols.isNotEmpty()) {
+                created.enabledProtocols = enabledProtocols.toTypedArray()
+            }
             created.reuseAddress = true
             try {
                 created.bind(InetSocketAddress(DEFAULT_TCP_PORT), MAX_CONNECTIONS)
@@ -187,6 +191,11 @@ class LocalSendHttpsReceiver(
             }
             if (!stopping.get()) onState("LocalSend: время приёма истекло. Запустите режим заново.")
         } catch (error: Exception) {
+            Log.w(
+                "LocalSendHttpsReceiver",
+                "Server failed: " + (error.message ?: error.javaClass.simpleName),
+                error,
+            )
             if (!stopping.get()) {
                 onState("LocalSend: ошибка запуска или приёма: " +
                     (error.message ?: error.javaClass.simpleName))
@@ -1520,9 +1529,11 @@ class LocalSendHttpsReceiverInstrumentedTest {
     private fun awaitConnectionConfig(scenario: ActivityScenario<TvMainActivity>): ConnectionConfig {
         val deadline = System.currentTimeMillis() + 30_000
         var latest = ""
+        var latestStatus = ""
         while (System.currentTimeMillis() < deadline) {
             scenario.onActivity { activity ->
                 latest = readDetails(activity)
+                latestStatus = readStatus(activity)
             }
             val pin = Regex("PIN: (\\d{6})").find(latest)?.groupValues?.get(1)
             val port = Regex("https://[^\\r\\n]+:(\\d+)").find(latest)?.groupValues?.get(1)?.toIntOrNull()
@@ -1530,13 +1541,22 @@ class LocalSendHttpsReceiverInstrumentedTest {
             if (pin != null && port != null && fingerprint != null) {
                 return ConnectionConfig(port, pin, fingerprint.lowercase().replace(":", ""))
             }
+            if (latestStatus.contains("ошибка запуска", ignoreCase = true)) {
+                error("LocalSend receiver failed to start. Status: $latestStatus | Details: $latest")
+            }
             Thread.sleep(100)
         }
-        error("LocalSend receiver did not expose its PIN/certificate details. Last text: $latest")
+        error("LocalSend receiver did not expose its PIN/certificate details. Status: $latestStatus | Details: $latest")
     }
 
     private fun readDetails(activity: TvMainActivity): String {
         val field = TvMainActivity::class.java.getDeclaredField("details")
+        field.isAccessible = true
+        return (field.get(activity) as TextView).text.toString()
+    }
+
+    private fun readStatus(activity: TvMainActivity): String {
+        val field = TvMainActivity::class.java.getDeclaredField("status")
         field.isAccessible = true
         return (field.get(activity) as TextView).text.toString()
     }
@@ -1724,8 +1744,7 @@ for identity_rel in (
             alias,
             KeyProperties.PURPOSE_SIGN or
                 KeyProperties.PURPOSE_VERIFY or
-                KeyProperties.PURPOSE_DECRYPT or
-                KeyProperties.PURPOSE_ENCRYPT,
+                KeyProperties.PURPOSE_DECRYPT,
         )
             .setKeySize(RSA_BITS)
             .setDigests(
@@ -1741,7 +1760,8 @@ for identity_rel in (
             .setEncryptionPaddings(
                 KeyProperties.ENCRYPTION_PADDING_NONE,
                 KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1,
-            )''',
+            )
+            .setRandomizedEncryptionRequired(false)''',
         f"{identity_rel} TLS 1.3 KeyGenParameterSpec",
     )
     identity_src = replace_once(
