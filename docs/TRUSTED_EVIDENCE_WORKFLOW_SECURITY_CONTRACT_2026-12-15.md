@@ -12,10 +12,23 @@ UPKB/tools/validate_trusted_evidence_workflow.py statically checks the workflow_
 - three named jobs (collect, verify, context) using separate ubuntu-latest jobs with bounded timeouts;
 - one default-branch checkout per job with persisted credentials disabled;
 - collect only accepts successful same-repository source workflow runs;
+- collector requires one exact semantic report artifact selected by source workflow:
+  - UPKB validation -> upkb-semantic-test-reports;
+  - Factory Core & Scientific Center Tests -> factory-semantic-test-reports;
 - verify depends on successful collection;
 - context depends on successful verification and is restricted to pull_request source events because Task Evidence v2 needs source/base/checkout commit bindings;
 - each job uploads a run-scoped artifact; verify downloads the collector report from the current observer run;
 - no source-run head SHA checkout, dynamic eval/exec, source repository clone URL, workflow dispatch, PR merge, or arbitrary package requirements.
+
+## Source test report contract
+
+The two source workflows now publish bounded machine-readable JUnit summaries. Python unittest suites use UPKB/tools/run_unittest_report.py, which emits test identities, outcomes and durations but not tracebacks, assertion values, captured stdout/stderr or environment variables. Pytest emits its JUnit XML for the Event Intelligence E0 suite.
+
+The independent verifier downloads and inspects these exact reports:
+- validate: upkb-contract-tests.xml (minimum 100 tests) and worker-contract-tests.xml (minimum 5);
+- core-tests: factory-core-tests.xml (minimum 50), event-intelligence-e0.xml (minimum 10), and upkb-contract-tests.xml (minimum 100).
+
+It rejects absent/ambiguous/expired/cross-run artifacts, digest mismatch, unsafe ZIP members, DTD/entity declarations, malformed XML, inconsistent suite/root counters, duplicate testcase identities, unexpected/missing reports, failures, errors, skipped tests and counts below the reviewed minimum. ZIPs and XML are read in memory and never extracted or executed.
 
 ## Why context is PR-only
 
@@ -32,3 +45,5 @@ The trusted observer's third-party actions are pinned to immutable commits verif
 - actions/download-artifact v8.0.2 — 9000827ccba6bdab643e8b6fd33ac0654aef8333
 
 The static validator requires these exact commit SHAs and exact action occurrence counts, rejecting major tags, release tags that move, altered SHA values and unreviewed actions. The selected releases use Node 24 and the upload/download action releases both depend on the compatible actions/artifact 6.x client line.
+
+**Semantic trust limit:** a valid JUnit summary is stronger than a green workflow conclusion alone, but it does not prove that the underlying test code is correct, complete or resistant to deliberate manipulation. The PR under test can alter tests and report generation. The result is JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED, not a cryptographic test attestation.
