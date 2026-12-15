@@ -7,14 +7,21 @@ IDs. It does not claim cryptographic runner attestation or semantic test proof.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import re
+import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
+from io import BytesIO
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker, SchemaError
@@ -23,6 +30,10 @@ API_ROOT = "https://api.github.com"
 USER_AGENT = "Universal-AI-Factory-Independent-Verifier/1"
 API_VERSION = "2022-11-28"
 MAX_JSON_BYTES = 2 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_REPORT_BYTES = 4 * 1024 * 1024
+MAX_TOTAL_REPORT_BYTES = 16 * 1024 * 1024
+MAX_ZIP_ENTRIES = 16
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +44,35 @@ class IndependentVerificationError(ValueError):
     """Fail-closed independent verification error."""
 
 
+def _safe_artifact_redirect(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
+        return False
+    return (
+        host == "api.github.com"
+        or host.endswith(".blob.core.windows.net")
+        or host.endswith(".githubusercontent.com")
+        or host.endswith(".actions.githubusercontent.com")
+    )
+
+
+class _SafeArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow known HTTPS artifact storage and strip bearer credentials on redirect."""
+
+    max_redirections = 2
+    max_repeats = 1
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _safe_artifact_redirect(newurl):
+            raise urllib.error.URLError("artifact redirect host is not allowlisted")
+        return urllib.request.Request(
+            newurl, headers={"User-Agent": USER_AGENT}, method="GET"
+        )
+
+
 class GitHubReadOnlyAPI:
-    """Small GET-only GitHub REST client. Redirects are rejected."""
+    """GET-only GitHub REST client with bounded, host-allowlisted artifact reads."""
 
     def __init__(self, repository: str, token: str, timeout: int = 20):
         if not REPOSITORY_RE.fullmatch(repository):
@@ -43,6 +81,7 @@ class GitHubReadOnlyAPI:
             raise IndependentVerificationError("a GitHub token is required via environment")
         self.repository = repository
         self.timeout = timeout
+        self._artifact_opener = urllib.request.build_opener(_SafeArtifactRedirectHandler())
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -93,6 +132,42 @@ class GitHubReadOnlyAPI:
             if len(jobs) < 100:
                 return result
         raise IndependentVerificationError("GitHub jobs pagination exceeds limit")
+
+    def get_artifacts(self, run_id: int) -> list[dict[str, Any]]:
+        if not _positive_id(run_id):
+            raise IndependentVerificationError("artifact run ID must be positive")
+        result: list[dict[str, Any]] = []
+        for page in range(1, 21):
+            payload = self.get_json(
+                f"/repos/{self.repository}/actions/runs/{run_id}/artifacts?per_page=100&page={page}"
+            )
+            artifacts = payload.get("artifacts")
+            if not isinstance(artifacts, list) or any(not isinstance(item, dict) for item in artifacts):
+                raise IndependentVerificationError("GitHub API returned an invalid artifacts collection")
+            result.extend(artifacts)
+            if len(artifacts) < 100:
+                return result
+        raise IndependentVerificationError("GitHub artifact pagination exceeds limit")
+
+    def download_artifact(self, artifact_id: int) -> bytes:
+        if not _positive_id(artifact_id):
+            raise IndependentVerificationError("artifact ID must be positive")
+        url = f"{API_ROOT}/repos/{self.repository}/actions/artifacts/{artifact_id}/zip"
+        request = urllib.request.Request(url, headers=self.headers, method="GET")
+        try:
+            with self._artifact_opener.open(request, timeout=self.timeout) as response:
+                if not _safe_artifact_redirect(response.geturl()):
+                    raise IndependentVerificationError("artifact download redirected outside the HTTPS allowlist")
+                payload = response.read(MAX_ARCHIVE_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            raise IndependentVerificationError(f"GitHub artifact download returned HTTP {exc.code}") from None
+        except urllib.error.URLError:
+            raise IndependentVerificationError("GitHub artifact download transport failed") from None
+        except TimeoutError:
+            raise IndependentVerificationError("GitHub artifact download timed out") from None
+        if len(payload) > MAX_ARCHIVE_BYTES:
+            raise IndependentVerificationError("semantic test artifact exceeds size limit")
+        return payload
 
 
 def _object(value: Any, label: str) -> dict[str, Any]:
