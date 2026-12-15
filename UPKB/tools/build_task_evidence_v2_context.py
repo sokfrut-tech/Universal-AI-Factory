@@ -193,6 +193,8 @@ def build_trusted_task_evidence_context(
         raise TrustedContextBuildError("observer workflow belongs to another repository")
     if observer_run.get("event") != "workflow_run":
         raise TrustedContextBuildError("selected observer run is not a workflow_run event")
+    if observer_run.get("path") != ".github/workflows/trusted-evidence-collector.yml":
+        raise TrustedContextBuildError("selected observer run did not use the trusted evidence workflow")
     if observer_run.get("status") not in {"in_progress", "completed"}:
         raise TrustedContextBuildError("observer run has an invalid lifecycle state")
     default_branch = event_repository.get("default_branch")
@@ -235,6 +237,17 @@ def build_trusted_task_evidence_context(
         raise TrustedContextBuildError("stored verifier result is not PASS")
     if verifier_report.get("trust_limitations") != TRUST_LIMITATIONS:
         raise TrustedContextBuildError("stored verifier report has unexpected trust limitation metadata")
+    base_sha = verifier_report.get("base_commit_sha")
+    source_sha = verifier_report.get("source_commit_sha")
+    checked_out_sha = verifier_report.get("checked_out_commit_sha")
+    if not all(
+        isinstance(value, str) and len(value) == 40
+        and all(character in "0123456789abcdefABCDEF" for character in value)
+        for value in (base_sha, source_sha, checked_out_sha)
+    ):
+        raise TrustedContextBuildError(
+            "Task Evidence v2 context currently requires a pull-request run with full source/base/checkout SHAs"
+        )
 
     separation = verifier_report["runner_separation"]
     job_ids = (
