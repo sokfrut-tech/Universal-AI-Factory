@@ -87,6 +87,7 @@ class JUnitReportRunnerTests(unittest.TestCase):
             root = Path(temp)
             tests_dir = root / "tests"
             tests_dir.mkdir()
+            (tests_dir / "__init__.py").write_text("", encoding="utf-8")
             (tests_dir / "test_sample.py").write_text(
                 "import unittest\n"
                 "class Sample(unittest.TestCase):\n"
