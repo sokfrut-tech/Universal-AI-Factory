@@ -233,12 +233,13 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             allowed_evidence_hosts=frozenset({"github.com"}),
         )
 
-    def consume(self):
+    def consume(self, required_source_job=None):
         return consume_trusted_task_evidence_v2_context(
             self.api,
             repository=REPO,
             observer_run_id=900,
             task_context=self.task_context,
+            required_source_job=required_source_job,
         )
 
     def v2_payload(self):
@@ -297,6 +298,26 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             trusted.independent_verification,
             self.context_report["independent_verification"],
         )
+
+    def test_rejects_required_job_that_does_not_match_authoritative_source_workflow(self):
+        with self.assertRaisesRegex(
+            TaskEvidenceV2CoordinatorError,
+            "does not match the authoritative source workflow",
+        ):
+            self.consume(required_source_job="core-tests")
+
+    def test_rejects_context_receipt_with_weaker_required_job(self):
+        altered = dict(self.context_report)
+        altered["trusted_context"] = dict(altered["trusted_context"])
+        altered["trusted_context"]["required_source_job"] = "core-tests"
+        raw_zip = make_zip({
+            "task-evidence-v2-trusted-context.json": json_bytes(altered)
+        })
+        self.api.downloads[703] = raw_zip
+        self.api.artifacts[-1]["digest"] = "sha256:" + hashlib.sha256(raw_zip).hexdigest()
+        with self.assertRaises(TaskEvidenceV2CoordinatorError):
+            self.consume()
+
 
     def test_rejects_context_artifact_from_another_observer_run(self):
         self.api.artifacts[-1]["workflow_run"] = {"id": 901}
