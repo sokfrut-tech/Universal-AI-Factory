@@ -142,3 +142,14 @@ factory_runner/task_ledger.py теперь экспортирует Verification
 Контекст VerificationContextV2 содержит обычный VerificationContext и defensive immutable copy полей independent verification, полученных доверенным coordinator adapter. Ledger не запрашивает GitHub и не загружает артефакты; caller должен передать контекст отдельно от проверяемого payload. Контекст нельзя строить из payload. Audit без контекста возвращает verification_unproven; с совпадающим контекстом — v2_verified; с несовпадающим — verification_invalid.
 
 **Совместимость:** v1 и legacy режим по умолчанию не меняются, старые JSONL записи не мигрируются и не переписываются. v2 остается opt-in, не включается глобально. Caller обязан быть доверенным координатором. Python context object сам по себе не является криптографической аттестацией, а GitHub runner IDs остаются platform-reported.
+
+
+## Task Evidence v2 — trusted context consumer
+
+factory_runner/task_evidence_v2_coordinator.py добавляет opt-in потребитель артефакта контекста и wrapper записи verification/completion через Task Ledger. Потребитель принимает только один context artifact с точным именем task-evidence-v2-context-{source_run_id} из выбранного observer run; требует явную привязку artifact.workflow_run.id, отсутствие expiry, completed/success observer run, trusted workflow path и authoritative default branch из GitHub repository API.
+
+Receipt JSON читается только после bounded ZIP проверки и пересчёта ZIP/member SHA-256; GitHub digest сверяется, если опубликован. Встроенный source event payload проверяется по hash, после чего context builder повторно запрашивает GitHub API, заново скачивает source collector/verifier artifacts и пересобирает независимый результат. Сохранённый trusted_context не используется как источник истины: он должен точно совпасть с заново собранным контекстом.
+
+Полученный VerificationContextV2 строится из повторно рассчитанных полей; task VerificationContext обязан совпадать с repository/base/tested checkout commit. append_verified_task_evidence_v2 сравнивает независимую часть task payload с свежим verifier result и делегирует append_event; при task.completed контекст заново собирается и передаётся для повторной проверки предыдущего v2 verification под lock.
+
+**Граница:** адаптер read-only к GitHub, но явно выполняет локальную ledger append операцию только когда его вызывает координатор. Он не подключён к существующему production dispatcher, не запускает provider и не включает v2 глобально. Все старые режимы и журналы остаются прежними.
