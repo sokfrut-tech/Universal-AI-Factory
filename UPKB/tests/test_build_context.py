@@ -122,6 +122,22 @@ class BuildContextTests(unittest.TestCase):
         self.assertEqual("unverified_context_only", document["factual_use"])
         self.assertEqual("historical", document["lifecycle_status"])
 
+    def test_malformed_trust_metadata_fails_closed_without_crashing(self):
+        index = json.loads((self.root / "INDEX/DOCUMENT_INDEX.json").read_text(encoding="utf-8"))
+        index["records"][0].update({
+            "verification_status": ["VERIFIED"],
+            "status": ["active"],
+        })
+        self.write_json("INDEX/DOCUMENT_INDEX.json", index)
+        packet = build_context(self.root, "P1", "a" * 40)
+        document = next(
+            item for item in packet["trust_manifest"]["records"]
+            if item["record_type"] == "documents" and item["record_id"] == "D1"
+        )
+        self.assertEqual("UNKNOWN", document["verification_status"])
+        self.assertEqual("unknown", document["lifecycle_status"])
+        self.assertEqual("unverified_context_only", document["factual_use"])
+
     def test_task_next_action_and_agent_profile_never_grant_authority(self):
         packet = build_context(self.root, "P1", "a" * 40, task_id="T1")
         entries = packet["trust_manifest"]["records"]
