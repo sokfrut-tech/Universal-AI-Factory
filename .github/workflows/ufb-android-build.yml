@@ -126,6 +126,14 @@ jobs:
               raise SystemExit("SAF queue and release signing overlay failed:\n" + result.stdout + result.stderr)
           print(result.stdout.strip())
 
+          reliability_overlay = patch_dir / "0014-reliability-crash-large-file-and-tv-e2e.py"
+          if not reliability_overlay.is_file():
+              raise SystemExit(f"missing CI #164 reliability overlay: {reliability_overlay}")
+          result = subprocess.run(["python3", str(reliability_overlay), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("CI #164 reliability overlay failed:\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
           localsend_file = root / "tv/src/main/java/ru/ufb/tv/network/LocalSendHttpsReceiver.kt"
           localsend_source = localsend_file.read_text(encoding="utf-8")
           required_localsend = (
@@ -179,6 +187,8 @@ jobs:
               "LocalSend register must advertise protocol v2.2",
               "Empty register JSON body must return 400",
               "Duplicate-name parallel uploads must preserve both distinct payloads",
+              "Large 8 MiB file upload must succeed",
+              "Concurrent prepare-upload errors",
               "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
               "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
               "JSONObject.NULL",
@@ -187,6 +197,23 @@ jobs:
               if required not in localsend_test_source:
                   raise SystemExit(f"{localsend_test}: required behavioural test is missing {required}")
           print("UFB LocalSend real HTTPS instrumentation coverage: PASS")
+
+          tv_qr_test = root / "tv/src/androidTest/java/ru/ufb/tv/UfbTvReceiverInstrumentedTest.kt"
+          if not tv_qr_test.is_file():
+              raise SystemExit(f"{tv_qr_test}: UFB QR TV instrumentation suite is missing")
+          tv_qr_test_source = tv_qr_test.read_text(encoding="utf-8")
+          for required in (
+              "ufbQrReceiver_largeFileCrashResumeAndConcurrentSenderIsolation",
+              "QRCodeReader",
+              "PairingQrOffer.parse",
+              "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
+          ):
+              if required not in tv_qr_test_source:
+                  raise SystemExit(f"{tv_qr_test}: required UFB QR E2E coverage missing {required}")
+          store_source = (root / "core/src/main/kotlin/ru/ufb/core/IncomingTransferStore.kt").read_text(encoding="utf-8")
+          if '.meta.tmp").delete()' not in store_source:
+              raise SystemExit("IncomingTransferStore.complete() must delete orphaned .meta.tmp files")
+          print("UFB CI #164 reliability & dual TV E2E instrumentation coverage: PASS")
 
 
           nsd = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
@@ -449,7 +476,7 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
-          grep -q "RESULT 39 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
+          grep -q "RESULT 42 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
 
       - name: Run mobile SAF queue and error-handling unit tests
         working-directory: projects/universal-file-bridge
@@ -744,7 +771,7 @@ jobs:
           fi
 
           TEST_LOG="$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
-          if ! timeout 240 "$ADB" -s "$DEVICE" shell am instrument -w -r \
+          if ! timeout 300 "$ADB" -s "$DEVICE" shell am instrument -w -r \
             -e class ru.ufb.tv.LocalSendHttpsReceiverInstrumentedTest \
             ru.ufb.tv.test/androidx.test.runner.AndroidJUnitRunner \
             2>&1 | tee "$TEST_LOG"; then
@@ -770,6 +797,33 @@ jobs:
             exit 1
           fi
 
+          QR_TEST_LOG="$RUNNER_TEMP/ufb-tv-qr-resume-instrumented-test.log"
+          if ! timeout 300 "$ADB" -s "$DEVICE" shell am instrument -w -r \
+            -e class ru.ufb.tv.UfbTvReceiverInstrumentedTest \
+            ru.ufb.tv.test/androidx.test.runner.AndroidJUnitRunner \
+            2>&1 | tee "$QR_TEST_LOG"; then
+            "$ADB" -s "$DEVICE" logcat -d -t 5000 > "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" 2>&1 || true
+            tail -250 "$QR_TEST_LOG" || true
+            grep -E "UFB|AndroidTls|ru\.ufb|AndroidRuntime|TestRunner|SSL" "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" | tail -200 || true
+            tail -120 "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          if ! grep -q "class=ru.ufb.tv.UfbTvReceiverInstrumentedTest" "$QR_TEST_LOG" || \
+             ! grep -q "test=ufbQrReceiver_largeFileCrashResumeAndConcurrentSenderIsolation" "$QR_TEST_LOG" || \
+             ! grep -q "OK (1 test)" "$QR_TEST_LOG" || \
+             ! grep -q "INSTRUMENTATION_CODE: -1" "$QR_TEST_LOG" || \
+             grep -q "FAILURES!!!" "$QR_TEST_LOG"; then
+            echo "::error::UFB QR Android TV 11 instrumentation assertions did not pass cleanly."
+            "$ADB" -s "$DEVICE" logcat -d -t 5000 > "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" 2>&1 || true
+            cat "$QR_TEST_LOG" || true
+            grep -E "UFB|AndroidTls|ru\.ufb|AndroidRuntime|TestRunner|SSL" "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" | tail -200 || true
+            tail -120 "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
       - name: Validate Factory Task Evidence v1
         shell: bash
         env:
@@ -791,6 +845,7 @@ jobs:
           mobile_unit_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-mobile-unit-tests.log"
           signing_gate_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-release-signing-gate.log"
           tv11_emulator_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-localsend-instrumented-test.log"
+          tv11_qr_emulator_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-tv-qr-resume-instrumented-test.log"
           apks = {
               "mobile-apk-build": project / "mobile/build/outputs/apk/debug/mobile-debug.apk",
               "tv-apk-build": project / "tv/build/outputs/apk/debug/tv-debug.apk",
@@ -810,6 +865,7 @@ jobs:
               ("mobile-apk-build", apks["mobile-apk-build"]),
               ("tv-apk-build", apks["tv-apk-build"]),
               ("localsend-tv11-emulator-tests", tv11_emulator_log),
+              ("ufb-tv11-qr-resume-emulator-tests", tv11_qr_emulator_log),
           ]
           record = {
               "contract": "factory.task-verification",
@@ -852,6 +908,7 @@ jobs:
                   "mobile-apk-build",
                   "tv-apk-build",
                   "localsend-tv11-emulator-tests",
+                  "ufb-tv11-qr-resume-emulator-tests",
               },
               allowed_evidence_hosts={"github.com"},
           )

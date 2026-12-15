@@ -1108,6 +1108,9 @@ class LocalSendHttpsReceiverInstrumentedTest {
         val duplicateBaseName = "localsend-same-name-${System.currentTimeMillis()}"
         val sameNamePrimary = "$duplicateBaseName.bin"
         val sameNameSecondary = "$duplicateBaseName (1).bin"
+        val largeFileName = "localsend-large-${System.currentTimeMillis()}.bin"
+        val senderOneFile = "localsend-sender-a-${System.currentTimeMillis()}.bin"
+        val senderTwoFile = "localsend-sender-b-${System.currentTimeMillis()}.bin"
         try {
             scenario.onActivity { activity ->
                 val button = findButton(activity.window.decorView, "Запустить LocalSend HTTPS приём")
@@ -1499,6 +1502,121 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 setOf(sha256(dupBytesA), sha256(dupBytesB)),
                 setOf(sha256(publishedFirst), sha256(publishedSecond)),
             )
+
+            // Large multi-megabyte HTTPS upload must stream, verify SHA-256, and publish identically.
+            val largeBytes = ByteArray(8 * 1024 * 1024 + 4_099) { ((it * 41 + 7) % 251).toByte() }
+            val largeHash = sha256(largeBytes)
+            val largePrepare = prepareBody("large-file-01", largeFileName, largeBytes.size.toLong(), largeHash)
+            val largePrepared = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                largePrepare.toByteArray(Charsets.UTF_8),
+                expectedFingerprint = config.fingerprint,
+            )
+            assertEquals("Large file prepare-upload must succeed", 200, largePrepared.status)
+            val largeJson = JSONObject(largePrepared.body)
+            val largeSession = largeJson.getString("sessionId")
+            val largeToken = largeJson.getJSONObject("files").getString("large-file-01")
+            val largeUploaded = request(
+                client, config.port, "127.0.0.1",
+                uploadPath(largeSession, "large-file-01", largeToken),
+                largeBytes,
+                contentType = "application/octet-stream",
+            )
+            assertEquals("Large 8 MiB file upload must succeed", 200, largeUploaded.status)
+            val publishedLarge = awaitPublishedFile(scenario, largeFileName)
+            assertEquals("Large published length must match source", largeBytes.size, publishedLarge.size)
+            assertEquals("Large published SHA-256 must match source", largeHash, sha256(publishedLarge))
+
+            // Concurrent senders race: only one peer owns the active session; the second gets 409/403 until finished.
+            val senderBytesA = "Concurrent sender A payload".toByteArray(Charsets.UTF_8)
+            val senderBytesB = "Concurrent sender B payload".toByteArray(Charsets.UTF_8)
+            val raceStart = CountDownLatch(1)
+            val raceFailures = Collections.synchronizedList(mutableListOf<Throwable>())
+            val raceResponses = arrayOfNulls<HttpResponse>(2)
+            val raceSpecs = listOf(
+                Triple("127.0.0.1", "sender-a", senderOneFile to senderBytesA),
+                Triple("127.0.0.2", "sender-b", senderTwoFile to senderBytesB),
+            )
+            val raceThreads = raceSpecs.mapIndexed { idx, (ip, fileId, pair) ->
+                val (fileName, bytes) = pair
+                Thread {
+                    try {
+                        val body = prepareBody(fileId, fileName, bytes.size.toLong(), sha256(bytes))
+                        raceStart.await()
+                        raceResponses[idx] = request(
+                            client, config.port, ip,
+                            "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                            body.toByteArray(Charsets.UTF_8),
+                        )
+                    } catch (failure: Throwable) {
+                        raceFailures += failure
+                    }
+                }
+            }
+            raceThreads.forEach { it.start() }
+            raceStart.countDown()
+            raceThreads.forEach { it.join(20_000) }
+            assertTrue("Concurrent prepare-upload threads must finish", raceThreads.none { it.isAlive })
+            assertTrue("Concurrent prepare-upload errors: ${raceFailures.joinToString()}", raceFailures.isEmpty())
+            val r0 = raceResponses[0]!!
+            val r1 = raceResponses[1]!!
+            assertEquals(
+                "Concurrent senders must produce one winner (200) and one conflict (409)",
+                setOf(200, 409),
+                setOf(r0.status, r1.status),
+            )
+            val winnerIdx = if (r0.status == 200) 0 else 1
+            val loserIdx = 1 - winnerIdx
+            val (winnerIp, winnerFileId, winnerPair) = raceSpecs[winnerIdx]
+            val (winnerFileName, winnerBytes) = winnerPair
+            val (loserIp, loserFileId, loserPair) = raceSpecs[loserIdx]
+            val (loserFileName, loserBytes) = loserPair
+
+            val winnerJson = JSONObject(raceResponses[winnerIdx]!!.body)
+            val winnerSession = winnerJson.getString("sessionId")
+            val winnerToken = winnerJson.getJSONObject("files").getString(winnerFileId)
+
+            val hijackCancel = request(
+                client, config.port, loserIp,
+                "/api/localsend/v2/cancel?sessionId=$winnerSession",
+                ByteArray(0),
+            )
+            assertEquals("Concurrent second IP must not cancel active session", 403, hijackCancel.status)
+
+            val conflictPrepare = request(
+                client, config.port, loserIp,
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                prepareBody(loserFileId, loserFileName, loserBytes.size.toLong(), sha256(loserBytes)).toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Second sender must get 409 while winner session is active", 409, conflictPrepare.status)
+
+            val winnerUploaded = request(
+                client, config.port, winnerIp,
+                uploadPath(winnerSession, winnerFileId, winnerToken),
+                winnerBytes,
+                contentType = "application/octet-stream",
+            )
+            assertEquals("Winner upload must complete normally", 200, winnerUploaded.status)
+            assertEquals(sha256(winnerBytes), sha256(awaitPublishedFile(scenario, winnerFileName)))
+
+            val loserPrepared = request(
+                client, config.port, loserIp,
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                prepareBody(loserFileId, loserFileName, loserBytes.size.toLong(), sha256(loserBytes)).toByteArray(Charsets.UTF_8),
+            )
+            assertEquals("Second sender must be accepted after winner finishes", 200, loserPrepared.status)
+            val loserJson = JSONObject(loserPrepared.body)
+            val loserSession = loserJson.getString("sessionId")
+            val loserToken = loserJson.getJSONObject("files").getString(loserFileId)
+            val loserUploaded = request(
+                client, config.port, loserIp,
+                uploadPath(loserSession, loserFileId, loserToken),
+                loserBytes,
+                contentType = "application/octet-stream",
+            )
+            assertEquals("Second sender upload must complete normally", 200, loserUploaded.status)
+            assertEquals(sha256(loserBytes), sha256(awaitPublishedFile(scenario, loserFileName)))
         } finally {
             scenario.onActivity { activity ->
                 cleanupDownload(activity.contentResolver, validFileName)
@@ -1508,6 +1626,9 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 cleanupDownload(activity.contentResolver, nullHashFileName)
                 cleanupDownload(activity.contentResolver, sameNamePrimary)
                 cleanupDownload(activity.contentResolver, sameNameSecondary)
+                cleanupDownload(activity.contentResolver, largeFileName)
+                cleanupDownload(activity.contentResolver, senderOneFile)
+                cleanupDownload(activity.contentResolver, senderTwoFile)
             }
             scenario.close()
         }
@@ -1566,7 +1687,7 @@ class LocalSendHttpsReceiverInstrumentedTest {
         val socket = context.socketFactory.createSocket() as SSLSocket
         socket.bind(InetSocketAddress(InetAddress.getByName(sourceIp), 0))
         socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 10_000)
-        socket.soTimeout = 10_000
+        socket.soTimeout = 30_000
         socket.use { tls ->
             tls.startHandshake()
             val peerCertificate = tls.session.peerCertificates.first() as X509Certificate
