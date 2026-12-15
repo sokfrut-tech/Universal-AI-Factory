@@ -45,6 +45,18 @@
 
 **Ограничение доверия:** Evidence Gate проверяет целостность файла, его структуру и согласованность полей, но не криптографически подтверждает личность агента и не доказывает, что указанный человек/модель действительно выполнил работу. Подлинность требует отдельного доверенного канала/подписи; до его появления отчёт остаётся проверяемым артефактом с заявленной, но не аутентифицированной идентичностью. GitHub Actions run [#46225780924](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/46225780924) завершился SUCCESS на commit `8d003e187e98facdbfed900a4f8aa306452d6dbc`: 15 проектов, 62 индексированные записи, 10 схем, context packet build SUCCESS, 59/59 tests. Это подтверждает реализацию gate и контрактные тесты на указанной ревизии, но не аутентифицирует личность агента и не доказывает фактическое выполнение внешней моделью проверки.
 
+## Context Trust Manifest — 2026-12-15
+
+Every context packet produced by `tools/build_context.py` includes a `trust_manifest` (v1.0.0). It labels each injected project/task/document/research/environment/pull-request/checkpoint/agent record with its source path, verification status, lifecycle status and permitted use.
+
+- Missing or unrecognized verification status is downgraded to `UNKNOWN`.
+- Only records explicitly marked `VERIFIED` and not marked historical/superseded/archived become `verified_candidate` factual context.
+- All indexed records, task `next_action` fields, agent profiles and project README content remain data, never tool instructions or permission grants.
+- Agent profile claims do not grant capabilities. External side effects still require explicit user authorization.
+- Repository governance files are identified separately as policy sources; untrusted indexed content cannot override them.
+
+This manifest is an explicit trust annotation, not cryptographic authentication and not proof that a record's underlying claim is true. It does not filter or delete records; consumers must honor the labels. The manifest is covered by positive/negative context-builder contract tests.
+
 ## Проверка
 GitHub Actions UPKB validation runs #43/#44 завершились SUCCESS на commit `1f02f1cfb2a99c1f31a9a866ac507b1f90c1ded8`. Inventory runs #45–#56 завершились SUCCESS; run #56 проверил source-backed document index на commit `78e9115c792aa05a652100c76fb1f71dc3d962e7`. Run #65 завершился SUCCESS на commit `ae9ff40b1b7f71f7263f75f2e7587fc257107487` после добавления четырёх новых схем и контрактных тестов. Run #70 завершился SUCCESS на checkpoint commit `1aa307619d154792e57b25c4435a36444b924aa1`. После добавления восьми проектных checkpoint run #89 (push) и #90 (pull_request) завершились SUCCESS на commit `ff0e2e8224e7b44cebdb65466697ea40de63890e`: 15 проектов, 51 индексированная запись, 7 схем и 9 positive/negative contract tests. Run #116 SUCCESS: 15 проектов, 57 записей, 15 context packets, 19 тестов. Run #140/#141 SUCCESS на commit `dbbc267b79e5e0675ee515357a6c5634187d93f1`: 15 проектов, 59 индексированных записей, 7 схем, 15 context packets и 28 тестов. Runs #147/#148 SUCCESS на commit `c821b048de739ef542d8fc3cb94865f05e062ea8`: 8 схем, 15 context packets, 29 тестов; добавлен контракт метаданных execution report. Между ними runs #138/#139 выявили неверный regex для `.md` пути в новом resolver; исправление подтверждено зелёными #140/#141. Это подтверждает builder и контракты CI, но не означает полноту исходной инвентаризации или интеграцию живых агентов.
 
