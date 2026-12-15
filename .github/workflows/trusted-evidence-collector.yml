@@ -111,7 +111,7 @@ jobs:
 
   context:
     needs: verify
-    if: needs.verify.result == 'success'
+    if: needs.verify.result == 'success' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
