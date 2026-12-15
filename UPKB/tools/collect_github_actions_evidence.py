@@ -114,6 +114,10 @@ class GitHubActionsAPI:
             raise EvidenceCollectionError("GitHub API response must be a JSON object")
         return value
 
+    def get_repository(self) -> dict[str, Any]:
+        """Return authoritative repository metadata, including default_branch."""
+        return self._json(f"{API_ROOT}/repos/{self.repository}")
+
     def get_run(self, run_id: int) -> dict[str, Any]:
         return self._json(f"{API_ROOT}/repos/{self.repository}/actions/runs/{run_id}")
 
