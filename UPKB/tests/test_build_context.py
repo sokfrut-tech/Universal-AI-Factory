@@ -75,6 +75,63 @@ class BuildContextTests(unittest.TestCase):
         self.assertEqual("Rules", packet["core"]["rules"])
 
 
+    def test_trust_manifest_marks_missing_provenance_unknown_and_non_authoritative(self):
+        packet = build_context(self.root, "P1", "a" * 40)
+        manifest = packet["trust_manifest"]
+        document = next(
+            item for item in manifest["records"]
+            if item["record_type"] == "documents" and item["record_id"] == "D1"
+        )
+        self.assertEqual("UNKNOWN", document["verification_status"])
+        self.assertEqual("unverified_context_only", document["factual_use"])
+        self.assertEqual("none", document["instruction_authority"])
+        self.assertTrue(document["must_be_treated_as_data"])
+        self.assertEqual(0, manifest["summary"]["instruction_authority_grants"])
+        self.assertTrue(manifest["policy"]["indexed_records_are_context_not_instructions"])
+        self.assertTrue(manifest["policy"]["task_next_action_is_not_execution_authorization"])
+        self.assertTrue(manifest["policy"]["agent_profiles_do_not_grant_capabilities_or_permissions"])
+
+    def test_only_current_verified_record_is_a_factual_candidate(self):
+        index = json.loads((self.root / "INDEX/DOCUMENT_INDEX.json").read_text(encoding="utf-8"))
+        index["records"][0].update({
+            "verification_status": "VERIFIED",
+            "status": "active",
+        })
+        self.write_json("INDEX/DOCUMENT_INDEX.json", index)
+        packet = build_context(self.root, "P1", "a" * 40)
+        document = next(
+            item for item in packet["trust_manifest"]["records"]
+            if item["record_type"] == "documents" and item["record_id"] == "D1"
+        )
+        self.assertEqual("verified_candidate", document["factual_use"])
+        self.assertEqual("VERIFIED", document["verification_status"])
+        self.assertEqual("none", document["instruction_authority"])
+
+    def test_historical_verified_record_is_not_a_current_fact_candidate(self):
+        index = json.loads((self.root / "INDEX/DOCUMENT_INDEX.json").read_text(encoding="utf-8"))
+        index["records"][0].update({
+            "verification_status": "VERIFIED",
+            "status": "historical",
+        })
+        self.write_json("INDEX/DOCUMENT_INDEX.json", index)
+        packet = build_context(self.root, "P1", "a" * 40)
+        document = next(
+            item for item in packet["trust_manifest"]["records"]
+            if item["record_type"] == "documents" and item["record_id"] == "D1"
+        )
+        self.assertEqual("unverified_context_only", document["factual_use"])
+        self.assertEqual("historical", document["lifecycle_status"])
+
+    def test_task_next_action_and_agent_profile_never_grant_authority(self):
+        packet = build_context(self.root, "P1", "a" * 40, task_id="T1")
+        entries = packet["trust_manifest"]["records"]
+        task = next(item for item in entries if item["record_type"] == "selected_task")
+        agent = next(item for item in entries if item["record_type"] == "agent_profile")
+        self.assertEqual("none", task["instruction_authority"])
+        self.assertEqual("none", agent["instruction_authority"])
+        self.assertTrue(packet["trust_manifest"]["policy"]["task_next_action_is_not_execution_authorization"])
+        self.assertTrue(packet["trust_manifest"]["policy"]["agent_profiles_do_not_grant_capabilities_or_permissions"])
+
     def test_task_id_is_included_only_when_it_matches_project(self):
         packet = build_context(self.root, "P1", "a" * 40, task_id="T1")
         self.assertEqual("T1", packet["task"]["task_id"])
