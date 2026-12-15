@@ -23,6 +23,9 @@ HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 EXPECTED_EXTERNAL_FIELDS = {
     "source_run_id",
     "observer_run_id",
+    "source_job_id",
+    "collector_job_id",
+    "verifier_job_id",
     "source_commit_sha",
     "checked_out_commit_sha",
     "base_commit_sha",
@@ -97,12 +100,20 @@ def validate_task_evidence_v2(
         return ["trusted independent-verification context " + "; ".join(parts)]
 
     context = dict(expected_independent_verification)
-    for field in ("source_run_id", "observer_run_id", "source_runner_id",
+    for field in ("source_run_id", "observer_run_id", "source_job_id",
+                  "collector_job_id", "verifier_job_id", "source_runner_id",
                   "collector_runner_id", "verifier_runner_id"):
         if not _positive_id(context[field]):
             return [f"trusted independent-verification context has invalid {field}"]
     if context["source_run_id"] == context["observer_run_id"]:
         return ["source and observer run IDs must be distinct"]
+    job_ids = (
+        context["source_job_id"],
+        context["collector_job_id"],
+        context["verifier_job_id"],
+    )
+    if len(set(job_ids)) != 3:
+        return ["source, collector and verifier job IDs must be pairwise distinct"]
     runner_ids = (
         context["source_runner_id"],
         context["collector_runner_id"],
@@ -182,6 +193,9 @@ def validate_task_evidence_v2(
 
     separation = result["runner_separation"]
     runner_expected = {
+        "source_job_id": context["source_job_id"],
+        "collector_job_id": context["collector_job_id"],
+        "verifier_job_id": context["verifier_job_id"],
         "source_runner_id": context["source_runner_id"],
         "collector_runner_id": context["collector_runner_id"],
         "verifier_runner_id": context["verifier_runner_id"],
