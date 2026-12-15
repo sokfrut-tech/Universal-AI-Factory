@@ -6,7 +6,7 @@ Stages:
 3. Structured hypothesis synthesis with SHA-256 source provenance.
 4. Experiment planning bound to Event Intelligence E0.
 5. Isolated synthetic E0 scenario execution + leakage/split verification.
-6. Independent Critic Gate + Verification report schema checks + Task Evidence v1 validation or explicitly enabled GitHub-backed v2.
+6. Independent Critic Gate + Verification report schema checks + offline Task Evidence v1 or explicitly enabled GitHub-backed v2.
 7. Machine-readable and Markdown report generation in `output_dir`.
 8. Persistent append-only hash-chained `task_ledger` write + re-verification.
 """
@@ -73,6 +73,7 @@ class PipelineResult:
     project_id: str
     status: str
     verification_audit: str
+    evidence_contract: str
     ledger_head_hash: str
     hits_count: int
     degraded: bool
@@ -335,7 +336,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
     }
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-    # Stage 6: Critic & Independent Verification Reports + Task Evidence v1 (fail-closed)
+    # Stage 6: Critic/Verifier reports + fail-closed Task Evidence v1 or opt-in v2
     if holdout_metrics.causal_overclaim_count != 0:
         raise AssertionError(
             f"critic gate failed: causal_overclaim_count={holdout_metrics.causal_overclaim_count} (must be 0)"
@@ -709,6 +710,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         project_id=config.project_id,
         status=verified_snap.status,
         verification_audit=audit_state,
+        evidence_contract=evidence_contract,
         ledger_head_hash=verified_snap.head_hash,
         hits_count=len(search_resp.hits),
         degraded=search_resp.degraded,
