@@ -232,7 +232,9 @@ class TaskEvidenceV2Tests(unittest.TestCase):
 
     def test_rejects_duplicate_check_ids(self):
         payload = copy.deepcopy(self.payload)
-        payload["checks"].append(copy.deepcopy(payload["checks"][0]))
+        duplicate = copy.deepcopy(payload["checks"][0])
+        duplicate["evidence"]["sha256"] = "e" * 64
+        payload["checks"].append(duplicate)
         errors = self.validate(payload)
         self.assertTrue(any("duplicate check_id" in item for item in errors))
 
