@@ -221,6 +221,7 @@ def consume_trusted_task_evidence_v2_context(
     repository: str,
     observer_run_id: int,
     task_context: VerificationContext,
+    required_source_job: str | None = None,
 ) -> TrustedTaskEvidenceV2:
     """Rebuild and consume an exact observer-run context artifact.
 
@@ -293,6 +294,24 @@ def consume_trusted_task_evidence_v2_context(
         raise TaskEvidenceV2CoordinatorError("embedded event source run ID mismatch")
     if _object(event.get("repository"), "embedded event repository").get("full_name") != repository:
         raise TaskEvidenceV2CoordinatorError("embedded event repository mismatch")
+    source_run = _object(api.get_run(source_run_id), "source workflow run")
+    if source_run.get("id") != source_run_id:
+        raise TaskEvidenceV2CoordinatorError("GitHub API returned another source run ID")
+    if _object(source_run.get("repository"), "source run repository").get("full_name") != repository:
+        raise TaskEvidenceV2CoordinatorError("source workflow run belongs to another repository")
+    workflow_to_required_job = {
+        "UPKB validation": "validate",
+        "Factory Core & Scientific Center Tests": "core-tests",
+    }
+    source_workflow_name = source_run.get("name")
+    mapped_required_job = workflow_to_required_job.get(source_workflow_name)
+    if mapped_required_job is None:
+        raise TaskEvidenceV2CoordinatorError("source workflow is not in the reviewed verifier allowlist")
+    if required_source_job is not None and required_source_job != mapped_required_job:
+        raise TaskEvidenceV2CoordinatorError(
+            "requested required source job does not match the authoritative source workflow"
+        )
+    required_source_job = mapped_required_job
     event_digest = hashlib.sha256(
         json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -300,16 +319,18 @@ def consume_trusted_task_evidence_v2_context(
         raise TaskEvidenceV2CoordinatorError("embedded event payload digest mismatch")
 
     builder = _load_context_builder()
-    required_job = report.get("trusted_context", {}).get("required_source_job")
-    if not isinstance(required_job, str) or not required_job:
-        raise TaskEvidenceV2CoordinatorError("trusted required source job is missing")
+    receipt_required_job = report.get("trusted_context", {}).get("required_source_job")
+    if receipt_required_job != required_source_job:
+        raise TaskEvidenceV2CoordinatorError(
+            "context receipt required source job does not match the authoritative workflow/job mapping"
+        )
     try:
         recomputed = builder.build_trusted_task_evidence_context(
             api,
             event,
             repository=repository,
             observer_run_id=observer_run_id,
-            required_source_job=required_job,
+            required_source_job=required_source_job,
         )
     except Exception as exc:
         raise TaskEvidenceV2CoordinatorError(
@@ -351,6 +372,7 @@ def append_verified_task_evidence_v2(
     observer_run_id: int,
     task_context: VerificationContext,
     ledger_path: str | Path,
+    required_source_job: str | None = None,
     task_id: str,
     actor: str,
     event_type: str,
@@ -369,6 +391,7 @@ def append_verified_task_evidence_v2(
         repository=repository,
         observer_run_id=observer_run_id,
         task_context=task_context,
+        required_source_job=required_source_job,
     )
     if event_type == "task.verification_passed":
         supplied = payload.get("independent_verification") if isinstance(payload, Mapping) else None
