@@ -545,6 +545,23 @@ def verify_collected_evidence(
         raise IndependentVerificationError("source API returned a different run ID")
     if _object(source_run.get("repository"), "source run repository").get("full_name") != repository:
         raise IndependentVerificationError("source run API repository mismatch")
+    source_workflows = {
+        "UPKB validation": {
+            "path": ".github/workflows/upkb-validation.yml",
+            "required_job": "validate",
+        },
+        "Factory Core & Scientific Center Tests": {
+            "path": ".github/workflows/factory-core-tests.yml",
+            "required_job": "core-tests",
+        },
+    }
+    source_contract = source_workflows.get(source_run.get("name"))
+    if source_contract is None:
+        raise IndependentVerificationError("source workflow is not in the reviewed allowlist")
+    if source_run.get("path") != source_contract["path"]:
+        raise IndependentVerificationError("source workflow path differs from the reviewed allowlist")
+    if required_source_job != source_contract["required_job"]:
+        raise IndependentVerificationError("required source job does not match the authoritative source workflow")
     if source_run.get("status") != "completed" or source_run.get("conclusion") != "success":
         raise IndependentVerificationError("source run is not completed successfully")
     if source_run.get("head_branch") != event_run.get("head_branch"):
