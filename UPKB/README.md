@@ -93,3 +93,16 @@ Added `SCHEMA/verifier_run_manifest.schema.json` and the offline semantic valida
 **Trust limitation:** v1 is deliberately `DECLARED_ONLY`. Runner attestation is fixed to `UNAUTHENTICATED`; isolation booleans and artifact/evidence digests are self-reported declarations. Different principal/trust-domain strings do not authenticate separate processes or trust domains. The validator does not fetch evidence, recompute remote digests, persist replay state, or upgrade a run to authenticated independence. Replay detection is only possible when the coordinator supplies trusted previously-seen run IDs/nonces. A future trusted collector and CI-isolated verifier adapter are required before authenticated status can be claimed.
 
 Positive/negative tests cover context and digest mismatch, missing/duplicate checks, principal and trust-domain collisions, self-asserted authentication, noncanonical/untrusted URIs, replay inputs, chronology and schema failure. CI discovers the tests through `python -m unittest discover -s UPKB/tests -p "test_*.py" -v`.
+
+
+## GitHub Actions Evidence Collector v1 — 2026-12-15
+
+Добавлены read-only сборщик `tools/collect_github_actions_evidence.py` и схема отчёта `SCHEMA/github_actions_evidence.schema.json`. Сборщик сверяет payload события `workflow_run` с GitHub Actions REST API: репозиторий, ID запуска, тип события, branch, точный checkout SHA, SHA head/base PR, состояния jobs и обязательные job names. Checkout SHA и source-branch SHA хранятся отдельно, поскольку PR workflow может тестировать синтетический merge commit.
+
+Сборщик может по точному имени загрузить артефакт из того же workflow run, проверить GitHub digest (если опубликован) и пересчитать SHA-256 ZIP и каждого regular-file member в памяти. Архивы ограничены по размеру/числу файлов; traversal, symlink, special entries, encrypted ZIP и дубликаты отклоняются. Файлы не распаковываются на диск и не исполняются. GitHub redirects разрешены только по HTTPS к allowlisted storage host; bearer token не пересылается на storage host.
+
+Workflow `.github/workflows/trusted-evidence-collector.yml` запускается по `workflow_run` после UPKB validation и Factory Core tests, использует default branch, не checkout-ит код PR и имеет только `actions: read` / `contents: read`. Fork-origin runs пропускаются. Сформированный report загружается как отдельный artifact.
+
+**Границы доверия:** `COLLECTED` означает, что metadata получены и согласованы, а не что runner аутентифицирован или verifier независим. Статус job не доказывает семантическое качество теста. SHA-256 подтверждает байты, полученные сборщиком, но не истинность их содержимого. Никаких production provider dispatch, ledger writes, permissions expansion или main-branch changes эта интеграция не выполняет.
+
+Положительные и отрицательные контрактные тесты запускаются общим `python -m unittest discover -s UPKB/tests -p "test_*.py" -v`.
