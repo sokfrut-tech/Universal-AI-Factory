@@ -218,7 +218,9 @@ def run_discovery(
     repository_root = Path.cwd().resolve()
     if str(repository_root) not in sys.path:
         sys.path.insert(0, str(repository_root))
-    suite = unittest.defaultTestLoader.discover(
+    # A fresh loader avoids reusing top_level_dir state from an outer discovery run.
+    loader = unittest.TestLoader()
+    suite = loader.discover(
         start_dir=str(start),
         pattern=pattern,
         top_level_dir=str(top) if top else None,
