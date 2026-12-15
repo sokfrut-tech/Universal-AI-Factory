@@ -1,19 +1,21 @@
-"""Adversarial tests for the separate read-only verifier job."""
+"""Adversarial tests for the separate read-only verifier and job-log JUnit transport."""
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
-import io
 import json
 import sys
 import unittest
-import zipfile
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+TOOLS = ROOT / "tools"
+sys.path.insert(0, str(TOOLS))
 
+from emit_junit_logs import build_log_markers  # noqa: E402
 from verify_github_actions_evidence import (  # noqa: E402
     IndependentVerificationError,
     verify_collected_evidence,
@@ -57,8 +59,7 @@ class FakeAPI:
                  "conclusion": None, "runner_id": 33},
             ],
         }
-        self.artifacts = {123: []}
-        self.downloads = {}
+        self.logs = {}
 
     def get_run(self, run_id):
         return dict(self.runs[run_id])
@@ -66,11 +67,8 @@ class FakeAPI:
     def get_jobs(self, run_id):
         return [dict(item) for item in self.jobs[run_id]]
 
-    def get_artifacts(self, run_id):
-        return list(self.artifacts[run_id])
-
-    def download_artifact(self, artifact_id):
-        return self.downloads[artifact_id]
+    def download_job_logs(self, job_id):
+        return self.logs[job_id]
 
 
 def event_payload() -> dict:
@@ -118,8 +116,8 @@ def evidence_report() -> dict:
             "runner_identity": "NOT_AUTHENTICATED_BY_THIS_CONTRACT",
             "process_independence": "NOT_PROVEN",
             "test_semantics": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE",
-            "artifact_execution": "NEVER_EXECUTED; downloaded ZIP members are hashed in memory only",
-            "scope": "read-only run/job/artifact metadata and optional bounded artifact hashing",
+            "artifact_execution": "NOT_USED; source JUnit markers are read from bounded job logs",
+            "scope": "read-only run/job metadata and independent bounded JUnit job-log recheck",
         },
     }
 
@@ -156,12 +154,16 @@ class IndependentVerifierTests(unittest.TestCase):
         return xml.encode("utf-8")
 
     @staticmethod
-    def make_zip(files):
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, payload in files.items():
-                archive.writestr(name, payload)
-        return output.getvalue()
+    def raw_marker(name: str, payload: bytes) -> list[str]:
+        """Build a marker bypassing the production emitter to test malformed input."""
+        digest = hashlib.sha256(payload).hexdigest()
+        compressed = gzip.compress(payload, compresslevel=9, mtime=0)
+        encoded = base64.b64encode(compressed).decode("ascii")
+        chunks = [encoded[i:i+5000] for i in range(0, len(encoded), 5000)]
+        return [
+            f"UAI_JUNIT_LOG_V1|{name}|{digest}|{len(payload)}|{index}/{len(chunks)}|{chunk}"
+            for index, chunk in enumerate(chunks, 1)
+        ]
 
     def install_reports(
         self,
@@ -172,15 +174,16 @@ class IndependentVerifierTests(unittest.TestCase):
         failure_report=None,
         skipped_report=None,
         dtd_report=None,
+        malformed_report=None,
     ):
         if required_source_job == "validate":
-            artifact_name = "upkb-semantic-test-reports"
+            job_id = 301
             files = {
                 "upkb-contract-tests.xml": self.junit_xml("upkb", 100),
                 "worker-contract-tests.xml": self.junit_xml("worker", 5),
             }
         else:
-            artifact_name = "factory-semantic-test-reports"
+            job_id = 302
             files = {
                 "factory-core-tests.xml": self.junit_xml("factory_core", 50),
                 "event-intelligence-e0.xml": self.junit_xml("event_intelligence", 10),
@@ -200,45 +203,37 @@ class IndependentVerifierTests(unittest.TestCase):
             minimum = 100 if dtd_report == "upkb-contract-tests.xml" else 5
             files[dtd_report] = self.junit_xml("dtd", minimum, dtd=True)
 
-        raw_zip = self.make_zip(files)
-        zip_sha = hashlib.sha256(raw_zip).hexdigest()
-        artifact_id = 401 if required_source_job == "validate" else 402
-        metadata = {
-            "id": artifact_id,
-            "name": artifact_name,
-            "expired": False,
-            "size_in_bytes": len(raw_zip),
-            "digest": "sha256:" + zip_sha,
-            "workflow_run": {"id": 123},
-        }
-        self.api.artifacts[123] = [metadata]
-        self.api.downloads[artifact_id] = raw_zip
+        lines = []
+        for name, payload in sorted(files.items()):
+            lines.extend(build_log_markers(name, payload))
+        self.api.logs[job_id] = (
+            "\n".join("2026-12-15T10:00:00Z " + line for line in lines) + "\n"
+        ).encode("utf-8")
 
-        members = [
-            {
-                "path": name,
-                "size_bytes": len(payload),
-                "sha256": hashlib.sha256(payload).hexdigest(),
-                "digest_origin": "COLLECTOR_COMPUTED",
-            }
-            for name, payload in sorted(files.items())
-        ]
-        self.report["verification_class"] = "PLATFORM_METADATA_PLUS_COLLECTOR_HASHES"
-        self.report["artifacts"] = [{
-            "id": artifact_id,
-            "name": artifact_name,
-            "expired": False,
-            "size_in_bytes": len(raw_zip),
-            "created_at": "2026-12-15T10:00:00Z",
-            "updated_at": "2026-12-15T10:01:00Z",
-            "expires_at": "2027-01-14T10:00:00Z",
-            "api_digest": "sha256:" + zip_sha,
-            "digest_status": "COLLECTOR_RECOMPUTED",
-            "zip_size_bytes": len(raw_zip),
-            "zip_sha256": zip_sha,
-            "zip_digest_origin": "COLLECTOR_COMPUTED",
-            "members": members,
-        }]
+        if required_source_job == "core-tests":
+            self.api.runs[123]["name"] = "Factory Core & Scientific Center Tests"
+            self.api.runs[123]["path"] = ".github/workflows/factory-core-tests.yml"
+            self.api.jobs[123] = [{
+                "id": job_id, "name": "core-tests", "status": "completed",
+                "conclusion": "success", "runner_id": 11,
+            }]
+            self.report["run"]["name"] = "Factory Core & Scientific Center Tests"
+            self.report["run"]["path"] = ".github/workflows/factory-core-tests.yml"
+            self.report["required_jobs"] = ["core-tests"]
+            self.report["jobs"] = [{
+                "id": job_id, "name": "core-tests", "status": "completed",
+                "conclusion": "success", "started_at": None, "completed_at": None,
+                "runner_id": 11, "runner_name": "ubuntu", "runner_group_name": "GitHub Actions",
+                "check_run_url": None, "html_url": None, "steps": [],
+            }]
+        else:
+            self.report["verification_class"] = "PLATFORM_METADATA_ONLY"
+            self.report["artifacts"] = []
+
+        if malformed_report:
+            self.api.logs[job_id] += f"UAI_JUNIT_LOG_V1|malformed\n".encode("ascii")
+
+        return job_id
 
     def verify(self, **overrides):
         args = {
@@ -256,14 +251,17 @@ class IndependentVerifierTests(unittest.TestCase):
             result["verification_class"],
             "PLATFORM_METADATA_RUNNER_SEPARATION_AND_JUNIT_RECHECK",
         )
-        self.assertEqual(result["semantic_tests"]["status"], "PASS")
-        self.assertEqual(result["semantic_tests"]["artifact_name"], "upkb-semantic-test-reports")
-        self.assertEqual(result["semantic_tests"]["total_tests"], 105)
-        self.assertEqual(result["semantic_tests"]["failures"], 0)
-        self.assertEqual(result["semantic_tests"]["errors"], 0)
-        self.assertEqual(result["semantic_tests"]["skipped"], 0)
+        semantic = result["semantic_tests"]
+        self.assertEqual(semantic["status"], "PASS")
+        self.assertEqual(semantic["transport"], "GITHUB_ACTIONS_JOB_LOGS_API")
+        self.assertEqual(semantic["source_job_id"], 301)
+        self.assertEqual(semantic["source_job_runner_id"], 11)
+        self.assertEqual(semantic["total_tests"], 105)
+        self.assertEqual(semantic["failures"], 0)
+        self.assertEqual(semantic["errors"], 0)
+        self.assertEqual(semantic["skipped"], 0)
         self.assertEqual(
-            {item["path"] for item in result["semantic_tests"]["reports"]},
+            {item["path"] for item in semantic["reports"]},
             {"upkb-contract-tests.xml", "worker-contract-tests.xml"},
         )
         self.assertTrue(result["runner_separation"]["distinct_platform_runner_ids"])
@@ -283,14 +281,22 @@ class IndependentVerifierTests(unittest.TestCase):
         ).iter_errors(result))
         self.assertEqual([], errors)
 
-
-    def test_rejects_missing_semantic_test_artifact(self):
-        self.api.artifacts[123] = []
+    def test_rejects_missing_or_incomplete_junit_log_markers(self):
+        self.api.logs[301] = b"no semantic JUnit markers present\n"
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+        self.install_reports(omit="worker-contract-tests.xml")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
-    def test_rejects_collector_and_verifier_artifact_digest_mismatch(self):
-        self.report["artifacts"][0]["zip_sha256"] = "0" * 64
+    def test_rejects_marker_sha_mismatch(self):
+        lines = self.api.logs[301].decode("utf-8").splitlines()
+        marker_index = next(i for i, line in enumerate(lines) if "UAI_JUNIT_LOG_V1|" in line)
+        prefix, marker = lines[marker_index].split("UAI_JUNIT_LOG_V1|", 1)
+        fields = marker.split("|")
+        fields[1] = "0" * 64
+        lines[marker_index] = prefix + "UAI_JUNIT_LOG_V1|" + "|".join(fields)
+        self.api.logs[301] = ("\n".join(lines) + "\n").encode("utf-8")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
@@ -302,33 +308,36 @@ class IndependentVerifierTests(unittest.TestCase):
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
-    def test_rejects_missing_required_junit_report(self):
-        self.install_reports(omit="worker-contract-tests.xml")
+    def test_rejects_report_below_reviewed_minimum(self):
+        raw = self.junit_xml("upkb", 99)
+        self.install_reports(reports={"upkb-contract-tests.xml": raw})
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
-    def test_rejects_junit_report_below_reviewed_minimum(self):
-        self.install_reports(reports={
-            "upkb-contract-tests.xml": self.junit_xml("upkb", 99)
-        })
+    def test_rejects_duplicate_chunks_and_incomplete_chunk_sequences(self):
+        lines = self.api.logs[301].decode("utf-8").splitlines()
+        self.api.logs[301] = ("\n".join(lines + [lines[0]]) + "\n").encode("utf-8")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
-    def test_rejects_zip_path_traversal(self):
-        self.install_reports(reports={
-            "../unexpected.xml": self.junit_xml("escape", 5)
-        })
+    def test_rejects_unexpected_report_names(self):
+        malicious = self.raw_marker("../unexpected.xml", self.junit_xml("escape", 5))
+        self.api.logs[301] += ("\n".join(malicious) + "\n").encode("utf-8")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
-    def test_rejects_duplicate_zip_members(self):
-        raw = io.BytesIO()
-        with zipfile.ZipFile(raw, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("upkb-contract-tests.xml", self.junit_xml("upkb", 100))
-            archive.writestr("upkb-contract-tests.xml", self.junit_xml("upkb-second", 100))
-            archive.writestr("worker-contract-tests.xml", self.junit_xml("worker", 5))
-        duplicate_zip = raw.getvalue()
-        self.api.downloads[401] = duplicate_zip
+    def test_rejects_dtd_and_entity_declarations(self):
+        raw = self.junit_xml("dtd", 100, dtd=True)
+        markers = self.raw_marker("upkb-contract-tests.xml", raw)
+        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+
+    def test_rejects_malformed_gzip_chunks(self):
+        self.api.logs[301] = (
+            "UAI_JUNIT_LOG_V1|upkb-contract-tests.xml|" + ("a" * 64) +
+            "|100|1/1|QUJDREVGR0g=\n"
+        ).encode("ascii")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
@@ -342,19 +351,20 @@ class IndependentVerifierTests(unittest.TestCase):
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
-    def test_rejects_expired_or_cross_run_semantic_artifact(self):
-        self.api.artifacts[123][0]["expired"] = True
-        with self.assertRaises(IndependentVerificationError):
-            self.verify()
-        self.api.artifacts[123][0]["expired"] = False
-        self.api.artifacts[123][0]["workflow_run"]["id"] = 901
-        with self.assertRaises(IndependentVerificationError):
-            self.verify()
-
-    def test_rejects_github_artifact_digest_mismatch(self):
-        self.api.artifacts[123][0]["digest"] = "sha256:" + ("0" * 64)
-        with self.assertRaises(IndependentVerificationError):
-            self.verify()
+    def test_rechecks_factory_core_workflow_report_set(self):
+        self.install_reports(required_source_job="core-tests")
+        result = self.verify(required_source_job="core-tests")
+        semantic = result["semantic_tests"]
+        self.assertEqual(semantic["source_job_id"], 302)
+        self.assertEqual(semantic["total_tests"], 160)
+        self.assertEqual(
+            {item["path"] for item in semantic["reports"]},
+            {
+                "factory-core-tests.xml",
+                "event-intelligence-e0.xml",
+                "upkb-contract-tests.xml",
+            },
+        )
 
     def test_rejects_source_workflow_path_or_required_job_mismatch(self):
         self.api.runs[123]["path"] = ".github/workflows/attacker.yml"
@@ -363,41 +373,6 @@ class IndependentVerifierTests(unittest.TestCase):
         self.api.runs[123]["path"] = ".github/workflows/upkb-validation.yml"
         with self.assertRaises(IndependentVerificationError):
             self.verify(required_source_job="core-tests")
-
-    def test_rejects_junit_dtd_and_entity_declarations(self):
-        self.install_reports(dtd_report="upkb-contract-tests.xml")
-        with self.assertRaises(IndependentVerificationError):
-            self.verify()
-
-    def test_rechecks_factory_core_workflow_report_set(self):
-        self.api.runs[123]["name"] = "Factory Core & Scientific Center Tests"
-        self.api.runs[123]["path"] = ".github/workflows/factory-core-tests.yml"
-        self.api.jobs[123] = [{
-            "id": 302, "name": "core-tests", "status": "completed",
-            "conclusion": "success", "runner_id": 11,
-        }]
-        self.report["run"]["name"] = "Factory Core & Scientific Center Tests"
-        self.report["run"]["path"] = ".github/workflows/factory-core-tests.yml"
-        self.report["required_jobs"] = ["core-tests"]
-        self.report["jobs"] = [{
-            "id": 302, "name": "core-tests", "status": "completed",
-            "conclusion": "success", "started_at": None, "completed_at": None,
-            "runner_id": 11, "runner_name": "ubuntu", "runner_group_name": "GitHub Actions",
-            "check_run_url": None, "html_url": None, "steps": [],
-        }]
-        self.install_reports(required_source_job="core-tests")
-        result = self.verify(required_source_job="core-tests")
-        self.assertEqual(result["semantic_tests"]["artifact_name"], "factory-semantic-test-reports")
-        self.assertEqual(result["semantic_tests"]["total_tests"], 160)
-        self.assertEqual(
-            {item["path"] for item in result["semantic_tests"]["reports"]},
-            {
-                "factory-core-tests.xml",
-                "event-intelligence-e0.xml",
-                "upkb-contract-tests.xml",
-            },
-        )
-
 
     def test_rejects_collector_report_commit_tampering(self):
         self.report["run"]["checked_out_commit_sha"] = "d" * 40
