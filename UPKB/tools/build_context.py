@@ -80,11 +80,13 @@ def _trust_entry(record_type: str, identifier: str, record: dict, source_path: s
     """Describe provenance and permitted use without promoting stored text to instructions."""
     allowed_statuses = {"VERIFIED", "REPORTED", "PLANNED", "UNKNOWN"}
     verification = record.get("verification_status")
-    if verification not in allowed_statuses:
+    if not isinstance(verification, str) or verification not in allowed_statuses:
         verification = "UNKNOWN"
 
     lifecycle = record.get("status", record.get("adoption_status", "unspecified"))
-    stale_lifecycle = lifecycle in {"historical", "superseded", "archived"}
+    if not isinstance(lifecycle, str):
+        lifecycle = "unknown"
+    stale_lifecycle = lifecycle in {"historical", "superseded", "archived", "unknown"}
     verified_fact_candidate = verification == "VERIFIED" and not stale_lifecycle
 
     return {
