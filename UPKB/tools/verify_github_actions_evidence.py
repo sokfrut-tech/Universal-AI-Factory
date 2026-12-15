@@ -26,7 +26,7 @@ MAX_JSON_BYTES = 2 * 1024 * 1024
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_PATH = ROOT / "SCHEMA" / "independent_verification_result.schema.json"
+SCHEMA_PATH = ROOT / "SCHEMA" / "github_actions_evidence.schema.json"
 
 
 class IndependentVerificationError(ValueError):
