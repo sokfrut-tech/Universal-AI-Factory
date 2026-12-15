@@ -39,8 +39,6 @@ core_tls_src = replace_once(
     core_tls_src,
     "import java.nio.file.Files\n",
     "import java.io.FilterInputStream\n"
-    "import java.io.IOException\n"
-    "import java.io.InputStream\n"
     "import java.io.RandomAccessFile\n"
     "import java.nio.file.Files\n"
     "import java.security.MessageDigest\n"
@@ -353,7 +351,7 @@ NEW_CORE_TESTS = r'''
                                     completed.set(files)
                                 }
                             } catch (_: Throwable) {
-                                if (authenticated) break else failedAttempts++
+                                if (!authenticated) failedAttempts++
                             }
                         }
                         if (authenticated) break
