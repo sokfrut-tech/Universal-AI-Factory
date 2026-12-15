@@ -157,7 +157,9 @@ class TaskEvidenceV2Tests(unittest.TestCase):
         self.assertTrue(self.validate(payload))
 
     def test_requires_trusted_external_context(self):
-        self.assertTrue(self.validate(external=None))
+        args = dict(self.args)
+        args["expected_independent_verification"] = None
+        self.assertTrue(validate_task_evidence_v2(self.payload, **args))
 
     def test_rejects_missing_trusted_external_context_fields(self):
         external = dict(self.external)
