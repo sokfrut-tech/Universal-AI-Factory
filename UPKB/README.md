@@ -133,3 +133,12 @@ Verifier требует три присутствующих и попарно р
 На выходе формируется отдельный trusted_context для Task Evidence v2: source/observer run IDs, source/collector/verifier job IDs, три различных runner IDs, source/checkout/base SHAs, required source job, canonical observer run URI и пересчитанный SHA-256 verifier-report bytes. Workflow сохраняет файл как task-evidence-v2-context-{source_run_id}. Контекст нельзя строить из самого payload; он строится из API и артефактов именно выбранного observer run.
 
 **Граница:** adapter не пишет в Task Ledger, не меняет transition/reducer и не переписывает журналы. V2 пока не включён в runtime ledger. GitHub platform metadata не являются криптографической аттестацией, SHA-256 подтверждает байты, но не истинность теста. Для v2 сейчас обязательны PR source/base/checkout SHAs; push без base SHA отклоняется, а не угадывается.
+
+
+## Task Ledger opt-in Task Evidence v2 gate
+
+factory_runner/task_ledger.py теперь экспортирует VerificationContextV2 и принимает необязательные аргументы verification_context_v2 / require_v2_evidence. Для события task.verification_passed с contract_version=2 Ledger требует корректный v2 payload и отдельный trusted context. Он проверяет payload до lock и повторно под lock. На task.completed последний v2 verification event повторно проверяется тем же контекстом под lock; без него завершение блокируется. Неполные v2 claims также fail-closed.
+
+Контекст VerificationContextV2 содержит обычный VerificationContext и defensive immutable copy полей independent verification, полученных доверенным coordinator adapter. Ledger не запрашивает GitHub и не загружает артефакты; caller должен передать контекст отдельно от проверяемого payload. Контекст нельзя строить из payload. Audit без контекста возвращает verification_unproven; с совпадающим контекстом — v2_verified; с несовпадающим — verification_invalid.
+
+**Совместимость:** v1 и legacy режим по умолчанию не меняются, старые JSONL записи не мигрируются и не переписываются. v2 остается opt-in, не включается глобально. Caller обязан быть доверенным координатором. Python context object сам по себе не является криптографической аттестацией, а GitHub runner IDs остаются platform-reported.
