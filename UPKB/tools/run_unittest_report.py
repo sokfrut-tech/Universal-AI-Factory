@@ -27,14 +27,25 @@ class JUnitReportResult(unittest.TestResult):
 
     @staticmethod
     def _identity(test: unittest.case.TestCase) -> tuple[str, str]:
-        try:
-            identifier = test.id()
-        except Exception:
-            identifier = str(test)
-        if not isinstance(identifier, str) or not identifier:
-            identifier = "unknown.unknown"
-        class_name, _, test_name = identifier.rpartition(".")
-        return class_name or "unknown", test_name or identifier
+        # Never call overridable TestCase.id()/str(), which could read runtime secrets.
+        test_type = type(test)
+        module_name = getattr(test_type, "__module__", "unknown")
+        class_qualname = getattr(test_type, "__qualname__", "unknown")
+        if not isinstance(module_name, str) or not module_name:
+            module_name = "unknown"
+        if not isinstance(class_qualname, str) or not class_qualname:
+            class_qualname = "unknown"
+        method_name = getattr(test, "_testMethodName", None)
+        if not isinstance(method_name, str) or not method_name:
+            function = getattr(test, "_testFunc", None)
+            method_name = getattr(function, "__name__", "function_case")
+        if not isinstance(method_name, str) or not method_name:
+            method_name = "unknown"
+        # Test identifiers are metadata only; bound their lengths before XML output.
+        return (
+            f"{module_name[:160]}.{class_qualname[:160]}",
+            method_name[:160],
+        )
 
     def startTest(self, test: unittest.case.TestCase) -> None:
         super().startTest(test)
