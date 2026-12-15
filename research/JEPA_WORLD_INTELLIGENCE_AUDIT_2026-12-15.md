@@ -42,7 +42,7 @@ This is sufficient to prototype a **Gemma + World Model** architecture. It is no
 | GUI-JEPA | https://github.com/bcwang-sjtu/GUI-JEPA and https://huggingface.co/LilCC/GUI-JEPA | Candidate-conditioned JEPA latent policy for Android/mobile GUI: screen encoder, per-action latent prediction, accessibility-tree action candidates, ranking heads | Highest direct relevance to Jarvis phone control; official code and 1.74GB model bundle exist, but trained on AndroidControl and benchmarked on an H20 GPU, not on Snapdragon/Android runtime |
 | CLEAR-LeWM | https://github.com/DavidSunok/CLEAR-LeWM | Frozen benchmark manifests, task-semantic success predicates, paired random controls, raw run records | High-value evaluation infrastructure; v1.0.0 reports 372 RTX 4090 runs |
 | VL-JEPA | https://arxiv.org/abs/2512.10942 | Predicts text embeddings from visual input rather than autoregressively generating text tokens | Relevant vision-language research; no official runnable code/checkpoint was verified in this scan |
-| StepJEPA | https://github.com/afz225/stepjepa | Proposed latent-space reasoning for language models | Research-only: repository says code is pending release |
+| StepJEPA | https://arxiv.org/abs/2611.40377 and https://github.com/afz225/stepjepa | Step-to-step latent reasoning for language models, adaptive halting and optional decoding | Paper is public; GitHub repo exists but currently contains only README and says code is pending internal approval; no runnable implementation or license verified |
 
 LeWorldModel reports approximately 15M parameters and stable end-to-end training with a next-embedding prediction loss plus a Gaussian latent regularizer. Its paper reports planning speedups on its own control tasks; do not generalize those results to phone/desktop use.
 
@@ -172,7 +172,7 @@ Suggested adapter contract:
 | H-JEPA | MIT code and listed checkpoints | Best small hierarchical planning research candidate; task-specific |
 | jepa.cpp | MIT | Candidate C++ runtime after parity/build audit |
 | vjepa2-executorch | Apache-2.0 code; upstream V-JEPA 2 weights have non-commercial terms per repo README | Research-only for restricted weights unless permissions change |
-| Meta JEPA-WM model host | CC-BY-NC-4.0 | Do not use in commercial deployment without permission |
+| Meta JEPA-WMs code, data and model artifacts | Repository LICENSE is CC-BY-NC-4.0; third-party dependencies have separate terms | Research/evaluation only unless separate commercial rights are secured |
 | RoboJEPA | CC-BY-NC-SA-4.0 | Research-only absent separate rights |
 | open_solved_jepa | MIT independent reproduction | Audit the data/model dependencies and result provenance; do not treat as official research |
 
@@ -248,3 +248,141 @@ D-JEPA addresses a real issue in action planning: the future that appears closes
 
 LeHami targets another issue: unconstrained predictors can progressively contract latents over long rollouts. It replaces the predictor with an action-conditioned Hamiltonian flow in a structured (q,p) state and a symplectic integrator. Its published validation focuses on visual pendulum and other mechanical-system datasets, so it is a useful dynamics-stability research line rather than a ready Jarvis component.
 
+
+
+## 7. Expanded audit — newly verified releases and adjacent world-model families (15 Dec 2026)
+
+This section extends the initial scan after checking repository trees, READMEs, license files, checkpoint listings and paper records. It corrects the StepJEPA status and adds released JEPA-WM/VLA implementations.
+
+### 7.1 Meta FAIR JEPA-WMs — official pretrained physical-planning models
+
+- Official repository: https://github.com/facebookresearch/jepa-wms
+- Paper: https://arxiv.org/abs/2512.24497
+- Models: https://huggingface.co/facebook/jepa-wms
+- Dataset: https://huggingface.co/datasets/facebook/jepa-wms
+
+The repository contains training/evaluation code, data and pretrained weights for JEPA-WM and DINO-WM, plus fixed V-JEPA-2-AC baselines. Released JEPA-WM checkpoints cover DROID/RoboCasa (DINOv3 ViT-L/16, 256px, predictor depth 12), MetaWorld, Push-T, PointMaze and Wall (DINOv2 ViT-S/14, 224px, predictor depth 6). Optional decoder heads are not required for latent planning.
+
+**Critical license correction:** the root LICENSE is CC-BY-NC-4.0, and THIRD-PARTY-LICENSES reiterates non-commercial use for the main project. Official Meta FAIR publication does not make these weights commercially reusable. The project requires Python >=3.10,<3.11 and a substantial robotics/simulation dependency stack; it is a reproducibility benchmark source, not a mobile runtime.
+
+**Factory use:** benchmark/evaluation reference only if license-compatible. It can help determine which JEPA design and encoder quality drive physical planning, but cannot be imported into a commercial Jarvis/Factory product under the current license without separate permission.
+
+### 7.2 JEPA-WAM — a released bridge between a world model and an action policy
+
+- Official repository: https://github.com/SpriteWithoutIce/JEPA_WAM
+- Paper: https://arxiv.org/abs/2608.09381
+- Checkpoints: https://huggingface.co/CokeAnd1ce/JEPA_WAM
+- Related pi0.5 integration: https://github.com/SpriteWithoutIce/openpi_jepawam
+- Code license: MIT; verify upstream model and dataset rights separately.
+
+This is a material new finding: the repository states that training and LIBERO-Plus evaluation code, pretrained base VLM and LIBERO policy checkpoint are released. It uses a frozen V-JEPA 2.1 ViT-L encoder for current primary/wrist images, a Qwen2.5-0.5B policy backbone with LoRA, and a GR00T-style flow-matching head for continuous action chunks. During training, policy visual tokens align with detached future V-JEPA targets using dense cosine loss; the auxiliary predictor is training-only, so inference does not need an extra image decoder or second perception pass.
+
+The README records Python 3.10.16, PyTorch 2.2.0, CUDA 12.1, eight GPUs for the full training recipe, a one-GPU smoke test, action horizon 8, 40,000 training steps and 79.2% average success across seven LIBERO-Plus distribution-shift categories.
+
+**What transfers:** this is a concrete example of using JEPA future-state supervision to shape an existing language/action model without requiring Gemma/Qwen to consume arbitrary latent vectors at inference. The policy learns action-relevant visual representations during training while retaining ordinary vision-language/action pathways.
+
+**What does not transfer:** it is a robot manipulation policy, not a generic Android screen agent. It depends on a large V-JEPA 2.1 encoder, robot image streams, LIBERO RLDS data and CUDA training. It is not a ready Snapdragon/Android component. Its license and checkpoint provenance need exact artifact-level review before redistribution.
+
+Disposition: **P1 architecture/reproduction candidate**, especially for the Gemma+world-model training interface; not a Jarvis runtime candidate.
+
+### 7.3 VLA-JEPA — another released vision-language-action implementation
+
+- Official repository: https://github.com/ginwind/VLA-JEPA
+- Paper: https://arxiv.org/abs/2602.10098
+- Checkpoints: https://huggingface.co/ginwind/VLA-JEPA
+- Original code license: Apache-2.0; portions inherited from StarVLA remain MIT and retain their notices.
+
+The source repository includes training scripts, LIBERO, LIBERO-Plus and SimplerEnv evaluation paths, and custom robot/human-video dataset configuration. It combines Qwen3-VL-2B with a V-JEPA2 visual encoder and an action head. The inspected Hugging Face checkpoint VLA-JEPA-pretrain.pt is 6.16 GB; the host publishes SHA-256 fd929c79d9bbd0bda56c0b952c7acb470d93c6241a519013fe5248c3f3ea5fab.
+
+Evaluation scripts expect multi-GPU execution. This is a workstation/research implementation, not a phone-ready model. Apache licensing of original code does not automatically relicense Qwen/V-JEPA checkpoints, datasets or inherited third-party code.
+
+Disposition: **P1 comparison baseline** for JEPA-enhanced VLA training; lower priority than JEPA-WAM for a lean latent-supervision design, and not a Jarvis deployment candidate.
+
+### 7.4 StepJEPA — latent reasoning for the language-model core
+
+- Paper: https://arxiv.org/abs/2611.40377
+- Official repository: https://github.com/afz225/stepjepa
+
+The paper proposes encoding logical reasoning steps as compact latent blocks and training a shared causal transformer to predict step-to-step transitions with a JEPA loss, collapse regularization, joint step decoding and adaptive halting. It reports experiments with 19M–164M parameter models, deductive reasoning (ProntoQA), depth extrapolation and multi-hop graph/DAG reasoning.
+
+**Repository status correction:** the GitHub repository does exist, but at the inspected revision it contains only a README. That README says code release is pending internal approval. No training scripts, checkpoints, dependency manifest or license file were present. Therefore the paper is a significant research direction, not a reproducible open implementation today.
+
+**Factory use:** investigate whether latent step transitions can augment Gemma's internal planning or provide a compact specialist reasoner. Do not claim Gemma can be converted into StepJEPA by prompting. A valid experiment needs a published/trained model or a separately labelled reproduction with a small deterministic reasoning benchmark and text-decoding audit.
+
+### 7.5 DreamWAM — non-JEPA, multimodal future-state supervision
+
+- Official code: https://github.com/hustvl/DreamWAM
+- Paper: https://arxiv.org/abs/2608.04996
+- Weights: https://huggingface.co/hustvl/DreamWAM
+- Code license: Apache-2.0; upstream component/model/dataset terms remain separate.
+
+DreamWAM supervises action policies with complementary future signals: RGB, optical flow, depth and DINO features. It uses Wan2.2 TI2V-5B and related visual models during training; beyond-RGB signals shape the policy but RGB-only inference is retained. The published recipe uses eight GPUs, precomputed caches and LIBERO data.
+
+This is not JEPA and not suitable as a mobile inference dependency. It is a competing training idea: richer future-state targets can teach action policies without requiring all auxiliary prediction branches at runtime. Compare conceptually with JEPA-WAM, not as a component to merge wholesale.
+
+### 7.6 Dreamer4 and predictive world-model alternatives
+
+- Paper: https://arxiv.org/abs/2509.24527
+- Unofficial PyTorch implementation: https://github.com/nicklashansen/dreamer4
+- Dataset/checkpoints: https://huggingface.co/datasets/nicklashansen/dreamer4 and https://huggingface.co/nicklashansen/dreamer4
+- Implementation license: MIT; explicitly unofficial and not a complete reproduction.
+
+Dreamer4 uses a causal tokenizer plus an interactive action-conditioned dynamics transformer to imagine future latent trajectories. The inspected PyTorch implementation offers checkpoints and a web demo but is not the original authors' implementation. Its README describes 7,200 trajectories/3.6M frames and substantial reproduction requirements (eight RTX 3090s and approximately 350 GB preprocessed data).
+
+This is a useful alternative baseline for generated/imaginable futures, but its compute and reconstruction-oriented design make it less suitable than latent-only JEPA for an always-on phone assistant.
+
+### 7.7 Adjacent research queue — WAM family
+
+A wider arXiv/GitHub scan surfaced additional world-action-model directions that must not be conflated with JEPA or treated as released implementations without checking each repository:
+
+- CoWAM — https://arxiv.org/abs/2608.02578
+- DynamicWAM — https://arxiv.org/abs/2608.00793
+- FlowPilot — https://arxiv.org/abs/2608.00635
+- SG-WAM (self-guided latent prediction) — https://arxiv.org/abs/2608.01397
+- SG-WAM (semantic guidance) — https://arxiv.org/abs/2608.08839
+- Vid2WAM — https://arxiv.org/abs/2608.08558
+- Robust-WAM — https://arxiv.org/abs/2608.05903
+- MobileWAM — https://arxiv.org/abs/2608.04657
+- TempoWAM — https://arxiv.org/abs/2608.09492
+- SelfWAM — https://arxiv.org/abs/2608.00725
+- stage-level JEPA-WAM — https://arxiv.org/abs/2608.10780
+
+These are a **discovery queue**, not an adoption list. For each, the next audit must verify paper version, authors' repository, source completeness, released checkpoint, license, dataset, reproduction protocol, and whether the model predicts latent states, pixels, actions or all three. A paper URL alone is not evidence of an open implementation.
+
+### 7.8 Gemma 4 on-device: a viable language/action coordinator, not a world model
+
+- Google developer release: https://developers.googleblog.com/bring-state-of-the-art-agentic-skills-to-the-edge-with-gemma-4/
+- Android developer overview: https://android-developers.googleblog.com/2026/04/gemma-4-new-standard-for-local-agentic-intelligence.html
+
+Google documents Gemma 4 for on-device and edge agentic workflows, visual/audio inputs, tool calling and multi-step planning; E2B/E4B are among the smaller device-oriented options. This supports keeping Gemma as the symbolic coordinator. It does not supply a JEPA latent encoder or a trained bridge from JEPA feature spaces into Gemma. Android AICore/device availability and exact OPPO/ColorOS runtime compatibility must be checked on the actual device; general Android support is not proof of support on the user's handset.
+
+### 7.9 Updated comparative priority
+
+| Direction | Strongest demonstrated role | Relevance to Factory/Jarvis | Current status |
+|---|---|---|---|
+| GUI-JEPA | Candidate-conditioned screen-action ranking | Highest direct Android GUI relevance | Reproduce on desktop; mobile port absent |
+| JEPA-WAM | Future-latent supervision of an existing VLA policy | Best concrete design reference for JEPA-to-language/action policy training | Public code/checkpoint; robotics + 8-GPU recipe |
+| StepJEPA | Latent logical-step prediction and adaptive halting | Most direct research path for Gemma's internal reasoning | Paper public; code not yet released |
+| H-JEPA / FlexiWorld | Hierarchical and variable-horizon physical planning | World-state and multi-timescale planning research | Public task-specific code/models |
+| D-JEPA | Decision-aligned ranking of candidate futures | Prevents choosing a bad action from misleading latent distance | Paper; public reference implementation not verified |
+| V-JEPA 2.1 / LeVJEPA | Visual/video temporal representation | Visual observation backbone | Large models; model terms and edge constraints |
+| Meta JEPA-WMs | Reproducible physical-planning benchmarks | Scientific comparison | Official code/weights but CC-BY-NC |
+| DreamWAM / Dreamer4 | Rich or generative imagined futures | Alternative world-model training/evaluation | High compute; not phone runtime |
+
+### 7.10 Revised implementation order
+
+1. **P0 research hygiene:** freeze this audit as a source/revision/license inventory; keep all new models outside main.
+2. **P1-A GUI trace protocol:** define a privacy-preserving Android observation/action dataset contract (screen frame, accessibility nodes, candidate action, predicted state, observed state, outcome, app/version, locale, permission scope). Start with offline replay only.
+3. **P1-B JEPA-WAM reproduction:** reproduce the published training/evaluation pipeline on a compatible CUDA environment if one is available; first run smoke test and validate checkpoint/data/license hashes. Compare future-latent supervision to a baseline without the JEPA loss.
+4. **P1-C StepJEPA benchmark:** implement only a small, clearly labelled research reproduction if official code remains unavailable; use ProntoQA-like synthetic tasks, depth extrapolation, multi-hop graph reasoning, adaptive halting and decoded-answer verification. Do not modify Gemma weights at this stage.
+5. **P1-D world-model comparison:** use a permissively licensed small baseline (LeWM/FlexiWorld where each artifact license permits) and compare latent prediction, decision alignment, stability and compute. Exclude CC-BY-NC weights from commercial artifacts.
+6. **P2 adapter contracts:** define separate interfaces for VisualStateEncoder, ActionConditionedPredictor, CandidateActionRanker, LatentReasoningAdapter and OutcomeCalibrator; do not force all projects into one model API.
+7. **P3 device qualification:** test on OPPO/Snapdragon only after desktop parity and a reduced model exists; measure real input correctness, peak RSS, p50/p95 latency, thermal throttling and battery. Do not infer phone performance from H20/H100/RTX numbers.
+8. **P4 controlled self-improvement:** collect predictions and observed outcomes; train only offline on versioned replay; compare against frozen holdout and negative controls; require Critic + Evidence Gate + independent Verifier; promote via reviewed PR only.
+
+The research architecture should separate three kinds of learning:
+- **World learning:** predict what visual state follows an action.
+- **Decision learning:** learn which predicted future leads to the best actual outcome.
+- **Reasoning learning:** predict the next logical latent state and decide when additional reasoning is needed.
+
+Gemma can coordinate these specialists, but it should not be assumed to share their latent spaces. The system should translate through explicit, trained adapters or structured contracts, and preserve a text/explanation path for auditability.
