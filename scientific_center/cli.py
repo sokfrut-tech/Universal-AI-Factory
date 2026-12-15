@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
                 "project_id": result.project_id,
                 "status": result.status,
                 "verification_audit": result.verification_audit,
+                "evidence_contract": result.evidence_contract,
                 "ledger_head_hash": result.ledger_head_hash,
                 "hits_count": result.hits_count,
                 "degraded": result.degraded,
