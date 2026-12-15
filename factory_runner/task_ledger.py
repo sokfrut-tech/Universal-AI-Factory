@@ -194,11 +194,17 @@ def _is_v1_verification_shape(payload: Mapping[str, Any]) -> bool:
     )
 
 
-def _is_v2_verification_shape(payload: Mapping[str, Any]) -> bool:
-    independent = payload.get("independent_verification")
+def _claims_v2_verification(payload: Mapping[str, Any]) -> bool:
     return (
         payload.get("contract") == "factory.task-verification"
         and payload.get("contract_version") == 2
+    )
+
+
+def _is_v2_verification_shape(payload: Mapping[str, Any]) -> bool:
+    independent = payload.get("independent_verification")
+    return (
+        _claims_v2_verification(payload)
         and isinstance(payload.get("checks"), list)
         and len(payload["checks"]) > 0
         and isinstance(independent, Mapping)
@@ -219,8 +225,8 @@ def audit_verification_status(
     """
     for event in reversed(snapshot.events):
         if event.event_type == "task.verification_passed":
-            if _is_v2_verification_shape(event.payload):
-                if verification_context_v2 is None:
+            if _claims_v2_verification(event.payload):
+                if not _is_v2_verification_shape(event.payload) or verification_context_v2 is None:
                     return "verification_unproven"
                 errors = _validate_v2_evidence_payload(
                     event.payload, event.task_id, verification_context_v2
@@ -403,10 +409,14 @@ def append_event(
     )
     if verification_context is not None and verification_context_v2 is not None:
         raise LedgerError("provide either v1 or v2 verification context, not both")
+    if verification_context_v2 is not None and not isinstance(verification_context_v2, VerificationContextV2):
+        raise LedgerError("verification_context_v2 must be a VerificationContextV2 instance")
     if require_v1_evidence and require_v2_evidence:
         raise LedgerError("v1 and v2 completion requirements cannot be combined")
     if verification_context_v2 is not None and require_v1_evidence:
         raise LedgerError("v2 verification context cannot be combined with require_v1_evidence")
+    if require_v2_evidence and event_type not in {"task.verification_passed", "task.completed"}:
+        raise LedgerError("require_v2_evidence only applies to verification or completion events")
 
     safe_payload = dict(payload)
     try:
@@ -417,7 +427,9 @@ def append_event(
         raise LedgerError("payload exceeds configured size limit")
 
     if event_type == "task.verification_passed":
-        if _is_v2_verification_shape(safe_payload):
+        if _claims_v2_verification(safe_payload):
+            if not _is_v2_verification_shape(safe_payload):
+                raise LedgerError("Task Evidence v2 payload has an invalid shape")
             if verification_context_v2 is None:
                 raise LedgerError("Task Evidence v2 verification requires trusted VerificationContextV2")
             v2_errors = _validate_v2_evidence_payload(
@@ -427,7 +439,7 @@ def append_event(
                 raise LedgerError(
                     "task verification evidence v2 rejected: " + "; ".join(v2_errors)
                 )
-        elif require_v2_evidence:
+        elif require_v2_evidence or verification_context_v2 is not None:
             raise LedgerError("Task Evidence v2 was required but payload is not v2")
         elif verification_context is not None:
             evidence_errors = _validate_v1_evidence_payload(
@@ -467,10 +479,10 @@ def append_event(
                 f"illegal task transition: {snapshot.status!r} -> {event_type}"
             )
         if event_type == "task.verification_passed":
-            if _is_v2_verification_shape(safe_payload):
-                if verification_context_v2 is None:
+            if _claims_v2_verification(safe_payload):
+                if not _is_v2_verification_shape(safe_payload) or verification_context_v2 is None:
                     raise LedgerError(
-                        "Task Evidence v2 verification requires trusted VerificationContextV2 under lock"
+                        "Task Evidence v2 verification requires a valid payload and trusted VerificationContextV2 under lock"
                     )
                 locked_v2_errors = _validate_v2_evidence_payload(
                     safe_payload, task_id, verification_context_v2
@@ -495,7 +507,9 @@ def append_event(
                 (e for e in reversed(snapshot.events) if e.event_type == "task.verification_passed"),
                 None,
             )
-            if latest_verif is not None and _is_v2_verification_shape(latest_verif.payload):
+            if latest_verif is not None and _claims_v2_verification(latest_verif.payload):
+                if not _is_v2_verification_shape(latest_verif.payload):
+                    raise LedgerError("preceding Task Evidence v2 payload has an invalid shape")
                 if verification_context_v2 is None:
                     raise LedgerError(
                         "completion after Task Evidence v2 requires trusted VerificationContextV2"
@@ -508,7 +522,7 @@ def append_event(
                         "preceding Task Evidence v2 failed context check: "
                         + "; ".join(prior_v2_errors)
                     )
-            elif require_v2_evidence:
+            elif require_v2_evidence or verification_context_v2 is not None:
                 raise LedgerError(
                     "task completion requires a preceding Task Evidence Contract v2 verification"
                 )
