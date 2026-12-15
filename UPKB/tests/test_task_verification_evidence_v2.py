@@ -25,6 +25,9 @@ def expected_external() -> dict:
     return {
         "source_run_id": SOURCE_RUN_ID,
         "observer_run_id": OBSERVER_RUN_ID,
+        "source_job_id": 1001,
+        "collector_job_id": 2001,
+        "verifier_job_id": 2002,
         "source_commit_sha": SOURCE_SHA,
         "checked_out_commit_sha": TESTED_SHA,
         "base_commit_sha": BASE_SHA,
@@ -191,6 +194,16 @@ class TaskEvidenceV2Tests(unittest.TestCase):
         payload = copy.deepcopy(self.payload)
         payload["independent_verification"]["result"]["base_commit_sha"] = "e" * 40
         self.assertTrue(self.validate(payload))
+
+    def test_rejects_job_id_mismatch(self):
+        payload = copy.deepcopy(self.payload)
+        payload["independent_verification"]["result"]["runner_separation"]["verifier_job_id"] = 2003
+        self.assertTrue(self.validate(payload))
+
+    def test_rejects_repeated_job_ids_in_trusted_context(self):
+        external = dict(self.external, verifier_job_id=2001)
+        errors = self.validate(external=external)
+        self.assertTrue(any("job IDs must be pairwise distinct" in item for item in errors))
 
     def test_rejects_runner_id_mismatch(self):
         payload = copy.deepcopy(self.payload)
