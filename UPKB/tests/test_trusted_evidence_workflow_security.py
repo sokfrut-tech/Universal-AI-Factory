@@ -106,6 +106,22 @@ class TrustedEvidenceWorkflowPolicyTests(unittest.TestCase):
         )
         self.assertTrue(validate_trusted_evidence_workflow(bad))
 
+    def test_rejects_observer_that_does_not_require_semantic_report_artifact(self):
+        bad = self.text.replace(
+            '--artifact-name "$REPORT_ARTIFACT_NAME"',
+            "",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_unreviewed_source_semantic_artifact_name(self):
+        bad = self.text.replace(
+            'REPORT_ARTIFACT_NAME="factory-semantic-test-reports"',
+            'REPORT_ARTIFACT_NAME="unreviewed-report"',
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
     def test_rejects_dynamic_execution(self):
         bad = self.text.replace(
             "set -euo pipefail",
