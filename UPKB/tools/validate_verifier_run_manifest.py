@@ -83,6 +83,11 @@ def validate_verifier_run_manifest(
     expected_base_commit: str,
     expected_tested_commit: str,
     expected_source_tree_sha256: str,
+    expected_profile_id: str,
+    expected_executor_principal_id: str,
+    expected_executor_trust_domain_id: str,
+    expected_verifier_principal_id: str,
+    expected_verifier_trust_domain_id: str,
     expected_artifact_digests: Mapping[str, str],
     required_check_ids: set[str],
     allowed_evidence_hosts: set[str],
@@ -120,6 +125,7 @@ def validate_verifier_run_manifest(
         "base_commit": expected_base_commit,
         "tested_commit": expected_tested_commit,
         "source_tree_sha256": expected_source_tree_sha256,
+        "profile_id": expected_profile_id,
     }
     for field, expected in expected_values.items():
         if manifest.get(field) != expected:
@@ -127,6 +133,15 @@ def validate_verifier_run_manifest(
 
     executor = manifest["executor"]
     verifier = manifest["verifier"]
+    declared_identities = {
+        "executor.principal_id": (executor["principal_id"], expected_executor_principal_id),
+        "executor.trust_domain_id": (executor["trust_domain_id"], expected_executor_trust_domain_id),
+        "verifier.principal_id": (verifier["principal_id"], expected_verifier_principal_id),
+        "verifier.trust_domain_id": (verifier["trust_domain_id"], expected_verifier_trust_domain_id),
+    }
+    for field, (declared, expected) in declared_identities.items():
+        if declared != expected:
+            errors.append(f"{field} does not match trusted coordinator context")
     if executor["principal_id"] == verifier["principal_id"]:
         errors.append("executor and verifier principal IDs must be distinct")
     if executor["trust_domain_id"] == verifier["trust_domain_id"]:
