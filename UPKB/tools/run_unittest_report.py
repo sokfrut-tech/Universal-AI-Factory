@@ -242,6 +242,15 @@ def run_discovery(
         f"{suite_name}: tests={len(result.records)} failures={failures} "
         f"errors={errors} skipped={skipped} duration={duration:.3f}s"
     )
+    for item in result.records:
+        if item["status"] in {"failure", "error", "skipped"}:
+            # Safe diagnostics: testcase identity and exception class only.
+            print(
+                f"NON_PASS {suite_name} "
+                f"{item['classname']}.{item['name']} "
+                f"status={item['status']} kind={item.get('kind') or 'none'}",
+                file=sys.stderr,
+            )
     print(f"Secret-free JUnit report written: {target}")
     return 0 if result.records and not (failures or errors or skipped) else 1
 
