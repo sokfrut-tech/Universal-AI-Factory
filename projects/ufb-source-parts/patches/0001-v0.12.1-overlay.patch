@@ -1,0 +1,11 @@
+diff --git a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt b/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
+--- a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
++++ b/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
+@@ -37,6 +37,6 @@ class UfbNsdAdvertisement(
+             serviceName = "UFB-TV-$deviceId"
+             serviceType = SERVICE_TYPE
+             this.port = port
+-            setAttribute("device", deviceId.toByteArray(Charsets.UTF_8))
++            setAttribute("device", deviceId)
+         }
+         registration = listener

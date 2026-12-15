@@ -1,0 +1,180 @@
+diff --git a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+index 82899ef..e11bfde 100644
+--- a/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
++++ b/mobile/src/main/java/ru/ufb/mobile/MainActivity.kt
+@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
+ import android.net.Uri
+ import android.os.Bundle
+ import android.os.SystemClock
++import org.json.JSONArray
++import org.json.JSONObject
+ import android.provider.OpenableColumns
+ import android.view.ViewGroup
+ import android.widget.Button
+@@ -41,6 +43,8 @@ class MainActivity : Activity() {
+     private val discoveredPeers = linkedMapOf<String, UfbNsdDiscovery.Peer>()
+     private lateinit var peers: TextView
+     private lateinit var discoverButton: Button
++    private lateinit var queueStatus: TextView
++    private lateinit var resumeQueueButton: Button
+     private val pairingVault by lazy { AndroidPairingVault(this) }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+@@ -87,6 +91,18 @@ class MainActivity : Activity() {
+             textSize = 14f
+             setPadding(0, 12, 0, 16)
+         }
++        queueStatus = TextView(this).apply {
++            textSize = 14f
++            setPadding(0, 8, 0, 4)
++        }
++        resumeQueueButton = Button(this).apply {
++            text = "Продолжить сохранённую очередь"
++            setOnClickListener { resumeSavedQueue() }
++        }
++        val clearQueueButton = Button(this).apply {
++            text = "Очистить сохранённую очередь"
++            setOnClickListener { confirmClearSavedQueue() }
++        }
+         discoverButton = Button(this).apply {
+             text = "Найти UFB-устройства в этой Wi-Fi сети"
+             setOnClickListener { toggleDiscovery() }
+@@ -111,11 +127,15 @@ class MainActivity : Activity() {
+         root.addView(sendButton)
+         root.addView(shareButton)
+         root.addView(info)
++        root.addView(queueStatus)
++        root.addView(resumeQueueButton)
++        root.addView(clearQueueButton)
+         root.addView(discoverButton)
+         root.addView(peers)
+         root.addView(inboxTitle)
+         root.addView(inbox)
+         setContentView(ScrollView(this).apply { addView(root) })
++        renderSavedQueue()
+     }
+ 
+     private fun toggleDiscovery() {
+@@ -258,11 +278,20 @@ class MainActivity : Activity() {
+         }
+     }
+ 
+-    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>) {
++    private fun sendFilesToPeer(peer: UfbNsdDiscovery.Peer, uris: List<Uri>, persistQueue: Boolean = true) {
+         val deviceId = peer.deviceId ?: run {
+             status.text = "Приёмник не передал идентификатор устройства."
+             return
+         }
++        if (persistQueue) {
++            try {
++                saveSendQueue(deviceId, uris)
++                renderSavedQueue()
++            } catch (error: Exception) {
++                status.text = "Не удалось сохранить очередь: ${error.message ?: error.javaClass.simpleName}"
++                return
++            }
++        }
+         status.text = "Подготавливаю ${uris.size} файл(ов) для защищённой передачи…"
+         worker.execute {
+@@ -316,7 +345,9 @@ class MainActivity : Activity() {
+                 } finally {
+                     streams.forEach { runCatching { it.close() } }
+                 }
++                clearSendQueue()
+                 runOnUiThread {
++                    renderSavedQueue()
+                     status.text = "Передача завершена. Приёмник подтвердил все ${manifests.size} файла(ов). Для следующей партии телевизор создаст новый QR-код."
+                 }
+@@ -325,6 +356,84 @@ class MainActivity : Activity() {
+         }
+     }
+ 
++
++    /** Queue metadata is local only; pairing secrets remain exclusively in Android Keystore. */
++    private fun saveSendQueue(deviceId: String, uris: List<Uri>) {
++        require(uris.isNotEmpty() && uris.size <= MAX_SESSION_FILES) { "Недопустимый размер очереди" }
++        val encodedUris = JSONArray().apply { uris.forEach { put(it.toString()) } }
++        val record = JSONObject().put("version", 1).put("deviceId", deviceId).put("uris", encodedUris)
++        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit()
++            .putString(SEND_QUEUE_KEY, record.toString()).commit()
++            .also { if (!it) throw IllegalStateException("Не удалось записать очередь в память телефона") }
++    }
++
++    private fun readSendQueue(): Pair<String, List<Uri>>? {
++        val raw = getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).getString(SEND_QUEUE_KEY, null)
++            ?: return null
++        val record = JSONObject(raw)
++        require(record.optInt("version") == 1) { "Неизвестная версия сохранённой очереди" }
++        val deviceId = record.getString("deviceId")
++        val encoded = record.getJSONArray("uris")
++        require(encoded.length() in 1..MAX_SESSION_FILES) { "Повреждённая очередь: неверное число файлов" }
++        val uris = (0 until encoded.length()).map { Uri.parse(encoded.getString(it)) }
++        return deviceId to uris
++    }
++
++    private fun clearSendQueue() {
++        getSharedPreferences(SEND_QUEUE_PREFS, MODE_PRIVATE).edit().remove(SEND_QUEUE_KEY).commit()
++    }
++
++    private fun renderSavedQueue() {
++        val queue = runCatching { readSendQueue() }.getOrNull()
++        queueStatus.text = if (queue == null) {
++            "Сохранённая очередь: нет"
++        } else {
++            "Сохранённая очередь: ${queue.second.size} файл(ов). После перезапуска можно продолжить, если доступ к исходным файлам сохранён."
++        }
++        resumeQueueButton.isEnabled = queue != null
++    }
++
++    private fun resumeSavedQueue() {
++        val queue = try { readSendQueue() } catch (error: Exception) {
++            status.text = "Не удалось прочитать очередь: ${error.message ?: error.javaClass.simpleName}"
++            return
++        } ?: run {
++            renderSavedQueue()
++            status.text = "Сохранённой очереди нет."
++            return
++        }
++        val (deviceId, uris) = queue
++        val peer = discoveredPeers.values.firstOrNull { it.deviceId == deviceId }
++        if (peer == null) {
++            status.text = "Сначала включите поиск устройств и дождитесь нужного сопряжённого телевизора. Очередь сохранена."
++            if (discovery == null) toggleDiscovery()
++            return
++        }
++        try {
++            uris.forEach { uri ->
++                contentResolver.openFileDescriptor(uri, "r")?.close()
++                    ?: throw IllegalStateException("Нет доступа к одному из исходных файлов: $uri")
++            }
++        } catch (error: Exception) {
++            status.text = "Нет доступа к исходным файлам. Очередь сохранена; выберите файлы заново после очистки очереди."
++            return
++        }
++        sendFilesToPeer(peer, uris, persistQueue = false)
++    }
++
++    private fun confirmClearSavedQueue() {
++        AlertDialog.Builder(this)
++            .setTitle("Очистить очередь?")
++            .setMessage("Список файлов будет удалён с телефона. Уже принятые телевизором части файлов не удаляются.")
++            .setPositiveButton("Очистить") { _, _ ->
++                clearSendQueue()
++                renderSavedQueue()
++                status.text = "Сохранённая очередь очищена."
++            }
++            .setNegativeButton("Отмена", null)
++            .show()
++    }
++
+     private fun formatBytes(value: Long): String {
+         if (value < 1024L) return "$value Б"
+         val units = arrayOf("КБ", "МБ", "ГБ", "ТБ")
+@@ -481,5 +590,7 @@ class MainActivity : Activity() {
+         private const val CONNECT_TIMEOUT_MS = 10_000
+         private const val SOCKET_TIMEOUT_MS = 30_000
+         private const val PROGRESS_UI_INTERVAL_MS = 500L
++        private const val SEND_QUEUE_PREFS = "ufb_send_queue_v1"
++        private const val SEND_QUEUE_KEY = "active_queue"
+     }
+ }

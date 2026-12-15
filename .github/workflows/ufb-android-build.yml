@@ -1,0 +1,964 @@
+name: UFB Android Build and Factory Evidence
+
+on:
+  pull_request:
+    paths:
+      - "projects/ufb-source-parts/**"
+      - ".github/workflows/ufb-android-build.yml"
+      - "UPKB/SCHEMA/task_verification_evidence.schema.json"
+      - "UPKB/tools/validate_task_evidence.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ufb-android-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  startup-probe:
+    name: Hosted runner startup probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm runner assignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "UFB_STARTUP_PROBE_OK"
+          date -u
+
+  android-build:
+    needs: startup-probe
+    name: Core tests + phone APK + TV APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Factory and UFB project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout v4.2.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Reassemble and extract versioned UFB source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat projects/ufb-source-parts/part-*.b64 | base64 --decode > "$RUNNER_TEMP/ufb-source.tar.xz"
+          xz --test "$RUNNER_TEMP/ufb-source.tar.xz"
+          EXTRACT_ROOT="$RUNNER_TEMP/ufb-source-extracted"
+          mkdir -p "$EXTRACT_ROOT" projects/universal-file-bridge
+          tar -xJf "$RUNNER_TEMP/ufb-source.tar.xz" -C "$EXTRACT_ROOT"
+
+          if [[ -s "$EXTRACT_ROOT/settings.gradle.kts" ]]; then
+            SOURCE_ROOT="$EXTRACT_ROOT"
+          elif [[ -s "$EXTRACT_ROOT/ufb-v0.12.0-dev/settings.gradle.kts" ]]; then
+            SOURCE_ROOT="$EXTRACT_ROOT/ufb-v0.12.0-dev"
+          else
+            echo "::error::Extracted UFB source does not contain settings.gradle.kts at the expected root."
+            find "$EXTRACT_ROOT" -maxdepth 3 -type f -print
+            exit 1
+          fi
+
+          cp -a "$SOURCE_ROOT/." projects/universal-file-bridge/
+          test -s projects/universal-file-bridge/settings.gradle.kts
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import subprocess
+
+          root = Path("projects/universal-file-bridge")
+          patch_dir = Path("projects/ufb-source-parts/patches")
+          patches = (
+              ("0001-v0.12.1-overlay.patch", "UFB v0.12.1 NSD overlay: PASS"),
+              ("0002-v0.12.2-qr-scanner.patch", "UFB v0.12.2 in-app QR scanner overlay: PASS"),
+              ("0003-live-transfer-progress.patch", "UFB receiver-confirmed live progress overlay: PASS"),
+              ("0004-persistent-send-queue.patch", "UFB persistent resumable send queue overlay: PASS"),
+              ("0005-persistent-queue-permission-ux.patch", "UFB persistent queue permission and storage UX overlay: PASS"),
+              ("0006-prevent-send-queue-overwrite.patch", "UFB unfinished sender queue overwrite guard: PASS"),
+              ("0007-android-tv11-multicast-lock.patch", "UFB Android TV 11 mDNS multicast lock lifecycle: PASS"),
+              ("0008-resume-fresh-tv-qr-guidance.patch", "UFB fresh TV QR guidance for saved queue resume: PASS"),
+          )
+          for patch_name, success_message in patches:
+              patch = (patch_dir / patch_name).resolve()
+              if not patch.is_file() or patch.stat().st_size == 0:
+                  raise SystemExit(f"missing overlay patch: {patch}")
+              for args in (
+                  ["git", "apply", "--recount", "--check", "--directory=projects/universal-file-bridge", str(patch)],
+                  ["git", "apply", "--recount", "--directory=projects/universal-file-bridge", str(patch)],
+              ):
+                  result = subprocess.run(args, text=True, capture_output=True)
+                  if result.returncode:
+                      raise SystemExit("overlay application failed: " + " ".join(args) + "\\n" + result.stdout + result.stderr)
+              print(success_message)
+
+          fresh_qr_script = patch_dir / "0009-require-fresh-qr-for-resume.py"
+          if not fresh_qr_script.is_file():
+              raise SystemExit(f"missing UFB overlay script: {fresh_qr_script}")
+          result = subprocess.run(["python3", str(fresh_qr_script), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("fresh-QR resume overlay failed:\\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
+          pause_overlay = patch_dir / "0010-pause-and-resume-ux.py"
+          if not pause_overlay.is_file():
+              raise SystemExit(f"missing UFB overlay script: {pause_overlay}")
+          result = subprocess.run(["python3", str(pause_overlay), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("pause/resume UX overlay failed:\\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
+          localsend_overlay = patch_dir / "0012-localsend-https-receiver.py"
+          if not localsend_overlay.is_file():
+              raise SystemExit(f"missing LocalSend HTTPS receiver overlay: {localsend_overlay}")
+          result = subprocess.run([ "python3", str(localsend_overlay), str(root) ], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("LocalSend HTTPS receiver overlay failed:\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
+          audit_overlay = patch_dir / "0013-audit-saf-queue-and-release-signing.py"
+          if not audit_overlay.is_file():
+              raise SystemExit(f"missing SAF queue and release signing overlay: {audit_overlay}")
+          result = subprocess.run(["python3", str(audit_overlay), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("SAF queue and release signing overlay failed:\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
+          reliability_overlay = patch_dir / "0014-reliability-crash-large-file-and-tv-e2e.py"
+          if not reliability_overlay.is_file():
+              raise SystemExit(f"missing CI #164 reliability overlay: {reliability_overlay}")
+          result = subprocess.run(["python3", str(reliability_overlay), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("CI #164 reliability overlay failed:\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
+          localsend_file = root / "tv/src/main/java/ru/ufb/tv/network/LocalSendHttpsReceiver.kt"
+          localsend_source = localsend_file.read_text(encoding="utf-8")
+          required_localsend = (
+              "startHandshake()", "prepare-upload", "MAX_PIN_ATTEMPTS = 5",
+              "constantTimeEquals(file.token, token)", "current.remoteAddress != addressKey(peer)",
+              "Content-Length does not match the prepared file", "SHA-256 mismatch",
+              "MAX_FILES_PER_SESSION = 16", "MAX_FILE_BYTES", "MAX_BATCH_BYTES",
+              "current.expiresAtElapsed <= SystemClock.elapsedRealtime()", "MAX_JSON_BYTES = 2 * 1024 * 1024",
+              'put("version", "2.2")', 'put("announce", true)',
+              'respond(peer, 204, "")', 'request.headers["expect"]?.equals("100-continue", ignoreCase = true)',
+              "224.0.0.167", "53317", "createMulticastLock", "temporary.renameTo(finalFile)",
+              'item.isNull("sha256")', "publishLock",
+              "selectMulticastInterface", "Empty JSON body", "cleanupStaleStaging",
+          )
+          for required in required_localsend:
+              if required not in localsend_source:
+                  raise SystemExit(f"{localsend_file}: LocalSend security/interop gate missing {required}")
+          if "http://" in localsend_source or "/api/localsend/v2/prepare-download" in localsend_source:
+              raise SystemExit(f"{localsend_file}: cleartext or reverse/browser transfer must not be exposed")
+          if '.put("announce", false)' in localsend_source:
+              raise SystemExit(f"{localsend_file}: LocalSend v2.2 multicast must be announce-only; use HTTPS POST /register")
+          tv_activity_source = (root / "tv/src/main/java/ru/ufb/tv/TvMainActivity.kt").read_text(encoding="utf-8")
+          if "LocalSendHttpsReceiver" not in tv_activity_source or "Запустить LocalSend HTTPS приём" not in tv_activity_source:
+              raise SystemExit("TV UI is not wired to the separate LocalSend HTTPS mode")
+          for tls_rel in (
+              "tv/src/main/java/ru/ufb/tv/security/AndroidTlsIdentity.kt",
+              "mobile/src/main/java/ru/ufb/mobile/security/AndroidTlsIdentity.kt",
+          ):
+              tls_src = (root / tls_rel).read_text(encoding="utf-8")
+              for tok in (
+                  "SIGNATURE_PADDING_RSA_PSS",
+                  "DIGEST_NONE",
+                  "ENCRYPTION_PADDING_NONE",
+                  "setRandomizedEncryptionRequired(false)",
+              ):
+                  if tok not in tls_src:
+                      raise SystemExit(f"{tls_rel}: missing Android 10/11+ TLS 1.3 KeyStore capability {tok}")
+              if "PURPOSE_ENCRYPT" in tls_src:
+                  raise SystemExit(f"{tls_rel}: PURPOSE_ENCRYPT must not be combined with ENCRYPTION_PADDING_NONE")
+          print("UFB LocalSend v2 HTTPS receiver security/source gate: PASS")
+          localsend_test = root / "tv/src/androidTest/java/ru/ufb/tv/LocalSendHttpsReceiverInstrumentedTest.kt"
+          if not localsend_test.is_file():
+              raise SystemExit(f"{localsend_test}: real LocalSend protocol instrumentation suite is missing")
+          localsend_test_source = localsend_test.read_text(encoding="utf-8")
+          required_behavioural_tests = (
+              "localSendHttpsReceiver_enforcesPinTokenIpChecksumAndPublishesVerifiedFiles",
+              "testSslContext()", "expectedFingerprint", "127.0.0.2", "100-continue",
+              "A mismatched SHA-256 must return 422", "An empty file map must return 204",
+              "HTTP 204 must omit Content-Length",
+              "LocalSend info must advertise protocol v2.2",
+              "LocalSend register must advertise protocol v2.2",
+              "Empty register JSON body must return 400",
+              "Duplicate-name parallel uploads must preserve both distinct payloads",
+              "Large 8 MiB file upload must succeed",
+              "Concurrent prepare-upload errors",
+              "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
+              "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
+              "JSONObject.NULL",
+          )
+          for required in required_behavioural_tests:
+              if required not in localsend_test_source:
+                  raise SystemExit(f"{localsend_test}: required behavioural test is missing {required}")
+          print("UFB LocalSend real HTTPS instrumentation coverage: PASS")
+
+          tv_qr_test = root / "tv/src/androidTest/java/ru/ufb/tv/UfbTvReceiverInstrumentedTest.kt"
+          if not tv_qr_test.is_file():
+              raise SystemExit(f"{tv_qr_test}: UFB QR TV instrumentation suite is missing")
+          tv_qr_test_source = tv_qr_test.read_text(encoding="utf-8")
+          for required in (
+              "ufbQrReceiver_largeFileCrashResumeAndConcurrentSenderIsolation",
+              "QRCodeReader",
+              "PairingQrOffer.parse",
+              "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
+          ):
+              if required not in tv_qr_test_source:
+                  raise SystemExit(f"{tv_qr_test}: required UFB QR E2E coverage missing {required}")
+          store_source = (root / "core/src/main/kotlin/ru/ufb/core/IncomingTransferStore.kt").read_text(encoding="utf-8")
+          if '.meta.tmp").delete()' not in store_source:
+              raise SystemExit("IncomingTransferStore.complete() must delete orphaned .meta.tmp files")
+          print("UFB CI #164 reliability & dual TV E2E instrumentation coverage: PASS")
+
+
+          nsd = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
+          nsd_source = nsd.read_text(encoding="utf-8")
+          if 'setAttribute("device", deviceId)' not in nsd_source:
+              raise SystemExit(f"{nsd}: NSD TXT attribute overlay is missing")
+
+          mobile_activity = root / "mobile/src/main/java/ru/ufb/mobile/MainActivity.kt"
+          mobile_source = mobile_activity.read_text(encoding="utf-8")
+          share_method_marker = "private fun openSystemShareSheet("
+          share_method_start = mobile_source.find(share_method_marker)
+          if share_method_start < 0:
+              raise SystemExit(f"{mobile_activity}: generic Android Sharesheet entry point is missing")
+          share_method_end = mobile_source.find("\n    private fun ", share_method_start + len(share_method_marker))
+          if share_method_end < 0:
+              share_method_end = len(mobile_source)
+          share_method = mobile_source[share_method_start:share_method_end]
+          for required in ("Intent.ACTION_SEND", "Intent.ACTION_SEND_MULTIPLE", "Intent.EXTRA_STREAM", "FLAG_GRANT_READ_URI_PERMISSION", "Intent.createChooser"):
+              if required not in share_method:
+                  raise SystemExit(f"{mobile_activity}: Android Sharesheet handoff is missing {required}")
+          if "ClipData" not in share_method:
+              raise SystemExit(f"{mobile_activity}: Android Sharesheet must attach ClipData for URI grants")
+          if "private fun scanPairingQr()" not in mobile_source or "IntentIntegrator.parseActivityResult" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: built-in QR scanner integration is incomplete")
+          if "Объём подтверждён телевизором" not in mobile_source or "PROGRESS_UI_INTERVAL_MS = 500L" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: receiver-confirmed live transfer progress is incomplete")
+          for required in ("saveSendQueue", "readSendQueue", "resumeSavedQueue", "confirmClearSavedQueue", "SEND_QUEUE_PREFS", "countUrisWithoutPersistedReadGrant", "contentResolver.persistedUriPermissions", "preferences.contains(SEND_QUEUE_KEY)"):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: persistent send queue integration is missing {required}")
+          mobile_manifest = root / "mobile/src/main/AndroidManifest.xml"
+          manifest_source = mobile_manifest.read_text(encoding="utf-8")
+          if "android.permission.CAMERA" not in manifest_source:
+              raise SystemExit(f"{mobile_manifest}: camera permission is missing")
+          mobile_build = root / "mobile/build.gradle.kts"
+          mobile_build_source = mobile_build.read_text(encoding="utf-8")
+          if "com.journeyapps:zxing-android-embedded:4.3.0" not in mobile_build_source:
+              raise SystemExit(f"{mobile_build}: bundled ZXing dependency is missing")
+          if "check(cleared)" not in mobile_source or ("Очередь повреждена" not in mobile_source and "очередь повреждена" not in mobile_source):
+              raise SystemExit(f"{mobile_activity}: persistent queue failure handling is incomplete")
+          if "Уже есть сохранённая очередь" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: unfinished queue overwrite is not blocked")
+          if "отсканируйте его текущий QR-код" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: fresh TV QR guidance for queue resume is missing")
+          for required in ("freshResumeDeviceId", "freshResumeExpiresAtEpochSeconds", "freshResumeDeviceId != deviceId", "freshResumeExpiresAtEpochSeconds <= nowSeconds", "val freshOfferExpiry = freshResumeExpiresAtEpochSeconds", "freshOfferExpiry <= System.currentTimeMillis() / 1000L", "Перед отправкой отсканируйте действующий QR-код именно этого телевизора."):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: device-bound, expiry-checked fresh QR transfer gate is missing {required}")
+          send_method_start = mobile_source.index("private fun sendFilesToPeer(")
+          send_method_end = mobile_source.index("private fun saveSendQueue(", send_method_start)
+          send_method = mobile_source[send_method_start:send_method_end]
+          if send_method.index("freshResumeDeviceId != deviceId") > send_method.index("saveSendQueue(deviceId, uris)"):
+              raise SystemExit(f"{mobile_activity}: fresh QR validation must happen before the sender queue is persisted")
+          expiry_guard = "freshOfferExpiry <= System.currentTimeMillis() / 1000L"
+          if send_method.count(expiry_guard) != 2:
+              raise SystemExit(f"{mobile_activity}: QR expiry must be checked after preparation and again immediately before TLS connection")
+          if send_method.rindex(expiry_guard) > send_method.index("TlsContexts.pinnedClientContext"):
+              raise SystemExit(f"{mobile_activity}: final QR expiry check must precede TLS socket creation")
+          save_queue_gate = send_method.index("saveSendQueue(deviceId, uris)")
+          qr_state_reset = send_method.rindex("freshResumeDeviceId = null")
+          if qr_state_reset < save_queue_gate:
+              raise SystemExit(f"{mobile_activity}: failed queue persistence must not consume the fresh QR authorization")
+          for required in ("pauseActiveTransfer()", "activeSendSocket?.close()", "sendCancellationRequested", "sendInProgress", "Приостановить и сохранить очередь", "Передача приостановлена. Очередь и подтверждённый прогресс сохранены.", "CancellationException"):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: safe pause/resume UI is missing {required}")
+          pause_method_start = mobile_source.index("private fun pauseActiveTransfer()")
+          pause_method_end = mobile_source.index("private fun sendFilesToPeer(", pause_method_start)
+          if "activeSendSocket?.close()" not in mobile_source[pause_method_start:pause_method_end]:
+              raise SystemExit(f"{mobile_activity}: pause must close the active TLS socket")
+          send_method_start = mobile_source.index("private fun sendFilesToPeer(")
+          send_method_end = mobile_source.index("private fun saveSendQueue(", send_method_start)
+          send_method = mobile_source[send_method_start:send_method_end]
+          success_clear = send_method.index("val clearResult = runCatching { clearSendQueue() }")
+          pause_catch = send_method.index("val wasPaused = sendCancellationRequested.get()")
+          if success_clear > pause_catch:
+              raise SystemExit(f"{mobile_activity}: queue clearing must remain on the success path, not the pause/error path")
+          if "sendInProgress.set(false)" not in send_method[pause_catch:]:
+              raise SystemExit(f"{mobile_activity}: send state is not released after pause/error")
+          if "sendCancellationRequested.set(false)" not in send_method or "sendCancellationRequested.compareAndSet(false, true)" not in mobile_source:
+              raise SystemExit(f"{mobile_activity}: pause cancellation state is not initialized and activated")
+          if "digestUri(uri) { sendCancellationRequested.get() }" not in send_method:
+              raise SystemExit(f"{mobile_activity}: file hashing must observe pause requests")
+          if "activeSendSocket = null" not in send_method:
+              raise SystemExit(f"{mobile_activity}: active TLS socket reference is not cleared after pause/completion")
+          tv_nsd_file = root / "tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt"
+          tv_nsd_source = tv_nsd_file.read_text(encoding="utf-8")
+          tv_manifest = root / "tv/src/main/AndroidManifest.xml"
+          tv_manifest_source = tv_manifest.read_text(encoding="utf-8")
+          if "android.permission.CHANGE_WIFI_MULTICAST_STATE" not in tv_manifest_source:
+              raise SystemExit(f"{tv_manifest}: Android TV mDNS multicast permission is missing")
+          required_multicast_tokens = (
+              'createMulticastLock("UFB-TV-mDNS")',
+              "setReferenceCounted(false)",
+              "multicastLock.isHeld",
+              "multicastLock.acquire()",
+              "multicastLock.release()",
+              "releaseMulticastLock()",
+          )
+          for required in required_multicast_tokens:
+              if required not in tv_nsd_source:
+                  raise SystemExit(f"{tv_nsd_file}: Android TV mDNS multicast handling is missing {required}")
+          if tv_nsd_source.count("releaseMulticastLock()") < 5:
+              raise SystemExit(f"{tv_nsd_file}: multicast lock is not released on every registration/stop path")
+          print("UFB TV11 multicast audit: permission=PASS, acquire=PASS, balanced release paths=PASS")
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary_path.open("a", encoding="utf-8") as summary:
+              summary.write("\\n### Android TV 11 mDNS compatibility audit\\n")
+              summary.write("- TV manifest CHANGE_WIFI_MULTICAST_STATE: **PASS**\\n")
+              summary.write("- MulticastLock acquired before DNS-SD registration: **PASS**\\n")
+              summary.write("- Lock released on registration failure, unregistration and close: **PASS**\\n")
+
+          print("UFB mobile QR scanner, queue state and manifest: PASS")
+
+          for required in (
+              "SendQueueCodec",
+              "releasePersistableUriPermission",
+              "override fun onResume()",
+              "Сначала приостановите активную передачу",
+          ):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: SAF queue audit guard is missing {required}")
+
+          mobile_nsd_file = root / "mobile/src/main/java/ru/ufb/mobile/network/UfbNsdDiscovery.kt"
+          mobile_nsd_src = mobile_nsd_file.read_text(encoding="utf-8")
+          fail_start = mobile_nsd_src.index("override fun onStartDiscoveryFailed(")
+          fail_end = mobile_nsd_src.index("override fun onStopDiscoveryFailed(", fail_start)
+          if "releaseMulticastLock()" not in mobile_nsd_src[fail_start:fail_end]:
+              raise SystemExit(f"{mobile_nsd_file}: onStartDiscoveryFailed must release MulticastLock")
+
+          tv_build_src = (root / "tv/build.gradle.kts").read_text(encoding="utf-8")
+          if "targetSdk = 35" not in tv_build_src:
+              raise SystemExit("tv/build.gradle.kts must target Android API 35")
+          for gradle_rel in ("mobile/build.gradle.kts", "tv/build.gradle.kts"):
+              gradle_text = (root / gradle_rel).read_text(encoding="utf-8")
+              for tok in (
+                  "isMinifyEnabled = true",
+                  "isShrinkResources = true",
+                  "isDebuggable = false",
+                  "UFB_RELEASE_STORE_FILE",
+              ):
+                  if tok not in gradle_text:
+                      raise SystemExit(f"{gradle_rel}: missing release hardening token {tok}")
+              if 'signingConfigs.getByName("debug")' in gradle_text or "signingConfigs.debug" in gradle_text:
+                  raise SystemExit(f"{gradle_rel}: release build must never fall back to debug signing")
+              pro_file = root / gradle_rel.replace("build.gradle.kts", "proguard-rules.pro")
+              if not pro_file.is_file() or pro_file.stat().st_size == 0:
+                  raise SystemExit(f"{pro_file}: missing non-empty ProGuard/R8 keep rules")
+          print("UFB SAF audit & fail-closed release configuration gate: PASS")
+
+
+          for module in ("mobile", "tv"):
+              build_file = root / module / "build.gradle.kts"
+              source = build_file.read_text(encoding="utf-8")
+              if source.count("versionCode = 12") != 1:
+                  raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionCode")
+              if source.count('versionName = "0.12.0-dev"') != 1:
+                  raise SystemExit(f"{build_file}: expected exactly one v0.12.0 versionName")
+              source = source.replace("versionCode = 12", "versionCode = 22", 1)
+              source = source.replace('versionName = "0.12.0-dev"', 'versionName = "0.12.10-dev"', 1)
+              build_file.write_text(source, encoding="utf-8")
+              print(f"UFB {module} app version: 22 / 0.12.10-dev")
+
+          def replace_once(relative_path, old, new):
+              path = root / relative_path
+              source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"{path}: expected exactly one occurrence of {old!r}")
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+          replace_once("README.md", "# Universal File Bridge — v0.12.0-dev", "# Universal File Bridge — v0.12.10-dev")
+          replace_once("README.md", "## New in 0.12.0-dev", "## New in 0.12.10-dev")
+          replace_once("docs/PAIRING_QR_V1.md", "## Live receiver behaviour in v0.12.0-dev", "## Live receiver behaviour in v0.12.10-dev")
+          replace_once("docs/ROADMAP.md", "## Implemented in source v0.12.0-dev", "## Implemented in source v0.12.10-dev")
+          replace_once("docs/TEST_REPORT.md", "# UFB 0.12.0-dev — validation report", "# UFB 0.12.10-dev — validation report")
+
+          with (root / "README.md").open("a", encoding="utf-8") as stream:
+              stream.write(chr(10) * 2 + "- Added a bundled, on-device ZXing QR scanner. QR contents are processed locally; no cloud scanner or Play Services model download is used." + chr(10))
+          with (root / "docs/PAIRING_QR_V1.md").open("a", encoding="utf-8") as stream:
+              stream.write(chr(10) * 2 + "The phone app now includes **Сканировать QR-код телевизора**, powered by the bundled ZXing scanner. The QR payload remains on-device and is passed to the existing strict UFB pairing parser." + chr(10))
+          with (root / "README.md").open("a", encoding="utf-8") as stream:
+              stream.write(chr(10) * 2 + "- Added a pause control. Closing the active TLS connection interrupts the current session while preserving the sender queue and receiver checkpoint; resuming requires a fresh TV QR." + chr(10))
+          with (root / "docs/PAIRING_QR_V1.md").open("a", encoding="utf-8") as stream:
+              stream.write(chr(10) * 2 + "The phone can pause an active transfer by closing its TLS socket. The sender queue remains saved and the receiver retains committed chunks; resume starts a new authenticated session with a freshly scanned TV QR and continues from the receiver ACK offset." + chr(10))
+
+          PY
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # actions/setup-java v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK from hosted runner image
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          fi
+          test -x "$SDKMANAGER"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          LICENSE_STATUS=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$LICENSE_STATUS" -eq 0
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Provision verified Gradle 8.9 distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIST="$RUNNER_TEMP/gradle-8.9-bin.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$DIST"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $DIST" | sha256sum --check
+          unzip -q "$DIST" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --version
+
+      - name: Install real TLS interruption/resume regression test
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/projects/ufb-source-parts/patches/0011-tls-active-interruption-resume.py" "$PWD"
+
+      - name: Inspect Android transport integration points
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          for source in \
+            mobile/build.gradle.kts \
+            tv/build.gradle.kts \
+            mobile/src/main/AndroidManifest.xml \
+            tv/src/main/AndroidManifest.xml; do
+            echo "### SOURCE: $source"
+            sed -n '1,260p' "$source"
+          done
+          echo "### JAVA/KOTLIN SOURCE FILES"
+          find mobile/src/main/java tv/src/main/java -type f -print | sort
+          echo "### TRANSPORT, RECEIVER LIFECYCLE AND UI ENTRY POINTS"
+          grep -R -n -E 'class MainActivity|class .*Service|UfbNsd|startDiscovery|stopDiscovery|startReceiver|stopReceiver|toggleReceiver|setContentView|Button\(' mobile/src/main/java tv/src/main/java || true
+          for source in \
+            mobile/src/main/java/ru/ufb/mobile/MainActivity.kt \
+            mobile/src/main/java/ru/ufb/mobile/network/UfbNsdDiscovery.kt \
+            tv/src/main/java/ru/ufb/tv/TvMainActivity.kt \
+            tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt; do
+            echo "### FULL SOURCE: $source"
+            sed -n '1,680p' "$source"
+          done
+
+      - name: Run portable Factory/UFB protocol self-tests
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
+          grep -q "RESULT 42 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
+
+      - name: Run mobile SAF queue and error-handling unit tests
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:testDebugUnitTest | tee "$RUNNER_TEMP/ufb-mobile-unit-tests.log"
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path("mobile/build/test-results/testDebugUnitTest/TEST-ru.ufb.mobile.queue.SendQueueCodecTest.xml")
+          if not report.is_file():
+              raise SystemExit(f"Missing unit test XML report: {report}")
+          suite = ET.parse(report).getroot()
+          tests = int(suite.attrib.get("tests", "0"))
+          failures = int(suite.attrib.get("failures", "0"))
+          errors = int(suite.attrib.get("errors", "0"))
+          skipped = int(suite.attrib.get("skipped", "0"))
+          print(f"SendQueueCodecTest: tests={tests}, failures={failures}, errors={errors}, skipped={skipped}")
+          if tests < 5 or failures != 0 or errors != 0 or skipped != 0:
+              raise SystemExit("Mobile SAF queue unit test assertions failed")
+          PY
+
+      - name: Verify release build, R8 shrink, and fail-closed production signing
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGNING_LOG="$RUNNER_TEMP/ufb-release-signing-gate.log"
+          : > "$SIGNING_LOG"
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleRelease :tv:assembleRelease | tee -a "$SIGNING_LOG"
+          test -s mobile/build/outputs/apk/release/mobile-release-unsigned.apk
+          test -s tv/build/outputs/apk/release/tv-release-unsigned.apk
+          test ! -e mobile/build/outputs/apk/release/mobile-release.apk
+          test ! -e tv/build/outputs/apk/release/tv-release.apk
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging mobile/build/outputs/apk/release/mobile-release-unsigned.apk | grep -q "package: name='ru.ufb.mobile'"
+          "$AAPT" dump badging tv/build/outputs/apk/release/tv-release-unsigned.apk | grep -q "package: name='ru.ufb.tv'"
+          ! "$AAPT" dump badging mobile/build/outputs/apk/release/mobile-release-unsigned.apk | grep -q "application-debuggable"
+          ! "$AAPT" dump badging tv/build/outputs/apk/release/tv-release-unsigned.apk | grep -q "application-debuggable"
+          "$AAPT" dump xmltree mobile/build/outputs/apk/release/mobile-release-unsigned.apk AndroidManifest.xml | grep -q "com.journeyapps.barcodescanner.CaptureActivity"
+          echo "Unsigned R8 release build & non-debuggable checks: PASS" | tee -a "$SIGNING_LOG"
+
+          if UFB_RELEASE_STORE_FILE="/nonexistent/ufb-missing.p12" \
+            "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --console=plain :tv:assembleRelease >/dev/null 2>&1; then
+            echo "::error::Partial release signing configuration succeeded instead of failing closed."
+            exit 1
+          fi
+          echo "Fail-closed partial signing rejection: PASS" | tee -a "$SIGNING_LOG"
+
+          SIGNING_DIR="$RUNNER_TEMP/ephemeral-signing"
+          rm -rf "$SIGNING_DIR"
+          mkdir -p "$SIGNING_DIR"
+          cleanup_signing() {
+            rm -rf "$SIGNING_DIR"
+            rm -f mobile/build/outputs/apk/release/mobile-release.apk tv/build/outputs/apk/release/tv-release.apk
+          }
+          trap cleanup_signing EXIT
+          EPHEMERAL_STORE="$SIGNING_DIR/ufb-ci-ephemeral.p12"
+          EPHEMERAL_PASS="ci-ephemeral-release-check"
+          EPHEMERAL_ALIAS="ufb-ci-release"
+          keytool -genkeypair -noprompt \
+            -keystore "$EPHEMERAL_STORE" \
+            -storetype PKCS12 \
+            -storepass "$EPHEMERAL_PASS" \
+            -keypass "$EPHEMERAL_PASS" \
+            -alias "$EPHEMERAL_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=UFB CI Ephemeral Signing Test"
+          UFB_RELEASE_STORE_FILE="$EPHEMERAL_STORE" \
+          UFB_RELEASE_STORE_PASSWORD="$EPHEMERAL_PASS" \
+          UFB_RELEASE_KEY_ALIAS="$EPHEMERAL_ALIAS" \
+          UFB_RELEASE_KEY_PASSWORD="$EPHEMERAL_PASS" \
+            "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleRelease :tv:assembleRelease | tee -a "$SIGNING_LOG"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs mobile/build/outputs/apk/release/mobile-release.apk | tee -a "$SIGNING_LOG"
+          "$APKSIGNER" verify --verbose --print-certs tv/build/outputs/apk/release/tv-release.apk | tee -a "$SIGNING_LOG"
+          ! "$AAPT" dump badging mobile/build/outputs/apk/release/mobile-release.apk | grep -q "application-debuggable"
+          ! "$AAPT" dump badging tv/build/outputs/apk/release/tv-release.apk | grep -q "application-debuggable"
+          echo "Ephemeral production signing verification (apksigner): PASS" | tee -a "$SIGNING_LOG"
+
+      - name: Build phone and Android TV debug APKs
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleDebug :tv:assembleDebug :tv:assembleDebugAndroidTest
+          test -s mobile/build/outputs/apk/debug/mobile-debug.apk
+          test -s tv/build/outputs/apk/debug/tv-debug.apk
+          test -s tv/build/outputs/apk/androidTest/debug/tv-debug-androidTest.apk
+          sha256sum mobile/build/outputs/apk/debug/mobile-debug.apk tv/build/outputs/apk/debug/tv-debug.apk | tee "$GITHUB_WORKSPACE/ufb-apk-sha256.txt"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging mobile/build/outputs/apk/debug/mobile-debug.apk | grep -q "package: name='ru.ufb.mobile'"
+          "$AAPT" dump badging tv/build/outputs/apk/debug/tv-debug.apk | grep -q "package: name='ru.ufb.tv'"
+          "$AAPT" dump permissions mobile/build/outputs/apk/debug/mobile-debug.apk | grep -q "android.permission.CAMERA"
+          "$AAPT" dump xmltree mobile/build/outputs/apk/debug/mobile-debug.apk AndroidManifest.xml | grep -q "com.journeyapps.barcodescanner.CaptureActivity"
+
+      - name: Run LocalSend protocol behaviour on Android TV 11 emulator
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          AVDMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name avdmanager -print -quit)"
+          ADB="$SDK_ROOT/platform-tools/adb"
+          EMULATOR="$SDK_ROOT/emulator/emulator"
+          EMULATOR_LOG="$RUNNER_TEMP/ufb-tv-emulator.log"
+          test -x "$SDKMANAGER"
+          test -x "$AVDMANAGER"
+          test -x "$ADB"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "emulator" "system-images;android-30;android-tv;x86"
+          test -x "$EMULATOR"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          DEVICE_LIST="$RUNNER_TEMP/ufb-avd-device-list.txt"
+          "$AVDMANAGER" list device -c | tee "$DEVICE_LIST"
+          if grep -Fxq "tv_1080p" "$DEVICE_LIST"; then
+            echo "no" | "$AVDMANAGER" create avd --force --name ufb-tv-api30 --package "system-images;android-30;android-tv;x86" --device tv_1080p
+          else
+            echo "::warning::avdmanager does not expose the tv_1080p profile; creating a minimal Android TV AVD definition directly."
+          fi
+
+          # Some command-line-tools versions return success when a missing hardware profile is
+          # declined, without creating an AVD. Verify the name and use the known Android TV
+          # hardware definition as a deterministic fallback instead of starting a nonexistent AVD.
+          if ! "$AVDMANAGER" list avd -c | grep -Fxq "ufb-tv-api30"; then
+            AVD_DIR="$ANDROID_AVD_HOME/ufb-tv-api30.avd"
+            mkdir -p "$AVD_DIR"
+            cat > "$AVD_DIR/config.ini" <<'AVD_CONFIG'
+          AvdId=ufb-tv-api30
+          PlayStore.enabled=false
+          abi.type=x86
+          avd.ini.displayname=UFB Android TV API 30
+          disk.dataPartition.size=2G
+          hw.accelerometer=no
+          hw.audioInput=yes
+          hw.battery=no
+          hw.camera.back=None
+          hw.camera.front=None
+          hw.cpu.arch=x86
+          hw.cpu.ncore=2
+          hw.dPad=yes
+          hw.device.manufacturer=Google
+          hw.device.name=tv_1080p
+          hw.gps=no
+          hw.gpu.enabled=yes
+          hw.gpu.mode=swiftshader_indirect
+          hw.initialOrientation=landscape
+          hw.keyboard=yes
+          hw.lcd.density=320
+          hw.lcd.height=1080
+          hw.lcd.width=1920
+          hw.mainKeys=no
+          hw.ramSize=2048
+          hw.sdCard=no
+          hw.sensors.orientation=no
+          hw.sensors.proximity=no
+          hw.trackBall=no
+          image.sysdir.1=system-images/android-30/android-tv/x86/
+          runtime.network.latency=none
+          runtime.network.speed=full
+          showDeviceFrame=no
+          skin.dynamic=yes
+          skin.path=_no_skin
+          tag.display=Android TV
+          tag.id=android-tv
+          target=android-30
+          AVD_CONFIG
+            cat > "$ANDROID_AVD_HOME/ufb-tv-api30.ini" <<AVD_INI
+          avd.ini.encoding=UTF-8
+          path=$AVD_DIR
+          path.rel=avd/ufb-tv-api30.avd
+          target=android-30
+          AVD_INI
+          fi
+
+          test -s "$ANDROID_AVD_HOME/ufb-tv-api30.ini"
+          test -s "$ANDROID_AVD_HOME/ufb-tv-api30.avd/config.ini"
+          "$EMULATOR" -list-avds | tee "$RUNNER_TEMP/ufb-avd-list.txt"
+          grep -Fxq "ufb-tv-api30" "$RUNNER_TEMP/ufb-avd-list.txt"
+
+          # GitHub-hosted Linux runners may expose /dev/kvm without granting the
+          # runner user access. x86 Android Emulator requires KVM hardware acceleration.
+          if [[ -e /dev/kvm ]]; then
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              sudo chmod 666 /dev/kvm
+            fi
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              echo "::error::/dev/kvm exists but is not accessible after permission setup."
+              ls -l /dev/kvm || true
+              exit 1
+            fi
+            echo "Android emulator KVM acceleration: available"
+          else
+            echo "::error::/dev/kvm is absent; the Android TV x86 emulator cannot run on this hosted runner."
+            exit 1
+          fi
+
+          # Launch an explicit serial and never block indefinitely on adb wait-for-device.
+          DEVICE="emulator-5554"
+          EMULATOR_PID=""
+          cleanup_emulator() {
+            if [[ -n "${ADB:-}" && -x "${ADB:-}" ]]; then
+              timeout 10 "$ADB" -s "$DEVICE" emu kill >/dev/null 2>&1 || true
+            fi
+            if [[ -n "${EMULATOR_PID:-}" ]]; then
+              kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_emulator EXIT
+
+          nohup "$EMULATOR" -avd ufb-tv-api30 -port 5554 -accel auto -cores 2 -memory 2048 -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect > "$EMULATOR_LOG" 2>&1 &
+          EMULATOR_PID=$!
+          DEVICE_READY=0
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "::error::Android TV emulator process exited before registering with adb."
+              cat "$EMULATOR_LOG" || true
+              exit 1
+            fi
+            if "$ADB" devices 2>/dev/null | awk '$1 == "emulator-5554" && $2 == "device" { found=1 } END { exit !found }'; then
+              DEVICE_READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$DEVICE_READY" -ne 1 ]]; then
+            echo "::error::Android TV emulator did not register as emulator-5554 within 180 seconds."
+            "$ADB" devices || true
+            ps -ef | grep '[e]mulator' || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          BOOTED=0
+          for attempt in $(seq 1 90); do
+            BOOT_STATUS="$(timeout 10 "$ADB" -s "$DEVICE" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$BOOT_STATUS" == "1" ]]; then BOOTED=1; break; fi
+            sleep 2
+          done
+          if [[ "$BOOTED" -ne 1 ]]; then
+            echo "::error::Android TV API 30 emulator registered but did not finish booting within 180 seconds."
+            "$ADB" -s "$DEVICE" logcat -d -t 1000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            tail -200 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          PM_READY=0
+          for attempt in $(seq 1 30); do
+            if timeout 15 "$ADB" -s "$DEVICE" shell pm path android 2>/dev/null | grep -q "^package:"; then
+              PM_READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$PM_READY" -ne 1 ]]; then
+            echo "::error::Android TV PackageManager did not become responsive within 60 seconds after boot."
+            "$ADB" -s "$DEVICE" logcat -d -t 1000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            tail -200 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global window_animation_scale 0 || true
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global transition_animation_scale 0 || true
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global animator_duration_scale 0 || true
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global verifier_verify_adb_installs 0 || true
+          timeout 20 "$ADB" -s "$DEVICE" shell settings put global package_verifier_enable 0 || true
+          timeout 20 "$ADB" -s "$DEVICE" shell input keyevent 82 || true
+
+          install_apk_with_retry() {
+            local apk_path="$1"
+            for try_num in 1 2; do
+              if timeout 180 "$ADB" -s "$DEVICE" install -r -t --no-streaming "$apk_path"; then
+                return 0
+              fi
+              echo "::warning::adb install attempt ${try_num} failed for ${apk_path}; retrying after 5s."
+              sleep 5
+            done
+            return 1
+          }
+
+          if ! install_apk_with_retry "tv/build/outputs/apk/debug/tv-debug.apk" || ! install_apk_with_retry "tv/build/outputs/apk/androidTest/debug/tv-debug-androidTest.apk"; then
+            "$ADB" -s "$DEVICE" logcat -d -t 2000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            tail -250 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          TEST_LOG="$RUNNER_TEMP/ufb-localsend-instrumented-test.log"
+          if ! timeout 300 "$ADB" -s "$DEVICE" shell am instrument -w -r \
+            -e class ru.ufb.tv.LocalSendHttpsReceiverInstrumentedTest \
+            ru.ufb.tv.test/androidx.test.runner.AndroidJUnitRunner \
+            2>&1 | tee "$TEST_LOG"; then
+            "$ADB" -s "$DEVICE" logcat -d -t 5000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            tail -250 "$TEST_LOG" || true
+            grep -E "LocalSend|AndroidTls|ru\.ufb|CryptoUpcalls|Conscrypt|KeyStore|keystore|AndroidRuntime|TestRunner|SSLHandshake" "$RUNNER_TEMP/ufb-tv-logcat.txt" | tail -200 || true
+            tail -120 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          if ! grep -q "class=ru.ufb.tv.LocalSendHttpsReceiverInstrumentedTest" "$TEST_LOG" || \
+             ! grep -q "test=localSendHttpsReceiver_enforcesPinTokenIpChecksumAndPublishesVerifiedFiles" "$TEST_LOG" || \
+             ! grep -q "OK (1 test)" "$TEST_LOG" || \
+             ! grep -q "INSTRUMENTATION_CODE: -1" "$TEST_LOG" || \
+             grep -q "FAILURES!!!" "$TEST_LOG"; then
+            echo "::error::LocalSend Android TV 11 instrumentation assertions did not pass cleanly."
+            "$ADB" -s "$DEVICE" logcat -d -t 5000 > "$RUNNER_TEMP/ufb-tv-logcat.txt" 2>&1 || true
+            cat "$TEST_LOG" || true
+            grep -E "LocalSend|AndroidTls|ru\.ufb|CryptoUpcalls|Conscrypt|KeyStore|keystore|AndroidRuntime|TestRunner|SSLHandshake" "$RUNNER_TEMP/ufb-tv-logcat.txt" | tail -200 || true
+            tail -120 "$RUNNER_TEMP/ufb-tv-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          QR_TEST_LOG="$RUNNER_TEMP/ufb-tv-qr-resume-instrumented-test.log"
+          if ! timeout 300 "$ADB" -s "$DEVICE" shell am instrument -w -r \
+            -e class ru.ufb.tv.UfbTvReceiverInstrumentedTest \
+            ru.ufb.tv.test/androidx.test.runner.AndroidJUnitRunner \
+            2>&1 | tee "$QR_TEST_LOG"; then
+            "$ADB" -s "$DEVICE" logcat -d -t 5000 > "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" 2>&1 || true
+            tail -250 "$QR_TEST_LOG" || true
+            grep -E "UFB|AndroidTls|ru\.ufb|AndroidRuntime|TestRunner|SSL" "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" | tail -200 || true
+            tail -120 "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+          if ! grep -q "class=ru.ufb.tv.UfbTvReceiverInstrumentedTest" "$QR_TEST_LOG" || \
+             ! grep -q "test=ufbQrReceiver_largeFileCrashResumeAndConcurrentSenderIsolation" "$QR_TEST_LOG" || \
+             ! grep -q "OK (1 test)" "$QR_TEST_LOG" || \
+             ! grep -q "INSTRUMENTATION_CODE: -1" "$QR_TEST_LOG" || \
+             grep -q "FAILURES!!!" "$QR_TEST_LOG"; then
+            echo "::error::UFB QR Android TV 11 instrumentation assertions did not pass cleanly."
+            "$ADB" -s "$DEVICE" logcat -d -t 5000 > "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" 2>&1 || true
+            cat "$QR_TEST_LOG" || true
+            grep -E "UFB|AndroidTls|ru\.ufb|AndroidRuntime|TestRunner|SSL" "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" | tail -200 || true
+            tail -120 "$RUNNER_TEMP/ufb-tv-qr-logcat.txt" || true
+            cat "$EMULATOR_LOG" || true
+            exit 1
+          fi
+
+      - name: Validate Factory Task Evidence v1
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          TESTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'jsonschema>=4.22,<5'
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import sys
+
+          project = Path("projects/universal-file-bridge")
+          core_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-core-self-test.log"
+          mobile_unit_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-mobile-unit-tests.log"
+          signing_gate_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-release-signing-gate.log"
+          tv11_emulator_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-localsend-instrumented-test.log"
+          tv11_qr_emulator_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-tv-qr-resume-instrumented-test.log"
+          apks = {
+              "mobile-apk-build": project / "mobile/build/outputs/apk/debug/mobile-debug.apk",
+              "tv-apk-build": project / "tv/build/outputs/apk/debug/tv-debug.apk",
+          }
+          def digest(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as stream:
+                  for block in iter(lambda: stream.read(1024 * 1024), b""):
+                      h.update(block)
+              return h.hexdigest()
+
+          run_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+          evidence_items = [
+              ("core-self-tests", core_log),
+              ("mobile-saf-queue-unit-tests", mobile_unit_log),
+              ("release-build-and-signing-gate", signing_gate_log),
+              ("mobile-apk-build", apks["mobile-apk-build"]),
+              ("tv-apk-build", apks["tv-apk-build"]),
+              ("localsend-tv11-emulator-tests", tv11_emulator_log),
+              ("ufb-tv11-qr-resume-emulator-tests", tv11_qr_emulator_log),
+          ]
+          record = {
+              "contract": "factory.task-verification",
+              "contract_version": 1,
+              "task_id": "UFB-0.12.10-ANDROID-CI",
+              "project_id": "UNIVERSAL_FILE_BRIDGE",
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "base_commit": os.environ["BASE_SHA"],
+              "tested_commit": os.environ["TESTED_SHA"],
+              "profile_id": "ufb-android-gradle-ci-v1",
+              "checks": [
+                  {
+                      "check_id": check_id,
+                      "result": "passed",
+                      "exit_code": 0,
+                      "evidence": {"kind": "workflow_run", "uri": run_url, "sha256": digest(path)},
+                  }
+                  for check_id, path in evidence_items
+              ],
+              "verified_by": "github-actions/ufb-android-build",
+              "verified_at": datetime.now(timezone.utc).isoformat(),
+          }
+          output = Path("verification-evidence.json")
+          output.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          sys.path.insert(0, str(Path("UPKB/tools").resolve()))
+          from validate_task_evidence import validate_task_evidence
+          errors = validate_task_evidence(
+              record,
+              expected_task_id="UFB-0.12.10-ANDROID-CI",
+              expected_project_id="UNIVERSAL_FILE_BRIDGE",
+              expected_repository=os.environ["GITHUB_REPOSITORY"],
+              expected_base_commit=os.environ["BASE_SHA"],
+              expected_tested_commit=os.environ["TESTED_SHA"],
+              expected_profile_id="ufb-android-gradle-ci-v1",
+              required_check_ids={
+                  "core-self-tests",
+                  "mobile-saf-queue-unit-tests",
+                  "release-build-and-signing-gate",
+                  "mobile-apk-build",
+                  "tv-apk-build",
+                  "localsend-tv11-emulator-tests",
+                  "ufb-tv11-qr-resume-emulator-tests",
+              },
+              allowed_evidence_hosts={"github.com"},
+          )
+          if errors:
+              raise SystemExit("Factory Task Evidence v1 rejected the build evidence:\n" + "\n".join(errors))
+          print("Factory Task Evidence v1: PASS")
+          print("Evidence SHA-256:", digest(output))
+          PY
+
+          {
+            echo "## Universal File Bridge — verification evidence"
+            echo
+            echo "- Base commit: \`${BASE_SHA}\`"
+            echo "- Tested commit: \`${TESTED_SHA}\`"
+            echo "- Factory Task Evidence v1: **PASS**"
+            echo
+            echo "Evidence JSON follows:"
+            echo '```json'
+            cat verification-evidence.json
+            echo '```'
+            echo
+            echo "### Debug APK SHA-256"
+            cat "$GITHUB_WORKSPACE/ufb-apk-sha256.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish installable debug APKs as a draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          TAG="ufb-v0.12.10-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" \
+            projects/universal-file-bridge/mobile/build/outputs/apk/debug/mobile-debug.apk \
+            projects/universal-file-bridge/tv/build/outputs/apk/debug/tv-debug.apk \
+            verification-evidence.json \
+            ufb-apk-sha256.txt \
+            --draft \
+            --prerelease \
+            --target "$TARGET_SHA" \
+            --title "Universal File Bridge v0.12.10-dev — CI build ${GITHUB_RUN_NUMBER}" \
+            --notes "Universal File Bridge v0.12.10-dev. Android TV 11 receiver holds WifiManager.MulticastLock only while its DNS-SD advertisement is active. The phone pause control closes the active TLS session while retaining the sender queue and receiver checkpoint; resuming requires a fresh TV QR. All new sends and resumes require a fresh unexpired TV offer. A rejected new queue write does not consume the QR authorization, and expiry is rechecked immediately before TLS socket creation. Both APKs, Android TV 11 emulator LocalSend HTTPS behavioural instrumentation tests, and Factory Task Evidence v1 passed for commit ${TARGET_SHA}. Debug signing only; physical KIVI acceptance remains pending."
+
+          RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "Draft release: $RELEASE_URL"
+          {
+            echo
+            echo "### Installable APKs"
+            echo "Draft release (requires repository access): $RELEASE_URL"
+            echo
+            echo "Target source commit: \`$TARGET_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"

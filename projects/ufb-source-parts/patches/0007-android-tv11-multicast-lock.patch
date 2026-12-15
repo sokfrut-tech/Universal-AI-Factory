@@ -1,0 +1,74 @@
+diff --git a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt b/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
+--- a/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
++++ b/tv/src/main/java/ru/ufb/tv/network/UfbNsdAdvertisement.kt
+@@ -1,17 +1,21 @@
+ package ru.ufb.tv.network
+ 
+ import android.content.Context
+ import android.net.nsd.NsdManager
+ import android.net.nsd.NsdServiceInfo
++import android.net.wifi.WifiManager
+ import java.io.Closeable
+ 
+ /** Announces only a live receiver; the QR fingerprint and secret are never put in DNS-SD. */
+ class UfbNsdAdvertisement(
+     context: Context,
+     private val onState: (String) -> Unit = {},
+ ) : Closeable {
+     private val manager = context.applicationContext.getSystemService(NsdManager::class.java)
++    private val multicastLock = checkNotNull(
++        context.applicationContext.getSystemService(WifiManager::class.java)
++    ).createMulticastLock("UFB-TV-mDNS").apply { setReferenceCounted(false) }
+     @Volatile private var registration: NsdManager.RegistrationListener? = null
+ 
+     @Synchronized
+     fun start(deviceId: String, port: Int) {
+         if (registration != null) return
+@@ -25,11 +29,16 @@
+             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+-                synchronized(this@UfbNsdAdvertisement) { registration = null }
++                synchronized(this@UfbNsdAdvertisement) {
++                    registration = null
++                    releaseMulticastLock()
++                }
+                 onState("Объявление UFB недоступно (код $errorCode); QR-подключение остаётся доступным.")
+             }
+             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
++                releaseMulticastLock()
+                 onState("Объявление UFB остановлено.")
+             }
+             override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
++                releaseMulticastLock()
+                 onState("Ошибка остановки объявления UFB (код $errorCode).")
+             }
+         }
+@@ -40,21 +49,29 @@
+         }
+         registration = listener
+         try {
++            if (!multicastLock.isHeld) multicastLock.acquire()
+             manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+         } catch (error: RuntimeException) {
+             registration = null
++            releaseMulticastLock()
+             onState("Не удалось объявить UFB в сети: ${error.message ?: error.javaClass.simpleName}")
+         }
+     }
+ 
++    @Synchronized
++    private fun releaseMulticastLock() {
++        if (multicastLock.isHeld) runCatching { multicastLock.release() }
++    }
++
+     @Synchronized
+     override fun close() {
+-        val active = registration ?: return
++        val active = registration
+         registration = null
+-        runCatching { manager.unregisterService(active) }
++        if (active != null) runCatching { manager.unregisterService(active) }
++        releaseMulticastLock()
+     }
+ 
+     companion object { const val SERVICE_TYPE = "_ufb._tcp." }
+ }
