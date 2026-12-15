@@ -10,13 +10,17 @@
 The open-source ecosystem already contains most of the building blocks for a useful visual world-model stack. The important discovery is not one universal JEPA checkpoint, but a set of complementary components:
 
 1. **V-JEPA 2.1 / V-JEPA 2-AC** — visual and spatiotemporal representations, with action-conditioned robotics variants.
-2. **LeWorldModel (LeWM)** — a small end-to-end JEPA baseline with a simple anti-collapse regularizer.
-3. **SADL** — an explicit method to prevent representation collapse during JEPA training.
-4. **H-JEPA** — hierarchical latent world models for visual-goal-conditioned planning.
-5. **INTACT** — goal/intent-to-action mapping intended to reduce or remove online action search in trained control domains.
-6. **CLEAR-LeWM** — a reproducible evaluation suite with frozen manifests and task-semantic scoring.
-7. **jepa.cpp** — a third-party C++/ggml inference engine with GGUF models and a C API.
-8. **vjepa2-executorch** — a community mobile/edge export path for V-JEPA 2 ViT-B, including an ARM64 Android runner experiment.
+2. **LeVJEPA** — released streaming video encoder trained with LeJEPA/SIGReg objective, causal across frames.
+3. **LeWorldModel (LeWM)** — a small end-to-end JEPA baseline with a simple anti-collapse regularizer.
+4. **SADL** — an explicit method to prevent representation collapse during JEPA training.
+5. **H-JEPA** — hierarchical latent world models for visual-goal-conditioned planning.
+6. **FlexiWorld** — mixed temporal spans, variable action chunks and autoregressive action feedback.
+7. **INTACT** — goal/intent-to-action mapping intended to reduce or remove online action search in trained control domains.
+8. **D-JEPA / LeHami** — decision-aligned ranking of candidate futures and symplectic latent dynamics, respectively.
+9. **GUI-JEPA** — a published JEPA action policy for mobile GUI agents, with code and model checkpoints.
+10. **CLEAR-LeWM** — a reproducible evaluation suite with frozen manifests and task-semantic scoring.
+11. **jepa.cpp** — a third-party C++/ggml inference engine with GGUF models and a C API.
+12. **vjepa2-executorch** — a community mobile/edge export path for V-JEPA 2 ViT-B, including an ARM64 Android runner experiment.
 
 This is sufficient to prototype a **Gemma + World Model** architecture. It is not evidence that general JEPA or general intelligence has been solved. The viral 13 December 2026 statement that JEPA was completely solved remains unverified as of this audit date: no official paper, code or weights tied to that claim were found. The newly visible `vanwayplus/open_solved_jepa` repository is explicitly an **unofficial community reproduction**, not the original author's release.
 
@@ -27,10 +31,15 @@ This is sufficient to prototype a **Gemma + World Model** architecture. It is no
 | Component | Public artifact | What it provides | Current assessment |
 |---|---|---|---|
 | Meta V-JEPA 2 / 2.1 | https://github.com/facebookresearch/vjepa2 | Video/image latent encoder; 2.1 dense spatial-temporal features; V-JEPA 2-AC action-conditioned variant | Strong visual representation candidate; model-specific licensing must be checked |
+| LeVJEPA | https://github.com/MLO-lab/LeVJEPA and https://huggingface.co/galilai-group/LeVJEPA-1.5-Large | Released 303M ViT-L video encoder; single encoder + SIGReg; block-causal streaming features | Strong video backbone candidate; checkpoint/module terms include CC-BY-NC-4.0; not an action-conditioned planner |
 | LeWorldModel | https://github.com/lucas-maes/le-wm and https://le-wm.github.io/ | Small end-to-end pixel-to-latent world model, next-embedding prediction plus SIGReg | Strong small baseline; trained for physical control, not a general visual assistant |
 | SADL | https://github.com/zju3dv/SADL | Supply-and-demand loss for representation-collapse prevention, without an extra trainable network | High-value training method; not an inference plug-in |
 | H-JEPA | https://github.com/kevinghst/H-JEPA and https://huggingface.co/jepa-world-models/h-jepa | Hierarchical action-conditioned latent rollouts; upper levels represent longer time scales; visual goal to planned actions | Most relevant published candidate for hierarchical visual planning |
+| FlexiWorld | https://github.com/Shidu-Ren/FlexiWorld and https://huggingface.co/ryanren0330/FlexiWorld | Mixed-span JEPA prediction, variable-size action chunks, autoregressive action feedback; Direct and ARCEM planners; four task checkpoints | Stronger temporal/action planning baseline than the small unofficial reproduction; still benchmark-specific robotics |
 | INTACT | https://github.com/zju3dv/INTACT-JEPA | Isomorphic intent-to-action mapping intended to avoid broad CEM/MPPI-style online search | Useful control-head candidate in task-trained environments |
+| D-JEPA | https://arxiv.org/abs/2609.24749 | Learns ordinal, decision-relevant ranking of candidate futures from executed outcomes | Important correction to latent-goal-distance ranking; paper verified, public reference implementation not verified in this scan |
+| LeHami | https://github.com/rominay/LeHami and https://arxiv.org/abs/2610.15267 | Action-conditioned Hamiltonian flow in structured (q,p) latent space with symplectic integration | Useful long-horizon dynamics/stability method for physical systems; benchmark is mainly pendulum/mechanical systems, not GUI |
+| GUI-JEPA | https://github.com/bcwang-sjtu/GUI-JEPA and https://huggingface.co/LilCC/GUI-JEPA | Candidate-conditioned JEPA latent policy for Android/mobile GUI: screen encoder, per-action latent prediction, accessibility-tree action candidates, ranking heads | Highest direct relevance to Jarvis phone control; official code and 1.74GB model bundle exist, but trained on AndroidControl and benchmarked on an H20 GPU, not on Snapdragon/Android runtime |
 | CLEAR-LeWM | https://github.com/DavidSunok/CLEAR-LeWM | Frozen benchmark manifests, task-semantic success predicates, paired random controls, raw run records | High-value evaluation infrastructure; v1.0.0 reports 372 RTX 4090 runs |
 | VL-JEPA | https://arxiv.org/abs/2512.10942 | Predicts text embeddings from visual input rather than autoregressively generating text tokens | Relevant vision-language research; no official runnable code/checkpoint was verified in this scan |
 | StepJEPA | https://github.com/afz225/stepjepa | Proposed latent-space reasoning for language models | Research-only: repository says code is pending release |
@@ -118,9 +127,12 @@ Do not wire arbitrary JEPA vectors directly into Gemma and assume Gemma understa
 Recommended division of responsibility:
 
 - **Gemma 4** — language, task clarification, symbolic planning, explanation, memory queries and tool selection. Gemma E2B/E4B are already registered in the Factory/Jarvis model shortlist, but weights/default selection were not recorded as completed in the inspected project index.
-- **V-JEPA 2.1 or another licensed visual encoder** — compact representations of what changed in a video/image sequence, spatial structure and temporal state.
-- **H-JEPA / LeWM-style world model** — predict future latent states under candidate action sequences; test goal-image-conditioned planning in supported environments before transferring the idea to screen interaction.
+- **LeVJEPA or V-JEPA 2.1** — video/screen temporal features; choose only after exact model license, memory and edge-runtime tests.
+- **GUI-JEPA-style screen policy** — produce one candidate-conditioned latent per accessible UI action, then rank candidates. This is the closest published prior for Jarvis GUI control; reproduce it before adapting.
+- **H-JEPA / FlexiWorld** — long-horizon latent rollouts and variable time/action chunks; use as architecture references, not as pre-trained Android policies.
+- **D-JEPA-style decision alignment** — learn from actual action outcomes to calibrate which predicted future is genuinely better than alternatives.
 - **INTACT-style action head** — a search-free action proposal only after training on the target action domain and proving it on held-out states.
+- **LeHami-style structured dynamics** — consider only if replay experiments reveal long-rollout latent contraction or velocity drift.
 - **SADL/SIGReg** — training-time stability/anti-collapse methods, not a runtime reasoning component.
 - **Evidence/critic/verifier** — compare predicted and observed outcomes; reject false confidence and retain source/checkpoint/test provenance.
 
@@ -133,11 +145,12 @@ The Factory's 2026-12-05 Intelligence Core roadmap already contains Research Eng
 | Phase | Deliverable | Gate |
 |---|---|---|
 | P0 | This source-backed radar entry, exact license/provenance matrix, artifact inventory | Links and source revisions recorded; research-only |
-| P1 | Reproduce one small LeWM/SADL experiment and one H-JEPA evaluation in an isolated Linux workspace | Pinned data, code, checkpoint hashes; repeatable seeds; independent scoring |
-| P2 | Compare PyTorch outputs with `jepa.cpp` GGUF/C API | Encoder, predictor and rollout tensor parity on fixed fixtures |
-| P3 | Android ARM64 prototype: choose either ExecuTorch ViT-B encoder or an NDK port of `jepa.cpp` H-JEPA | Real image/video inputs, accuracy, p50/p95 latency, peak RSS, thermal/battery and model-license check on target device |
-| P4 | Implement a versioned `WorldModelAdapter` contract and Gemma semantic bridge | Grounded state summaries and prediction errors; no raw latent-to-Gemma assumption |
-| P5 | Evolution Lab: learn from prediction errors using offline replay, SADL-style regularization and held-out task suites | Fixed acceptance tests, holdout data, reproducibility manifest, independent Critic/Verifier, reviewed PR promotion |
+| P1-GUI | Reproduce released GUI-JEPA checkpoint on desktop AndroidControl; inspect accessibility candidate extraction and all model components | Exact checkpoint revision/hash; reproduce IDD/full/OOD metrics; provenance and privacy audit |
+| P1-WM | Reproduce FlexiWorld or H-JEPA on one frozen robotics benchmark; preserve CLEAR-style manifests | Pinned data, code, checkpoint hashes; repeatable seeds; independent scoring |
+| P2 | Compare PyTorch outputs with `jepa.cpp` GGUF/C API and selected visual encoder exports | Encoder, predictor and rollout tensor parity on fixed fixtures |
+| P3 | Android ARM64 prototype: start with reduced GUI-JEPA policy/encoder or V-JEPA2 ExecuTorch; do not assume H20 figures transfer | Real OPPO screenshots and accessibility tree; accuracy, p50/p95 latency, peak RSS, thermal/battery and model-license gate |
+| P4 | Implement a versioned `WorldModelAdapter` and Gemma semantic/goal bridge | Grounded state summaries and prediction errors; no raw latent-to-Gemma assumption |
+| P5 | Evolution Lab: learn from prediction errors and action outcomes using offline replay, SADL-style regularization and D-JEPA-style decision labels | Frozen holdout tests, reproducibility manifest, independent Critic/Verifier, reviewed PR promotion |
 
 Suggested adapter contract:
 - input: timestamped frames, optional sensors/proprioception, task/goal representation and action history;
@@ -150,6 +163,10 @@ Suggested adapter contract:
 | Candidate | Code/model license observation | Adoption rule |
 |---|---|---|
 | INTACT-JEPA | MIT code; checkpoint terms still verify per artifact | Candidate for isolated robotics reproduction |
+| GUI-JEPA | MIT code; checkpoint/data/component licensing still requires per-artifact check | Strong Jarvis GUI research candidate; no phone deployment without edge conversion and license review |
+| FlexiWorld | MIT code; verify each downloaded checkpoint and underlying data | Candidate for isolated variable-horizon robotics benchmark |
+| LeVJEPA | MIT repository root; adapted module and released weights include CC-BY-NC-4.0 terms | Non-commercial research only unless separate permission is secured |
+| LeHami | Apache-2.0 code; third-party baseline/data terms remain separate | Research-only dynamics-stability experiment until full dependency audit |
 | SADL | MIT | Candidate for training experiments |
 | CLEAR-LeWM | MIT | Candidate evaluation tooling; preserve dataset/task licenses |
 | H-JEPA | MIT code and listed checkpoints | Best small hierarchical planning research candidate; task-specific |
@@ -163,13 +180,71 @@ Model and dataset terms are separate from source-code terms. Verify the exact mo
 
 ## 6. Decision
 
-**Proceed to P1 research prototypes, not production integration.**
+**Proceed to P1 research prototypes, not production integration.** The most direct practical lead for Jarvis is now GUI-JEPA, not generic V-JEPA: it already models screenshot + accessibility-tree candidates and ranks UI actions, and it has published code plus a checkpoint. Its 0.50B model and 1.74 GB bundle are still too heavy to call phone-ready; first reproduce on desktop, then test distillation/quantization and mobile inference.
 
 Priority order:
-1. CLEAR-LeWM + official SADL/INTACT for reproducible benchmark discipline.
-2. H-JEPA + jepa.cpp for hierarchical image-goal planning and compact C++ inference.
-3. V-JEPA 2.1/ExecuTorch for video feature extraction on Android, with real-input/device measurements.
-4. Gemma adapter only after latent-to-semantic translation has a measurable test set.
-5. Keep the unofficial `open_solved_jepa` as an audit/ablation candidate; its own results currently show important generalization failures.
+1. GUI-JEPA checkpoint/source reproduction against AndroidControl; assess a trace adapter for OPPO/ColorOS.
+2. CLEAR-LeWM + SADL/INTACT and FlexiWorld/H-JEPA for rigorously measured world-state prediction and variable-horizon planning.
+3. D-JEPA decision alignment as a training/evaluation idea; LeHami as a long-rollout stability idea if needed.
+4. LeVJEPA / V-JEPA 2.1 as visual temporal encoders only after license and mobile resource review.
+5. Gemma adapter only after latent-to-semantic translation has a measurable test set.
+6. Keep the unofficial `open_solved_jepa` as an audit/ablation candidate; its own results currently show important generalization failures.
 
 No production model, APK, Android service, Factory main-branch code, policy or permission changes are included in this research decision.
+
+
+### 1.4 Newly verified implementations with direct relevance to Jarvis
+
+#### GUI-JEPA — the closest match to Android phone interaction
+
+- Paper: https://arxiv.org/abs/2610.36877
+- Official code: https://github.com/bcwang-sjtu/GUI-JEPA
+- Released checkpoint: https://huggingface.co/LilCC/GUI-JEPA
+- Dataset: AndroidControl; visual pretraining includes GUI-Odyssey and VideoCUA.
+- GitHub repository inspected: MIT license, code and final checkpoints announced in October 2026.
+- Model bundle: 1.74 GB; 0.50B total parameters (including frozen encoder and text rankers).
+
+This is not just a generic visual encoder. GUI-JEPA uses a frozen JEPA ViT-L encoder on screenshots, takes executable candidates from the Android accessibility tree, predicts a candidate-conditioned latent for each action and scores them in one batched pass against the instruction and history. The candidate action vocabulary includes element clicks, text input, scrolls, Back/Home, wait and open-app. It adds lightweight span/click text rankers for typed input and click selection.
+
+The authors report 84.06 AC-Low / 60.99 AC-High on the 716-episode IDD evaluation, and 78.64 / 53.75 on the full AndroidControl test set. At one H20 GPU, median policy-step latency is reported as 74.3 ms FP32 and 51.5 ms BF16, versus 206.7 ms for their same-protocol Qwen2.5-VL-7B/vLLM comparison; BF16 peak GPU memory is 2.48 GB. These are the paper authors' GPU/benchmark results, not Android-device measurements.
+
+**Why this matters:** this architecture matches Jarvis's screen understanding and AccessibilityService boundary much more directly than robotic PushT/AntMaze JEPA projects. It offers a concrete design to rank possible UI actions by predicted latent outcome instead of asking Gemma to generate every low-level tap/scroll token.
+
+**Limits before adoption:**
+- No Android APK, ExecuTorch export or Snapdragon/QNN/Adreno port is established by the repository.
+- The complete 1.74 GB checkpoint and approximately 0.50B parameters are not a phone-ready footprint; BF16 H20 metrics cannot be projected onto Snapdragon 8 Gen 2.
+- It requires screenshot plus structured accessibility candidates; it is not screenshot-only, nor can it act safely without the existing permission/confirmation layer.
+- It must be checked against ColorOS/OPPO accessibility-tree behavior, localized Russian app labels, hidden WebView/custom-canvas controls, overlays, dynamic lists and apps that expose incomplete node bounds.
+- The research dataset and checkpoint license/provenance must be reviewed before any redistribution or product use.
+
+Disposition: **P0 research candidate for Jarvis GUI perception/action ranking; no direct deployment claim.** First reproduce the paper checkpoint on a desktop GPU and test the data/action adapter against captured, privacy-redacted OPPO accessibility traces. Then assess distillation, quantization and edge-runtime conversion.
+
+#### FlexiWorld — variable-horizon prediction and action feedback
+
+- Official code: https://github.com/Shidu-Ren/FlexiWorld
+- Paper: https://arxiv.org/abs/2609.35138
+- Checkpoints: https://huggingface.co/ryanren0330/FlexiWorld
+- Code license: MIT.
+
+FlexiWorld jointly trains a JEPA world model with mixed-span goal supervision, causal action encoding and an autoregressive actor that handles variable-length action chunks. It supports a search-free Direct planner and ARCEM residual-action search with feedback inside each chunk. Public pretrained models are provided for PushT, Cube, Reacher and TwoRoom. Paper-reported average success is 86.79% Direct and 89.29% ARCEM across those four benchmarks; training defaults to two CUDA GPUs.
+
+This is a good next benchmark for temporal control because the actor feeds generated actions back within a chunk, unlike the parallel chunk output used by INTACT. The results are still domain-specific; do not treat a robot action chunk as an Android tap plan.
+
+#### LeVJEPA — efficient video encoder, not a planner
+
+- Official code: https://github.com/MLO-lab/LeVJEPA
+- Paper/project: https://arxiv.org/abs/2608.27395 and https://levjepa.github.io/
+- Checkpoint: https://huggingface.co/galilai-group/LeVJEPA-1.5-Large
+- Code root license: MIT, but module.py adapted from Meta remains CC-BY-NC-4.0; released weights are CC-BY-NC-4.0.
+
+LeVJEPA trains one encoder with global/local clip invariance and SIGReg rather than using an EMA target encoder and predictor. Its released ViT-L/16 checkpoint has 303M parameters, was trained on 1.8M clips, and supports block-causal temporal attention suitable for streaming features. It is an alternative visual backbone candidate for video/screen observation, not an action-conditioned model or a stand-alone agent. Commercial/product use is blocked by its non-commercial checkpoint/module terms unless separate permission is obtained.
+
+#### D-JEPA and LeHami — improve the quality of predicted futures
+
+- D-JEPA paper: https://arxiv.org/abs/2609.24749
+- LeHami code/paper: https://github.com/rominay/LeHami and https://arxiv.org/abs/2610.15267 (Apache-2.0 code).
+
+D-JEPA addresses a real issue in action planning: the future that appears closest to a goal in latent space may not be the one that succeeds after execution. It learns ordinal relations between candidate futures from executed outcomes and can write decision-aligned structure back into JEPA-compatible representations. The paper reports 87.89% PushT and improvements in RoboTwin/physical-robot experiments; public reference code was not verified in this scan.
+
+LeHami targets another issue: unconstrained predictors can progressively contract latents over long rollouts. It replaces the predictor with an action-conditioned Hamiltonian flow in a structured (q,p) state and a symplectic integrator. Its published validation focuses on visual pendulum and other mechanical-system datasets, so it is a useful dynamics-stability research line rather than a ready Jarvis component.
+
