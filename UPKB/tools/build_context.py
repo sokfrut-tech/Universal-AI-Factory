@@ -122,6 +122,11 @@ def _build_trust_manifest(
             "selected_task", str(selected_task.get("task_id", "UNKNOWN")), selected_task,
             "INDEX/TASK_INDEX.json",
         ))
+    entries.append(_trust_entry(
+        "project_readme", str(project.get("project_id", "UNKNOWN")),
+        {"verification_status": "UNKNOWN", "status": "active"},
+        "PROJECTS/<project_id>/README.md",
+    ))
 
     id_fields = {
         "documents": "document_id",
@@ -130,11 +135,18 @@ def _build_trust_manifest(
         "environments": "environment_id",
         "pull_requests": "number",
     }
+    index_paths = {
+        "documents": "INDEX/DOCUMENT_INDEX.json",
+        "tasks": "INDEX/TASK_INDEX.json",
+        "research": "INDEX/RESEARCH_INDEX.json",
+        "environments": "INDEX/ENVIRONMENT_INDEX.json",
+        "pull_requests": "INDEX/PULL_REQUEST_INDEX.json",
+    }
     for collection, items in related.items():
         for item in items:
             identifier = str(item.get(id_fields[collection], "UNKNOWN"))
             entries.append(_trust_entry(
-                collection, identifier, item, f"INDEX/{collection.upper()}_INDEX.json",
+                collection, identifier, item, index_paths[collection],
             ))
 
     for agent in agents:
