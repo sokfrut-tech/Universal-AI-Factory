@@ -225,6 +225,272 @@ def _source_binding(event_run: dict[str, Any], api_run: dict[str, Any]) -> tuple
     return source_sha, base_sha, number
 
 
+SEMANTIC_REPORT_CONTRACTS = {
+    "validate": {
+        "artifact_name": "upkb-semantic-test-reports",
+        "reports": {
+            "upkb-contract-tests.xml": 100,
+            "worker-contract-tests.xml": 5,
+        },
+    },
+    "core-tests": {
+        "artifact_name": "factory-semantic-test-reports",
+        "reports": {
+            "factory-core-tests.xml": 50,
+            "event-intelligence-e0.xml": 10,
+            "upkb-contract-tests.xml": 100,
+        },
+    },
+}
+
+
+def _parse_junit_report(name: str, raw: bytes, minimum_tests: int) -> dict[str, Any]:
+    """Validate a bounded JUnit report without exposing its contents in logs."""
+    if not isinstance(raw, bytes) or not raw or len(raw) > MAX_REPORT_BYTES:
+        raise IndependentVerificationError(f"JUnit report {name!r} is missing or exceeds size limit")
+    if re.search(br"<!\s*(?:DOCTYPE|ENTITY)\b", raw, flags=re.IGNORECASE):
+        raise IndependentVerificationError(f"JUnit report {name!r} contains a DTD or entity declaration")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        raise IndependentVerificationError(f"JUnit report {name!r} is malformed XML") from None
+    if root.tag == "testsuite":
+        suites = [root]
+    elif root.tag == "testsuites":
+        suites = [child for child in list(root) if child.tag == "testsuite"]
+        if not suites:
+            raise IndependentVerificationError(f"JUnit report {name!r} contains no testsuite")
+        if any(child.tag != "testsuite" for child in list(root)):
+            raise IndependentVerificationError(f"JUnit report {name!r} contains an unexpected root child")
+    else:
+        raise IndependentVerificationError(f"JUnit report {name!r} has an unexpected XML root")
+
+    test_cases: list[ET.Element] = []
+    declared_tests = 0
+    declared_failures = 0
+    declared_errors = 0
+    declared_skipped = 0
+    for suite in suites:
+        try:
+            tests = int(suite.attrib.get("tests", "-1"))
+            failures = int(suite.attrib.get("failures", "0"))
+            errors = int(suite.attrib.get("errors", "0"))
+            skipped = int(suite.attrib.get("skipped", "0"))
+        except (TypeError, ValueError):
+            raise IndependentVerificationError(f"JUnit report {name!r} has invalid suite counts") from None
+        if min(tests, failures, errors, skipped) < 0:
+            raise IndependentVerificationError(f"JUnit report {name!r} has negative suite counts")
+        declared_tests += tests
+        declared_failures += failures
+        declared_errors += errors
+        declared_skipped += skipped
+        test_cases.extend(suite.findall("testcase"))
+
+    if declared_tests != len(test_cases):
+        raise IndependentVerificationError(f"JUnit report {name!r} test count does not match testcase entries")
+    if root.tag == "testsuites" and "tests" in root.attrib:
+        try:
+            if int(root.attrib["tests"]) != declared_tests:
+                raise IndependentVerificationError(f"JUnit report {name!r} root test count is inconsistent")
+        except ValueError:
+            raise IndependentVerificationError(f"JUnit report {name!r} root test count is invalid") from None
+
+    actual_failures = 0
+    actual_errors = 0
+    actual_skipped = 0
+    identities: set[tuple[str, str]] = set()
+    for testcase in test_cases:
+        classname = testcase.attrib.get("classname")
+        test_name = testcase.attrib.get("name")
+        if not isinstance(classname, str) or not classname or not isinstance(test_name, str) or not test_name:
+            raise IndependentVerificationError(f"JUnit report {name!r} contains a testcase without identity")
+        identity = (classname, test_name)
+        if identity in identities:
+            raise IndependentVerificationError(f"JUnit report {name!r} contains duplicate testcase identities")
+        identities.add(identity)
+        status_children = [
+            child for child in list(testcase)
+            if child.tag in {"failure", "error", "skipped"}
+        ]
+        if len(status_children) > 1:
+            raise IndependentVerificationError(f"JUnit report {name!r} contains ambiguous testcase status")
+        for child in status_children:
+            if child.tag == "failure":
+                actual_failures += 1
+            elif child.tag == "error":
+                actual_errors += 1
+            else:
+                actual_skipped += 1
+
+    if (
+        actual_failures != declared_failures
+        or actual_errors != declared_errors
+        or actual_skipped != declared_skipped
+    ):
+        raise IndependentVerificationError(f"JUnit report {name!r} outcome counters are inconsistent")
+    if actual_failures or actual_errors or actual_skipped:
+        raise IndependentVerificationError(
+            f"JUnit report {name!r} contains failure, error or skipped tests"
+        )
+    if declared_tests < minimum_tests:
+        raise IndependentVerificationError(
+            f"JUnit report {name!r} has fewer tests than the reviewed minimum ({minimum_tests})"
+        )
+
+    return {
+        "path": name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+        "tests": declared_tests,
+        "failures": actual_failures,
+        "errors": actual_errors,
+        "skipped": actual_skipped,
+    }
+
+
+def _read_semantic_test_zip(
+    raw_zip: bytes,
+    *,
+    expected_reports: dict[str, int],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Hash and inspect the source-run report ZIP in memory; never extract or execute it."""
+    if not isinstance(raw_zip, bytes) or len(raw_zip) > MAX_ARCHIVE_BYTES:
+        raise IndependentVerificationError("semantic test artifact is missing or exceeds size limit")
+    zip_sha256 = hashlib.sha256(raw_zip).hexdigest()
+    try:
+        archive = zipfile.ZipFile(BytesIO(raw_zip), "r")
+    except (zipfile.BadZipFile, OSError):
+        raise IndependentVerificationError("semantic test artifact is not a valid ZIP") from None
+
+    members: dict[str, bytes] = {}
+    seen: set[str] = set()
+    total_uncompressed = 0
+    with archive:
+        infos = archive.infolist()
+        if not infos or len(infos) > MAX_ZIP_ENTRIES:
+            raise IndependentVerificationError("semantic test artifact has an invalid number of ZIP entries")
+        for info in infos:
+            name = info.filename
+            if (
+                not name
+                or "\\" in name
+                or name.startswith("/")
+                or "/" in name
+                or name in {".", ".."}
+                or ":" in name
+            ):
+                raise IndependentVerificationError("semantic test artifact contains an unsafe member path")
+            if name in seen:
+                raise IndependentVerificationError("semantic test artifact contains duplicate member paths")
+            seen.add(name)
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode not in (0, stat.S_IFREG):
+                raise IndependentVerificationError("semantic test artifact contains a special or symbolic-link entry")
+            if info.is_dir() or info.flag_bits & 0x1:
+                raise IndependentVerificationError("semantic test artifact contains a directory or encrypted member")
+            if name not in expected_reports:
+                raise IndependentVerificationError(f"semantic test artifact contains unexpected file {name!r}")
+            if info.file_size < 0 or info.file_size > MAX_REPORT_BYTES:
+                raise IndependentVerificationError("semantic test report member exceeds size limit")
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_TOTAL_REPORT_BYTES:
+                raise IndependentVerificationError("semantic test artifact expands beyond total size limit")
+            try:
+                with archive.open(info, "r") as stream:
+                    payload = stream.read(MAX_REPORT_BYTES + 1)
+            except (zipfile.BadZipFile, RuntimeError, OSError):
+                raise IndependentVerificationError("semantic test artifact member failed integrity checks") from None
+            if len(payload) != info.file_size or len(payload) > MAX_REPORT_BYTES:
+                raise IndependentVerificationError("semantic test artifact member size differs from ZIP header")
+            members[name] = payload
+
+    if set(members) != set(expected_reports):
+        missing = sorted(set(expected_reports) - set(members))
+        raise IndependentVerificationError(
+            "semantic test artifact is missing required reports: " + ", ".join(missing)
+        )
+    reports = [
+        _parse_junit_report(name, members[name], expected_reports[name])
+        for name in sorted(expected_reports)
+    ]
+    return zip_sha256, reports
+
+
+def _verify_semantic_test_artifacts(
+    api: Any,
+    source_run_id: int,
+    collector_report: dict[str, Any],
+    required_source_job: str,
+) -> dict[str, Any]:
+    contract = SEMANTIC_REPORT_CONTRACTS.get(required_source_job)
+    if contract is None:
+        raise IndependentVerificationError("required source job has no reviewed semantic report contract")
+    artifact_name = contract["artifact_name"]
+    expected_reports = contract["reports"]
+
+    artifacts = api.get_artifacts(source_run_id)
+    matches = [
+        item for item in artifacts
+        if isinstance(item, dict) and item.get("name") == artifact_name
+    ]
+    if len(matches) != 1:
+        raise IndependentVerificationError(
+            f"expected exactly one source semantic test artifact {artifact_name!r}"
+        )
+    artifact = matches[0]
+    artifact_id = artifact.get("id")
+    if not _positive_id(artifact_id) or artifact.get("expired") is True:
+        raise IndependentVerificationError("source semantic test artifact ID is invalid or expired")
+    run_ref = artifact.get("workflow_run")
+    if isinstance(run_ref, dict) and run_ref.get("id") not in (None, source_run_id):
+        raise IndependentVerificationError("source semantic test artifact belongs to another run")
+
+    collector_artifacts = collector_report.get("artifacts")
+    if not isinstance(collector_artifacts, list):
+        raise IndependentVerificationError("collector report has no artifact inventory")
+    collector_matches = [
+        item for item in collector_artifacts
+        if isinstance(item, dict) and item.get("id") == artifact_id
+    ]
+    if len(collector_matches) != 1:
+        raise IndependentVerificationError("collector report is missing or duplicates the semantic artifact")
+    collector_artifact = collector_matches[0]
+    if (
+        collector_artifact.get("name") != artifact_name
+        or collector_artifact.get("expired") is True
+        or collector_artifact.get("digest_status") != "COLLECTOR_RECOMPUTED"
+        or not isinstance(collector_artifact.get("zip_sha256"), str)
+    ):
+        raise IndependentVerificationError("collector did not hash the expected semantic test artifact")
+
+    raw_zip = api.download_artifact(artifact_id)
+    zip_sha256, reports = _read_semantic_test_zip(
+        raw_zip,
+        expected_reports=expected_reports,
+    )
+    if collector_artifact["zip_sha256"] != zip_sha256:
+        raise IndependentVerificationError("semantic test ZIP differs from collector's independently recorded digest")
+    api_digest = artifact.get("digest")
+    if isinstance(api_digest, str) and api_digest.startswith("sha256:"):
+        if api_digest[7:].lower() != zip_sha256:
+            raise IndependentVerificationError("semantic test ZIP digest differs from GitHub artifact metadata")
+
+    total_tests = sum(item["tests"] for item in reports)
+    return {
+        "artifact_id": artifact_id,
+        "artifact_name": artifact_name,
+        "artifact_zip_sha256": zip_sha256,
+        "github_digest_present": isinstance(api_digest, str) and api_digest.startswith("sha256:"),
+        "reports": reports,
+        "total_tests": total_tests,
+        "failures": sum(item["failures"] for item in reports),
+        "errors": sum(item["errors"] for item in reports),
+        "skipped": sum(item["skipped"] for item in reports),
+        "status": "PASS",
+        "interpretation": "JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED",
+    }
+
+
 def _validate_report_schema(report: object, schema_path: Path) -> None:
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
