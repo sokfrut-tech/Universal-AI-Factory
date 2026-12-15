@@ -53,6 +53,23 @@ class JUnitReportRunnerTests(unittest.TestCase):
         self.assertNotIn(b"SECRET_FROM_ENV", xml)
         self.assertEqual(len(result.records), 1)
 
+    def test_class_fixture_error_is_counted_even_without_start_test(self):
+        class BrokenFixture(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise RuntimeError("private setup failure")
+
+            def test_never_runs(self):
+                self.fail("must not execute")
+
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(BrokenFixture)
+        result = JUnitReportResult()
+        suite.run(result)
+        xml = build_junit_xml(result, suite_name="sample")
+        self.assertIn(b'errors="1"', xml)
+        self.assertNotIn(b"private setup failure", xml)
+        self.assertEqual(len(result.records), 1)
+
     def test_skip_is_explicit_and_never_reported_as_pass(self):
         def skip():
             raise unittest.SkipTest("private skip reason")
