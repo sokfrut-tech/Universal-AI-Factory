@@ -76,8 +76,12 @@ class FakeAPI:
                  "conclusion": "success", "runner_id": 33},
             ],
         }
+        self.repository = {"full_name": REPO, "default_branch": "main"}
         self.artifacts = []
         self.downloads = {}
+
+    def get_repository(self):
+        return dict(self.repository)
 
     def get_run(self, run_id):
         return dict(self.runs[run_id])
@@ -276,6 +280,11 @@ class TrustedContextBuilderTests(unittest.TestCase):
 
     def test_rejects_source_run_event_sha_mismatch(self):
         self.event["workflow_run"]["head_sha"] = "f" * 40
+        with self.assertRaises(TrustedContextBuildError):
+            self.build()
+
+    def test_rejects_event_default_branch_when_it_differs_from_github_repository_api(self):
+        self.event["repository"]["default_branch"] = "untrusted-branch"
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
