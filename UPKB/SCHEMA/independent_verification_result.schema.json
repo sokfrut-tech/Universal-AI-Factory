@@ -65,7 +65,7 @@
     },
     {
       "if": {"properties": {"verification_status": {"const": "REJECTED"}}, "required": ["verification_status"]},
-      "then": {"required": ["error"], "properties": {"verification_class": {"const": "NONE"}}
+      "then": {"required": ["error"], "properties": {"verification_class": {"const": "NONE"}}}
     }
   ]
 }
