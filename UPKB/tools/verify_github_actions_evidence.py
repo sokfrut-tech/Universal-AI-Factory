@@ -391,8 +391,11 @@ def main(argv: list[str] | None = None) -> int:
             "verification_class": "NONE",
             "error": str(exc),
             "trust_limitations": {
-                "runner_identity": "NOT_CRYPTOGRAPHICALLY_ATTESTED",
-                "process_separation": "NOT_PROVEN",
+                "runner_identity": "GITHUB_PLATFORM_REPORTED; NOT_CRYPTOGRAPHICALLY_ATTESTED",
+                "process_separation": "DISTINCT_RUNNER_IDS_REPORTED_BY_GITHUB",
+                "test_semantics": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE",
+                "api_source": "GITHUB_ACTIONS_REST_API_OVER_HTTPS",
+                "artifact_content_truth": "NOT_PROVEN_BY_SHA256",
             },
         }
         try:
