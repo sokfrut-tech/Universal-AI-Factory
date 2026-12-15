@@ -124,3 +124,12 @@ Verifier требует три присутствующих и попарно р
 Валидатор требует отдельный trusted coordinator context, переданный вне payload. Он должен быть построен по свежим GitHub API ответам и SHA-256 фактически скачанных байтов отчёта, а не скопирован из самого проверяемого payload. Контекст связывает source/observer run IDs, source/collector/verifier job IDs, три runner IDs, PR source SHA, фактический checkout SHA, base SHA, required job, canonical run URI и hash артефакта. Без контекста, при несовпадении идентификаторов/коммитов/хеша/URI или повторяющихся job/runner IDs проверка отклоняется.
 
 **Граница внедрения:** v1 не меняется. Ledger runtime, переходы, reducer и исторические JSONL записи не изменены. В текущем этапе v2 — только схема и pure/offline validator; реальное получение verifier artifact и построение trusted context будущий coordinator adapter должны выполнить отдельно. Нельзя считать v2 принятой записью ledger до появления этого адаптера и проверки реального observer workflow. GitHub platform metadata остаются негарантированным криптографически источником; PASS не доказывает семантическую достаточность тестов.
+
+
+## Task Evidence v2 — GitHub trusted-context builder
+
+Добавлен read-only coordinator adapter tools/build_task_evidence_v2_context.py и третий job context в trusted-evidence-collector workflow. Adapter скачивает только два ожидаемых JSON member из collector/verifier artifacts выбранного observer run, проверяет ZIP-пути/тип файлов/лимиты, пересчитывает ZIP/member SHA-256 и сравнивает GitHub artifact digest, если он опубликован. Затем валидирует independent-verification result по схеме и повторно запускает независимую проверку по исходному workflow_run event и свежим GitHub API данным.
+
+На выходе формируется отдельный trusted_context для Task Evidence v2: source/observer run IDs, source/collector/verifier job IDs, три различных runner IDs, source/checkout/base SHAs, required source job, canonical observer run URI и пересчитанный SHA-256 verifier-report bytes. Workflow сохраняет файл как task-evidence-v2-context-{source_run_id}. Контекст нельзя строить из самого payload; он строится из API и артефактов именно выбранного observer run.
+
+**Граница:** adapter не пишет в Task Ledger, не меняет transition/reducer и не переписывает журналы. V2 пока не включён в runtime ledger. GitHub platform metadata не являются криптографической аттестацией, SHA-256 подтверждает байты, но не истинность теста. Для v2 сейчас обязательны PR source/base/checkout SHAs; push без base SHA отклоняется, а не угадывается.
