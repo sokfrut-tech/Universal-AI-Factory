@@ -81,6 +81,7 @@ class FakeAPI:
         self.source_artifacts = []
         self.artifacts = []
         self.downloads = {}
+        self.logs = {}
 
     def get_repository(self):
         return dict(self.repository)
@@ -96,6 +97,9 @@ class FakeAPI:
 
     def download_artifact(self, artifact_id):
         return self.downloads[artifact_id]
+
+    def download_job_logs(self, job_id):
+        return self.logs[job_id]
 
 
 def event_payload() -> dict:
@@ -195,41 +199,12 @@ class TrustedContextBuilderTests(unittest.TestCase):
             "upkb-contract-tests.xml": self.junit_report("upkb", 100),
             "worker-contract-tests.xml": self.junit_report("worker", 5),
         }
-        semantic_zip = make_zip(semantic_reports)
-        semantic_zip_sha = hashlib.sha256(semantic_zip).hexdigest()
-        self.api.downloads[700] = semantic_zip
-        self.api.source_artifacts = [{
-            "id": 700,
-            "name": "upkb-semantic-test-reports",
-            "expired": False,
-            "size_in_bytes": len(semantic_zip),
-            "digest": "sha256:" + semantic_zip_sha,
-            "workflow_run": {"id": 123},
-        }]
-        self.collector["verification_class"] = "PLATFORM_METADATA_PLUS_COLLECTOR_HASHES"
-        self.collector["artifacts"] = [{
-            "id": 700,
-            "name": "upkb-semantic-test-reports",
-            "expired": False,
-            "size_in_bytes": len(semantic_zip),
-            "created_at": "2026-12-15T17:00:00Z",
-            "updated_at": "2026-12-15T17:01:00Z",
-            "expires_at": "2027-01-14T17:00:00Z",
-            "api_digest": "sha256:" + semantic_zip_sha,
-            "digest_status": "COLLECTOR_RECOMPUTED",
-            "zip_size_bytes": len(semantic_zip),
-            "zip_sha256": semantic_zip_sha,
-            "zip_digest_origin": "COLLECTOR_COMPUTED",
-            "members": [
-                {
-                    "path": name,
-                    "size_bytes": len(payload),
-                    "sha256": hashlib.sha256(payload).hexdigest(),
-                    "digest_origin": "COLLECTOR_COMPUTED",
-                }
-                for name, payload in sorted(semantic_reports.items())
-            ],
-        }]
+        markers = []
+        for name, payload in sorted(semantic_reports.items()):
+            markers.extend(build_log_markers(name, payload))
+        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
+        self.collector["verification_class"] = "PLATFORM_METADATA_ONLY"
+        self.collector["artifacts"] = []
         self.recomputed_result = verify_collected_evidence(
             self.api,
             self.event,
