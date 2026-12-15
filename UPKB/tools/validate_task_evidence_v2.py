@@ -13,10 +13,20 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator, FormatChecker, SchemaError
-
-from validate_task_evidence import validate_task_evidence
+import importlib.util
 
 ROOT = Path(__file__).resolve().parents[1]
+_V1_VALIDATOR_PATH = ROOT / "tools" / "validate_task_evidence.py"
+_V1_SPEC = importlib.util.spec_from_file_location(
+    "upkb_validate_task_evidence_v1_for_v2", _V1_VALIDATOR_PATH
+)
+if _V1_SPEC is None or _V1_SPEC.loader is None:
+    raise RuntimeError("Task Evidence v1 validator module is unavailable")
+_V1_MODULE = importlib.util.module_from_spec(_V1_SPEC)
+_V1_SPEC.loader.exec_module(_V1_MODULE)
+validate_task_evidence = getattr(_V1_MODULE, "validate_task_evidence", None)
+if not callable(validate_task_evidence):
+    raise RuntimeError("Task Evidence v1 validator entry point is unavailable")
 SCHEMA_PATH = ROOT / "SCHEMA" / "task_verification_evidence_v2.schema.json"
 HEX40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
