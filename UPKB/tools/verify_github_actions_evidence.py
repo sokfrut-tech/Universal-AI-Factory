@@ -252,14 +252,12 @@ def _source_binding(event_run: dict[str, Any], api_run: dict[str, Any]) -> tuple
 
 SEMANTIC_REPORT_CONTRACTS = {
     "validate": {
-        "artifact_name": "upkb-semantic-test-reports",
         "reports": {
             "upkb-contract-tests.xml": 100,
             "worker-contract-tests.xml": 5,
         },
     },
     "core-tests": {
-        "artifact_name": "factory-semantic-test-reports",
         "reports": {
             "factory-core-tests.xml": 50,
             "event-intelligence-e0.xml": 10,
@@ -385,139 +383,119 @@ def _parse_junit_report(name: str, raw: bytes, minimum_tests: int) -> dict[str, 
     }
 
 
-def _read_semantic_test_zip(
-    raw_zip: bytes,
+def _extract_junit_reports_from_job_logs(
+    raw_logs: bytes,
     *,
     expected_reports: dict[str, int],
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Hash and inspect the source-run report ZIP in memory; never extract or execute it."""
-    if not isinstance(raw_zip, bytes) or len(raw_zip) > MAX_ARCHIVE_BYTES:
-        raise IndependentVerificationError("semantic test artifact is missing or exceeds size limit")
-    zip_sha256 = hashlib.sha256(raw_zip).hexdigest()
+    """Recover only complete, bounded JUnit markers from plain-text job logs."""
+    if not isinstance(raw_logs, bytes) or not raw_logs or len(raw_logs) > MAX_JOB_LOG_BYTES:
+        raise IndependentVerificationError("source job logs are missing or exceed size limit")
+    logs_sha256 = hashlib.sha256(raw_logs).hexdigest()
     try:
-        archive = zipfile.ZipFile(BytesIO(raw_zip), "r")
-    except (zipfile.BadZipFile, OSError):
-        raise IndependentVerificationError("semantic test artifact is not a valid ZIP") from None
+        text = raw_logs.decode("utf-8")
+    except UnicodeDecodeError:
+        raise IndependentVerificationError("source job logs are not valid UTF-8") from None
 
-    members: dict[str, bytes] = {}
-    seen: set[str] = set()
-    total_uncompressed = 0
-    with archive:
-        infos = archive.infolist()
-        if not infos or len(infos) > MAX_ZIP_ENTRIES:
-            raise IndependentVerificationError("semantic test artifact has an invalid number of ZIP entries")
-        for info in infos:
-            name = info.filename
-            if (
-                not name
-                or "\\" in name
-                or name.startswith("/")
-                or "/" in name
-                or name in {".", ".."}
-                or ":" in name
-            ):
-                raise IndependentVerificationError("semantic test artifact contains an unsafe member path")
-            if name in seen:
-                raise IndependentVerificationError("semantic test artifact contains duplicate member paths")
-            seen.add(name)
-            mode = (info.external_attr >> 16) & 0o170000
-            if mode not in (0, stat.S_IFREG):
-                raise IndependentVerificationError("semantic test artifact contains a special or symbolic-link entry")
-            if info.is_dir() or info.flag_bits & 0x1:
-                raise IndependentVerificationError("semantic test artifact contains a directory or encrypted member")
-            if name not in expected_reports:
-                raise IndependentVerificationError(f"semantic test artifact contains unexpected file {name!r}")
-            if info.file_size < 0 or info.file_size > MAX_REPORT_BYTES:
-                raise IndependentVerificationError("semantic test report member exceeds size limit")
-            total_uncompressed += info.file_size
-            if total_uncompressed > MAX_TOTAL_REPORT_BYTES:
-                raise IndependentVerificationError("semantic test artifact expands beyond total size limit")
-            try:
-                with archive.open(info, "r") as stream:
-                    payload = stream.read(MAX_REPORT_BYTES + 1)
-            except (zipfile.BadZipFile, RuntimeError, OSError):
-                raise IndependentVerificationError("semantic test artifact member failed integrity checks") from None
-            if len(payload) != info.file_size or len(payload) > MAX_REPORT_BYTES:
-                raise IndependentVerificationError("semantic test artifact member size differs from ZIP header")
-            members[name] = payload
+    chunks_by_name: dict[str, dict[int, str]] = {}
+    metadata_by_name: dict[str, tuple[str, int, int]] = {}
+    marker_count = 0
+    for line in text.splitlines():
+        if JUNIT_LOG_MARKER not in line:
+            continue
+        marker_count += 1
+        if marker_count > 1024:
+            raise IndependentVerificationError("source job logs contain too many JUnit markers")
+        suffix = line[line.find(JUNIT_LOG_MARKER):].strip()
+        fields = suffix.split("|")
+        if len(fields) != 6 or fields[0] != JUNIT_LOG_MARKER:
+            raise IndependentVerificationError("source job log contains a malformed JUnit marker")
+        name, digest, raw_size_text, chunk_position, chunk = fields[1:]
+        if name not in expected_reports:
+            raise IndependentVerificationError("source job log contains an unexpected JUnit report name")
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise IndependentVerificationError("source JUnit marker SHA-256 is invalid")
+        if not re.fullmatch(r"[1-9][0-9]{0,6}", raw_size_text):
+            raise IndependentVerificationError("source JUnit marker size is invalid")
+        raw_size = int(raw_size_text)
+        if raw_size > MAX_REPORT_BYTES:
+            raise IndependentVerificationError("source JUnit marker exceeds the report size limit")
+        position = re.fullmatch(r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2})", chunk_position)
+        if position is None:
+            raise IndependentVerificationError("source JUnit chunk position is invalid")
+        index, total = int(position.group(1)), int(position.group(2))
+        if total > MAX_JUNIT_CHUNKS or index > total:
+            raise IndependentVerificationError("source JUnit chunk count exceeds limit")
+        if not chunk or len(chunk) > MAX_JUNIT_CHUNK_CHARS or not re.fullmatch(r"[A-Za-z0-9+/=]+", chunk):
+            raise IndependentVerificationError("source JUnit chunk data is invalid")
+        metadata = (digest, raw_size, total)
+        prior = metadata_by_name.setdefault(name, metadata)
+        if prior != metadata:
+            raise IndependentVerificationError("source JUnit chunks disagree on digest, size or total")
+        by_index = chunks_by_name.setdefault(name, {})
+        if index in by_index:
+            raise IndependentVerificationError("source job log contains a duplicate JUnit chunk")
+        by_index[index] = chunk
 
-    if set(members) != set(expected_reports):
-        missing = sorted(set(expected_reports) - set(members))
+    if set(chunks_by_name) != set(expected_reports):
+        missing = sorted(set(expected_reports) - set(chunks_by_name))
         raise IndependentVerificationError(
-            "semantic test artifact is missing required reports: " + ", ".join(missing)
+            "source job logs are missing required JUnit reports: " + ", ".join(missing)
         )
-    reports = [
-        _parse_junit_report(name, members[name], expected_reports[name])
-        for name in sorted(expected_reports)
-    ]
-    return zip_sha256, reports
+
+    reports: list[dict[str, Any]] = []
+    total_uncompressed = 0
+    for name in sorted(expected_reports):
+        digest, raw_size, expected_chunks = metadata_by_name[name]
+        found = chunks_by_name[name]
+        if len(found) != expected_chunks or set(found) != set(range(1, expected_chunks + 1)):
+            raise IndependentVerificationError(f"JUnit report {name!r} has missing or out-of-order chunks")
+        encoded = "".join(found[index] for index in range(1, expected_chunks + 1))
+        try:
+            compressed = base64.b64decode(encoded, validate=True)
+        except (ValueError, base64.binascii.Error):
+            raise IndependentVerificationError(f"JUnit report {name!r} has invalid Base64 chunks") from None
+        try:
+            with gzip.GzipFile(fileobj=BytesIO(compressed), mode="rb") as stream:
+                raw = stream.read(MAX_REPORT_BYTES + 1)
+        except (OSError, EOFError):
+            raise IndependentVerificationError(f"JUnit report {name!r} has an invalid gzip stream") from None
+        if len(raw) != raw_size or len(raw) > MAX_REPORT_BYTES:
+            raise IndependentVerificationError(f"JUnit report {name!r} reconstructed size mismatch")
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise IndependentVerificationError(f"JUnit report {name!r} reconstructed SHA-256 mismatch")
+        total_uncompressed += len(raw)
+        if total_uncompressed > MAX_TOTAL_REPORT_BYTES:
+            raise IndependentVerificationError("source JUnit reports exceed total size limit")
+        reports.append(_parse_junit_report(name, raw, expected_reports[name]))
+
+    return logs_sha256, reports
 
 
-def _verify_semantic_test_artifacts(
+def _verify_semantic_test_logs(
     api: Any,
-    source_run_id: int,
-    collector_report: dict[str, Any],
+    source_job: dict[str, Any],
     required_source_job: str,
 ) -> dict[str, Any]:
     contract = SEMANTIC_REPORT_CONTRACTS.get(required_source_job)
     if contract is None:
         raise IndependentVerificationError("required source job has no reviewed semantic report contract")
-    artifact_name = contract["artifact_name"]
-    expected_reports = contract["reports"]
-
-    artifacts = api.get_artifacts(source_run_id)
-    matches = [
-        item for item in artifacts
-        if isinstance(item, dict) and item.get("name") == artifact_name
-    ]
-    if len(matches) != 1:
-        raise IndependentVerificationError(
-            f"expected exactly one source semantic test artifact {artifact_name!r}"
-        )
-    artifact = matches[0]
-    artifact_id = artifact.get("id")
-    if not _positive_id(artifact_id) or artifact.get("expired") is True:
-        raise IndependentVerificationError("source semantic test artifact ID is invalid or expired")
-    run_ref = artifact.get("workflow_run")
-    if isinstance(run_ref, dict) and run_ref.get("id") not in (None, source_run_id):
-        raise IndependentVerificationError("source semantic test artifact belongs to another run")
-
-    collector_artifacts = collector_report.get("artifacts")
-    if not isinstance(collector_artifacts, list):
-        raise IndependentVerificationError("collector report has no artifact inventory")
-    collector_matches = [
-        item for item in collector_artifacts
-        if isinstance(item, dict) and item.get("id") == artifact_id
-    ]
-    if len(collector_matches) != 1:
-        raise IndependentVerificationError("collector report is missing or duplicates the semantic artifact")
-    collector_artifact = collector_matches[0]
-    if (
-        collector_artifact.get("name") != artifact_name
-        or collector_artifact.get("expired") is True
-        or collector_artifact.get("digest_status") != "COLLECTOR_RECOMPUTED"
-        or not isinstance(collector_artifact.get("zip_sha256"), str)
-    ):
-        raise IndependentVerificationError("collector did not hash the expected semantic test artifact")
-
-    raw_zip = api.download_artifact(artifact_id)
-    zip_sha256, reports = _read_semantic_test_zip(
-        raw_zip,
-        expected_reports=expected_reports,
+    job_id = source_job.get("id")
+    runner_id = source_job.get("runner_id")
+    if not _positive_id(job_id) or not _positive_id(runner_id):
+        raise IndependentVerificationError("required source job has no stable ID or platform runner ID")
+    if not hasattr(api, "download_job_logs"):
+        raise IndependentVerificationError("read-only API client cannot download source job logs")
+    raw_logs = api.download_job_logs(job_id)
+    logs_sha256, reports = _extract_junit_reports_from_job_logs(
+        raw_logs,
+        expected_reports=contract["reports"],
     )
-    if collector_artifact["zip_sha256"] != zip_sha256:
-        raise IndependentVerificationError("semantic test ZIP differs from collector's independently recorded digest")
-    api_digest = artifact.get("digest")
-    if isinstance(api_digest, str) and api_digest.startswith("sha256:"):
-        if api_digest[7:].lower() != zip_sha256:
-            raise IndependentVerificationError("semantic test ZIP digest differs from GitHub artifact metadata")
-
     total_tests = sum(item["tests"] for item in reports)
     return {
-        "artifact_id": artifact_id,
-        "artifact_name": artifact_name,
-        "artifact_zip_sha256": zip_sha256,
-        "github_digest_present": isinstance(api_digest, str) and api_digest.startswith("sha256:"),
+        "source_job_id": job_id,
+        "source_job_runner_id": runner_id,
+        "source_job_logs_sha256": logs_sha256,
         "reports": reports,
         "total_tests": total_tests,
         "failures": sum(item["failures"] for item in reports),
@@ -525,6 +503,7 @@ def _verify_semantic_test_artifacts(
         "skipped": sum(item["skipped"] for item in reports),
         "status": "PASS",
         "interpretation": "JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED",
+        "transport": "GITHUB_ACTIONS_JOB_LOGS_API",
     }
 
 
