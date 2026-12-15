@@ -54,3 +54,54 @@ jobs:
           path: ${{ runner.temp }}/verifier-run-evidence.json
           if-no-files-found: warn
           retention-days: 30
+
+
+  verify:
+    needs: collect
+    if: needs.collect.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the trusted default branch only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download collector report from this workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: verifier-evidence-${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/collector-evidence
+      - name: Independently re-fetch and verify evidence
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_WORKFLOW_NAME" in
+            "UPKB validation") REQUIRED_JOB="validate" ;;
+            "Factory Core & Scientific Center Tests") REQUIRED_JOB="core-tests" ;;
+            *) echo "Unsupported source workflow" >&2; exit 2 ;;
+          esac
+          python UPKB/tools/verify_github_actions_evidence.py \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --evidence-file "$RUNNER_TEMP/collector-evidence/verifier-run-evidence.json" \
+            --repository "$GITHUB_REPOSITORY" \
+            --observer-run-id "$GITHUB_RUN_ID" \
+            --required-source-job "$REQUIRED_JOB" \
+            --output "$RUNNER_TEMP/independent-verification-result.json"
+      - name: Upload independent verification result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: independent-verification-${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/independent-verification-result.json
+          if-no-files-found: warn
+          retention-days: 30
