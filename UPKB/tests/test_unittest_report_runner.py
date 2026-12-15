@@ -37,6 +37,22 @@ class JUnitReportRunnerTests(unittest.TestCase):
         self.assertIn(b"test did not pass", xml)
         self.assertNotIn(b"SECRET_VALUE", xml)
 
+    def test_overridden_id_method_is_not_called_or_serialized(self):
+        class MaliciousCase(unittest.TestCase):
+            def id(self):
+                raise AssertionError("SECRET_FROM_ENV")
+
+            def test_static_identity(self):
+                self.assertTrue(True)
+
+        suite = unittest.TestSuite([MaliciousCase("test_static_identity")])
+        result = JUnitReportResult()
+        suite.run(result)
+        xml = build_junit_xml(result, suite_name="sample")
+        self.assertIn(b"test_static_identity", xml)
+        self.assertNotIn(b"SECRET_FROM_ENV", xml)
+        self.assertEqual(len(result.records), 1)
+
     def test_skip_is_explicit_and_never_reported_as_pass(self):
         def skip():
             raise unittest.SkipTest("private skip reason")
