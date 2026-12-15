@@ -399,6 +399,7 @@ class ScientificCenterPipelineTests(unittest.TestCase):
             calls.append(kwargs["event_type"])
             self.assertIs(api, api_sentinel)
             self.assertEqual(kwargs["task_context"], task_context)
+            self.assertEqual(kwargs["required_source_job"], "core-tests")
             return append_event(
                 kwargs["ledger_path"],
                 task_id=kwargs["task_id"],
@@ -427,7 +428,13 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.verification_audit, "v2_verified")
         self.assertEqual(calls, ["task.verification_passed", "task.completed"])
-        consume.assert_called_once()
+        consume.assert_called_once_with(
+            api_sentinel,
+            repository="sokfrut-tech/Universal-AI-Factory",
+            observer_run_id=900,
+            task_context=task_context,
+            required_source_job="core-tests",
+        )
         snap = read_ledger(result.ledger_path, result.task_id)
         self.assertEqual(snap.status, "completed")
         self.assertEqual(audit_verification_status(snap), "verification_unproven")
