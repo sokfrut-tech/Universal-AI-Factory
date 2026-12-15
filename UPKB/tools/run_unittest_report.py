@@ -191,6 +191,9 @@ def run_discovery(
     if not start.is_dir():
         raise ValueError("test start directory does not exist")
     top = Path(top_level_dir).resolve() if top_level_dir else None
+    repository_root = Path.cwd().resolve()
+    if str(repository_root) not in sys.path:
+        sys.path.insert(0, str(repository_root))
     suite = unittest.defaultTestLoader.discover(
         start_dir=str(start),
         pattern=pattern,
