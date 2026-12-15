@@ -311,6 +311,56 @@ class IndependentVerifierTests(unittest.TestCase):
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
+    def test_rejects_zip_path_traversal(self):
+        self.install_reports(reports={
+            "../unexpected.xml": self.junit_xml("escape", 5)
+        })
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+
+    def test_rejects_duplicate_zip_members(self):
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("upkb-contract-tests.xml", self.junit_xml("upkb", 100))
+            archive.writestr("upkb-contract-tests.xml", self.junit_xml("upkb-second", 100))
+            archive.writestr("worker-contract-tests.xml", self.junit_xml("worker", 5))
+        duplicate_zip = raw.getvalue()
+        self.api.downloads[401] = duplicate_zip
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+
+    def test_rejects_inconsistent_junit_root_counts(self):
+        report = self.junit_xml("upkb", 100).replace(
+            b'<testsuites tests="100"',
+            b'<testsuites tests="99"',
+            1,
+        )
+        self.install_reports(reports={"upkb-contract-tests.xml": report})
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+
+    def test_rejects_expired_or_cross_run_semantic_artifact(self):
+        self.api.artifacts[123][0]["expired"] = True
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+        self.api.artifacts[123][0]["expired"] = False
+        self.api.artifacts[123][0]["workflow_run"]["id"] = 901
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+
+    def test_rejects_github_artifact_digest_mismatch(self):
+        self.api.artifacts[123][0]["digest"] = "sha256:" + ("0" * 64)
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+
+    def test_rejects_source_workflow_path_or_required_job_mismatch(self):
+        self.api.runs[123]["path"] = ".github/workflows/attacker.yml"
+        with self.assertRaises(IndependentVerificationError):
+            self.verify()
+        self.api.runs[123]["path"] = ".github/workflows/upkb-validation.yml"
+        with self.assertRaises(IndependentVerificationError):
+            self.verify(required_source_job="core-tests")
+
     def test_rejects_junit_dtd_and_entity_declarations(self):
         self.install_reports(dtd_report="upkb-contract-tests.xml")
         with self.assertRaises(IndependentVerificationError):
