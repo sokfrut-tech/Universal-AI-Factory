@@ -17,6 +17,12 @@ EXPECTED_SOURCE_WORKFLOWS = {
     "Factory Core & Scientific Center Tests",
 }
 ALLOWED_PERMISSIONS = {"actions": "read", "contents": "read"}
+EXPECTED_ACTIONS = {
+    "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", 3),
+    "actions/setup-python": ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", 3),
+    "actions/upload-artifact": ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", 3),
+    "actions/download-artifact": ("9000827ccba6bdab643e8b6fd33ac0654aef8333", 1),
+}
 JOB_NAMES = ("collect", "verify", "context")
 
 
@@ -135,11 +141,29 @@ def validate_trusted_evidence_workflow(text: str) -> list[str]:
     ):
         errors.append("context job must run only after successful verification of pull_request events")
 
-    if text.count("actions/checkout@") != 3:
-        errors.append("each of the three isolated jobs must checkout the trusted default branch exactly once")
-    if text.count("actions/upload-artifact@v4") != 3:
-        errors.append("each job must upload its own run-scoped evidence artifact")
-    if "actions/download-artifact@v4" not in verify:
+    actual_action_counts: dict[str, int] = {}
+    action_refs = re.findall(r"(?m)^\s+uses:\s*([^\s]+)\s*$", text)
+    for action_ref in action_refs:
+        if "@" not in action_ref:
+            errors.append(f"action reference is not pinned to a commit SHA: {action_ref}")
+            continue
+        action_name, revision = action_ref.rsplit("@", 1)
+        expected = EXPECTED_ACTIONS.get(action_name)
+        if expected is None:
+            errors.append(f"unreviewed third-party action is not allowed: {action_name}")
+            continue
+        expected_sha, _ = expected
+        if revision != expected_sha:
+            errors.append(f"{action_name} must be pinned to reviewed immutable SHA {expected_sha}")
+        actual_action_counts[action_name] = actual_action_counts.get(action_name, 0) + 1
+
+    for action_name, (expected_sha, expected_count) in EXPECTED_ACTIONS.items():
+        if actual_action_counts.get(action_name, 0) != expected_count:
+            errors.append(
+                f"{action_name}@{expected_sha} must appear exactly {expected_count} times"
+            )
+
+    if f"actions/download-artifact@{EXPECTED_ACTIONS['actions/download-artifact'][0]}" not in verify:
         errors.append("verify job must download only the collector artifact from the current observer run")
 
     forbidden = (
