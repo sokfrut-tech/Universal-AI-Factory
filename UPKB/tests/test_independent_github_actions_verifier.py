@@ -220,6 +220,7 @@ class IndependentVerifierTests(unittest.TestCase):
             }
             for name, payload in sorted(files.items())
         ]
+        self.report["verification_class"] = "PLATFORM_METADATA_PLUS_COLLECTOR_HASHES"
         self.report["artifacts"] = [{
             "id": artifact_id,
             "name": artifact_name,
