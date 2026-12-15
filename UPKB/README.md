@@ -115,3 +115,12 @@ Workflow `.github/workflows/trusted-evidence-collector.yml` запускаетс
 Verifier требует три присутствующих и попарно различных platform-reported `runner_id`: у обязательного source CI job, collector job и verifier job. Collector и verifier имеют только `actions: read` / `contents: read`, работают отдельными jobs, checkout-ят только default branch и не исполняют source PR code или содержимое artifacts.
 
 Успех получает статус `PLATFORM_METADATA_RECHECK_AND_RUNNER_SEPARATION`. Это подтверждает повторную проверку GitHub API metadata и различие runner IDs, сообщённых GitHub. Это НЕ криптографическая аттестация runner/process и не доказательство семантической корректности тестов. При недоступном или повторяющемся runner ID verifier отказывает, а не понижает требование.
+
+
+## Task Verification Evidence v2 — independent verifier binding
+
+Добавлена отдельная Draft 2020-12 схема SCHEMA/task_verification_evidence_v2.schema.json и чистый семантический валидатор tools/validate_task_evidence_v2.py. V2 сохраняет поля Task Evidence v1 и добавляет полный результат независимой проверки GitHub Actions плюс ссылку и SHA-256 артефакта результата.
+
+Валидатор требует отдельный trusted coordinator context, переданный вне payload. Он должен быть построен по свежим GitHub API ответам и SHA-256 фактически скачанных байтов отчёта, а не скопирован из самого проверяемого payload. Контекст связывает source/observer run IDs, source/collector/verifier job IDs, три runner IDs, PR source SHA, фактический checkout SHA, base SHA, required job, canonical run URI и hash артефакта. Без контекста, при несовпадении идентификаторов/коммитов/хеша/URI или повторяющихся job/runner IDs проверка отклоняется.
+
+**Граница внедрения:** v1 не меняется. Ledger runtime, переходы, reducer и исторические JSONL записи не изменены. В текущем этапе v2 — только схема и pure/offline validator; реальное получение verifier artifact и построение trusted context будущий coordinator adapter должны выполнить отдельно. Нельзя считать v2 принятой записью ledger до появления этого адаптера и проверки реального observer workflow. GitHub platform metadata остаются негарантированным криптографически источником; PASS не доказывает семантическую достаточность тестов.
