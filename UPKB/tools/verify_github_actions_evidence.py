@@ -8,6 +8,7 @@ cryptographic runner attestation or prove the adequacy/truth of test code.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -31,9 +32,12 @@ USER_AGENT = "Universal-AI-Factory-Independent-Verifier/1"
 API_VERSION = "2022-11-28"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
-MAX_REPORT_BYTES = 4 * 1024 * 1024
+MAX_REPORT_BYTES = 1024 * 1024
+MAX_JOB_LOG_BYTES = 16 * 1024 * 1024
+MAX_JUNIT_CHUNKS = 128
+MAX_JUNIT_CHUNK_CHARS = 5000
 MAX_TOTAL_REPORT_BYTES = 16 * 1024 * 1024
-MAX_ZIP_ENTRIES = 16
+JUNIT_LOG_MARKER = "UAI_JUNIT_LOG_V1"
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,6 +171,27 @@ class GitHubReadOnlyAPI:
             raise IndependentVerificationError("GitHub artifact download timed out") from None
         if len(payload) > MAX_ARCHIVE_BYTES:
             raise IndependentVerificationError("semantic test artifact exceeds size limit")
+        return payload
+
+    def download_job_logs(self, job_id: int) -> bytes:
+        """Download plain-text logs for one job through the Actions read-only API."""
+        if not _positive_id(job_id):
+            raise IndependentVerificationError("job ID must be positive")
+        url = f"{API_ROOT}/repos/{self.repository}/actions/jobs/{job_id}/logs"
+        request = urllib.request.Request(url, headers=self.headers, method="GET")
+        try:
+            with self._artifact_opener.open(request, timeout=self.timeout) as response:
+                if not _safe_artifact_redirect(response.geturl()):
+                    raise IndependentVerificationError("job log download redirected outside the HTTPS allowlist")
+                payload = response.read(MAX_JOB_LOG_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            raise IndependentVerificationError(f"GitHub job log download returned HTTP {exc.code}") from None
+        except urllib.error.URLError:
+            raise IndependentVerificationError("GitHub job log download transport failed") from None
+        except TimeoutError:
+            raise IndependentVerificationError("GitHub job log download timed out") from None
+        if len(payload) > MAX_JOB_LOG_BYTES:
+            raise IndependentVerificationError("source job logs exceed size limit")
         return payload
 
 
