@@ -184,6 +184,15 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
     roles = (config.analyst_id.strip(), config.critic_id.strip(), config.verifier_id.strip())
     if any(not role for role in roles) or len(set(roles)) != 3:
         raise ValueError("analyst_id, critic_id, and verifier_id must be non-empty and pairwise distinct")
+    if config.evidence_mode not in {"v1", "v2"}:
+        raise ValueError("evidence_mode must be 'v1' or 'v2'")
+    evidence_api = None
+    if config.evidence_mode == "v2":
+        if not isinstance(config.observer_run_id, int) or isinstance(config.observer_run_id, bool) or config.observer_run_id <= 0:
+            raise ValueError("Task Evidence v2 mode requires a positive observer_run_id")
+        if config.base_commit is None or config.tested_commit is None:
+            raise ValueError("Task Evidence v2 mode requires explicit base_commit and tested_commit SHAs")
+        evidence_api = config.github_actions_api or _load_github_actions_api(config.repository)
 
     allowed_projects = config.allowed_projects if config.allowed_projects is not None else frozenset({config.project_id})
     if not allowed_projects or config.project_id not in allowed_projects:
@@ -201,6 +210,15 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
     safe_task_id = re.sub(r"[^A-Z0-9._:-]+", "-", raw_task_id.upper())[:120].strip("-._:")
     if not safe_task_id or not _SAFE_ID_RE.fullmatch(safe_task_id):
         raise ValueError(f"invalid generated task_id: {safe_task_id!r}")
+    v_ctx = VerificationContext(
+        project_id=config.project_id,
+        repository=config.repository,
+        base_commit=base_commit,
+        tested_commit=tested_commit,
+        profile_id=config.profile_id,
+        required_check_ids=frozenset({"federated-query", "e0-experiment", "critic-and-verifier-gates"}),
+        allowed_evidence_hosts=frozenset({"github.com"}),
+    )
 
     # Stages 1 & 2: Query & Federated Search
     engine = FederatedQueryEngine(upkb_root)
