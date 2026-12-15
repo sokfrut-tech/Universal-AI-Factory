@@ -550,7 +550,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             "critic_report_sha256": critic_sha256,
             "verifier_outcome": verification_report["outcome"],
             "verification_report_sha256": verif_sha256,
-            "evidence_contract": "factory.task-verification@1",
+            "evidence_contract": evidence_contract,
         },
     }
     report_json_path = out_dir / "scientific_report.json"
@@ -595,15 +595,6 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
 
     # Stage 8: Persist & verify hash-chained task_ledger
     ledger_path = out_dir / "task_ledger.jsonl"
-    v_ctx = VerificationContext(
-        project_id=config.project_id,
-        repository=config.repository,
-        base_commit=base_commit,
-        tested_commit=tested_commit,
-        profile_id=config.profile_id,
-        required_check_ids=frozenset({"federated-query", "e0-experiment", "critic-and-verifier-gates"}),
-        allowed_evidence_hosts=frozenset({"github.com"}),
-    )
     snap = append_event(
         ledger_path,
         task_id=safe_task_id,
@@ -634,37 +625,76 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
         event_id="evt-03-started",
         timestamp=now_iso,
     )
-    snap = append_event(
-        ledger_path,
-        task_id=safe_task_id,
-        actor=roles[2],
-        event_type="task.verification_passed",
-        payload=v1_evidence_payload,
-        expected_head=snap.head_hash,
-        event_id="evt-04-verified",
-        timestamp=now_iso,
-        verification_context=v_ctx,
-    )
-    snap = append_event(
-        ledger_path,
-        task_id=safe_task_id,
-        actor=roles[2],
-        event_type="task.completed",
-        payload={
-            "report_json": report_json_path.name,
-            "report_sha256": report_json_sha256,
-            "critic_sha256": critic_sha256,
-            "verification_sha256": verif_sha256,
-        },
-        expected_head=snap.head_hash,
-        event_id="evt-05-completed",
-        timestamp=now_iso,
-        verification_context=v_ctx,
-        require_v1_evidence=True,
-    )
+    completion_payload = {
+        "report_json": report_json_path.name,
+        "report_sha256": report_json_sha256,
+        "critic_sha256": critic_sha256,
+        "verification_sha256": verif_sha256,
+        "evidence_contract": evidence_contract,
+    }
+    if config.evidence_mode == "v2":
+        if evidence_api is None or config.observer_run_id is None or v2_evidence_payload is None or trusted_v2_context is None:
+            raise AssertionError("Task Evidence v2 coordinator context was not prepared")
+        snap = append_verified_task_evidence_v2(
+            evidence_api,
+            repository=config.repository,
+            observer_run_id=config.observer_run_id,
+            task_context=v_ctx,
+            ledger_path=ledger_path,
+            task_id=safe_task_id,
+            actor=roles[2],
+            event_type="task.verification_passed",
+            payload=v2_evidence_payload,
+            expected_head=snap.head_hash,
+            event_id="evt-04-verified",
+            timestamp=now_iso,
+        )
+        snap = append_verified_task_evidence_v2(
+            evidence_api,
+            repository=config.repository,
+            observer_run_id=config.observer_run_id,
+            task_context=v_ctx,
+            ledger_path=ledger_path,
+            task_id=safe_task_id,
+            actor=roles[2],
+            event_type="task.completed",
+            payload=completion_payload,
+            expected_head=snap.head_hash,
+            event_id="evt-05-completed",
+            timestamp=now_iso,
+        )
+    else:
+        snap = append_event(
+            ledger_path,
+            task_id=safe_task_id,
+            actor=roles[2],
+            event_type="task.verification_passed",
+            payload=v1_evidence_payload,
+            expected_head=snap.head_hash,
+            event_id="evt-04-verified",
+            timestamp=now_iso,
+            verification_context=v_ctx,
+        )
+        snap = append_event(
+            ledger_path,
+            task_id=safe_task_id,
+            actor=roles[2],
+            event_type="task.completed",
+            payload=completion_payload,
+            expected_head=snap.head_hash,
+            event_id="evt-05-completed",
+            timestamp=now_iso,
+            verification_context=v_ctx,
+            require_v1_evidence=True,
+        )
     verified_snap = read_ledger(ledger_path, safe_task_id)
-    audit_state = audit_verification_status(verified_snap)
-    if verified_snap.status != "completed" or audit_state != "v1_verified":
+    audit_state = (
+        audit_verification_status(verified_snap, trusted_v2_context.verification_context)
+        if config.evidence_mode == "v2" and trusted_v2_context is not None
+        else audit_verification_status(verified_snap)
+    )
+    expected_audit = "v2_verified" if config.evidence_mode == "v2" else "v1_verified"
+    if verified_snap.status != "completed" or audit_state != expected_audit:
         raise AssertionError("persisted ledger verification check failed")
 
     return PipelineResult(
