@@ -159,7 +159,13 @@ def _validate_report_schema(report: object, schema_path: Path) -> None:
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
     errors = list(validator.iter_errors(report))
     if errors:
-        raise IndependentVerificationError("collector report does not match the evidence schema")
+        details = "; ".join(
+            f"{'.'.join(str(part) for part in error.absolute_path) or '<root>'}: {error.message}"
+            for error in errors[:5]
+        )
+        raise IndependentVerificationError(
+            "collector report does not match the evidence schema: " + details
+        )
 
 
 def verify_collected_evidence(
