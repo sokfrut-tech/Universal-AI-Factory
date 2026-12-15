@@ -117,8 +117,8 @@
         "source_job_inventory",
         "collector_report_against_fresh_api",
         "observer_job_metadata",
-        "semantic_test_artifact_integrity",
-        "junit_report_summaries"
+        "junit_report_summaries",
+        "source_job_log_integrity"
       ],
       "properties": {
         "source_run_metadata": {
@@ -133,10 +133,10 @@
         "observer_job_metadata": {
           "const": true
         },
-        "semantic_test_artifact_integrity": {
+        "junit_report_summaries": {
           "const": true
         },
-        "junit_report_summaries": {
+        "source_job_log_integrity": {
           "const": true
         }
       }
@@ -177,36 +177,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "artifact_id",
-        "artifact_name",
-        "artifact_zip_sha256",
-        "github_digest_present",
-        "reports",
-        "total_tests",
-        "failures",
         "errors",
+        "failures",
+        "interpretation",
+        "reports",
         "skipped",
+        "source_job_id",
+        "source_job_logs_sha256",
+        "source_job_runner_id",
         "status",
-        "interpretation"
+        "total_tests",
+        "transport"
       ],
       "properties": {
-        "artifact_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "artifact_name": {
-          "enum": [
-            "upkb-semantic-test-reports",
-            "factory-semantic-test-reports"
-          ]
-        },
-        "artifact_zip_sha256": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "github_digest_present": {
-          "type": "boolean"
-        },
         "reports": {
           "type": "array",
           "minItems": 2,
@@ -275,6 +258,21 @@
         },
         "interpretation": {
           "const": "JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED"
+        },
+        "source_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_job_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_job_logs_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "transport": {
+          "const": "GITHUB_ACTIONS_JOB_LOGS_API"
         }
       }
     }
