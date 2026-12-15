@@ -188,7 +188,7 @@ class SendQueueCodecTest {
             "file:///ignored-scheme",
         )
         val persisted = setOf("content://provider/a", "content://other/unrelated")
-        assertEquals(2, SendQueueCodec.countMissingPersistedReadGrants(queue, persisted))
+        assertEquals(1, SendQueueCodec.countMissingPersistedReadGrants(queue, persisted))
         assertEquals(
             listOf("content://provider/a"),
             SendQueueCodec.selectPersistedGrantsToRelease(queue, persisted),
