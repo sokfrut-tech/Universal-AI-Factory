@@ -82,6 +82,25 @@ class EvidenceUriBoundaryTests(unittest.TestCase):
         )
         self.assertTrue(errors, "encoded path separators must not be accepted")
 
+    def test_double_encoded_path_traversal_is_rejected(self):
+        errors = validate(
+            "https://github.com/sokfrut-tech/Universal-AI-Factory/"
+            "%252e%252e/another-repository/actions/runs/123"
+        )
+        self.assertTrue(errors, "double-encoded traversal must not be accepted")
+
+    def test_empty_query_delimiter_is_rejected(self):
+        errors = validate(
+            "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/123?"
+        )
+        self.assertTrue(errors, "even an empty query delimiter is non-canonical")
+
+    def test_empty_fragment_delimiter_is_rejected(self):
+        errors = validate(
+            "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/123#"
+        )
+        self.assertTrue(errors, "even an empty fragment delimiter is non-canonical")
+
     def test_userinfo_is_rejected(self):
         errors = validate(
             "https://github.com@attacker.example/sokfrut-tech/Universal-AI-Factory/run"
