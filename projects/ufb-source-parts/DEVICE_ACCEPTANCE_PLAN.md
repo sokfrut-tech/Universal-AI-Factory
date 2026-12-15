@@ -52,7 +52,7 @@ Important: the persistent queue stores SAF URI references, not copies of source 
 
 ## Release gate
 
-CI currently covers portable protocol self-tests, both Android Gradle APK builds, APK package identifiers, the QR scanner manifest entry, and Factory Task Evidence v1. Physical acceptance remains pending until this checklist is run on the actual OPPO and KIVI devices. Record device firmware, TV ABI, installation path, results, and any logs before calling the TV compatibility verified.
+CI currently covers portable protocol self-tests, mobile SAF queue codec and error-classification JVM unit tests, Android Gradle debug and R8-shrunk release builds (`targetSdk = 35`), fail-closed production signing verification with an ephemeral test keystore (`apksigner`), Android TV 11 emulator LocalSend HTTPS behavioural tests, and Factory Task Evidence v1. Draft Releases attach debug-signed APKs only; production signing requires private keystore credentials documented in `RELEASE_SIGNING.md`. Physical acceptance remains pending until this checklist is run on the actual OPPO and KIVI devices. Record device firmware, TV ABI, installation path, results, and any logs before calling the TV compatibility verified.
 
 ## Current product boundary
 

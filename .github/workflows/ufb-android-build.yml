@@ -118,6 +118,14 @@ jobs:
               raise SystemExit("LocalSend HTTPS receiver overlay failed:\n" + result.stdout + result.stderr)
           print(result.stdout.strip())
 
+          audit_overlay = patch_dir / "0013-audit-saf-queue-and-release-signing.py"
+          if not audit_overlay.is_file():
+              raise SystemExit(f"missing SAF queue and release signing overlay: {audit_overlay}")
+          result = subprocess.run(["python3", str(audit_overlay), str(root)], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("SAF queue and release signing overlay failed:\n" + result.stdout + result.stderr)
+          print(result.stdout.strip())
+
           localsend_file = root / "tv/src/main/java/ru/ufb/tv/network/LocalSendHttpsReceiver.kt"
           localsend_source = localsend_file.read_text(encoding="utf-8")
           required_localsend = (
@@ -130,6 +138,7 @@ jobs:
               'respond(peer, 204, "")', 'request.headers["expect"]?.equals("100-continue", ignoreCase = true)',
               "224.0.0.167", "53317", "createMulticastLock", "temporary.renameTo(finalFile)",
               'item.isNull("sha256")', "publishLock",
+              "selectMulticastInterface", "Empty JSON body", "cleanupStaleStaging",
           )
           for required in required_localsend:
               if required not in localsend_source:
@@ -168,6 +177,8 @@ jobs:
               "HTTP 204 must omit Content-Length",
               "LocalSend info must advertise protocol v2.2",
               "LocalSend register must advertise protocol v2.2",
+              "Empty register JSON body must return 400",
+              "Duplicate-name parallel uploads must preserve both distinct payloads",
               "awaitPublishedFile", "MediaStore.Downloads.EXTERNAL_CONTENT_URI",
               "CountDownLatch", "Parallel upload errors", "/api/localsend/v2/register",
               "JSONObject.NULL",
@@ -287,6 +298,42 @@ jobs:
 
           print("UFB mobile QR scanner, queue state and manifest: PASS")
 
+          for required in (
+              "SendQueueCodec",
+              "releasePersistableUriPermission",
+              "override fun onResume()",
+              "Сначала приостановите активную передачу",
+          ):
+              if required not in mobile_source:
+                  raise SystemExit(f"{mobile_activity}: SAF queue audit guard is missing {required}")
+
+          mobile_nsd_file = root / "mobile/src/main/java/ru/ufb/mobile/network/UfbNsdDiscovery.kt"
+          mobile_nsd_src = mobile_nsd_file.read_text(encoding="utf-8")
+          fail_start = mobile_nsd_src.index("override fun onStartDiscoveryFailed(")
+          fail_end = mobile_nsd_src.index("override fun onStopDiscoveryFailed(", fail_start)
+          if "releaseMulticastLock()" not in mobile_nsd_src[fail_start:fail_end]:
+              raise SystemExit(f"{mobile_nsd_file}: onStartDiscoveryFailed must release MulticastLock")
+
+          tv_build_src = (root / "tv/build.gradle.kts").read_text(encoding="utf-8")
+          if "targetSdk = 35" not in tv_build_src:
+              raise SystemExit("tv/build.gradle.kts must target Android API 35")
+          for gradle_rel in ("mobile/build.gradle.kts", "tv/build.gradle.kts"):
+              gradle_text = (root / gradle_rel).read_text(encoding="utf-8")
+              for tok in (
+                  "isMinifyEnabled = true",
+                  "isShrinkResources = true",
+                  "isDebuggable = false",
+                  "UFB_RELEASE_STORE_FILE",
+              ):
+                  if tok not in gradle_text:
+                      raise SystemExit(f"{gradle_rel}: missing release hardening token {tok}")
+              if 'signingConfigs.getByName("debug")' in gradle_text or "signingConfigs.debug" in gradle_text:
+                  raise SystemExit(f"{gradle_rel}: release build must never fall back to debug signing")
+              pro_file = root / gradle_rel.replace("build.gradle.kts", "proguard-rules.pro")
+              if not pro_file.is_file() or pro_file.stat().st_size == 0:
+                  raise SystemExit(f"{pro_file}: missing non-empty ProGuard/R8 keep rules")
+          print("UFB SAF audit & fail-closed release configuration gate: PASS")
+
 
           for module in ("mobile", "tv"):
               build_file = root / module / "build.gradle.kts"
@@ -403,6 +450,87 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :core:selfTest | tee "$RUNNER_TEMP/ufb-core-self-test.log"
           grep -q "RESULT 39 tests passed" "$RUNNER_TEMP/ufb-core-self-test.log"
+
+      - name: Run mobile SAF queue and error-handling unit tests
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:testDebugUnitTest | tee "$RUNNER_TEMP/ufb-mobile-unit-tests.log"
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path("mobile/build/test-results/testDebugUnitTest/TEST-ru.ufb.mobile.queue.SendQueueCodecTest.xml")
+          if not report.is_file():
+              raise SystemExit(f"Missing unit test XML report: {report}")
+          suite = ET.parse(report).getroot()
+          tests = int(suite.attrib.get("tests", "0"))
+          failures = int(suite.attrib.get("failures", "0"))
+          errors = int(suite.attrib.get("errors", "0"))
+          skipped = int(suite.attrib.get("skipped", "0"))
+          print(f"SendQueueCodecTest: tests={tests}, failures={failures}, errors={errors}, skipped={skipped}")
+          if tests < 5 or failures != 0 or errors != 0 or skipped != 0:
+              raise SystemExit("Mobile SAF queue unit test assertions failed")
+          PY
+
+      - name: Verify release build, R8 shrink, and fail-closed production signing
+        working-directory: projects/universal-file-bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGNING_LOG="$RUNNER_TEMP/ufb-release-signing-gate.log"
+          : > "$SIGNING_LOG"
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleRelease :tv:assembleRelease | tee -a "$SIGNING_LOG"
+          test -s mobile/build/outputs/apk/release/mobile-release-unsigned.apk
+          test -s tv/build/outputs/apk/release/tv-release-unsigned.apk
+          test ! -e mobile/build/outputs/apk/release/mobile-release.apk
+          test ! -e tv/build/outputs/apk/release/tv-release.apk
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging mobile/build/outputs/apk/release/mobile-release-unsigned.apk | grep -q "package: name='ru.ufb.mobile'"
+          "$AAPT" dump badging tv/build/outputs/apk/release/tv-release-unsigned.apk | grep -q "package: name='ru.ufb.tv'"
+          ! "$AAPT" dump badging mobile/build/outputs/apk/release/mobile-release-unsigned.apk | grep -q "application-debuggable"
+          ! "$AAPT" dump badging tv/build/outputs/apk/release/tv-release-unsigned.apk | grep -q "application-debuggable"
+          "$AAPT" dump xmltree mobile/build/outputs/apk/release/mobile-release-unsigned.apk AndroidManifest.xml | grep -q "com.journeyapps.barcodescanner.CaptureActivity"
+          echo "Unsigned R8 release build & non-debuggable checks: PASS" | tee -a "$SIGNING_LOG"
+
+          if UFB_RELEASE_STORE_FILE="/nonexistent/ufb-missing.p12" \
+            "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --console=plain :tv:assembleRelease >/dev/null 2>&1; then
+            echo "::error::Partial release signing configuration succeeded instead of failing closed."
+            exit 1
+          fi
+          echo "Fail-closed partial signing rejection: PASS" | tee -a "$SIGNING_LOG"
+
+          SIGNING_DIR="$RUNNER_TEMP/ephemeral-signing"
+          rm -rf "$SIGNING_DIR"
+          mkdir -p "$SIGNING_DIR"
+          cleanup_signing() {
+            rm -rf "$SIGNING_DIR"
+            rm -f mobile/build/outputs/apk/release/mobile-release.apk tv/build/outputs/apk/release/tv-release.apk
+          }
+          trap cleanup_signing EXIT
+          EPHEMERAL_STORE="$SIGNING_DIR/ufb-ci-ephemeral.p12"
+          EPHEMERAL_PASS="ci-ephemeral-release-check"
+          EPHEMERAL_ALIAS="ufb-ci-release"
+          keytool -genkeypair -noprompt \
+            -keystore "$EPHEMERAL_STORE" \
+            -storetype PKCS12 \
+            -storepass "$EPHEMERAL_PASS" \
+            -keypass "$EPHEMERAL_PASS" \
+            -alias "$EPHEMERAL_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=UFB CI Ephemeral Signing Test"
+          UFB_RELEASE_STORE_FILE="$EPHEMERAL_STORE" \
+          UFB_RELEASE_STORE_PASSWORD="$EPHEMERAL_PASS" \
+          UFB_RELEASE_KEY_ALIAS="$EPHEMERAL_ALIAS" \
+          UFB_RELEASE_KEY_PASSWORD="$EPHEMERAL_PASS" \
+            "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace --console=plain :mobile:assembleRelease :tv:assembleRelease | tee -a "$SIGNING_LOG"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs mobile/build/outputs/apk/release/mobile-release.apk | tee -a "$SIGNING_LOG"
+          "$APKSIGNER" verify --verbose --print-certs tv/build/outputs/apk/release/tv-release.apk | tee -a "$SIGNING_LOG"
+          ! "$AAPT" dump badging mobile/build/outputs/apk/release/mobile-release.apk | grep -q "application-debuggable"
+          ! "$AAPT" dump badging tv/build/outputs/apk/release/tv-release.apk | grep -q "application-debuggable"
+          echo "Ephemeral production signing verification (apksigner): PASS" | tee -a "$SIGNING_LOG"
 
       - name: Build phone and Android TV debug APKs
         working-directory: projects/universal-file-bridge
@@ -660,6 +788,8 @@ jobs:
 
           project = Path("projects/universal-file-bridge")
           core_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-core-self-test.log"
+          mobile_unit_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-mobile-unit-tests.log"
+          signing_gate_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-release-signing-gate.log"
           tv11_emulator_log = Path(os.environ["RUNNER_TEMP"]) / "ufb-localsend-instrumented-test.log"
           apks = {
               "mobile-apk-build": project / "mobile/build/outputs/apk/debug/mobile-debug.apk",
@@ -675,6 +805,8 @@ jobs:
           run_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
           evidence_items = [
               ("core-self-tests", core_log),
+              ("mobile-saf-queue-unit-tests", mobile_unit_log),
+              ("release-build-and-signing-gate", signing_gate_log),
               ("mobile-apk-build", apks["mobile-apk-build"]),
               ("tv-apk-build", apks["tv-apk-build"]),
               ("localsend-tv11-emulator-tests", tv11_emulator_log),
@@ -713,7 +845,14 @@ jobs:
               expected_base_commit=os.environ["BASE_SHA"],
               expected_tested_commit=os.environ["TESTED_SHA"],
               expected_profile_id="ufb-android-gradle-ci-v1",
-              required_check_ids={"core-self-tests", "mobile-apk-build", "tv-apk-build", "localsend-tv11-emulator-tests"},
+              required_check_ids={
+                  "core-self-tests",
+                  "mobile-saf-queue-unit-tests",
+                  "release-build-and-signing-gate",
+                  "mobile-apk-build",
+                  "tv-apk-build",
+                  "localsend-tv11-emulator-tests",
+              },
               allowed_evidence_hosts={"github.com"},
           )
           if errors:
@@ -730,8 +869,9 @@ jobs:
             echo "- Factory Task Evidence v1: **PASS**"
             echo
             echo "Evidence JSON follows:"
+            echo '```json'
             cat verification-evidence.json
-            echo '\`\`\`'
+            echo '```'
             echo
             echo "### Debug APK SHA-256"
             cat "$GITHUB_WORKSPACE/ufb-apk-sha256.txt"

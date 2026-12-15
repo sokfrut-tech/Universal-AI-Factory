@@ -118,6 +118,7 @@ class LocalSendHttpsReceiver(
         var listening: SSLServerSocket? = null
         try {
             val identity = AndroidTlsIdentity().loadOrCreate()
+            if (stopping.get()) return
             fingerprint = identity.certificateSha256
             val created = identity.serverSslContext.serverSocketFactory.createServerSocket() as SSLServerSocket
             val enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in created.supportedProtocols }
@@ -141,6 +142,7 @@ class LocalSendHttpsReceiver(
             require(storageDirectory.isDirectory && storageDirectory.canWrite()) {
                 "Каталог приёма LocalSend недоступен для записи"
             }
+            cleanupStaleStaging()
 
             val discoveryReady = startMulticast(created.localPort)
             onReady(
@@ -323,7 +325,10 @@ class LocalSendHttpsReceiver(
     }
 
     private fun readJsonBody(request: HttpRequest, peer: SSLSocket): JSONObject {
-        if (request.contentLength !in 1..MAX_JSON_BYTES.toLong()) {
+        if (request.contentLength <= 0L) {
+            throw ProtocolFailure(400, "Empty JSON body")
+        }
+        if (request.contentLength > MAX_JSON_BYTES.toLong()) {
             throw ProtocolFailure(413, "Invalid JSON body length")
         }
         if (request.headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
@@ -507,27 +512,32 @@ class LocalSendHttpsReceiver(
                 throw ProtocolFailure(422, "SHA-256 mismatch")
             }
 
-            val finalFile = uniqueStagingFile(current.directory, file.fileName)
-            if (!temporary.renameTo(finalFile)) {
-                throw ProtocolFailure(500, "Cannot finalize verified staging file")
-            }
-            file.temporaryFile = null
-
             val result = synchronized(publishLock) {
-                runCatching { onFileComplete(finalFile) }
+                val finalFile = uniqueStagingFile(current.directory, file.fileName)
+                if (!temporary.renameTo(finalFile)) {
+                    throw ProtocolFailure(500, "Cannot finalize verified staging file")
+                }
+                file.temporaryFile = null
+                val published = runCatching { onFileComplete(finalFile) }
                     .getOrElse { "Файл проверен, но не опубликован: " + finalFile.absolutePath }
+                if (published.startsWith("Downloads/")) runCatching { finalFile.delete() }
+                published
             }
-            if (result.startsWith("Downloads/")) runCatching { finalFile.delete() }
             // Mark the file complete only after Downloads publication has returned. LocalSend
             // permits parallel uploads; otherwise another finishing thread could delete the
             // staging directory while this file is still being published.
             file.completed.set(true)
             onState("LocalSend: " + result)
 
-            if (current.files.values.all { it.completed.get() }) {
-                synchronized(sessionLock) {
-                    if (activeSession === current) activeSession = null
+            val finishedSession = synchronized(sessionLock) {
+                if (activeSession === current && current.files.values.all { it.completed.get() }) {
+                    activeSession = null
+                    true
+                } else {
+                    false
                 }
+            }
+            if (finishedSession) {
                 runCatching { current.directory.delete() }
                 onState("LocalSend: пакет полностью принят; SHA-256 проверен для файлов с контрольной суммой.")
             }
@@ -568,6 +578,18 @@ class LocalSendHttpsReceiver(
         session.directory.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }
             ?.forEach { runCatching { it.delete() } }
         runCatching { session.directory.delete() }
+    }
+
+    private fun cleanupStaleStaging() {
+        storageDirectory.listFiles()?.forEach { entry ->
+            if (entry.isDirectory && entry.name.startsWith("session-")) {
+                entry.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }
+                    ?.forEach { runCatching { it.delete() } }
+                if (entry.listFiles()?.isEmpty() == true) {
+                    runCatching { entry.delete() }
+                }
+            }
+        }
     }
 
     private fun validatePin(remote: String, supplied: String): Int {
@@ -629,7 +651,14 @@ class LocalSendHttpsReceiver(
 
             val socket = MulticastSocket(null)
             socket.reuseAddress = true
-            socket.bind(InetSocketAddress(MULTICAST_PORT))
+            try {
+                socket.bind(InetSocketAddress(MULTICAST_PORT))
+            } catch (_: BindException) {
+                socket.bind(InetSocketAddress(0))
+            }
+            selectMulticastInterface()?.let { iface ->
+                runCatching { socket.networkInterface = iface }
+            }
             // LocalSend v2.2 uses UDP only for announcements. Peers answer with
             // POST /api/localsend/v2/register to this device over the advertised HTTPS port.
             socket.timeToLive = 1
@@ -685,6 +714,24 @@ class LocalSendHttpsReceiver(
         val lock = multicastLock
         multicastLock = null
         if (lock?.isHeld == true) runCatching { lock.release() }
+    }
+
+    private fun selectMulticastInterface(): java.net.NetworkInterface? {
+        return runCatching {
+            val interfaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+            while (interfaces.hasMoreElements()) {
+                val network = interfaces.nextElement()
+                if (!network.isUp || network.isLoopback || network.isVirtual || !network.supportsMulticast()) continue
+                val addresses = network.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (address is java.net.Inet4Address && address.isSiteLocalAddress) {
+                        return@runCatching network
+                    }
+                }
+            }
+            null
+        }.getOrNull()
     }
 
     private fun parseQuery(raw: String): Map<String, String> {
@@ -1058,6 +1105,9 @@ class LocalSendHttpsReceiverInstrumentedTest {
         val parallelFileOneName = "localsend-parallel-a-${System.currentTimeMillis()}.bin"
         val parallelFileTwoName = "localsend-parallel-b-${System.currentTimeMillis()}.bin"
         val nullHashFileName = "localsend-null-hash-${System.currentTimeMillis()}.txt"
+        val duplicateBaseName = "localsend-same-name-${System.currentTimeMillis()}"
+        val sameNamePrimary = "$duplicateBaseName.bin"
+        val sameNameSecondary = "$duplicateBaseName (1).bin"
         try {
             scenario.onActivity { activity ->
                 val button = findButton(activity.window.decorView, "Запустить LocalSend HTTPS приём")
@@ -1364,6 +1414,91 @@ class LocalSendHttpsReceiverInstrumentedTest {
             )
             assertEquals("Upload without sha256 must succeed", 200, nullHashUploaded.status)
             assertArrayEquals(nullHashBytes, awaitPublishedFile(scenario, nullHashFileName))
+
+            val emptyRegister = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/register",
+                ByteArray(0),
+            )
+            assertEquals("Empty register JSON body must return 400", 400, emptyRegister.status)
+
+            // Parallel uploads sharing the same client fileName must not race during staging or MediaStore publication.
+            val dupBytesA = ByteArray(64 * 1024) { (it * 31 % 251).toByte() }
+            val dupBytesB = ByteArray(48 * 1024) { (it * 37 % 251).toByte() }
+            val dupFiles = JSONObject()
+                .put(
+                    "dup-a",
+                    JSONObject()
+                        .put("id", "dup-a")
+                        .put("fileName", sameNamePrimary)
+                        .put("size", dupBytesA.size)
+                        .put("fileType", "application/octet-stream")
+                        .put("sha256", sha256(dupBytesA)),
+                )
+                .put(
+                    "dup-b",
+                    JSONObject()
+                        .put("id", "dup-b")
+                        .put("fileName", sameNamePrimary)
+                        .put("size", dupBytesB.size)
+                        .put("fileType", "application/octet-stream")
+                        .put("sha256", sha256(dupBytesB)),
+                )
+            val dupPrepared = request(
+                client, config.port, "127.0.0.1",
+                "/api/localsend/v2/prepare-upload?pin=${config.pin}",
+                JSONObject().put("info", senderInfo()).put("files", dupFiles)
+                    .toString().toByteArray(Charsets.UTF_8),
+            )
+            assertEquals(200, dupPrepared.status)
+            val dupJson = JSONObject(dupPrepared.body)
+            val dupSession = dupJson.getString("sessionId")
+            val dupTokens = dupJson.getJSONObject("files")
+            val dupStart = CountDownLatch(1)
+            val dupFailures = Collections.synchronizedList(mutableListOf<Throwable>())
+            val dupStatuses = arrayOfNulls<Int>(2)
+            val dupThreads = listOf(
+                Thread {
+                    try {
+                        dupStart.await()
+                        dupStatuses[0] = request(
+                            client, config.port, "127.0.0.1",
+                            uploadPath(dupSession, "dup-a", dupTokens.getString("dup-a")),
+                            dupBytesA,
+                            contentType = "application/octet-stream",
+                        ).status
+                    } catch (failure: Throwable) {
+                        dupFailures += failure
+                    }
+                },
+                Thread {
+                    try {
+                        dupStart.await()
+                        dupStatuses[1] = request(
+                            client, config.port, "127.0.0.1",
+                            uploadPath(dupSession, "dup-b", dupTokens.getString("dup-b")),
+                            dupBytesB,
+                            contentType = "application/octet-stream",
+                        ).status
+                    } catch (failure: Throwable) {
+                        dupFailures += failure
+                    }
+                },
+            )
+            dupThreads.forEach { it.start() }
+            dupStart.countDown()
+            dupThreads.forEach { it.join(20_000) }
+            assertTrue("Parallel duplicate-name workers must finish", dupThreads.none { it.isAlive })
+            assertTrue("Parallel duplicate-name errors: ${dupFailures.joinToString()}", dupFailures.isEmpty())
+            assertEquals(200, dupStatuses[0])
+            assertEquals(200, dupStatuses[1])
+            val publishedFirst = awaitPublishedFile(scenario, sameNamePrimary)
+            val publishedSecond = awaitPublishedFile(scenario, sameNameSecondary)
+            assertEquals(
+                "Duplicate-name parallel uploads must preserve both distinct payloads",
+                setOf(sha256(dupBytesA), sha256(dupBytesB)),
+                setOf(sha256(publishedFirst), sha256(publishedSecond)),
+            )
         } finally {
             scenario.onActivity { activity ->
                 cleanupDownload(activity.contentResolver, validFileName)
@@ -1371,6 +1506,8 @@ class LocalSendHttpsReceiverInstrumentedTest {
                 cleanupDownload(activity.contentResolver, parallelFileOneName)
                 cleanupDownload(activity.contentResolver, parallelFileTwoName)
                 cleanupDownload(activity.contentResolver, nullHashFileName)
+                cleanupDownload(activity.contentResolver, sameNamePrimary)
+                cleanupDownload(activity.contentResolver, sameNameSecondary)
             }
             scenario.close()
         }
