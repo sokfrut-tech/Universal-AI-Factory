@@ -386,3 +386,76 @@ The research architecture should separate three kinds of learning:
 - **Reasoning learning:** predict the next logical latent state and decide when additional reasoning is needed.
 
 Gemma can coordinate these specialists, but it should not be assumed to share their latent spaces. The system should translate through explicit, trained adapters or structured contracts, and preserve a text/explanation path for auditability.
+
+
+## 8. World-Action Model frontier — second-pass repository audit
+
+### 8.1 OpenWAM — reusable open research infrastructure, not a single model
+
+- Official repository: https://github.com/OpenWAM-Official/OpenWAM
+- Paper: https://arxiv.org/abs/2609.07398
+- Models/data: https://huggingface.co/OpenWAM
+- Code license: Apache-2.0; model, dataset and upstream component rights remain separate.
+
+OpenWAM is the most substantial reusable WAM research framework found in this second pass. Its stated scope includes OpenWAM-Infra (modular architecture/training/inference/deployment/evaluation), OpenWAM-Study (controlled design studies) and OpenWAM-Alpha (pretrained model trained on 518.5M frames, about 6,400 hours, of human and robot video).
+
+The repository exposes configurable single-system, dual-system and tri-system architectures; shared or separate video/action experts; joint self-attention and cross-attention; inverse-dynamics and video-then-action variants; video backbones including Wan2.2, Wan2.1, Cosmos-Predict2.5 and Cosmos3-Edge; optional Qwen3-VL-2B understanding expert; and multiple robotics benchmarks. The README documents four cleaned robot-data sources and a supported deploy/server/inference path.
+
+**Resource reality:** recommended training is eight GPUs with 80 GB VRAM each for normal configurations. It requires PyTorch >=2.7.1, CUDA-oriented dependencies and DeepSpeed. This is not suitable for OPPO inference or a small free CI runner.
+
+**Factory use:** do not clone its full robot stack into Universal AI Factory. Study and reuse its modular configuration boundaries, architecture registry, checkpoint/config packaging, deployment separation and benchmark contracts as design references. OpenWAM-Infra may be a useful isolated research environment if a compatible GPU host becomes available. Verify model/data licenses independently; Apache-2.0 on source code does not automatically cover all model weights or datasets.
+
+### 8.2 SelfWAM — action-conditioned consequences and robot self-mask
+
+- Official repository: https://github.com/SelfWAM/SelfWAM (release branch)
+- Project page: https://selfwam.github.io/
+- Code license: MIT with third-party notices and retained upstream terms.
+
+SelfWAM addresses a weakness in action-agnostic future prediction: a plausible future video can be unrelated to the action the policy actually executes. It conditions future RGB and robot self-mask prediction on the demonstrated action chunk, so changing the action changes the predicted future. The project reports 92.6% RoboTwin 2.0 average success and a lower future-video LPIPS than the Fast-WAM baseline; these remain author-reported benchmark results.
+
+The repository contains training, evaluation, reproduction scripts, configs and tests. Its paper-scale setup is eight nodes × eight GPUs per node, global batch 1024, five epochs. A one-node reduced run is documented only as a workflow check and is not numerically comparable to the paper.
+
+**Factory use:** the most transferable idea is to require every predicted future to be explicitly conditioned on the candidate action and to score it against the observed result. This complements D-JEPA decision alignment and the Factory's existing Event Intelligence/negative-control work. It is not a mobile-ready model.
+
+### 8.3 DynamicWAM — explicit motion history for dynamic scenes
+
+- Official implementation: https://github.com/Autumn1337/DynamicWAM
+- Paper: https://arxiv.org/abs/2608.00793
+- Checkpoint: https://huggingface.co/KhalilGao/DynamicWAM
+- Project-owned code license: Apache-2.0.
+
+DynamicWAM uses two motion paths: rendered history-flow frames through a frozen video VAE, and kinematic tokens for displacement, duration, velocity and acceleration. A joint world-action attention stack couples video prediction and action generation; Real-Time Chunking overlaps inference with execution. The inspected repository pins checkpoint revisions and SHA-256 manifests and provides scripts to verify model assets.
+
+The authors report 38.2% success on 35 DOMINO Level-1 tasks and 46.7% average across 12 real-world dynamic-target tasks. The repository's supported path requires Linux x86_64, CUDA/NVIDIA GPU, Python 3.10–3.12 and Wan 5B assets. It also documents an external CuRobo dependency under NVIDIA non-commercial research/evaluation terms; Apache-2.0 for project-owned code does not remove that restriction.
+
+**Factory use:** borrow the data contract and temporal features (history, velocity, acceleration, timing) for a future Android observation stream only if the task genuinely requires motion estimation. For ordinary UI navigation, this is likely unnecessary overhead. For camera-based physical-world Jarvis features, it is a useful candidate.
+
+### 8.4 MobileWAM — paper-only at this audit checkpoint
+
+- Paper: https://arxiv.org/abs/2608.04657
+
+MobileWAM's Chain-of-Foresight predicts intermediate future latent chunks during training, while deployment discards the foresight chain and video generation and retains the policy encoder/action path. The abstract explicitly says code will be released soon. No official runnable source/checkpoint was verified in this scan. Despite the word Mobile in the name, the paper concerns mobile manipulation robotics, not Android phone deployment.
+
+Disposition: discovery-only; recheck for an official code release before adoption.
+
+### 8.5 Research comparison: what is retained at inference?
+
+A key architectural pattern across JEPA-WAM, DreamWAM, SelfWAM and MobileWAM is that expensive future-prediction supervision can be used during training and then removed from the deployed policy. This is materially different from a runtime world simulator that predicts every candidate future on every action.
+
+For Jarvis, test two separate paths rather than assuming one is superior:
+- **Runtime predictive path:** GUI-JEPA-style candidate-conditioned next-screen latent scoring. Potentially better when the assistant must compare several UI actions before acting.
+- **Training-only foresight path:** JEPA-WAM/SelfWAM/MobileWAM-style future-state supervision that improves a compact policy encoder, then removes the teacher/predictor at inference. Potentially better for a constrained always-on device.
+
+The choice must be made from latency, memory, accuracy and calibration measurements on the target device, not from paper benchmark success alone.
+
+### 8.6 Updated candidate status
+
+| Project | Source status | Compute/runtime implication | Factory disposition |
+|---|---|---|---|
+| OpenWAM | Official modular code, pretrained models and datasets | 8×80GB GPU training recommendation; CUDA server stack | Study architecture/config/evaluation patterns; optional isolated research host |
+| SelfWAM | Official code, scripts, tests and public release branch | Paper-scale 64 GPUs; not phone inference | Study action-conditioned future and self-mask targets |
+| DynamicWAM | Official code and pinned checkpoint | Linux x86_64 CUDA + Wan assets; CuRobo restriction | Motion-history research only; not UI baseline |
+| MobileWAM | Paper public; code release pending | Robot mobile manipulation, not Android; no verified runtime | Monitor only |
+| JEPA-WAM | Official code and weights | 8-GPU training; robot action head | Main training-supervision reference |
+| GUI-JEPA | Official code and weights | Large model; Android edge port unverified | First Jarvis GUI reproduction candidate |
+
