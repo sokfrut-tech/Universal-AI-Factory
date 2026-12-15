@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -31,6 +32,10 @@ from factory_runner.task_ledger import (
     append_event,
     audit_verification_status,
     read_ledger,
+)
+from factory_runner.task_evidence_v2_coordinator import (
+    append_verified_task_evidence_v2,
+    consume_trusted_task_evidence_v2_context,
 )
 from .federated_query import FederatedQueryEngine, QueryRequest
 
@@ -57,6 +62,9 @@ class PipelineConfig:
     task_id: str | None = None
     allowed_projects: frozenset[str] | None = None
     fail_adapters: frozenset[str] = frozenset()
+    evidence_mode: str = "v1"
+    observer_run_id: int | None = None
+    github_actions_api: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +141,29 @@ def _load_validate_task_evidence():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.validate_task_evidence
+
+
+def _load_validate_task_evidence_v2():
+    tool_path = _REPO_ROOT / "UPKB" / "tools" / "validate_task_evidence_v2.py"
+    spec = importlib.util.spec_from_file_location("upkb_validate_task_evidence_v2_sc", tool_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("UPKB Task Evidence v2 validator is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.validate_task_evidence_v2
+
+
+def _load_github_actions_api(repository: str):
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise ValueError("Task Evidence v2 mode requires GH_TOKEN or GITHUB_TOKEN")
+    tool_path = _REPO_ROOT / "UPKB" / "tools" / "collect_github_actions_evidence.py"
+    spec = importlib.util.spec_from_file_location("upkb_github_actions_api_sc", tool_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("read-only GitHub Actions API client is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.GitHubActionsAPI(repository, token)
 
 
 def _validate_against_schema(schema_path: Path, payload: dict[str, Any], label: str) -> None:
