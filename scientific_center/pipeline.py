@@ -6,7 +6,7 @@ Stages:
 3. Structured hypothesis synthesis with SHA-256 source provenance.
 4. Experiment planning bound to Event Intelligence E0.
 5. Isolated synthetic E0 scenario execution + leakage/split verification.
-6. Independent Critic Gate + Verification report schema checks + Task Evidence v1 validation.
+6. Independent Critic Gate + Verification report schema checks + Task Evidence v1 validation or explicitly enabled GitHub-backed v2.
 7. Machine-readable and Markdown report generation in `output_dir`.
 8. Persistent append-only hash-chained `task_ledger` write + re-verification.
 """
@@ -192,7 +192,11 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             raise ValueError("Task Evidence v2 mode requires a positive observer_run_id")
         if config.base_commit is None or config.tested_commit is None:
             raise ValueError("Task Evidence v2 mode requires explicit base_commit and tested_commit SHAs")
-        evidence_api = config.github_actions_api or _load_github_actions_api(config.repository)
+        evidence_api = (
+            config.github_actions_api
+            if config.github_actions_api is not None
+            else _load_github_actions_api(config.repository)
+        )
 
     allowed_projects = config.allowed_projects if config.allowed_projects is not None else frozenset({config.project_id})
     if not allowed_projects or config.project_id not in allowed_projects:
