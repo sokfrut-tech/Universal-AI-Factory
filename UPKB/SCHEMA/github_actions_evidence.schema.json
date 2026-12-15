@@ -118,7 +118,7 @@
     },
     {
       "if": {"properties": {"collection_status": {"const": "REJECTED"}}, "required": ["collection_status"]},
-      "then": {"required": ["error"], "properties": {"verification_class": {"const": "NONE"}}
+      "then": {"required": ["error"], "properties": {"verification_class": {"const": "NONE"}}}
     }
   ]
 }
