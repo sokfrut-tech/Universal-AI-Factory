@@ -56,6 +56,7 @@ class FakeAPI:
             900: {
                 "id": 900,
                 "name": "Trusted GitHub Actions Evidence Collector",
+                "path": ".github/workflows/trusted-evidence-collector.yml",
                 "event": "workflow_run",
                 "status": "completed",
                 "conclusion": "success",
@@ -274,6 +275,11 @@ class TrustedContextBuilderTests(unittest.TestCase):
 
     def test_rejects_source_run_event_sha_mismatch(self):
         self.event["workflow_run"]["head_sha"] = "f" * 40
+        with self.assertRaises(TrustedContextBuildError):
+            self.build()
+
+    def test_rejects_observer_with_another_workflow_path(self):
+        self.api.runs[900]["path"] = ".github/workflows/untrusted.yml"
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
