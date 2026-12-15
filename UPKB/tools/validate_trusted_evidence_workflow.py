@@ -30,12 +30,12 @@ def _block(text: str, name: str) -> str | None:
 
 
 def _top_permissions(text: str) -> dict[str, str] | None:
-    match = re.search(r"(?ms)^permissions:\s*\n((?:^[ \t].*\n)*)", text)
+    match = re.search(r"(?ms)^permissions:[ \t]*\n((?:^[ \t].*\n)*)", text)
     if not match:
         return None
     values: dict[str, str] = {}
     for line in match.group(1).splitlines():
-        item = re.fullmatch(r"\s{2}([a-z0-9_-]+):\s*([a-z]+)\s*", line)
+        item = re.fullmatch(r" {2}([a-z0-9_-]+):[ \t]*([a-z]+)[ \t]*", line)
         if item:
             values[item.group(1)] = item.group(2)
         elif line.strip() and not line.lstrip().startswith("#"):
@@ -44,12 +44,12 @@ def _top_permissions(text: str) -> dict[str, str] | None:
 
 
 def _job_permissions(block: str) -> dict[str, str] | None:
-    match = re.search(r"(?ms)^\s{4}permissions:\s*\n((?:^\s{6}.*\n)*)", block)
+    match = re.search(r"(?ms)^ {4}permissions:[ \t]*\n((?:^ {6}.*\n)*)", block)
     if not match:
         return {}
     values: dict[str, str] = {}
     for line in match.group(1).splitlines():
-        item = re.fullmatch(r"\s{6}([a-z0-9_-]+):\s*([a-z]+)\s*", line)
+        item = re.fullmatch(r" {6}([a-z0-9_-]+):[ \t]*([a-z]+)[ \t]*", line)
         if item:
             values[item.group(1)] = item.group(2)
         elif line.strip() and not line.lstrip().startswith("#"):
