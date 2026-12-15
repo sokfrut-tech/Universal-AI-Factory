@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 from typing import Any, Callable, Mapping
+from types import MappingProxyType
 
 GENESIS_HASH = "0" * 64
 MAX_LEDGER_BYTES = 16 * 1024 * 1024
@@ -91,6 +92,19 @@ class VerificationContextV2:
 
     task_context: VerificationContext
     expected_independent_verification: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.task_context, VerificationContext):
+            raise TypeError("task_context must be a VerificationContext")
+        if not isinstance(self.expected_independent_verification, Mapping):
+            raise TypeError("expected_independent_verification must be a mapping")
+        # Freeze a defensive copy: caller mutation cannot change the coordinator
+        # bindings between the pre-lock and under-lock validation passes.
+        object.__setattr__(
+            self,
+            "expected_independent_verification",
+            MappingProxyType(dict(self.expected_independent_verification)),
+        )
 
 
 _CACHED_VALIDATOR: Callable[..., list[str]] | None = None
