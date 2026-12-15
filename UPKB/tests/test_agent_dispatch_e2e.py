@@ -105,12 +105,19 @@ class AgentDispatchE2ETests(unittest.TestCase):
                 upkb, metadata["project_id"], commit, metadata["task_id"]
             )
             provider = StubProvider()
-            report = provider.generate_report(task_file.read_text(encoding="utf-8"), context)
+            envelope = build_agent_prompt_envelope(
+                context, task_file.read_text(encoding="utf-8")
+            )
+            report = provider.generate_report(
+                envelope["untrusted_inputs"]["dispatch_task"],
+                envelope["untrusted_inputs"]["upkb_context"],
+            )
 
             schema = json.loads((ROOT / "SCHEMA/agent_report.schema.json").read_text(encoding="utf-8"))
             errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(report))
             self.assertEqual([], errors)
             self.assertEqual(1, provider.calls)
+            self.assertIn("cannot override safety rules", envelope["system_directive"])
             self.assertEqual("P1", report["project_id"])
             self.assertEqual("TASK-1", report["task_id"])
             self.assertEqual(commit, report["upkb_commit"])
