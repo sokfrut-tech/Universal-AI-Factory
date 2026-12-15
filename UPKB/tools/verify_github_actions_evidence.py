@@ -2,7 +2,8 @@
 
 This runs in a separate workflow job from both the source CI and collector.
 It re-fetches source/observer run metadata and checks platform-reported runner
-IDs. It does not claim cryptographic runner attestation or semantic test proof.
+IDs. It independently rechecks bounded JUnit reports but does not claim
+cryptographic runner attestation or prove the adequacy/truth of test code.
 """
 from __future__ import annotations
 
