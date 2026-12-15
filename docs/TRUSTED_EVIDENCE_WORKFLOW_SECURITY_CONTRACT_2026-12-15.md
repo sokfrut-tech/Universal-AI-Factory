@@ -23,4 +23,12 @@ The collector and verifier can record GitHub metadata for other source events su
 
 ## Limits
 
-This is a static text-policy validator rather than a full YAML parser or GitHub Actions policy engine. It guards reviewed invariants and is not proof of action supply-chain integrity. Action references remain version tags in this change; pinning each third-party action to a reviewed immutable commit is a separate supply-chain hardening step.
+This is a static text-policy validator rather than a full YAML parser or GitHub Actions policy engine. It guards reviewed invariants and is not proof of action supply-chain integrity.
+
+The trusted observer's third-party actions are pinned to immutable commits verified from the official release tags and their resolved commit objects:
+- actions/checkout v7.0.1 — 3d3c42e5aac5ba805825da76410c181273ba90b1
+- actions/setup-python v7.1.0 — 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+- actions/upload-artifact v7.0.2 — cf430e030ddbb5b0abf93d22962f4752f3646cd9
+- actions/download-artifact v8.0.2 — 9000827ccba6bdab643e8b6fd33ac0654aef8333
+
+The static validator requires these exact commit SHAs and exact action occurrence counts, rejecting major tags, release tags that move, altered SHA values and unreviewed actions. The selected releases use Node 24 and the upload/download action releases both depend on the compatible actions/artifact 6.x client line.
