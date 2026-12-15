@@ -110,7 +110,7 @@ def validate_trusted_evidence_workflow(text: str) -> list[str]:
                 errors.append(f"job {name!r} must checkout only the repository default branch")
             if "persist-credentials: false" not in block:
                 errors.append(f"job {name!r} must disable persisted checkout credentials")
-        if re.search(r"(?i)\b(?:eval|exec)\s*\(", block):
+        if re.search(r"(?i)\b(?:eval|exec)\b", block):
             errors.append(f"job {name!r} contains a forbidden dynamic execution pattern")
 
     collect = blocks.get("collect") or ""
