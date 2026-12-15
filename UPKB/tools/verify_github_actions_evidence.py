@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import stat
@@ -21,7 +20,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker, SchemaError
@@ -288,12 +287,24 @@ def _parse_junit_report(name: str, raw: bytes, minimum_tests: int) -> dict[str, 
 
     if declared_tests != len(test_cases):
         raise IndependentVerificationError(f"JUnit report {name!r} test count does not match testcase entries")
-    if root.tag == "testsuites" and "tests" in root.attrib:
-        try:
-            if int(root.attrib["tests"]) != declared_tests:
-                raise IndependentVerificationError(f"JUnit report {name!r} root test count is inconsistent")
-        except ValueError:
-            raise IndependentVerificationError(f"JUnit report {name!r} root test count is invalid") from None
+    if root.tag == "testsuites":
+        for field, expected in (
+            ("tests", declared_tests),
+            ("failures", declared_failures),
+            ("errors", declared_errors),
+            ("skipped", declared_skipped),
+        ):
+            if field in root.attrib:
+                try:
+                    actual = int(root.attrib[field])
+                except ValueError:
+                    raise IndependentVerificationError(
+                        f"JUnit report {name!r} root {field} count is invalid"
+                    ) from None
+                if actual != expected:
+                    raise IndependentVerificationError(
+                        f"JUnit report {name!r} root {field} count is inconsistent"
+                    )
 
     actual_failures = 0
     actual_errors = 0
