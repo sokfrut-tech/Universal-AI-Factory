@@ -181,6 +181,19 @@ def build_trusted_task_evidence_context(
         raise TrustedContextBuildError("workflow_run event repository mismatch")
     event_run = _object(event.get("workflow_run"), "event workflow run")
     source_run_id = event_run.get("id")
+    if not hasattr(api, "get_repository"):
+        raise TrustedContextBuildError("GitHub API client cannot confirm authoritative repository default branch")
+    repository_metadata = _object(api.get_repository(), "GitHub repository metadata")
+    if repository_metadata.get("full_name") != repository:
+        raise TrustedContextBuildError("GitHub repository API returned a different repository")
+    authoritative_default_branch = repository_metadata.get("default_branch")
+    event_default_branch = event_repository.get("default_branch")
+    if (
+        not isinstance(authoritative_default_branch, str)
+        or not authoritative_default_branch
+        or event_default_branch != authoritative_default_branch
+    ):
+        raise TrustedContextBuildError("event default branch differs from authoritative GitHub repository metadata")
     if not _positive_id(source_run_id) or not _positive_id(observer_run_id):
         raise TrustedContextBuildError("source and observer run IDs must be positive integers")
     if source_run_id == observer_run_id:
@@ -291,6 +304,7 @@ def build_trusted_task_evidence_context(
         "source_run_id": source_run_id,
         "observer_run_id": observer_run_id,
         "verified_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "source_event_payload": event,
         "trusted_context": context,
         "independent_verification": {
             "result": verifier_report,
