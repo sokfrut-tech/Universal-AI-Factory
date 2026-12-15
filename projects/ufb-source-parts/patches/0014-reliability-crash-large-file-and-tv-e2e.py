@@ -84,6 +84,14 @@ NEW_CORE_TESTS = r'''
                 val base = FileInputStream(sourceFile)
                 return object : FilterInputStream(base) {
                     private var readSoFar = 0L
+                    override fun skip(n: Long): Long {
+                        if (n <= 0L) return 0L
+                        if (readSoFar >= failAfterReadBytes) throw IOException("Simulated cut at $readSoFar")
+                        val allowed = minOf(n, failAfterReadBytes - readSoFar)
+                        val skipped = super.skip(allowed)
+                        if (skipped > 0L) readSoFar += skipped
+                        return skipped
+                    }
                     override fun read(): Int {
                         if (readSoFar >= failAfterReadBytes) throw IOException("Simulated cut at $readSoFar")
                         val v = super.read()
@@ -163,7 +171,9 @@ NEW_CORE_TESTS = r'''
 
             // Session 3: reopen fresh store, verify resume starts at 35 chunks, complete 16 MiB file.
             val store3 = IncomingTransferStore(root)
-            check(store3.progress(transferId).committedOffset == 35L * chunkSize)
+            check(store3.progress(transferId).committedOffset == 35L * chunkSize) {
+                "Expected 35 chunks committed, got ${store3.progress(transferId).committedOffset}"
+            }
             val cred3 = PairingCredentials(ByteArray(PairingCredentials.SECRET_BYTES) { 0x33 }, fingerprint)
             val l3 = (serverContext.serverSocketFactory.createServerSocket(0) as SSLServerSocket).apply { soTimeout = 30_000 }
             val completedFiles = AtomicReference<List<File>?>(null)
@@ -556,6 +566,14 @@ class UfbTvReceiverInstrumentedTest {
                     client.soTimeout = 20_000
                     val cutStream = object : FilterInputStream(FileInputStream(tempFile)) {
                         private var readSoFar = 0L
+                        override fun skip(n: Long): Long {
+                            if (n <= 0L) return 0L
+                            if (readSoFar >= cutAfterBytes) throw IOException("Simulated cut at chunk 6")
+                            val allowed = minOf(n, cutAfterBytes - readSoFar)
+                            val skipped = super.skip(allowed)
+                            if (skipped > 0L) readSoFar += skipped
+                            return skipped
+                        }
                         override fun read(): Int {
                             if (readSoFar >= cutAfterBytes) throw IOException("Simulated cut at chunk 6")
                             val v = super.read()
