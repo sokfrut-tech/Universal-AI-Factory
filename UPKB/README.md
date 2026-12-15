@@ -106,3 +106,12 @@ Workflow `.github/workflows/trusted-evidence-collector.yml` запускаетс
 **Границы доверия:** `COLLECTED` означает, что metadata получены и согласованы, а не что runner аутентифицирован или verifier независим. Статус job не доказывает семантическое качество теста. SHA-256 подтверждает байты, полученные сборщиком, но не истинность их содержимого. Никаких production provider dispatch, ledger writes, permissions expansion или main-branch changes эта интеграция не выполняет.
 
 Положительные и отрицательные контрактные тесты запускаются общим `python -m unittest discover -s UPKB/tests -p "test_*.py" -v`.
+
+
+## Independent read-only verifier job v1 — 2026-12-15
+
+В observer workflow добавлен отдельный job `verify` на другом GitHub-hosted runner. После загрузки collector report он независимо повторно запрашивает source run, полный список jobs, observer run и его jobs через GitHub Actions REST API. Он сверяет все source job IDs/names/status/conclusion/runner IDs с report и проверяет точный checkout SHA отдельно от PR source/base SHA.
+
+Verifier требует три присутствующих и попарно различных platform-reported `runner_id`: у обязательного source CI job, collector job и verifier job. Collector и verifier имеют только `actions: read` / `contents: read`, работают отдельными jobs, checkout-ят только default branch и не исполняют source PR code или содержимое artifacts.
+
+Успех получает статус `PLATFORM_METADATA_RECHECK_AND_RUNNER_SEPARATION`. Это подтверждает повторную проверку GitHub API metadata и различие runner IDs, сообщённых GitHub. Это НЕ криптографическая аттестация runner/process и не доказательство семантической корректности тестов. При недоступном или повторяющемся runner ID verifier отказывает, а не понижает требование.
