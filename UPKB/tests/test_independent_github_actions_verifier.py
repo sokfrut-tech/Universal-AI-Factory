@@ -191,11 +191,14 @@ class IndependentVerifierTests(unittest.TestCase):
         if omit:
             files.pop(omit, None)
         if failure_report:
-            files[failure_report] = self.junit_xml("failure", 10, failure=True)
+            minimum = 100 if failure_report == "upkb-contract-tests.xml" else 5
+            files[failure_report] = self.junit_xml("failure", minimum, failure=True)
         if skipped_report:
-            files[skipped_report] = self.junit_xml("skipped", 10, skipped=True)
+            minimum = 100 if skipped_report == "upkb-contract-tests.xml" else 5
+            files[skipped_report] = self.junit_xml("skipped", minimum, skipped=True)
         if dtd_report:
-            files[dtd_report] = self.junit_xml("dtd", 10, dtd=True)
+            minimum = 100 if dtd_report == "upkb-contract-tests.xml" else 5
+            files[dtd_report] = self.junit_xml("dtd", minimum, dtd=True)
 
         raw_zip = self.make_zip(files)
         zip_sha = hashlib.sha256(raw_zip).hexdigest()
