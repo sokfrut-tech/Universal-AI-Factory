@@ -38,6 +38,7 @@ class FakeAPI:
             123: {
                 "id": 123,
                 "name": "UPKB validation",
+                "path": ".github/workflows/upkb-validation.yml",
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
