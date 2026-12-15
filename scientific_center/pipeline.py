@@ -499,6 +499,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             repository=config.repository,
             observer_run_id=config.observer_run_id,
             task_context=v_ctx,
+            required_source_job="core-tests",
         )
         v2_evidence_payload = dict(v1_evidence_payload)
         v2_evidence_payload["contract_version"] = 2
@@ -645,6 +646,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             observer_run_id=config.observer_run_id,
             task_context=v_ctx,
             ledger_path=ledger_path,
+            required_source_job="core-tests",
             task_id=safe_task_id,
             actor=roles[2],
             event_type="task.verification_passed",
@@ -659,6 +661,7 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             observer_run_id=config.observer_run_id,
             task_context=v_ctx,
             ledger_path=ledger_path,
+            required_source_job="core-tests",
             task_id=safe_task_id,
             actor=roles[2],
             event_type="task.completed",
