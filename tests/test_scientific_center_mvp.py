@@ -111,7 +111,12 @@ class ScientificCenterPipelineTests(unittest.TestCase):
             tested_commit="2" * 40,
             seed=77,
         )
-        res = run_scientific_center_mvp(cfg)
+        with mock.patch(
+            "scientific_center.pipeline._load_github_actions_api",
+            side_effect=AssertionError("v1 must remain offline"),
+        ) as api_loader:
+            res = run_scientific_center_mvp(cfg)
+        api_loader.assert_not_called()
         self.assertEqual(res.status, "completed")
         self.assertEqual(res.verification_audit, "v1_verified")
         self.assertEqual(res.evidence_contract, "factory.task-verification@1")
@@ -450,6 +455,27 @@ class ScientificCenterPipelineTests(unittest.TestCase):
             report["verification"]["evidence_contract"],
             "factory.task-verification@2",
         )
+
+    def test_scientific_center_v2_mode_requires_read_only_api_credentials_when_not_injected(self):
+        cfg = PipelineConfig(
+            query="task ledger evidence gate",
+            project_id="UNIVERSAL_AI_FACTORY",
+            upkb_root=UPKB_ROOT,
+            output_dir=self.out_dir,
+            base_commit="1" * 40,
+            tested_commit="2" * 40,
+            evidence_mode="v2",
+            observer_run_id=900,
+            github_actions_api=None,
+        )
+        with mock.patch(
+            "scientific_center.pipeline._load_github_actions_api",
+            side_effect=ValueError("Task Evidence v2 mode requires GH_TOKEN or GITHUB_TOKEN"),
+        ) as api_loader:
+            with self.assertRaisesRegex(ValueError, "requires GH_TOKEN"):
+                run_scientific_center_mvp(cfg)
+        api_loader.assert_called_once_with(cfg.repository)
+        self.assertFalse((self.out_dir / "task_ledger.jsonl").exists())
 
     def test_scientific_center_v2_mode_requires_observer_run_and_explicit_commits(self):
         common = dict(
