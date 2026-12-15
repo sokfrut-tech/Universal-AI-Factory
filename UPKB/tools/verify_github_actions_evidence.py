@@ -643,11 +643,18 @@ def verify_collected_evidence(
     if len(set(runner_ids)) != 3:
         raise IndependentVerificationError("source executor, collector and verifier share a platform runner ID")
 
+    semantic_tests = _verify_semantic_test_artifacts(
+        api,
+        source_run_id,
+        evidence,
+        required_source_job,
+    )
+
     return {
         "contract": "factory.independent-verification-result",
         "contract_version": 1,
         "verification_status": "PASS",
-        "verification_class": "PLATFORM_METADATA_RECHECK_AND_RUNNER_SEPARATION",
+        "verification_class": "PLATFORM_METADATA_RUNNER_SEPARATION_AND_JUNIT_RECHECK",
         "verified_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "repository": repository,
         "source_run_id": source_run_id,
@@ -670,7 +677,10 @@ def verify_collected_evidence(
             "source_job_inventory": True,
             "collector_report_against_fresh_api": True,
             "observer_job_metadata": True,
+            "semantic_test_artifact_integrity": True,
+            "junit_report_summaries": True,
         },
+        "semantic_tests": semantic_tests,
         "trust_limitations": {
             "runner_identity": "GITHUB_PLATFORM_REPORTED; NOT_CRYPTOGRAPHICALLY_ATTESTED",
             "process_separation": "DISTINCT_RUNNER_IDS_REPORTED_BY_GITHUB",
