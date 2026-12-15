@@ -77,6 +77,7 @@ class FakeAPI:
             ],
         }
         self.repository = {"full_name": REPO, "default_branch": "main"}
+        self.source_artifacts = []
         self.artifacts = []
         self.downloads = {}
 
@@ -90,7 +91,7 @@ class FakeAPI:
         return [dict(item) for item in self.jobs[run_id]]
 
     def get_artifacts(self, run_id):
-        return list(self.artifacts)
+        return list(self.source_artifacts if run_id == 123 else self.artifacts)
 
     def download_artifact(self, artifact_id):
         return self.downloads[artifact_id]
@@ -172,10 +173,62 @@ def collector_report() -> dict:
 
 
 class TrustedContextBuilderTests(unittest.TestCase):
+    @staticmethod
+    def junit_report(suite_name: str, count: int) -> bytes:
+        cases = "".join(
+            f'<testcase classname="{suite_name}.Tests" name="test_{index}"/>'
+            for index in range(count)
+        )
+        xml = (
+            f'<testsuites tests="{count}" failures="0" errors="0" skipped="0">'
+            f'<testsuite name="{suite_name}" tests="{count}" failures="0" errors="0" skipped="0">'
+            f'{cases}</testsuite></testsuites>'
+        )
+        return xml.encode("utf-8")
+
     def setUp(self):
         self.api = FakeAPI()
         self.event = event_payload()
         self.collector = collector_report()
+        semantic_reports = {
+            "upkb-contract-tests.xml": self.junit_report("upkb", 100),
+            "worker-contract-tests.xml": self.junit_report("worker", 5),
+        }
+        semantic_zip = make_zip(semantic_reports)
+        semantic_zip_sha = hashlib.sha256(semantic_zip).hexdigest()
+        self.api.downloads[700] = semantic_zip
+        self.api.source_artifacts = [{
+            "id": 700,
+            "name": "upkb-semantic-test-reports",
+            "expired": False,
+            "size_in_bytes": len(semantic_zip),
+            "digest": "sha256:" + semantic_zip_sha,
+            "workflow_run": {"id": 123},
+        }]
+        self.collector["verification_class"] = "PLATFORM_METADATA_PLUS_COLLECTOR_HASHES"
+        self.collector["artifacts"] = [{
+            "id": 700,
+            "name": "upkb-semantic-test-reports",
+            "expired": False,
+            "size_in_bytes": len(semantic_zip),
+            "created_at": "2026-12-15T17:00:00Z",
+            "updated_at": "2026-12-15T17:01:00Z",
+            "expires_at": "2027-01-14T17:00:00Z",
+            "api_digest": "sha256:" + semantic_zip_sha,
+            "digest_status": "COLLECTOR_RECOMPUTED",
+            "zip_size_bytes": len(semantic_zip),
+            "zip_sha256": semantic_zip_sha,
+            "zip_digest_origin": "COLLECTOR_COMPUTED",
+            "members": [
+                {
+                    "path": name,
+                    "size_bytes": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "digest_origin": "COLLECTOR_COMPUTED",
+                }
+                for name, payload in sorted(semantic_reports.items())
+            ],
+        }]
         self.recomputed_result = verify_collected_evidence(
             self.api,
             self.event,
