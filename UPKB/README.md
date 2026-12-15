@@ -84,3 +84,12 @@ MASTER_INDEX references are additionally constrained to existing files inside UP
 Validator cross-reference maps now exclude Research, Experiment and Environment records with any record-level error, including duplicate identity and unknown project_id, not just JSON Schema failures. Regression coverage added for invalid Research foreign-key exclusion. This source-level change remains unverified until local tests are run.
 
 MASTER_INDEX references reject absolute paths, parent traversal and backslashes, and must resolve to existing files under UPKB/INDEX. A regression test covers parent traversal. This has not been runtime-tested.
+
+
+## Verifier Run Manifest v1 — declared evidence contract
+
+Added `SCHEMA/verifier_run_manifest.schema.json` and the offline semantic validator `tools/validate_verifier_run_manifest.py`. The v1 manifest binds task/project/repository, base and tested commits, source-tree digest, expected artifact digests, required checks, timestamps, evidence URI metadata, and declared executor/verifier/runner identities. The coordinator must supply all expected identities, revision values, artifact digests, check IDs and evidence-host allowlists independently of the manifest.
+
+**Trust limitation:** v1 is deliberately `DECLARED_ONLY`. Runner attestation is fixed to `UNAUTHENTICATED`; isolation booleans and artifact/evidence digests are self-reported declarations. Different principal/trust-domain strings do not authenticate separate processes or trust domains. The validator does not fetch evidence, recompute remote digests, persist replay state, or upgrade a run to authenticated independence. Replay detection is only possible when the coordinator supplies trusted previously-seen run IDs/nonces. A future trusted collector and CI-isolated verifier adapter are required before authenticated status can be claimed.
+
+Positive/negative tests cover context and digest mismatch, missing/duplicate checks, principal and trust-domain collisions, self-asserted authentication, noncanonical/untrusted URIs, replay inputs, chronology and schema failure. CI discovers the tests through `python -m unittest discover -s UPKB/tests -p "test_*.py" -v`.
