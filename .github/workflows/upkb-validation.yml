@@ -25,7 +25,27 @@ jobs:
         run: python UPKB/tools/validate_upkb.py
       - name: Build context packets for all checkpointed projects
         run: python UPKB/tools/build_context.py --all-checkpointed --output-dir "$RUNNER_TEMP/upkb-context"
+      - name: Prepare semantic test report directory
+        run: mkdir -p "$RUNNER_TEMP/test-reports"
       - name: Run negative and positive schema and context contract tests
-        run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
+        run: >-
+          python UPKB/tools/run_unittest_report.py
+          --start-dir UPKB/tests
+          --pattern "test_*.py"
+          --suite-name upkb-contract-tests
+          --output "$RUNNER_TEMP/test-reports/upkb-contract-tests.xml"
       - name: Run local Ollama worker mock-transport contracts
-        run: python -m unittest discover -s workers/local_ollama_worker -p "test_*.py" -v
+        run: >-
+          python UPKB/tools/run_unittest_report.py
+          --start-dir workers/local_ollama_worker
+          --pattern "test_*.py"
+          --suite-name worker-contract-tests
+          --output "$RUNNER_TEMP/test-reports/worker-contract-tests.xml"
+      - name: Upload semantic test reports for independent verification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: upkb-semantic-test-reports
+          path: ${{ runner.temp }}/test-reports/*.xml
+          if-no-files-found: error
+          retention-days: 30
