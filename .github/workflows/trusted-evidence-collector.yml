@@ -39,11 +39,9 @@ jobs:
           case "$SOURCE_WORKFLOW_NAME" in
             "UPKB validation")
               REQUIRED_JOB="validate"
-              REPORT_ARTIFACT_NAME="upkb-semantic-test-reports"
               ;;
             "Factory Core & Scientific Center Tests")
               REQUIRED_JOB="core-tests"
-              REPORT_ARTIFACT_NAME="factory-semantic-test-reports"
               ;;
             *) echo "Unsupported source workflow" >&2; exit 2 ;;
           esac
@@ -51,7 +49,6 @@ jobs:
             --event-file "$GITHUB_EVENT_PATH" \
             --repository "$GITHUB_REPOSITORY" \
             --require-job "$REQUIRED_JOB" \
-            --artifact-name "$REPORT_ARTIFACT_NAME" \
             --output "$RUNNER_TEMP/verifier-run-evidence.json"
       - name: Upload collected evidence report
         if: always()
