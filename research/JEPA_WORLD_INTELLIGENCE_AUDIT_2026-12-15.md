@@ -459,3 +459,65 @@ The choice must be made from latency, memory, accuracy and calibration measureme
 | JEPA-WAM | Official code and weights | 8-GPU training; robot action head | Main training-supervision reference |
 | GUI-JEPA | Official code and weights | Large model; Android edge port unverified | First Jarvis GUI reproduction candidate |
 
+
+
+## 9. Universal AI Factory integration gap audit (main branch read-only inspection)
+
+Inspected the repository root, Scientific Center package and current main-branch source files. The reviewed main base remains the PR #44 base commit recorded by GitHub; the JEPA research branch is separate.
+
+### Existing capability that should be reused
+
+- The main branch already has a consolidated eight-stage Scientific Center pipeline.
+- Stage 2 is a read-only federated search over UPKB indexes with project scoping, SQL FTS, TF-IDF, graph links, RRF ranking and SHA-256 provenance.
+- Stages 4–6 bind experiment planning to Event Intelligence E0, isolate synthetic scenarios and run Critic Gate, schema validation and fail-closed Task Evidence v1 checks.
+- Stage 8 writes an append-only hash-chained task ledger and re-verifies it.
+- This is a strong research governance and evidence path. It should remain the authority for research records and experiment promotion.
+
+### Confirmed missing capability
+
+The inspected Scientific Center pipeline is currently an E0 synthetic-event research workflow. Its input is a text query and local UPKB indexes; it does not yet expose:
+- image/video frame ingestion or temporal observation windows;
+- a versioned visual encoder interface;
+- action-conditioned latent prediction;
+- candidate-action ranking or a latent reasoning model;
+- real observation/action replay records;
+- a prediction-versus-observation calibration loop;
+- model artifact/checkpoint registry fields for JEPA weights, processor versions, quantization and runtime compatibility.
+
+Therefore no JEPA inference path was found in the inspected main-branch Scientific Center files. The audit is a research branch document; it does not mean a model is already integrated.
+
+### Recommended module boundary
+
+Do not turn the existing eight-stage E0 pipeline into a multimodal inference loop. Add a separate, optional research package only after the interface and test fixtures are agreed:
+
+- world_intelligence/contracts.py — versioned observation, action candidate, prediction, outcome and model-manifest contracts;
+- world_intelligence/adapters/base.py — common typed protocol only; no mandatory heavyweight dependency;
+- world_intelligence/adapters/gui_jepa.py — isolated wrapper for desktop reproduction and later Android trace experiments;
+- world_intelligence/adapters/latent_world_model.py — task-specific world-model wrapper for LeWM/H-JEPA/FlexiWorld/JEPA-WAM experiments;
+- world_intelligence/replay.py — deterministic, privacy-redacted observation/action replay;
+- world_intelligence/calibration.py — prediction error, candidate ranking quality, uncertainty and outcome calibration;
+- world_intelligence/evaluation.py — frozen train/validation/test splits, negative controls and held-out task metrics;
+- tests/ — schema, determinism, leakage, no-action-without-approval, model-manifest and failure-closed adapter tests.
+
+This is a proposed boundary, not a claim that those files already exist. Keep model-specific dependencies optional and lazy-loaded. The base Factory must remain usable without PyTorch, CUDA, video libraries or downloaded weights.
+
+### Minimum contract to freeze before coding
+
+1. Observation: timestamp, frame reference/hash, dimensions, optional accessibility-tree snapshot, locale, app/package version, source permissions and privacy-redaction status.
+2. Candidate action: action ID, typed action (tap/swipe/type/back/home/wait/open-app), target node/bounds if applicable, normalized parameters and explicit approval requirement.
+3. Prediction: model ID/revision, checkpoint SHA-256, processor version, predicted latent/state reference, uncertainty/calibration, candidate ID and inference timing.
+4. Outcome: observed next-frame hash, actual action execution status, task predicate, success/failure/unknown, prediction error and timestamp.
+5. Provenance: dataset split, episode ID, source license, data retention rule, hardware/runtime, precision/quantization and exact test manifest.
+
+Raw screenshots and accessibility data must not be sent to external services by default. Begin with local, redacted, offline replay. The model may rank or recommend actions, but the existing Jarvis permission/confirmation boundary remains authoritative and cannot be bypassed by a JEPA output.
+
+### First implementation gate
+
+Before downloading multi-gigabyte weights or changing Jarvis:
+- freeze JSON Schemas and a tiny synthetic fixture set;
+- write a deterministic fake adapter and tests proving the contract and failure behavior;
+- verify the fixture can be replayed and independently scored through the existing evidence workflow;
+- only then add one optional GUI-JEPA desktop adapter;
+- compare it with a non-JEPA visual/action-ranking baseline on the same held-out episodes.
+
+This creates a measurable seam between the research prototypes and the existing Factory without adding a second database, second orchestrator or parallel security system.
