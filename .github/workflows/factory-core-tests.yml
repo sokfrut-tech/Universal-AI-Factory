@@ -42,6 +42,8 @@ jobs:
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5" "pytest>=8.0"
       - name: Run factory_runner, patch validator, and Scientific Center MVP tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Run adversarial task-evidence URI boundary tests
+        run: python -m unittest discover -s tests -p "test_task_evidence_uri_security.py" -v
       - name: Run Event Intelligence E0 pytest suite
         env:
           PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
