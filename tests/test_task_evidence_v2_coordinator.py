@@ -245,7 +245,7 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         self.verifier_bytes = json_bytes(self.verifier_report)
         collector_zip = make_zip({"verifier-run-evidence.json": self.collector_bytes})
         verifier_zip = make_zip({"independent-verification-result.json": self.verifier_bytes})
-        self.api.downloads = {701: collector_zip, 702: verifier_zip}
+        self.api.downloads.update({701: collector_zip, 702: verifier_zip})
         self.api.artifacts = [
             {
                 "id": 701, "name": "verifier-evidence-123", "expired": False,
