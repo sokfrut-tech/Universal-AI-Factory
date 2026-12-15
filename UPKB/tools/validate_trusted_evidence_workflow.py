@@ -125,6 +125,13 @@ def validate_trusted_evidence_workflow(text: str) -> list[str]:
         and "github.event.workflow_run.head_repository.full_name == github.event.repository.full_name" in collect
     ):
         errors.append("collect job must require successful same-repository source runs")
+    if '--artifact-name "$REPORT_ARTIFACT_NAME"' not in collect:
+        errors.append("collector must require and hash the source semantic-test artifact")
+    if (
+        'REPORT_ARTIFACT_NAME="upkb-semantic-test-reports"' not in collect
+        or 'REPORT_ARTIFACT_NAME="factory-semantic-test-reports"' not in collect
+    ):
+        errors.append("collector semantic artifact names differ from the reviewed source workflow map")
 
     verify = blocks.get("verify") or ""
     if not re.search(r"(?m)^\s{4}needs:\s*collect\s*$", verify):
