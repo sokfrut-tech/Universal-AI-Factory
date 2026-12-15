@@ -106,18 +106,18 @@ class TrustedEvidenceWorkflowPolicyTests(unittest.TestCase):
         )
         self.assertTrue(validate_trusted_evidence_workflow(bad))
 
-    def test_rejects_observer_that_does_not_require_semantic_report_artifact(self):
-        bad = self.text.replace(
-            '--artifact-name "$REPORT_ARTIFACT_NAME"',
-            "",
-            1,
-        )
+    def test_rejects_collector_without_required_source_job_binding(self):
+        bad = self.text.replace('--require-job "$REQUIRED_JOB"', "", 1)
         self.assertTrue(validate_trusted_evidence_workflow(bad))
 
-    def test_rejects_unreviewed_source_semantic_artifact_name(self):
+    def test_rejects_missing_core_tests_source_job_mapping(self):
+        bad = self.text.replace('REQUIRED_JOB="core-tests"', 'REQUIRED_JOB="validate"', 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_artifact_based_semantic_report_retrieval(self):
         bad = self.text.replace(
-            'REPORT_ARTIFACT_NAME="factory-semantic-test-reports"',
-            'REPORT_ARTIFACT_NAME="unreviewed-report"',
+            '--output "$RUNNER_TEMP/verifier-run-evidence.json"',
+            '--artifact-name "$REPORT_ARTIFACT_NAME" --output "$RUNNER_TEMP/verifier-run-evidence.json"',
             1,
         )
         self.assertTrue(validate_trusted_evidence_workflow(bad))
