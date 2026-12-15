@@ -22,6 +22,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenario", default="delayed_direct_effect", help="E0 synthetic scenario")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
     parser.add_argument(
+        "--base-commit",
+        help="Explicit 40-character base SHA (required for v2)",
+    )
+    parser.add_argument(
+        "--tested-commit",
+        help="Explicit 40-character tested checkout SHA (required for v2)",
+    )
+    parser.add_argument(
         "--evidence-mode",
         choices=("v1", "v2"),
         default="v1",
@@ -42,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             scenario_name=args.scenario,
             seed=args.seed,
+            base_commit=args.base_commit,
+            tested_commit=args.tested_commit,
             evidence_mode=args.evidence_mode,
             observer_run_id=args.observer_run_id,
         )
