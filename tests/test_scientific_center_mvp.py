@@ -114,6 +114,7 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         res = run_scientific_center_mvp(cfg)
         self.assertEqual(res.status, "completed")
         self.assertEqual(res.verification_audit, "v1_verified")
+        self.assertEqual(res.evidence_contract, "factory.task-verification@1")
         self.assertFalse(res.degraded)
         self.assertGreater(res.hits_count, 0)
         self.assertEqual(sum(res.split_counts), sum(json.loads(res.report_json_path.read_text(encoding="utf-8"))["experiment_result"]["split_counts"]))
@@ -284,6 +285,7 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         summary = json.loads(proc.stdout)
         self.assertEqual(summary["status"], "completed")
         self.assertEqual(summary["verification_audit"], "v1_verified")
+        self.assertEqual(summary["evidence_contract"], "factory.task-verification@1")
         self.assertTrue((cli_out / "task_ledger.jsonl").is_file())
 
 
@@ -427,6 +429,7 @@ class ScientificCenterPipelineTests(unittest.TestCase):
 
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.verification_audit, "v2_verified")
+        self.assertEqual(result.evidence_contract, "factory.task-verification@2")
         self.assertEqual(calls, ["task.verification_passed", "task.completed"])
         consume.assert_called_once_with(
             api_sentinel,
