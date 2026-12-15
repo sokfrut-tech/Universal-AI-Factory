@@ -260,6 +260,7 @@ class TrustedContextBuilderTests(unittest.TestCase):
             "independent-verification-result.json":
                 (json.dumps(altered) + "\n").encode("utf-8")
         })
+        self.api.artifacts[1]["digest"] = "sha256:" + hashlib.sha256(self.api.downloads[702]).hexdigest()
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
