@@ -153,3 +153,12 @@ Receipt JSON читается только после bounded ZIP проверк
 Полученный VerificationContextV2 строится из повторно рассчитанных полей; task VerificationContext обязан совпадать с repository/base/tested checkout commit. append_verified_task_evidence_v2 сравнивает независимую часть task payload с свежим verifier result и делегирует append_event; при task.completed контекст заново собирается и передаётся для повторной проверки предыдущего v2 verification под lock.
 
 **Граница:** адаптер read-only к GitHub, но явно выполняет локальную ledger append операцию только когда его вызывает координатор. Он не подключён к существующему production dispatcher, не запускает provider и не включает v2 глобально. Все старые режимы и журналы остаются прежними.
+
+
+## Trusted Evidence Observer Workflow — static security contract
+
+Добавлен pure/offline validator tools/validate_trusted_evidence_workflow.py и 12 негативных/положительных регрессионных тестов в tests/test_trusted_evidence_workflow_security.py. Они закрепляют allowlist двух source workflows, completed workflow_run trigger, только actions:read / contents:read, отсутствие pull_request_target/write/id-token и произвольных secrets, три отдельные ubuntu jobs с ограниченным timeout, checkout только default_branch с persist-credentials:false, строгие job dependencies и отсутствие checkout/исполнения source PR.
+
+Context job теперь явно запускается только при `workflow_run.event == 'pull_request'`; collector и verifier остаются доступными для push metadata. Это нужно потому, что Task Evidence v2 требует явный PR base SHA; для push base commit не угадывается.
+
+Ограничение: статический policy validator — это regression guard для reviewed YAML-инвариантов, а не полноценный YAML parser или GitHub Actions supply-chain attestation. Сторонние actions пока всё ещё адресуются version tags; immutable SHA pinning нужно выполнять отдельным проверенным изменением.
