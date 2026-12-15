@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
+import re
+from urllib.parse import unquote, urlsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -88,9 +89,38 @@ def validate_task_evidence(
         ):
             errors.append(f"checks[{index}]: evidence URI host or scheme is not trusted")
             continue
+
+        # Evidence links are identifiers, not signed download URLs. Reject
+        # query strings and fragments so credentials cannot be smuggled into
+        # the append-only verification record and hashes remain canonical.
+        raw_uri = check["evidence"]["uri"]
+        if "?" in raw_uri.split("#", 1)[0] or uri.query:
+            errors.append(f"checks[{index}]: evidence URI query is not allowed")
+            continue
+        if "#" in raw_uri or uri.fragment:
+            errors.append(f"checks[{index}]: evidence URI fragment is not allowed")
+            continue
+
+        # Decode repeatedly for validation so nested percent-encoding cannot
+        # conceal separators or dot segments. The decoded value is never used
+        # as a fetch destination. Residual percent escapes fail closed.
+        decoded_path = uri.path
+        for _ in range(4):
+            next_path = unquote(decoded_path)
+            if next_path == decoded_path:
+                break
+            decoded_path = next_path
+        if (
+            "%" in decoded_path
+            or "\\" in decoded_path
+            or any(part in (".", "..") for part in decoded_path.split("/"))
+        ):
+            errors.append(f"checks[{index}]: evidence URI path contains encoded separators or traversal")
+            continue
+
         if host == "github.com":
             expected_path = "/" + expected_repository
-            if not uri.path.startswith(expected_path + "/"):
+            if not decoded_path.startswith(expected_path + "/"):
                 errors.append(f"checks[{index}]: GitHub evidence path does not match expected repository")
 
     missing = required_check_ids - seen
