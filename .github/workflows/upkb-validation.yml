@@ -25,6 +25,8 @@ jobs:
         run: python UPKB/tools/validate_upkb.py
       - name: Build context packets for all checkpointed projects
         run: python UPKB/tools/build_context.py --all-checkpointed --output-dir "$RUNNER_TEMP/upkb-context"
+      - name: Validate context trust manifests before agent consumption
+        run: python UPKB/tools/validate_context_trust.py "$RUNNER_TEMP/upkb-context"
       - name: Run negative and positive schema and context contract tests
         run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
       - name: Run local Ollama worker mock-transport contracts
