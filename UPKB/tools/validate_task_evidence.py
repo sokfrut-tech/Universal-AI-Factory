@@ -93,20 +93,27 @@ def validate_task_evidence(
         # Evidence links are identifiers, not signed download URLs. Reject
         # query strings and fragments so credentials cannot be smuggled into
         # the append-only verification record and hashes remain canonical.
-        if uri.query:
+        raw_uri = check["evidence"]["uri"]
+        if "?" in raw_uri.split("#", 1)[0] or uri.query:
             errors.append(f"checks[{index}]: evidence URI query is not allowed")
             continue
-        if uri.fragment:
+        if "#" in raw_uri or uri.fragment:
             errors.append(f"checks[{index}]: evidence URI fragment is not allowed")
             continue
 
-        # URL parsers preserve percent-encoded path bytes. Decode only for
-        # validation; never use the decoded path as a fetch destination.
-        decoded_path = unquote(uri.path)
+        # Decode repeatedly for validation so nested percent-encoding cannot
+        # conceal separators or dot segments. The decoded value is never used
+        # as a fetch destination. Residual percent escapes fail closed.
+        decoded_path = uri.path
+        for _ in range(4):
+            next_path = unquote(decoded_path)
+            if next_path == decoded_path:
+                break
+            decoded_path = next_path
         if (
-            "\\" in decoded_path
+            "%" in decoded_path
+            or "\\" in decoded_path
             or any(part in (".", "..") for part in decoded_path.split("/"))
-            or re.search(r"%(?:2f|5c)", uri.path, re.IGNORECASE)
         ):
             errors.append(f"checks[{index}]: evidence URI path contains encoded separators or traversal")
             continue
