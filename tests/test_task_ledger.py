@@ -429,6 +429,27 @@ class TaskLedgerTests(unittest.TestCase):
             )
         self.assertEqual(read_ledger(self.path, TASK).status, "running")
 
+    def test_v2_context_defensively_copies_and_freezes_external_bindings(self):
+        external = self._v2_external_context()
+        ctx = VerificationContextV2(
+            task_context=self._v1_context(),
+            expected_independent_verification=external,
+        )
+        external["verifier_runner_id"] = 22
+        self.assertEqual(ctx.expected_independent_verification["verifier_runner_id"], 33)
+        snap = self.create_running()
+        snap = self.append(
+            "task.verification_passed", snap, 4,
+            payload=self._v2_payload(), verification_context_v2=ctx,
+        )
+        self.assertEqual(audit_verification_status(snap, ctx), "v2_verified")
+
+    def test_v2_context_mapping_cannot_be_mutated_after_construction(self):
+        ctx = self._v2_context()
+        with self.assertRaises(TypeError):
+            ctx.expected_independent_verification["verifier_runner_id"] = 22
+
+
     def test_v2_audit_with_wrong_context_reports_invalid(self):
         snap = self.create_running()
         snap = self.append(
