@@ -38,5 +38,7 @@ python -m scientific_center.cli --query "task ledger evidence gate" --project UN
 
 ## Boundaries
 
-- Zero external network calls, zero paid model/API usage, zero automatic writes to `UPKB` or downstream project repositories.
-- All outputs from `run_scientific_center_mvp` remain strictly scoped inside `output_dir`.
+- **Default v1 mode:** zero external network calls and zero paid model/API usage; no automatic writes to `UPKB` or downstream project repositories.
+- **Opt-in v2 mode:** requires an explicit observer run ID, explicit base/tested commit SHAs and read-only GitHub Actions credentials (or an injected read-only API client); it consumes trusted observer artifacts and writes only the local task ledger under the existing v2 gate.
+- V2 is not enabled by default and is not live until the trusted evidence observer workflow is present on the repository default branch.
+- All pipeline report and experiment outputs remain strictly scoped inside `output_dir`; the v2 coordinator's GitHub reads are external and separately controlled.
