@@ -484,6 +484,42 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
     if v1_errors:
         raise ValueError("Task Evidence Contract v1 validation failed: " + "; ".join(v1_errors))
 
+    evidence_contract = "factory.task-verification@1"
+    v2_evidence_payload: dict[str, Any] | None = None
+    trusted_v2_context = None
+    if config.evidence_mode == "v2":
+        assert evidence_api is not None
+        assert config.observer_run_id is not None
+        trusted_v2_context = consume_trusted_task_evidence_v2_context(
+            evidence_api,
+            repository=config.repository,
+            observer_run_id=config.observer_run_id,
+            task_context=v_ctx,
+        )
+        v2_evidence_payload = dict(v1_evidence_payload)
+        v2_evidence_payload["contract_version"] = 2
+        v2_evidence_payload["independent_verification"] = trusted_v2_context.independent_verification
+        validate_task_evidence_v2 = _load_validate_task_evidence_v2()
+        v2_errors = validate_task_evidence_v2(
+            v2_evidence_payload,
+            expected_task_id=safe_task_id,
+            expected_project_id=config.project_id,
+            expected_repository=config.repository,
+            expected_base_commit=base_commit,
+            expected_tested_commit=tested_commit,
+            expected_profile_id=config.profile_id,
+            required_check_ids={"federated-query", "e0-experiment", "critic-and-verifier-gates"},
+            allowed_evidence_hosts={"github.com"},
+            expected_independent_verification=dict(
+                trusted_v2_context.verification_context.expected_independent_verification
+            ),
+        )
+        if v2_errors:
+            raise ValueError(
+                "Task Evidence Contract v2 validation failed: " + "; ".join(v2_errors)
+            )
+        evidence_contract = "factory.task-verification@2"
+
     # Stage 7: Write final reports
     report_obj = {
         "schema_version": "1.0.0",
