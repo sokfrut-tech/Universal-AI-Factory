@@ -77,7 +77,20 @@ class JUnitReportResult(unittest.TestResult):
         kind: str | None = None,
     ) -> None:
         record = self._active.get(id(test))
-        if record is not None:
+        if record is None:
+            # Module/class fixture failures may be reported through unittest's
+            # _ErrorHolder without a preceding startTest callback.
+            classname, name = self._identity(test)
+            record = {
+                "classname": classname,
+                "name": name,
+                "status": status,
+                "duration": 0.0,
+                "kind": kind,
+            }
+            self.records.append(record)
+            self._active[id(test)] = record
+        else:
             record["status"] = status
             record["kind"] = kind
 
