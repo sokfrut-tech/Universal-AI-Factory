@@ -161,4 +161,17 @@ Receipt JSON читается только после bounded ZIP проверк
 
 Context job теперь явно запускается только при `workflow_run.event == 'pull_request'`; collector и verifier остаются доступными для push metadata. Это нужно потому, что Task Evidence v2 требует явный PR base SHA; для push base commit не угадывается.
 
-Ограничение: статический policy validator — это regression guard для reviewed YAML-инвариантов, а не полноценный YAML parser или GitHub Actions supply-chain attestation. Сторонние actions пока всё ещё адресуются version tags; immutable SHA pinning нужно выполнять отдельным проверенным изменением.
+Ограничение: статический policy validator — это regression guard для reviewed YAML-инвариантов, а не полноценный YAML parser или GitHub Actions supply-chain attestation. Сторонние actions privileged observer закреплены на immutable commit SHA; точные ревизии и проверки описаны выше в Trusted Evidence Workflow Security Contract.
+
+
+## Independent semantic test evidence — 2026-12-15
+
+Source workflows publish secret-free JUnit summaries:
+- Factory Core: factory_runner/Scientific Center, Event Intelligence E0, UPKB contract suites.
+- UPKB validation: UPKB contract and local Ollama worker mock-transport suites.
+
+UPKB/tools/run_unittest_report.py emits only test identities, statuses, durations and aggregate counters. It omits assertion values, tracebacks, test output and environment variables. The privileged trusted observer requests one exact source artifact per workflow; its collector hashes the ZIP/member bytes and its separate verifier downloads the artifact again, compares hashes and parses only the reviewed JUnit file set in memory.
+
+The verifier rejects missing/expired/cross-run artifacts, digest mismatch, unexpected/missing files, unsafe ZIP entries, DTD/entity declarations, malformed XML, inconsistent counters, duplicate testcase identities, failures/errors/skips and counts below the reviewed minimum. ZIP/XML payloads are never extracted or executed.
+
+**Trust limitation:** JUnit is a structured report, not a proof of the truth or adequacy of the tests. The PR under test can still modify test code or its report generator. The verifier reports JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED; GitHub runner IDs also remain platform-reported rather than cryptographically attested.
