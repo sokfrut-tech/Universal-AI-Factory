@@ -8,18 +8,18 @@ cryptographic runner attestation or prove the adequacy/truth of test code.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import gzip
 import hashlib
 import json
 import os
 import re
-import stat
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -453,7 +453,7 @@ def _extract_junit_reports_from_job_logs(
         encoded = "".join(found[index] for index in range(1, expected_chunks + 1))
         try:
             compressed = base64.b64decode(encoded, validate=True)
-        except (ValueError, base64.binascii.Error):
+        except (ValueError, binascii.Error):
             raise IndependentVerificationError(f"JUnit report {name!r} has invalid Base64 chunks") from None
         try:
             with gzip.GzipFile(fileobj=BytesIO(compressed), mode="rb") as stream:
@@ -676,10 +676,9 @@ def verify_collected_evidence(
     if len(set(runner_ids)) != 3:
         raise IndependentVerificationError("source executor, collector and verifier share a platform runner ID")
 
-    semantic_tests = _verify_semantic_test_artifacts(
+    semantic_tests = _verify_semantic_test_logs(
         api,
-        source_run_id,
-        evidence,
+        required_matches[0],
         required_source_job,
     )
 
@@ -710,7 +709,7 @@ def verify_collected_evidence(
             "source_job_inventory": True,
             "collector_report_against_fresh_api": True,
             "observer_job_metadata": True,
-            "semantic_test_artifact_integrity": True,
+            "source_job_log_integrity": True,
             "junit_report_summaries": True,
         },
         "semantic_tests": semantic_tests,
