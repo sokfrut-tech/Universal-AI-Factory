@@ -240,7 +240,10 @@ def audit_verification_status(
     for event in reversed(snapshot.events):
         if event.event_type == "task.verification_passed":
             if _claims_v2_verification(event.payload):
-                if not _is_v2_verification_shape(event.payload) or verification_context_v2 is None:
+                if (
+                    not _is_v2_verification_shape(event.payload)
+                    or not isinstance(verification_context_v2, VerificationContextV2)
+                ):
                     return "verification_unproven"
                 errors = _validate_v2_evidence_payload(
                     event.payload, event.task_id, verification_context_v2
