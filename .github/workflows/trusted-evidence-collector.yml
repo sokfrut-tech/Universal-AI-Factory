@@ -1,0 +1,56 @@
+name: Trusted GitHub Actions Evidence Collector
+
+on:
+  workflow_run:
+    workflows:
+      - "UPKB validation"
+      - "Factory Core & Scientific Center Tests"
+    types: [completed]
+
+# This workflow runs from the default branch after an upstream workflow ends.
+# It must never check out or execute code from the source PR.
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  collect:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.event.repository.full_name
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the trusted default branch only
+        uses: actions/checkout@v4
+        with:
+          ref: \${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Collect and cross-check source run metadata
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          SOURCE_WORKFLOW_NAME: \${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_WORKFLOW_NAME" in
+            "UPKB validation") REQUIRED_JOB="validate" ;;
+            "Factory Core & Scientific Center Tests") REQUIRED_JOB="core-tests" ;;
+            *) echo "Unsupported source workflow" >&2; exit 2 ;;
+          esac
+          python UPKB/tools/collect_github_actions_evidence.py \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --repository "$GITHUB_REPOSITORY" \
+            --require-job "$REQUIRED_JOB" \
+            --output "$RUNNER_TEMP/verifier-run-evidence.json"
+      - name: Upload collected evidence report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verifier-evidence-\${{ github.event.workflow_run.id }}
+          path: \${{ runner.temp }}/verifier-run-evidence.json
+          if-no-files-found: warn
+          retention-days: 30
