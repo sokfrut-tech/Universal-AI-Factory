@@ -11,7 +11,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from factory_runner.task_ledger import audit_verification_status, read_ledger
+from factory_runner.task_ledger import (
+    GENESIS_HASH,
+    VerificationContext,
+    VerificationContextV2,
+    append_event,
+    audit_verification_status,
+    read_ledger,
+)
+from factory_runner.task_evidence_v2_coordinator import TrustedTaskEvidenceV2
 from scientific_center import (
     FederatedQueryEngine,
     PipelineConfig,
@@ -277,6 +285,178 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         self.assertEqual(summary["status"], "completed")
         self.assertEqual(summary["verification_audit"], "v1_verified")
         self.assertTrue((cli_out / "task_ledger.jsonl").is_file())
+
+
+    def _v2_trusted_fixture(self):
+        base_sha = "1" * 40
+        tested_sha = "2" * 40
+        source_sha = "3" * 40
+        report_sha = "d" * 64
+        report_uri = "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/900"
+        task_context = VerificationContext(
+            project_id="UNIVERSAL_AI_FACTORY",
+            repository="sokfrut-tech/Universal-AI-Factory",
+            base_commit=base_sha,
+            tested_commit=tested_sha,
+            profile_id="scientific-center-mvp@v1",
+            required_check_ids=frozenset({
+                "federated-query", "e0-experiment", "critic-and-verifier-gates"
+            }),
+            allowed_evidence_hosts=frozenset({"github.com"}),
+        )
+        expected = {
+            "source_run_id": 123,
+            "observer_run_id": 900,
+            "source_job_id": 301,
+            "collector_job_id": 401,
+            "verifier_job_id": 402,
+            "source_commit_sha": source_sha,
+            "checked_out_commit_sha": tested_sha,
+            "base_commit_sha": base_sha,
+            "required_source_job": "core-tests",
+            "source_runner_id": 11,
+            "collector_runner_id": 22,
+            "verifier_runner_id": 33,
+            "report_sha256": report_sha,
+            "report_uri": report_uri,
+        }
+        result = {
+            "contract": "factory.independent-verification-result",
+            "contract_version": 1,
+            "verification_status": "PASS",
+            "verification_class": "PLATFORM_METADATA_RECHECK_AND_RUNNER_SEPARATION",
+            "verified_at": "2026-12-15T18:00:00Z",
+            "repository": task_context.repository,
+            "source_run_id": 123,
+            "observer_run_id": 900,
+            "source_commit_sha": source_sha,
+            "checked_out_commit_sha": tested_sha,
+            "base_commit_sha": base_sha,
+            "required_source_job": "core-tests",
+            "runner_separation": {
+                "source_job_id": 301,
+                "source_runner_id": 11,
+                "collector_job_id": 401,
+                "collector_runner_id": 22,
+                "verifier_job_id": 402,
+                "verifier_runner_id": 33,
+                "distinct_platform_runner_ids": True,
+            },
+            "rechecked": {
+                "source_run_metadata": True,
+                "source_job_inventory": True,
+                "collector_report_against_fresh_api": True,
+                "observer_job_metadata": True,
+            },
+            "trust_limitations": {
+                "runner_identity": "GITHUB_PLATFORM_REPORTED; NOT_CRYPTOGRAPHICALLY_ATTESTED",
+                "process_separation": "DISTINCT_RUNNER_IDS_REPORTED_BY_GITHUB",
+                "test_semantics": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE",
+                "api_source": "GITHUB_ACTIONS_REST_API_OVER_HTTPS",
+                "artifact_content_truth": "NOT_PROVEN_BY_SHA256",
+            },
+        }
+        independent = {
+            "result": result,
+            "evidence": {
+                "kind": "artifact",
+                "uri": report_uri,
+                "sha256": report_sha,
+            },
+        }
+        context_v2 = VerificationContextV2(
+            task_context=task_context,
+            expected_independent_verification=expected,
+        )
+        trusted = TrustedTaskEvidenceV2(
+            verification_context=context_v2,
+            independent_verification=independent,
+            observer_run_id=900,
+            source_run_id=123,
+            context_artifact_id=701,
+            context_artifact_sha256="e" * 64,
+        )
+        return task_context, trusted
+
+    def test_scientific_center_v2_mode_routes_verification_and_completion_through_context_gate(self):
+        task_context, trusted = self._v2_trusted_fixture()
+        api_sentinel = object()
+        cfg = PipelineConfig(
+            query="task ledger evidence gate",
+            project_id="UNIVERSAL_AI_FACTORY",
+            upkb_root=UPKB_ROOT,
+            output_dir=self.out_dir,
+            base_commit="1" * 40,
+            tested_commit="2" * 40,
+            seed=77,
+            evidence_mode="v2",
+            observer_run_id=900,
+            github_actions_api=api_sentinel,
+        )
+        calls = []
+
+        def fake_append(api, **kwargs):
+            calls.append(kwargs["event_type"])
+            self.assertIs(api, api_sentinel)
+            self.assertEqual(kwargs["task_context"], task_context)
+            return append_event(
+                kwargs["ledger_path"],
+                task_id=kwargs["task_id"],
+                actor=kwargs["actor"],
+                event_type=kwargs["event_type"],
+                payload=kwargs["payload"],
+                expected_head=kwargs["expected_head"],
+                event_id=kwargs["event_id"],
+                timestamp=kwargs["timestamp"],
+                verification_context_v2=trusted.verification_context,
+                require_v2_evidence=True,
+            )
+
+        with (
+            mock.patch(
+                "scientific_center.pipeline.consume_trusted_task_evidence_v2_context",
+                return_value=trusted,
+            ) as consume,
+            mock.patch(
+                "scientific_center.pipeline.append_verified_task_evidence_v2",
+                side_effect=fake_append,
+            ),
+        ):
+            result = run_scientific_center_mvp(cfg)
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.verification_audit, "v2_verified")
+        self.assertEqual(calls, ["task.verification_passed", "task.completed"])
+        consume.assert_called_once()
+        snap = read_ledger(result.ledger_path, result.task_id)
+        self.assertEqual(snap.status, "completed")
+        self.assertEqual(audit_verification_status(snap), "verification_unproven")
+        self.assertEqual(
+            audit_verification_status(snap, trusted.verification_context),
+            "v2_verified",
+        )
+        report = json.loads(result.report_json_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            report["verification"]["evidence_contract"],
+            "factory.task-verification@2",
+        )
+
+    def test_scientific_center_v2_mode_requires_observer_run_and_explicit_commits(self):
+        common = dict(
+            query="task ledger",
+            project_id="UNIVERSAL_AI_FACTORY",
+            upkb_root=UPKB_ROOT,
+            output_dir=self.out_dir,
+            evidence_mode="v2",
+            github_actions_api=object(),
+        )
+        with self.assertRaisesRegex(ValueError, "observer_run_id"):
+            run_scientific_center_mvp(PipelineConfig(**common))
+        with self.assertRaisesRegex(ValueError, "explicit base_commit and tested_commit"):
+            run_scientific_center_mvp(
+                PipelineConfig(**common, observer_run_id=900)
+            )
+        self.assertFalse((self.out_dir / "task_ledger.jsonl").exists())
 
 
 if __name__ == "__main__":
