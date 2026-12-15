@@ -30,7 +30,7 @@ def _block(text: str, name: str) -> str | None:
 
 
 def _top_permissions(text: str) -> dict[str, str] | None:
-    match = re.search(r"(?ms)^permissions:[ \t]*\n((?:^[ \t].*\n)*)", text)
+    match = re.search(r"(?m)^permissions:[ \t]*\n((?:^[ \t].*\n)*)", text)
     if not match:
         return None
     values: dict[str, str] = {}
@@ -44,7 +44,7 @@ def _top_permissions(text: str) -> dict[str, str] | None:
 
 
 def _job_permissions(block: str) -> dict[str, str] | None:
-    match = re.search(r"(?ms)^ {4}permissions:[ \t]*\n((?:^ {6}.*\n)*)", block)
+    match = re.search(r"(?m)^ {4}permissions:[ \t]*\n((?:^ {6}.*\n)*)", block)
     if not match:
         return {}
     values: dict[str, str] = {}
