@@ -521,3 +521,78 @@ Before downloading multi-gigabyte weights or changing Jarvis:
 - compare it with a non-JEPA visual/action-ranking baseline on the same held-out episodes.
 
 This creates a measurable seam between the research prototypes and the existing Factory without adding a second database, second orchestrator or parallel security system.
+
+
+## 10. Recursive self-improvement and autonomous research systems
+
+JEPA solves only part of the world-learning problem. A self-improving intelligence also needs a controlled mechanism to propose changes, run experiments, distinguish real gains from noise, preserve failed attempts and evolve its own workflow without rewriting its evaluator. This is a separate research axis from visual world modeling.
+
+### 10.1 Outerloop — strongest fit for evidence-backed code/model improvement
+
+- Official repository: https://github.com/outerloop-science/outerloop
+- Paper/project report: https://outerloop.science/
+- Code license: Apache-2.0.
+
+Outerloop runs an agent against a user's repository and benchmark. Its kernel independently re-measures candidate changes against the base tree at the same seed, rejects changes outside an explicit allowed-path scope, enforces run/GPU-hour budgets in code, records failed attempts, and opens a PR only when a measured improvement survives review. The README explicitly warns that the agent workspace is writable and therefore protects the benchmark, contract, roadmap and workflow files outside the allowed edit scope. Default PR integration remains human-reviewed.
+
+**Why it matters to this Factory:** this is directly aligned with our existing Critic Gate, Evidence Gate, task ledger and reviewed-PR promotion. The reusable idea is the outer measurement kernel, not replacing our current governance with another orchestrator. Before any adoption, compare its same-seed remeasurement, immutable benchmark boundary, run budget and report format with the current Event Intelligence E0 and task_ledger.
+
+### 10.2 ScienceEvolve — dual-loop research and workflow evolution
+
+- Official repository: https://github.com/OpenMOSS/ScienceEvolve
+- Paper: https://arxiv.org/abs/2607.03863
+- Code license: MIT; inspect server, model and skill dependencies separately.
+
+ScienceEvolve separates a **task loop** (execute, receive feedback, improve the method, repeat) from a **process loop** (review results and change agent roles, tools, routing or workflow). It has a TypeScript SDK/CLI and optional web/server entry, workflow search trees, gates, handoffs, tool permissions and interruption recovery. The README describes 875 research methods across 12 areas and a library of example workflows; these are project-maintainer claims, not independently audited scientific coverage.
+
+**Factory use:** useful reference for evolving research workflows and skills without changing the research evidence authority. A workflow proposal should be treated as an untrusted candidate, validated against schema, permission and frozen task-evaluation contracts before application.
+
+### 10.3 CLADE — evolutionary ML research over a lineage graph
+
+- Official repository: https://github.com/Erutaner/CLADE
+- Code license: MIT.
+
+CLADE represents candidate model/experiment lineages as a directed acyclic graph, supports branching and recombination, propagates evidence from successes and failures, and explores both incremental changes and different paradigms. Its README reports real long-horizon runs but also explicitly warns about high token consumption, limited scale validation (below 7B models and fewer than 16 GPUs in the described tests) and work-in-progress reliability.
+
+**Factory use:** the lineage graph and preservation of non-winning candidates are useful concepts for Evolution Lab. Do not copy its autonomous engine or assume its reported industrial gains are independently verified. Resource use and deadlock risk make it unsuitable as an always-on, unbounded loop.
+
+### 10.4 Agent0 / Agent0-VL — self-generated curricula and verifier feedback
+
+- Official repository: https://github.com/aiming-lab/Agent0
+- Papers: https://arxiv.org/abs/2511.16043 and https://arxiv.org/abs/2511.19900
+- Code license: Apache-2.0.
+
+Agent0 pairs a curriculum generator with an executor that solves increasingly difficult self-generated tasks using tools. Agent0-VL extends this with visual reasoning and a solver/verifier loop. The project reports reasoning and visual benchmark gains, but the inspected system is a research training framework around Qwen3 8B-class models, not a lightweight runtime component for OPPO.
+
+**Factory use:** a task generator can produce adversarial/fresh evaluation tasks, but it must not grade its own work alone. Use the independent verifier, held-out tests and negative controls as the authoritative score.
+
+### 10.5 Darwin Gödel Machine and CodeEvolve — open-ended candidate generation
+
+- Darwin Gödel Machine paper: https://arxiv.org/abs/2505.22954
+- CodeEvolve paper: https://arxiv.org/abs/2510.14150
+
+DGM evolves an archive of agents by sampling a prior agent, proposing a code modification and empirically evaluating the offspring. CodeEvolve applies population-based evolutionary search and crossover to algorithm implementations. These approaches are useful for broad exploration but amplify selection bias and benchmark gaming unless an outer evaluation kernel is independent and protected.
+
+**Factory use:** borrow candidate diversity, branching and preservation of failed lineages. Keep the evaluator, evidence schemas, security policy and merge gates outside the writable search space.
+
+### 10.6 Combined architecture: three learning loops plus one immutable outer gate
+
+1. **World loop:** JEPA/WAM predicts state transitions and compares them with observations.
+2. **Decision loop:** D-JEPA/SelfWAM-style feedback learns which predicted outcomes lead to successful actions.
+3. **Reasoning/process loop:** StepJEPA-style latent reasoning and ScienceEvolve-style workflow evolution improve how tasks are decomposed and solved.
+4. **Outer verification kernel:** Outerloop-style independent measurement, immutable evaluator, budgets, provenance, Critic/Evidence/Verifier and reviewed PR promotion.
+
+No inner loop can rewrite or weaken the outer gate. The candidate agent may propose changes to its own model, skills, prompts, adapters or workflow, but only in a scoped branch. The benchmark definition, scoring code, data split, permission policy and provenance recorder are protected inputs. Failed attempts remain in the archive and do not disappear when a better candidate is found.
+
+### 10.7 Priority for the existing Factory
+
+| System | Reusable idea | Adoption decision |
+|---|---|---|
+| Outerloop | Same-seed independent measurement, scope contract, hard budgets, failed-attempt reports | Highest-priority design comparison with existing Critic/Evidence Gate |
+| ScienceEvolve | Task loop + process loop, workflow gates and durable recovery | Study for research-workflow evolution; avoid second orchestrator |
+| CLADE | DAG lineage, branch/recombine, explore alternative paradigms | Borrow data model concepts; do not adopt unbounded runtime |
+| Agent0 / Agent0-VL | Self-generated curriculum and solver/verifier interaction | Offline benchmark/task-generation research only |
+| Darwin Gödel Machine / CodeEvolve | Diverse offspring and open-ended search | Candidate generation only; require protected external scoring |
+
+The intended result is not unrestricted recursive self-modification. It is **bounded empirical self-improvement**: propose → isolate → execute → independently measure → verify → record → review → promote. This fits the existing Factory architecture better than a second self-improving agent framework.
+
