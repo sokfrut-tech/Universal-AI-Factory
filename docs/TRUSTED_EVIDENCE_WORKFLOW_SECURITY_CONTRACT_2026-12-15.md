@@ -10,25 +10,24 @@ UPKB/tools/validate_trusted_evidence_workflow.py statically checks the workflow_
 - top-level permissions limited to actions: read and contents: read;
 - no pull_request_target, write permissions, id-token permission, or non-GITHUB_TOKEN secret reference;
 - three named jobs (collect, verify, context) using separate ubuntu-latest jobs with bounded timeouts;
-- one default-branch checkout per job with persisted credentials disabled;
-- collect only accepts successful same-repository source workflow runs;
-- collector requires one exact semantic report artifact selected by source workflow:
-  - UPKB validation -> upkb-semantic-test-reports;
-  - Factory Core & Scientific Center Tests -> factory-semantic-test-reports;
+- one default-branch checkout per job with persisted Git credentials disabled;
+- collect only accepts successful same-repository source workflow runs and pins the required source job;
 - verify depends on successful collection;
 - context depends on successful verification and is restricted to pull_request source events because Task Evidence v2 needs source/base/checkout commit bindings;
-- each job uploads a run-scoped artifact; verify downloads the collector report from the current observer run;
+- each observer job uploads its own small run-scoped JSON receipt; verify downloads the collector receipt and context builder consumes collector/verifier receipts from that observer run;
 - no source-run head SHA checkout, dynamic eval/exec, source repository clone URL, workflow dispatch, PR merge, or arbitrary package requirements.
 
-## Source test report contract
+## Source JUnit report transport
 
-The two source workflows now publish bounded machine-readable JUnit summaries. Python unittest suites use UPKB/tools/run_unittest_report.py, which emits test identities, outcomes and durations but not tracebacks, assertion values, captured stdout/stderr or environment variables. Pytest emits its JUnit XML for the Event Intelligence E0 suite.
+The two source workflows no longer upload JUnit artifacts. Python unittest suites use UPKB/tools/run_unittest_report.py; pytest writes its standard JUnit file for Event Intelligence E0. UPKB/tools/emit_junit_logs.py compresses each approved report and emits bounded UAI_JUNIT_LOG_V1 chunks into the required source job's ordinary text log.
 
-The independent verifier downloads and inspects these exact reports:
+The independent verifier downloads only the exact required source job logs via the GitHub Actions REST API. It reconstructs the approved report set, verifies each SHA-256, exact byte size and chunk sequence, then parses JUnit in memory. It rejects missing/extra markers, malformed chunk sequences, invalid Base64/gzip, DTD/entity declarations, malformed XML, inconsistent counters, duplicate testcase identities, failures, errors, skips and counts below reviewed minima.
+
+The required report sets are:
 - validate: upkb-contract-tests.xml (minimum 100 tests) and worker-contract-tests.xml (minimum 5);
 - core-tests: factory-core-tests.xml (minimum 50), event-intelligence-e0.xml (minimum 10), and upkb-contract-tests.xml (minimum 100).
 
-It rejects absent/ambiguous/expired/cross-run artifacts, digest mismatch, unsafe ZIP members, DTD/entity declarations, malformed XML, inconsistent suite/root counters, duplicate testcase identities, unexpected/missing reports, failures, errors, skipped tests and counts below the reviewed minimum. ZIPs and XML are read in memory and never extracted or executed.
+Source CI no longer consumes Actions artifact storage for these JUnit summaries. The trusted observer still uses its own three small JSON artifacts for the collector, verifier and context receipts.
 
 ## Why context is PR-only
 
