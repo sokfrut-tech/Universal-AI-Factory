@@ -308,14 +308,14 @@ class TaskLedgerTests(unittest.TestCase):
                         "source_job_inventory": True,
                         "collector_report_against_fresh_api": True,
                         "observer_job_metadata": True,
-                        "semantic_test_artifact_integrity": True,
+                        "source_job_log_integrity": True,
                         "junit_report_summaries": True,
                     },
                     "semantic_tests": {
-                        "artifact_id": 401,
-                        "artifact_name": "upkb-semantic-test-reports",
-                        "artifact_zip_sha256": "e" * 64,
-                        "github_digest_present": True,
+                        "source_job_id": 301,
+                        "source_job_runner_id": 11,
+                        "source_job_logs_sha256": "e" * 64,
+                        "transport": "GITHUB_ACTIONS_JOB_LOGS_API",
                         "reports": [
                             {
                                 "path": "upkb-contract-tests.xml",
