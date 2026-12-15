@@ -98,6 +98,11 @@ class VerifierRunManifestTests(unittest.TestCase):
             "expected_base_commit": BASE_COMMIT,
             "expected_tested_commit": TESTED_COMMIT,
             "expected_source_tree_sha256": TREE_DIGEST,
+            "expected_profile_id": "factory-core@v1",
+            "expected_executor_principal_id": "executor-process",
+            "expected_executor_trust_domain_id": "executor-job",
+            "expected_verifier_principal_id": "verifier-process",
+            "expected_verifier_trust_domain_id": "verifier-job",
             "expected_artifact_digests": {"source-bundle": ARTIFACT_DIGEST},
             "required_check_ids": {"unit-tests"},
             "allowed_evidence_hosts": HOSTS,
@@ -134,6 +139,20 @@ class VerifierRunManifestTests(unittest.TestCase):
             with self.subTest(field=field):
                 manifest = self.valid_manifest()
                 manifest[field] = value
+                self.assertTrue(self.validate(manifest))
+
+    def test_profile_and_principal_bindings_must_match_trusted_context(self):
+        mutations = (
+            ("profile", lambda item: item.update(profile_id="other-profile")),
+            ("executor principal", lambda item: item["executor"].update(principal_id="forged-executor")),
+            ("executor trust domain", lambda item: item["executor"].update(trust_domain_id="forged-domain")),
+            ("verifier principal", lambda item: item["verifier"].update(principal_id="forged-verifier")),
+            ("verifier trust domain", lambda item: item["verifier"].update(trust_domain_id="forged-verifier-domain")),
+        )
+        for label, mutate in mutations:
+            with self.subTest(binding=label):
+                manifest = self.valid_manifest()
+                mutate(manifest)
                 self.assertTrue(self.validate(manifest))
 
     def test_declared_artifact_digest_must_match_trusted_digest(self):
