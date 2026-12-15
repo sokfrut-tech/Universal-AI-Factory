@@ -1,0 +1,97 @@
+"""Static regression tests for the trusted workflow_run observer policy."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "UPKB" / "tools"
+sys.path.insert(0, str(TOOLS))
+
+from validate_trusted_evidence_workflow import (  # noqa: E402
+    validate_trusted_evidence_workflow,
+)
+
+WORKFLOW = ROOT / ".github" / "workflows" / "trusted-evidence-collector.yml"
+
+
+class TrustedEvidenceWorkflowPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_current_observer_workflow_satisfies_policy(self):
+        self.assertEqual([], validate_trusted_evidence_workflow(self.text))
+
+    def test_rejects_writable_global_permissions(self):
+        bad = self.text.replace("  contents: read", "  contents: write", 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_additional_privileged_permission(self):
+        bad = self.text.replace(
+            "  contents: read",
+            "  contents: read\n  id-token: write",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_pull_request_target_trigger(self):
+        bad = self.text.replace("on:\n", "on:\n  pull_request_target:\n", 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_unreviewed_source_workflow(self):
+        bad = self.text.replace(
+            '"UPKB validation"',
+            '"Unreviewed workflow"',
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_checkout_of_source_commit(self):
+        bad = self.text.replace(
+            "ref: ${{ github.event.repository.default_branch }}",
+            "ref: ${{ github.event.workflow_run.head_sha }}",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_persisted_checkout_credentials(self):
+        bad = self.text.replace("persist-credentials: false", "persist-credentials: true", 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_missing_job_dependency(self):
+        bad = self.text.replace("    needs: collect", "    needs: context", 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_context_stage_for_push_events(self):
+        bad = self.text.replace(
+            " && github.event.workflow_run.event == 'pull_request'",
+            "",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_non_repository_token(self):
+        bad = self.text.replace(
+            "secrets.GITHUB_TOKEN",
+            "secrets.PRODUCTION_TOKEN",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_missing_timeout(self):
+        bad = self.text.replace("    timeout-minutes: 5\n", "", 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_dynamic_execution(self):
+        bad = self.text.replace(
+            "set -euo pipefail",
+            "set -euo pipefail\neval \"$UNTRUSTED\"",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+
+if __name__ == "__main__":
+    unittest.main()
