@@ -84,6 +84,28 @@ class TrustedEvidenceWorkflowPolicyTests(unittest.TestCase):
         bad = self.text.replace("    timeout-minutes: 5\n", "", 1)
         self.assertTrue(validate_trusted_evidence_workflow(bad))
 
+    def test_rejects_floating_major_action_tag(self):
+        pinned = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        bad = self.text.replace(pinned, "actions/checkout@v7", 1)
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_wrong_immutable_action_commit(self):
+        pinned = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+        bad = self.text.replace(
+            pinned,
+            "actions/setup-python@" + ("0" * 40),
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_unreviewed_third_party_action(self):
+        bad = self.text.replace(
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            "attacker/action@" + ("1" * 40),
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
     def test_rejects_dynamic_execution(self):
         bad = self.text.replace(
             "set -euo pipefail",
