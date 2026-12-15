@@ -1,0 +1,26 @@
+# Trusted Evidence Observer Workflow — static security contract
+
+**Status:** default-branch observer workflow guard; read-only policy.
+
+## Protected workflow properties
+
+UPKB/tools/validate_trusted_evidence_workflow.py statically checks the workflow_run observer file. The contract requires:
+
+- exactly two reviewed source workflow names and completed-event triggering;
+- top-level permissions limited to actions: read and contents: read;
+- no pull_request_target, write permissions, id-token permission, or non-GITHUB_TOKEN secret reference;
+- three named jobs (collect, verify, context) using separate ubuntu-latest jobs with bounded timeouts;
+- one default-branch checkout per job with persisted credentials disabled;
+- collect only accepts successful same-repository source workflow runs;
+- verify depends on successful collection;
+- context depends on successful verification and is restricted to pull_request source events because Task Evidence v2 needs source/base/checkout commit bindings;
+- each job uploads a run-scoped artifact; verify downloads the collector report from the current observer run;
+- no source-run head SHA checkout, dynamic eval/exec, source repository clone URL, workflow dispatch, PR merge, or arbitrary package requirements.
+
+## Why context is PR-only
+
+The collector and verifier can record GitHub metadata for other source events such as push. Task Evidence v2, however, requires an explicit PR base SHA as well as source and checked-out SHAs. A push event does not provide the same base binding. Rather than guessing a parent commit or reporting a false failure, the context stage is skipped for non-PR events. Collector/verifier metadata remains available.
+
+## Limits
+
+This is a static text-policy validator rather than a full YAML parser or GitHub Actions policy engine. It guards reviewed invariants and is not proof of action supply-chain integrity. Action references remain version tags in this change; pinning each third-party action to a reviewed immutable commit is a separate supply-chain hardening step.
