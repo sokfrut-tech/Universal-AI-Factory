@@ -43,6 +43,17 @@ hits = reader.search_project("UNIVERSAL_AI_FACTORY", "task evidence", limit=10)
 
 Scientific Center now has an optional, feature-flagged read-only adapter for this seam. It is disabled by default; existing JSON retrieval (sql_fts, vector_tfidf, graph_links) remains active and unchanged. Enable it only by setting PipelineConfig.sql_reader_enabled=True and PipelineConfig.sql_database_path to an existing migrated database. If the configured database is missing or unreadable, the SQL adapter is reported as degraded and JSON retrieval continues. SQL hits are merged into the existing RRF ranking, deduplicated against same-project JSON records, and project-scoped before scoring. The SQL hit's source_sha256 is a canonical row-snapshot fingerprint, not a hash of the SQLite database file (WAL sidecars may be present).
 
+## Verified backup and restore
+
+Use the online backup API so committed WAL content is included in a consistent snapshot:
+
+```bash
+python -m UPKB.SQL.backup backup --db ./data/upkb.sqlite --output ./backups/upkb.sqlite
+python -m UPKB.SQL.backup restore --backup ./backups/upkb.sqlite --db ./data/upkb-restored.sqlite
+```
+
+Both operations run SQLite `integrity_check` and `foreign_key_check`, require a recorded UPKB migration history, stage the output in the destination directory and publish it atomically. Restore never overwrites an existing destination unless `--overwrite` is supplied. The module does not run automatically and no production database is created by CI; tests use disposable temporary databases.
+
 ## Deliberate non-goals in v1
 - No automatic import of stale or unverified JSON records.
 - No automatic writes from agents or production workflows.
