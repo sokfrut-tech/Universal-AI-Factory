@@ -123,7 +123,7 @@ UPKB/tools/build_task_evidence_v2_context.py reads collector and verifier JSON r
 
 The resulting context records source/observer run IDs, source/collector/verifier job IDs and runner IDs, source/checkout/base SHAs, required source job, verifier job-log URI and report SHA-256. The context job emits its JSON receipt into its own plain-text log using UAI_JSON_LOG_V1. No source, observer or context Actions artifacts are required.
 
-The context stage runs only for pull-request source runs, where a source/base/checkout SHA binding is available. Push events remain observable by collector/verifier, but no base SHA is guessed.
+The context stage runs only for pull-request source runs, where a source/base/checkout SHA binding is available. Push events remain observable by collector/verifier, but no base SHA is guessed. GitHub also requires the `workflow_run` workflow file itself to exist on the default branch before the event can trigger it; see [GitHub's workflow_run event requirements](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run). The live observer can only be exercised after this trusted workflow is available on `main`; it is not activated from a Draft PR branch.
 
 ## Task Ledger opt-in Task Evidence v2 gate
 
