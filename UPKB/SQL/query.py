@@ -171,8 +171,7 @@ class ProjectKnowledgeReader:
         needle = query.strip()
         if not needle:
             raise ValueError("query must be non-empty")
-        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
+        pattern = needle.lower()
         results: list[dict[str, Any]] = []
         statements = (
             ("task", "task_id", "title", "description", "tasks"),
@@ -186,8 +185,8 @@ class ProjectKnowledgeReader:
                 rows = connection.execute(
                     f"SELECT {id_column} AS record_id, {first_column} AS title, "
                     f"{second_column} AS snippet FROM {table} "
-                    f"WHERE project_id=? AND ({first_column} LIKE ? ESCAPE '\\\\' "
-                    f"OR {second_column} LIKE ? ESCAPE '\\\\') LIMIT ?",
+                    f"WHERE project_id=? AND (instr(lower({first_column}), ?) > 0 "
+                    f"OR instr(lower({second_column}), ?) > 0) LIMIT ?",
                     (project_id, pattern, pattern, limit),
                 ).fetchall()
                 results.extend({
