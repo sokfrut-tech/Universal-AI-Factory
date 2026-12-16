@@ -1,12 +1,22 @@
 """Feature-flagged SQL retrieval tests for Scientific Center."""
 from __future__ import annotations
 
+import importlib.util
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from scientific_center.federated_query import FederatedQueryEngine, QueryRequest
+_MODULE_PATH = Path(__file__).resolve().parents[2] / "scientific_center" / "federated_query.py"
+_SPEC = importlib.util.spec_from_file_location("scientific_center_federated_query_test", _MODULE_PATH)
+if _SPEC is None or _SPEC.loader is None:
+    raise RuntimeError("Scientific Center federated query module is unavailable")
+_MODULE = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = _MODULE
+_SPEC.loader.exec_module(_MODULE)
+FederatedQueryEngine = _MODULE.FederatedQueryEngine
+QueryRequest = _MODULE.QueryRequest
 
 
 class ScientificCenterSqlAdapterTests(unittest.TestCase):
