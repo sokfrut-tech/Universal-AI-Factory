@@ -21,22 +21,28 @@ def _validate_database(path: str | Path) -> None:
     candidate = Path(path)
     if candidate.is_symlink() or not candidate.is_file():
         raise BackupError(f"database must be a regular non-symlink file: {candidate}")
-    connection = sqlite3.connect(f"{candidate.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
     try:
-        integrity = connection.execute("PRAGMA integrity_check").fetchone()
-        if not integrity or integrity[0] != "ok":
-            raise BackupError(f"SQLite integrity_check failed: {integrity[0] if integrity else 'no result'}")
-        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
-        if violations:
-            raise BackupError(f"SQLite foreign_key_check failed: {violations[:3]}")
-        exists = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
-        ).fetchone()
-        if not exists:
-            raise BackupError("UPKB schema_migrations table is missing")
-        migrations = connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
-        if migrations < 1:
-            raise BackupError("database has no recorded schema migrations")
+        connection = sqlite3.connect(f"{candidate.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+    except sqlite3.Error as exc:
+        raise BackupError(f"cannot open SQLite database: {exc}") from exc
+    try:
+        try:
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()
+            if not integrity or integrity[0] != "ok":
+                raise BackupError(f"SQLite integrity_check failed: {integrity[0] if integrity else 'no result'}")
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise BackupError(f"SQLite foreign_key_check failed: {violations[:3]}")
+            exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+            ).fetchone()
+            if not exists:
+                raise BackupError("UPKB schema_migrations table is missing")
+            migrations = connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+            if migrations < 1:
+                raise BackupError("database has no recorded schema migrations")
+        except sqlite3.Error as exc:
+            raise BackupError(f"SQLite validation failed: {exc}") from exc
     finally:
         connection.close()
 
