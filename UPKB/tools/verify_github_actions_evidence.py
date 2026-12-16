@@ -374,6 +374,7 @@ def _extract_junit_reports_from_job_logs(
                 marker=JUNIT_LOG_MARKER,
                 key=name,
                 max_raw_bytes=MAX_REPORT_BYTES,
+                allow_other_keys=True,
             )
         except JobLogTransportError as exc:
             raise IndependentVerificationError(f"JUnit report {name!r}: {exc}") from None
