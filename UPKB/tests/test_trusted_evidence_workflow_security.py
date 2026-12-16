@@ -122,6 +122,30 @@ class TrustedEvidenceWorkflowPolicyTests(unittest.TestCase):
         )
         self.assertTrue(validate_trusted_evidence_workflow(bad))
 
+    def test_rejects_reintroduction_of_artifact_uploads(self):
+        bad = self.text.replace(
+            "python UPKB/tools/emit_json_logs.py",
+            "uses: actions/upload-artifact@v4\n          python UPKB/tools/emit_json_logs.py",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_reintroduction_of_artifact_downloads(self):
+        bad = self.text.replace(
+            "python UPKB/tools/verify_github_actions_evidence.py",
+            "uses: actions/download-artifact@v4\n          python UPKB/tools/verify_github_actions_evidence.py",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
+    def test_rejects_missing_receipt_emitter_per_job(self):
+        bad = self.text.replace(
+            "python UPKB/tools/emit_json_logs.py \\\n            --kind verify",
+            "python UPKB/tools/emit_json_logs.py \\\n            --kind collect",
+            1,
+        )
+        self.assertTrue(validate_trusted_evidence_workflow(bad))
+
     def test_rejects_dynamic_execution(self):
         bad = self.text.replace(
             "set -euo pipefail",
