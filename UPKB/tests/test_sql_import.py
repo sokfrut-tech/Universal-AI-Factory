@@ -78,6 +78,7 @@ class TestUpkbSqlImport(unittest.TestCase):
         self.assertFalse(self.db.exists())
         self.assertEqual(report["normalized"]["projects"], 2)
         self.assertEqual(report["normalized"]["repositories"], 1)
+        self.assertEqual(report["normalized"]["project_repository_links"], 2)
         self.assertEqual(report["normalized"]["agents"], 1)
         self.assertGreaterEqual(report["normalized"]["sources"], 3)
         self.assertEqual(sum(report["counts"].values()), 7)
