@@ -230,7 +230,7 @@ class TrustedContextBuilderTests(unittest.TestCase):
             [11, 22, 33],
         )
         self.assertEqual(context["report_sha256"], hashlib.sha256(self.verifier_bytes).hexdigest())
-        self.assertEqual(context["report_uri"], f"https://github.com/{REPO}/actions/runs/900/job/902")
+        self.assertEqual(context["report_uri"], f"https://github.com/{REPO}/actions/runs/900")
         self.assertEqual(report["collector_job_log"]["transport"], "GITHUB_ACTIONS_JOB_LOGS_API")
         self.assertEqual(report["verifier_job_log"]["transport"], "GITHUB_ACTIONS_JOB_LOGS_API")
         self.assertEqual(report["independent_verification"]["result"], self.recomputed_result)
