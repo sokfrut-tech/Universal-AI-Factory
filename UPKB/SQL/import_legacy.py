@@ -307,8 +307,11 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
         candidate = Path(relative)
         if candidate.is_absolute() or ".." in candidate.parts or "\\" in relative:
             raise ImportError(f"checkpoint path is unsafe: {relative!r}")
-        checkpoint_path = (root / candidate).resolve()
-        if root not in checkpoint_path.parents or checkpoint_path.is_symlink() or not checkpoint_path.is_file():
+        checkpoint_candidate = root / candidate
+        if checkpoint_candidate.is_symlink():
+            raise ImportError(f"checkpoint symlinks are forbidden: {relative}")
+        checkpoint_path = checkpoint_candidate.resolve()
+        if root not in checkpoint_path.parents or not checkpoint_path.is_file():
             raise ImportError(f"checkpoint file is missing or unsafe: {relative}")
         try:
             checkpoint_payload = json.loads(checkpoint_path.read_text(encoding="utf-8"))
