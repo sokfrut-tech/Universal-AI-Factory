@@ -27,7 +27,7 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
         for name, payload in (
             ("PROJECT_INDEX.json", '{"projects": []}'),
             ("DOCUMENT_INDEX.json", '{"records": []}'),
-            ("TASK_INDEX.json", '{"records": []}'),
+            ("TASK_INDEX.json", '{"records": [{"task_id": "TASK-A", "project_id": "PROJECT-A", "title": "SQL isolation target", "description": "alpha-only evidence"}]}'),
             ("RESEARCH_INDEX.json", '{"records": []}'),
             ("CHECKPOINT_INDEX.json", '{"records": []}'),
         ):
@@ -67,6 +67,13 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
         response = engine.search(QueryRequest("SQL isolation target", frozenset({"PROJECT-A"})))
         self.assertTrue(all(hit.project_id == "PROJECT-A" for hit in response.hits))
         self.assertFalse(any(hit.record_id == "TASK-B" for hit in response.hits))
+
+    def test_json_and_sql_parity_deduplicates_same_project_record(self) -> None:
+        engine = FederatedQueryEngine(self.root, sql_database_path=self.db)
+        response = engine.search(QueryRequest("SQL isolation target", frozenset({"PROJECT-A"})))
+        matches = [hit for hit in response.hits if hit.record_id == "TASK-A"]
+        self.assertEqual(1, len(matches))
+        self.assertIn("upkb_sql", matches[0].matched_adapters)
 
     def test_missing_database_degrades_without_breaking_json_search(self) -> None:
         engine = FederatedQueryEngine(self.root, sql_database_path=self.root / "missing.sqlite")
