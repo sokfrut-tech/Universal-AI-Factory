@@ -66,7 +66,20 @@ class TestUpkbSqlImport(unittest.TestCase):
         ])
         self.write_index("EXPERIMENT_INDEX.json", "records", [])
         self.write_index("ENVIRONMENT_INDEX.json", "records", [])
-        self.write_index("CHECKPOINT_INDEX.json", "records", [])
+        checkpoint_dir = self.root / "UPKB" / "PROJECTS" / "PROJECT_A"
+        checkpoint_dir.mkdir(parents=True)
+        checkpoint = {
+            "checkpoint_id": "CHECKPOINT-A", "project_id": "PROJECT_A",
+            "last_successful_step": "Fixture checkpoint", "last_commit": None,
+            "next_action": "continue", "verification_status": "REPORTED",
+            "updated_at": "2026-12-16T10:00:00Z", "updated_by": "GPT",
+        }
+        (checkpoint_dir / "CHECKPOINT.json").write_text(json.dumps(checkpoint), encoding="utf-8")
+        self.write_index("CHECKPOINT_INDEX.json", "records", [
+            {"checkpoint_id": "CHECKPOINT-A", "project_id": "PROJECT_A",
+             "path": "UPKB/PROJECTS/PROJECT_A/CHECKPOINT.json",
+             "updated_at": "2026-12-16T10:00:00Z", "verification_status": "REPORTED"}
+        ])
         self.write_index("PULL_REQUEST_INDEX.json", "records", [
             {"repository": "owner/shared", "number": 7, "title": "Draft"}
         ])
@@ -81,7 +94,11 @@ class TestUpkbSqlImport(unittest.TestCase):
         self.assertEqual(report["normalized"]["project_repository_links"], 2)
         self.assertEqual(report["normalized"]["agents"], 1)
         self.assertGreaterEqual(report["normalized"]["sources"], 3)
-        self.assertEqual(sum(report["counts"].values()), 7)
+        self.assertEqual(sum(report["counts"].values()), 8)
+        self.assertEqual(report["normalized"]["tasks"], 1)
+        self.assertEqual(report["normalized"]["research"], 1)
+        self.assertEqual(report["normalized"]["checkpoints"], 1)
+        self.assertEqual(report["normalized"]["entity_links"], 3)
 
     def test_apply_preserves_all_records_and_shared_repository_links(self) -> None:
         first = import_legacy(self.root, self.db, apply=True)
@@ -93,7 +110,13 @@ class TestUpkbSqlImport(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM repositories").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_repositories").fetchone()[0], 2)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM legacy_records").fetchone()[0], 7)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM legacy_records").fetchone()[0], 8)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM research").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM entity_links").fetchone()[0], 3)
+            self.assertEqual(connection.execute("SELECT status FROM tasks WHERE task_id='TASK-A'").fetchone()[0], "running")
+            self.assertEqual(connection.execute("SELECT lifecycle_status FROM research WHERE research_id='RESEARCH-A'").fetchone()[0], "analyzing")
             with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
                 connection.execute("UPDATE legacy_records SET record_json='{}' WHERE record_id='TASK-A'")
             with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
