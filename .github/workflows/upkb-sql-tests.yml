@@ -4,7 +4,8 @@ on:
   pull_request:
     paths:
       - "UPKB/SQL/**"
-      - "UPKB/tests/test_sql_migrations.py"\n      - "UPKB/tests/test_sql_import.py"
+      - "UPKB/tests/test_sql_migrations.py"
+      - "UPKB/tests/test_sql_import.py"
       - ".github/workflows/upkb-sql-tests.yml"
   push:
     branches: [main]
