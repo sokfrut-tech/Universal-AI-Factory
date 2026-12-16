@@ -35,6 +35,25 @@ class TestUpkbSqlBackup(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 4)
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
+    def test_backup_includes_committed_wal_content(self) -> None:
+        connection = sqlite3.connect(self.db)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute(
+            "INSERT INTO projects(project_id, name, created_at, updated_at) "
+            "VALUES ('P2', 'WAL Project', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
+        )
+        connection.commit()
+        backup = self.root / "wal-backup.sqlite"
+        restored = self.root / "wal-restored.sqlite"
+        backup_database(self.db, backup)
+        connection.close()
+        restore_database(backup, restored)
+        with sqlite3.connect(restored) as restored_connection:
+            self.assertEqual(
+                restored_connection.execute("SELECT name FROM projects WHERE project_id='P2'").fetchone()[0],
+                "WAL Project",
+            )
+
     def test_existing_destination_requires_explicit_overwrite(self) -> None:
         backup = self.root / "backup.sqlite"
         destination = self.root / "restore.sqlite"
