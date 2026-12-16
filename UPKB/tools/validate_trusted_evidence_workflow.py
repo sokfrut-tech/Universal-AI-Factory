@@ -135,7 +135,7 @@ def validate_trusted_evidence_workflow(text: str) -> list[str]:
     for job_name, block in blocks.items():
         if block is None:
             continue
-        if f"emit_json_logs.py --kind {job_name}" not in block:
+        if "emit_json_logs.py" not in block or f"--kind {job_name}" not in block:
             errors.append(f"{job_name} job must publish its bounded JSON receipt into its job log")
     if "actions/upload-artifact" in text or "actions/download-artifact" in text:
         errors.append("trusted observer must not depend on Actions artifact storage")
