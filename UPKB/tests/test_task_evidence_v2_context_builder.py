@@ -17,6 +17,7 @@ from build_task_evidence_v2_context import (  # noqa: E402
     build_trusted_task_evidence_context,
 )
 from verify_github_actions_evidence import verify_collected_evidence  # noqa: E402
+from emit_json_logs import build_markers as build_json_markers  # noqa: E402
 
 REPO = "sokfrut-tech/Universal-AI-Factory"
 MERGE_SHA = "a" * 40
@@ -219,21 +220,14 @@ class TrustedContextBuilderTests(unittest.TestCase):
         self.verifier_bytes = (
             json.dumps(self.recomputed_result, sort_keys=True, indent=2) + "\n"
         ).encode("utf-8")
-        collector_zip = make_zip({"verifier-run-evidence.json": self.collector_bytes})
-        verifier_zip = make_zip({"independent-verification-result.json": self.verifier_bytes})
-        self.api.downloads.update({701: collector_zip, 702: verifier_zip})
-        self.api.artifacts = [
-            {
-                "id": 701, "name": "verifier-evidence-123", "expired": False,
-                "digest": "sha256:" + hashlib.sha256(collector_zip).hexdigest(),
-                "workflow_run": {"id": 900},
-            },
-            {
-                "id": 702, "name": "independent-verification-123", "expired": False,
-                "digest": "sha256:" + hashlib.sha256(verifier_zip).hexdigest(),
-                "workflow_run": {"id": 900},
-            },
-        ]
+        collect_markers = build_json_markers("collect", self.collector_bytes)
+        verify_markers = build_json_markers("verify", self.verifier_bytes)
+        self.api.logs[901] = make_zip({
+            "2_Collect evidence.txt": ("\\n".join(collect_markers) + "\\n").encode("utf-8")
+        })
+        self.api.logs[902] = make_zip({
+            "2_Verify evidence.txt": ("\\n".join(verify_markers) + "\\n").encode("utf-8")
+        })
 
     def build(self):
         return build_trusted_task_evidence_context(
@@ -244,7 +238,7 @@ class TrustedContextBuilderTests(unittest.TestCase):
             required_source_job="validate",
         )
 
-    def test_builds_context_from_artifact_bytes_and_fresh_api(self):
+    def test_builds_context_from_job_logs_and_fresh_api(self):
         report = self.build()
         context = report["trusted_context"]
         self.assertEqual(report["collection_status"], "TRUSTED_CONTEXT_BUILT")
@@ -258,42 +252,29 @@ class TrustedContextBuilderTests(unittest.TestCase):
             [11, 22, 33],
         )
         self.assertEqual(context["report_sha256"], hashlib.sha256(self.verifier_bytes).hexdigest())
-        self.assertEqual(context["report_uri"], f"https://github.com/{REPO}/actions/runs/900")
+        self.assertEqual(context["report_uri"], f"https://github.com/{REPO}/actions/runs/900/job/902")
+        self.assertEqual(report["collector_job_log"]["transport"], "GITHUB_ACTIONS_JOB_LOGS_API")
+        self.assertEqual(report["verifier_job_log"]["transport"], "GITHUB_ACTIONS_JOB_LOGS_API")
         self.assertEqual(report["independent_verification"]["result"], self.recomputed_result)
 
-    def test_rejects_missing_collector_artifact(self):
-        self.api.artifacts = [self.api.artifacts[1]]
+    def test_rejects_missing_collector_job_log_receipt(self):
+        self.api.logs[901] = make_zip({"step.txt": b"no collector receipt"})
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
-    def test_rejects_duplicate_artifact_name(self):
-        self.api.artifacts.append(dict(self.api.artifacts[0], id=703))
-        with self.assertRaises(TrustedContextBuildError):
-            self.build()
-
-    def test_rejects_expired_verifier_artifact(self):
-        self.api.artifacts[1]["expired"] = True
-        with self.assertRaises(TrustedContextBuildError):
-            self.build()
-
-    def test_rejects_artifact_from_different_run(self):
-        self.api.artifacts[1]["workflow_run"] = {"id": 901}
-        with self.assertRaises(TrustedContextBuildError):
-            self.build()
-
-    def test_rejects_github_artifact_digest_mismatch(self):
-        self.api.artifacts[1]["digest"] = "sha256:" + ("0" * 64)
+    def test_rejects_duplicate_collector_job_identity(self):
+        self.api.jobs[900].append(dict(self.api.jobs[900][0], id=904))
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
     def test_rejects_modified_verifier_result_against_fresh_api(self):
         altered = dict(self.recomputed_result)
         altered["source_commit_sha"] = "d" * 40
-        self.api.downloads[702] = make_zip({
-            "independent-verification-result.json":
-                (json.dumps(altered) + "\n").encode("utf-8")
+        raw = (json.dumps(altered, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+        markers = build_json_markers("verify", raw)
+        self.api.logs[902] = make_zip({
+            "2_Verify evidence.txt": ("\\n".join(markers) + "\\n").encode("utf-8")
         })
-        self.api.artifacts[1]["digest"] = "sha256:" + hashlib.sha256(self.api.downloads[702]).hexdigest()
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
@@ -327,16 +308,16 @@ class TrustedContextBuilderTests(unittest.TestCase):
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
-    def test_rejects_zip_traversal_in_artifact(self):
-        self.api.downloads[702] = make_zip({
-            "../outside.json": b"{}",
-            "independent-verification-result.json": self.verifier_bytes,
+    def test_rejects_zip_traversal_in_job_log(self):
+        self.api.logs[902] = make_zip({
+            "../outside.txt": b"no",
+            "2_Verify evidence.txt": b"ordinary log",
         })
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
-    def test_rejects_missing_expected_verifier_report_member(self):
-        self.api.downloads[702] = make_zip({"other.json": self.verifier_bytes})
+    def test_rejects_missing_verifier_json_marker(self):
+        self.api.logs[902] = make_zip({"2_Verify evidence.txt": b"ordinary log only"})
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
