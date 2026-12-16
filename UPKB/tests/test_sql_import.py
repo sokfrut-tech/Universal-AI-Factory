@@ -127,7 +127,7 @@ class TestUpkbSqlImport(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM repositories").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_repositories").fetchone()[0], 2)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM legacy_records").fetchone()[0], 8)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM legacy_records").fetchone()[0], 9)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM research").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0], 1)
