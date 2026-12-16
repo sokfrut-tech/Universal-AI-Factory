@@ -70,6 +70,22 @@ class JUnitReportRunnerTests(unittest.TestCase):
         self.assertNotIn(b"private setup failure", xml)
         self.assertEqual(len(result.records), 1)
 
+    def test_failed_subtest_is_recorded_as_a_failure(self):
+        class SubTestCase(unittest.TestCase):
+            def test_subtests(self):
+                for value in (1, 2):
+                    with self.subTest(value=value):
+                        self.assertEqual(value, 1)
+
+        suite = unittest.TestSuite([SubTestCase("test_subtests")])
+        result = JUnitReportResult()
+        suite.run(result)
+        xml = build_junit_xml(result, suite_name="sample")
+        self.assertIn(b'failures="1"', xml)
+        self.assertIn(b'<failure', xml)
+        self.assertNotIn(b'skipped="1"', xml)
+        self.assertEqual(result.records[0]["status"], "failure")
+
     def test_skip_is_explicit_and_never_reported_as_pass(self):
         def skip():
             raise unittest.SkipTest("private skip reason")
