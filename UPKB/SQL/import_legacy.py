@@ -284,15 +284,16 @@ def import_legacy(
                 if not existing:
                     raise ImportError(f"repository insert failed: {repository['owner']}/{repository['name']}")
                 repository_id = existing[0]
-                relationship = "primary" if not connection.execute(
-                    "SELECT 1 FROM project_repositories WHERE repository_id=?",
-                    (repository_id,),
-                ).fetchone() else "shared"
+                relationship = "primary" if existing[0] == repository["project_id"] else "shared"
+                has_primary = connection.execute(
+                    "SELECT 1 FROM project_repositories WHERE project_id=? AND is_primary=1",
+                    (repository["project_id"],),
+                ).fetchone()
                 connection.execute(
                     "INSERT OR IGNORE INTO project_repositories(project_id, repository_id, relationship, "
                     "is_primary, provenance_json) VALUES (?, ?, ?, ?, ?)",
                     (repository["project_id"], repository_id, relationship,
-                     1 if relationship == "primary" else 0,
+                     0 if has_primary else 1,
                      _canonical_json({"source": "PROJECT_INDEX.json",
                                       "project_id": repository["project_id"]})),
                 )
