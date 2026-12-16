@@ -4,11 +4,9 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
-import io
 import json
 import sys
 import unittest
-import zipfile
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -131,20 +129,11 @@ class IndependentVerifierTests(unittest.TestCase):
         self.report = evidence_report()
         self.install_reports()
 
-    @staticmethod
-    def make_log_zip(text: str) -> bytes:
-        stream = io.BytesIO()
-        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("1_Set up job.txt", "setup complete\n")
-            archive.writestr("2_Test and emit reports.txt", text)
-        return stream.getvalue()
-
     def log_text(self, job_id=301) -> str:
-        with zipfile.ZipFile(io.BytesIO(self.api.logs[job_id]), "r") as archive:
-            return archive.read("2_Test and emit reports.txt").decode("utf-8")
+        return self.api.logs[job_id].decode("utf-8")
 
     def set_log_text(self, text: str, job_id=301) -> None:
-        self.api.logs[job_id] = self.make_log_zip(text)
+        self.api.logs[job_id] = text.encode("utf-8")
 
     @staticmethod
     def junit_xml(suite_name, count, *, failure=False, skipped=False, dtd=False):
@@ -223,9 +212,9 @@ class IndependentVerifierTests(unittest.TestCase):
         lines = []
         for name, payload in sorted(files.items()):
             lines.extend(build_log_markers(name, payload))
-        self.api.logs[job_id] = self.make_log_zip(
+        self.api.logs[job_id] = (
             "\n".join("2026-12-15T10:00:00Z " + line for line in lines) + "\n"
-        )
+        ).encode("utf-8")
 
         if required_source_job == "core-tests":
             self.api.runs[123]["name"] = "Factory Core & Scientific Center Tests"
