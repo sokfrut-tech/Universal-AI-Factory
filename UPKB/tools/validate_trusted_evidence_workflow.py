@@ -20,8 +20,6 @@ ALLOWED_PERMISSIONS = {"actions": "read", "contents": "read"}
 EXPECTED_ACTIONS = {
     "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", 3),
     "actions/setup-python": ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", 3),
-    "actions/upload-artifact": ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", 3),
-    "actions/download-artifact": ("9000827ccba6bdab643e8b6fd33ac0654aef8333", 1),
 }
 JOB_NAMES = ("collect", "verify", "context")
 
@@ -134,6 +132,13 @@ def validate_trusted_evidence_workflow(text: str) -> list[str]:
         errors.append("collector required-job map differs from the reviewed source workflow map")
     if "--artifact-name" in collect:
         errors.append("source semantic evidence must be read from job logs, not uploaded artifacts")
+    for job_name, block in blocks.items():
+        if block is None:
+            continue
+        if f"emit_json_logs.py --kind {job_name}" not in block:
+            errors.append(f"{job_name} job must publish its bounded JSON receipt into its job log")
+    if "actions/upload-artifact" in text or "actions/download-artifact" in text:
+        errors.append("trusted observer must not depend on Actions artifact storage")
 
     verify = blocks.get("verify") or ""
     if not re.search(r"(?m)^\s{4}needs:\s*collect\s*$", verify):
@@ -171,9 +176,6 @@ def validate_trusted_evidence_workflow(text: str) -> list[str]:
             errors.append(
                 f"{action_name}@{expected_sha} must appear exactly {expected_count} times"
             )
-
-    if f"actions/download-artifact@{EXPECTED_ACTIONS['actions/download-artifact'][0]}" not in verify:
-        errors.append("verify job must download only the collector artifact from the current observer run")
 
     forbidden = (
         "github.event.workflow_run.head_repository.clone_url",
