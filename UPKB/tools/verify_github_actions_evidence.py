@@ -50,7 +50,7 @@ class IndependentVerificationError(ValueError):
     """Fail-closed independent verification error."""
 
 
-def _safe_artifact_redirect(url: str) -> bool:
+def _safe_job_log_redirect(url: str) -> bool:
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
@@ -63,14 +63,14 @@ def _safe_artifact_redirect(url: str) -> bool:
     )
 
 
-class _SafeArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Allow known HTTPS artifact storage and strip bearer credentials on redirect."""
+class _SafeJobLogRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow known HTTPS job log storage and strip bearer credentials on redirect."""
 
     max_redirections = 2
     max_repeats = 1
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _safe_artifact_redirect(newurl):
+        if not _safe_job_log_redirect(newurl):
             raise urllib.error.URLError("artifact redirect host is not allowlisted")
         return urllib.request.Request(
             newurl, headers={"User-Agent": USER_AGENT}, method="GET"
@@ -78,7 +78,7 @@ class _SafeArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 class GitHubReadOnlyAPI:
-    """GET-only GitHub REST client with bounded, host-allowlisted artifact reads."""
+    """GET-only GitHub REST client with bounded, host-allowlisted job log reads."""
 
     def __init__(self, repository: str, token: str, timeout: int = 20):
         if not REPOSITORY_RE.fullmatch(repository):
@@ -87,7 +87,7 @@ class GitHubReadOnlyAPI:
             raise IndependentVerificationError("a GitHub token is required via environment")
         self.repository = repository
         self.timeout = timeout
-        self._artifact_opener = urllib.request.build_opener(_SafeArtifactRedirectHandler())
+        self._job_log_opener = urllib.request.build_opener(_SafeJobLogRedirectHandler())
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -148,8 +148,8 @@ class GitHubReadOnlyAPI:
         url = f"{API_ROOT}/repos/{self.repository}/actions/jobs/{job_id}/logs"
         request = urllib.request.Request(url, headers=self.headers, method="GET")
         try:
-            with self._artifact_opener.open(request, timeout=self.timeout) as response:
-                if not _safe_artifact_redirect(response.geturl()):
+            with self._job_log_opener.open(request, timeout=self.timeout) as response:
+                if not _safe_job_log_redirect(response.geturl()):
                     raise IndependentVerificationError("job log download redirected outside the HTTPS allowlist")
                 payload = response.read(MAX_JOB_LOG_BYTES + 1)
         except urllib.error.HTTPError as exc:
