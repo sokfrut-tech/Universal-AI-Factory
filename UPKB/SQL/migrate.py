@@ -96,26 +96,29 @@ def migrate(
         except sqlite3.DatabaseError as exc:
             raise MigrationError("SQLite JSON1/json_valid support is required") from exc
 
-        applied = _applied(connection)
-        unknown = set(applied) - known_versions
-        if unknown:
-            raise MigrationError(
-                "database contains migrations missing from this source tree: "
-                + ", ".join(sorted(unknown))
-            )
-
         pending: list[str] = []
         for version, path in files:
             raw = path.read_bytes()
             checksum = hashlib.sha256(raw).hexdigest()
-            if version in applied:
-                if applied[version] != checksum:
-                    raise MigrationError(f"checksum mismatch for applied migration {version}")
-                continue
-
             sql = raw.decode("utf-8")
             try:
+                # Read the migration journal only after acquiring the write
+                # reservation. This prevents two simultaneous bootstraps from
+                # both observing a missing version and racing to create it.
                 connection.execute("BEGIN IMMEDIATE")
+                applied = _applied(connection)
+                unknown = set(applied) - known_versions
+                if unknown:
+                    raise MigrationError(
+                        "database contains migrations missing from this source tree: "
+                        + ", ".join(sorted(unknown))
+                    )
+                if version in applied:
+                    if applied[version] != checksum:
+                        raise MigrationError(f"checksum mismatch for applied migration {version}")
+                    connection.execute("COMMIT")
+                    continue
+
                 for statement in _statements(sql):
                     # The runner enables foreign_keys before BEGIN; SQLite ignores
                     # attempts to toggle this setting from inside a transaction.
