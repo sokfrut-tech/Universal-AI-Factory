@@ -30,7 +30,10 @@ class ProjectAccessAuditWriter:
     """Narrow writer for append-only access events; no arbitrary SQL is exposed."""
 
     def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path).resolve()
+        original = Path(database_path)
+        if original.is_symlink() or not original.is_file():
+            raise AuditLogError(f"database must be a regular non-symlink file: {original}")
+        self.database_path = original.resolve()
 
     def record(
         self,
