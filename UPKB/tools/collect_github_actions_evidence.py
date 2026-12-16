@@ -46,13 +46,17 @@ def _is_sha(value: Any) -> bool:
 
 
 def _safe_redirect_host(url: str) -> bool:
-    parsed = urllib.parse.urlsplit(url)
-    host = (parsed.hostname or "").lower()
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return False
     if (
         parsed.scheme != "https"
         or parsed.username is not None
         or parsed.password is not None
-        or parsed.port not in (None, 443)
+        or port not in (None, 443)
     ):
         return False
     return (
