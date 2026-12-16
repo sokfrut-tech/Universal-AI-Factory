@@ -109,6 +109,26 @@ class ProjectKnowledgeReader:
                 "WHERE project_id=? ORDER BY updated_at DESC, research_id LIMIT ?",
                 (project_id, limit),
             ).fetchall()
+            claims = connection.execute(
+                "SELECT c.claim_id, c.research_id, c.statement, c.status, c.confidence, c.created_at "
+                "FROM claims c JOIN research r ON r.research_id=c.research_id "
+                "WHERE r.project_id=? ORDER BY c.created_at DESC, c.claim_id LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
+            evidence = connection.execute(
+                "SELECT e.evidence_id, e.claim_id, e.source_id, e.evidence_role, e.excerpt, "
+                "e.locator, e.verifier_agent_id, e.verification_status, e.observed_at, e.artifact_sha256 "
+                "FROM evidence e JOIN claims c ON c.claim_id=e.claim_id "
+                "JOIN research r ON r.research_id=c.research_id "
+                "WHERE r.project_id=? ORDER BY e.observed_at DESC, e.evidence_id LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
+            experiments = connection.execute(
+                "SELECT experiment_id, research_id, task_id, title, status, config_json, seed, "
+                "code_revision, started_at, completed_at, result_json FROM experiments "
+                "WHERE project_id=? ORDER BY COALESCE(completed_at, started_at) DESC, experiment_id LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
             checkpoints = connection.execute(
                 "SELECT checkpoint_id, created_at, repository_commit, summary, next_action, "
                 "confidence_status, payload_json FROM checkpoints "
@@ -140,6 +160,14 @@ class ProjectKnowledgeReader:
             item = dict(row)
             item["conclusions"] = self._json(item.pop("conclusions_json"), {})
             research_items.append(item)
+        claim_items = [dict(row) for row in claims]
+        evidence_items = [dict(row) for row in evidence]
+        experiment_items = []
+        for row in experiments:
+            item = dict(row)
+            item["config"] = self._json(item.pop("config_json"), {})
+            item["result"] = self._json(item.pop("result_json"), {})
+            experiment_items.append(item)
         checkpoint_items = []
         for row in checkpoints:
             item = dict(row)
@@ -160,6 +188,9 @@ class ProjectKnowledgeReader:
             "repositories": [dict(row) for row in repositories],
             "tasks": task_items,
             "research": research_items,
+            "claims": claim_items,
+            "evidence": evidence_items,
+            "experiments": experiment_items,
             "checkpoints": checkpoint_items,
             "sources": source_items,
             "legacy_records": legacy_items,
@@ -196,5 +227,37 @@ class ProjectKnowledgeReader:
                     "snippet": row["snippet"],
                 } for row in rows)
                 if len(results) >= limit:
+                    extra_queries = (
+            (
+                "claim",
+                "SELECT c.claim_id AS record_id, c.statement AS title, c.statement AS snippet "
+                "FROM claims c JOIN research r ON r.research_id=c.research_id "
+                "WHERE r.project_id=? AND (instr(lower(c.statement), ?) > 0 OR instr(lower(c.status), ?) > 0)",
+            ),
+            (
+                "evidence",
+                "SELECT e.evidence_id AS record_id, s.title AS title, e.excerpt AS snippet "
+                "FROM evidence e JOIN claims c ON c.claim_id=e.claim_id "
+                "JOIN research r ON r.research_id=c.research_id "
+                "JOIN sources s ON s.source_id=e.source_id "
+                "WHERE r.project_id=? AND (instr(lower(e.excerpt), ?) > 0 OR instr(lower(s.canonical_uri), ?) > 0)",
+            ),
+            (
+                "experiment",
+                "SELECT experiment_id AS record_id, title AS title, result_json AS snippet "
+                "FROM experiments WHERE project_id=? AND (instr(lower(title), ?) > 0 OR instr(lower(result_json), ?) > 0)",
+            ),
+        )
+        with self._connect() as connection:
+            for kind, statement in extra_queries:
+                rows = connection.execute(statement + " LIMIT ?", (project_id, pattern, pattern, limit)).fetchall()
+                results.extend({
+                    "kind": kind,
+                    "record_id": row["record_id"],
+                    "title": row["title"],
+                    "snippet": row["snippet"],
+                } for row in rows)
+                if len(results) >= limit:
                     return results[:limit]
+        return results[:limit]
         return results[:limit]
