@@ -119,6 +119,7 @@ class CollectorRedirectSecurityTests(unittest.TestCase):
         self.assertFalse(_safe_redirect_host("http://productionresultssa1.blob.core.windows.net/logs"))
         self.assertFalse(_safe_redirect_host("https://evil.example/logs"))
         self.assertFalse(_safe_redirect_host("https://productionresultssa1.blob.core.windows.net:9443/logs"))
+        self.assertFalse(_safe_redirect_host("https://productionresultssa1.blob.core.windows.net:not-a-port/logs"))
         self.assertFalse(_safe_redirect_host("https://user:pass@productionresultssa1.blob.core.windows.net/logs"))
 
     def test_redirect_does_not_forward_bearer_authorization(self):
