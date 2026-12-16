@@ -118,9 +118,8 @@ class TestUpkbSqlReader(unittest.TestCase):
         reader = ProjectKnowledgeReader(self.db, {"P1"})
         context = reader.get_project_context("P1")
         self.assertEqual([item["claim_id"] for item in context["claims"]], ["CLAIM-P1"])
-        self.assertEqual([item["evidence_id"] for item in context["evidence"]], [
-            context["evidence"][0]["evidence_id"]
-        ])
+        self.assertEqual(len(context["evidence"]), 1)
+        self.assertEqual(context["evidence"][0]["verification_status"], "REPORTED")
         self.assertEqual([item["experiment_id"] for item in context["experiments"]], ["EXP-P1"])
         evidence_hits = reader.search_project("P1", "unique-evidence-needle")
         self.assertTrue(any(item["kind"] == "evidence" for item in evidence_hits))
