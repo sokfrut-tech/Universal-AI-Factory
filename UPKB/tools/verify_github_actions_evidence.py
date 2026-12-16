@@ -38,6 +38,8 @@ API_VERSION = "2022-11-28"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_REPORT_BYTES = 1024 * 1024
+MAX_JSON_PAYLOAD_BYTES = 2 * 1024 * 1024
+JSON_LOG_MARKER = "UAI_JSON_LOG_V1"
 MAX_JOB_LOG_BYTES = 16 * 1024 * 1024
 MAX_JUNIT_CHUNKS = 128
 MAX_JUNIT_CHUNK_CHARS = 5000
@@ -709,7 +711,7 @@ def _write_json(path: str, value: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event-file", required=True)
-    parser.add_argument("--evidence-file", required=True)
+    parser.add_argument("--evidence-file", help="Optional offline collector report for local verification")
     parser.add_argument("--repository", required=True)
     parser.add_argument("--observer-run-id", required=True, type=int)
     parser.add_argument("--required-source-job", required=True)
@@ -717,9 +719,38 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         event = _read_json(args.event_file)
-        report = _read_json(args.evidence_file)
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         api = GitHubReadOnlyAPI(args.repository, token or "")
+        if args.evidence_file:
+            report = _read_json(args.evidence_file)
+        else:
+            observer_jobs = api.get_jobs(args.observer_run_id)
+            collector_matches = [
+                job for job in observer_jobs
+                if isinstance(job, dict) and job.get("name") == "collect"
+            ]
+            if len(collector_matches) != 1:
+                raise IndependentVerificationError("collector job is missing or ambiguous in observer run")
+            collector_job = collector_matches[0]
+            if collector_job.get("status") != "completed" or collector_job.get("conclusion") != "success":
+                raise IndependentVerificationError("collector job has not completed successfully")
+            collector_job_id = collector_job.get("id")
+            if not _positive_id(collector_job_id):
+                raise IndependentVerificationError("collector job ID is invalid")
+            raw_logs = api.download_job_logs(collector_job_id)
+            try:
+                log_texts = read_job_log_archive(raw_logs)
+                raw_report, _payload_sha = extract_chunked_payload(
+                    log_texts,
+                    marker=JSON_LOG_MARKER,
+                    key="collect",
+                    max_raw_bytes=MAX_JSON_PAYLOAD_BYTES,
+                )
+                report = json.loads(raw_report.decode("utf-8"))
+            except (JobLogTransportError, UnicodeDecodeError, json.JSONDecodeError):
+                raise IndependentVerificationError("collector job logs do not contain a valid bounded evidence report") from None
+            if not isinstance(report, dict):
+                raise IndependentVerificationError("collector evidence payload must be a JSON object")
         result = verify_collected_evidence(
             api, event, report, repository=args.repository,
             observer_run_id=args.observer_run_id,
@@ -727,8 +758,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         _write_json(args.output, result)
         print(
-            "Independent read-only verification passed using distinct "
-            f"GitHub-reported runner IDs for source, collector and verifier."
+            "Independent read-only verification passed using fresh GitHub API metadata, "
+            "distinct runner IDs and source JUnit reports rechecked from bounded job logs."
         )
         return 0
     except IndependentVerificationError as exc:
