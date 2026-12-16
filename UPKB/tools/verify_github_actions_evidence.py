@@ -53,7 +53,12 @@ class IndependentVerificationError(ValueError):
 def _safe_job_log_redirect(url: str) -> bool:
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port not in (None, 443)
+    ):
         return False
     return (
         host == "api.github.com"
