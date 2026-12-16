@@ -1,8 +1,9 @@
 """Read-only GitHub Actions evidence collector.
 
-The collector reads run/job/artifact metadata from GitHub REST. It never checks
-out or executes source-workflow code. Optional artifact ZIPs are treated as
-untrusted data, bounded, and hashed in memory without extraction.
+The trusted evidence flow reads run/job metadata and plain-text job logs from
+GitHub REST. It never checks out or executes source-workflow code. Artifact
+metadata may be recorded, but no Actions artifact is required or downloaded by
+the current collector workflow.
 """
 from __future__ import annotations
 
@@ -57,8 +58,8 @@ def _safe_redirect_host(url: str) -> bool:
     )
 
 
-class _SafeArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Allow known HTTPS artifact storage and never forward bearer credentials."""
+class _SafeGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow reviewed HTTPS GitHub log/artifact storage hosts without forwarding credentials."""
 
     max_redirections = 2
     max_repeats = 1
@@ -81,7 +82,7 @@ class GitHubActionsAPI:
             raise EvidenceCollectionError("a GitHub token is required via environment")
         self.repository = repository
         self.timeout = timeout
-        self._opener = urllib.request.build_opener(_SafeArtifactRedirectHandler())
+        self._opener = urllib.request.build_opener(_SafeGitHubRedirectHandler())
         self._headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -151,7 +152,7 @@ class GitHubActionsAPI:
         )
 
     def download_job_logs(self, job_id: int) -> bytes:
-        """Download the bounded ZIP archive of one GitHub Actions job's logs."""
+        """Download the bounded plain-text log file for one GitHub Actions job."""
         if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
             raise EvidenceCollectionError("job ID must be a positive integer")
         return self._open(
