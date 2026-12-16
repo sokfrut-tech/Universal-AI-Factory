@@ -37,3 +37,5 @@ jobs:
           python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version); c=sqlite3.connect(':memory:'); assert c.execute(\"SELECT json_valid('{}')\").fetchone()[0] == 1"
       - name: Run SQL migration and integrity tests
         run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import -v
+      - name: Dry-run import of repository UPKB indexes
+        run: python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
