@@ -116,7 +116,7 @@ class ProjectKnowledgeReader:
                 (project_id, limit),
             ).fetchall()
             sources = connection.execute(
-                "SELECT source_id, source_type, canonical_uri, title, publisher, observed_at, "
+                "SELECT source_id, project_id, source_type, canonical_uri, title, publisher, observed_at, "
                 "content_sha256, provenance_json FROM sources "
                 "WHERE project_id=? ORDER BY observed_at DESC, source_id LIMIT ?",
                 (project_id, limit),
