@@ -6,6 +6,7 @@ arbitrary SQL and fails closed when project scope is missing or unauthorized.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -63,7 +64,7 @@ class ProjectKnowledgeReader:
     def list_projects(self) -> list[dict[str, Any]]:
         ids = sorted(self.allowed_projects)
         placeholders = ",".join("?" for _ in ids)
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             rows = connection.execute(
                 f"SELECT project_id, name, description, lifecycle_status, confidence_status, "
                 f"created_at, updated_at, metadata_json FROM projects "
