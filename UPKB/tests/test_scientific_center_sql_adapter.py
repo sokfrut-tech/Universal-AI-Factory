@@ -37,6 +37,9 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
         connection.executescript("""
             CREATE TABLE tasks(task_id TEXT, title TEXT, description TEXT, project_id TEXT);
             CREATE TABLE research(research_id TEXT, title TEXT, question TEXT, project_id TEXT);
+            CREATE TABLE claims(claim_id TEXT, research_id TEXT, statement TEXT, status TEXT);
+            CREATE TABLE evidence(evidence_id TEXT, claim_id TEXT, source_id TEXT, excerpt TEXT);
+            CREATE TABLE experiments(experiment_id TEXT, project_id TEXT, title TEXT, result_json TEXT);
             CREATE TABLE checkpoints(checkpoint_id TEXT, summary TEXT, next_action TEXT, project_id TEXT);
             CREATE TABLE sources(source_id TEXT, project_id TEXT, source_type TEXT, canonical_uri TEXT, title TEXT, publisher TEXT, observed_at TEXT, content_sha256 TEXT, provenance_json TEXT);
             CREATE TABLE legacy_records(record_id TEXT, record_type TEXT, record_json TEXT, project_id TEXT);
