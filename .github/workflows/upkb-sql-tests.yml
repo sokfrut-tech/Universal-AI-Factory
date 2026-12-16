@@ -39,3 +39,7 @@ jobs:
         run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import -v
       - name: Dry-run import of repository UPKB indexes
         run: python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
+      - name: Apply import to disposable CI database
+        run: |
+          python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-apply.sqlite --apply
+          python -c "import sqlite3; c=sqlite3.connect('/tmp/upkb-import-apply.sqlite'); expected={'projects':15,'repositories':12,'project_repositories':13,'agents':5,'sources':24,'legacy_records':90}; actual={t:c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in expected}; print(actual); assert actual == expected"
