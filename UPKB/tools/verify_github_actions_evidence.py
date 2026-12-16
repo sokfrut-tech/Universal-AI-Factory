@@ -32,7 +32,6 @@ API_ROOT = "https://api.github.com"
 USER_AGENT = "Universal-AI-Factory-Independent-Verifier/1"
 API_VERSION = "2022-11-28"
 MAX_JSON_BYTES = 2 * 1024 * 1024
-MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_REPORT_BYTES = 1024 * 1024
 MAX_JSON_PAYLOAD_BYTES = 2 * 1024 * 1024
 JSON_LOG_MARKER = "UAI_JSON_LOG_V1"
@@ -140,41 +139,7 @@ class GitHubReadOnlyAPI:
                 return result
         raise IndependentVerificationError("GitHub jobs pagination exceeds limit")
 
-    def get_artifacts(self, run_id: int) -> list[dict[str, Any]]:
-        if not _positive_id(run_id):
-            raise IndependentVerificationError("artifact run ID must be positive")
-        result: list[dict[str, Any]] = []
-        for page in range(1, 21):
-            payload = self.get_json(
-                f"/repos/{self.repository}/actions/runs/{run_id}/artifacts?per_page=100&page={page}"
-            )
-            artifacts = payload.get("artifacts")
-            if not isinstance(artifacts, list) or any(not isinstance(item, dict) for item in artifacts):
-                raise IndependentVerificationError("GitHub API returned an invalid artifacts collection")
-            result.extend(artifacts)
-            if len(artifacts) < 100:
-                return result
-        raise IndependentVerificationError("GitHub artifact pagination exceeds limit")
 
-    def download_artifact(self, artifact_id: int) -> bytes:
-        if not _positive_id(artifact_id):
-            raise IndependentVerificationError("artifact ID must be positive")
-        url = f"{API_ROOT}/repos/{self.repository}/actions/artifacts/{artifact_id}/zip"
-        request = urllib.request.Request(url, headers=self.headers, method="GET")
-        try:
-            with self._artifact_opener.open(request, timeout=self.timeout) as response:
-                if not _safe_artifact_redirect(response.geturl()):
-                    raise IndependentVerificationError("artifact download redirected outside the HTTPS allowlist")
-                payload = response.read(MAX_ARCHIVE_BYTES + 1)
-        except urllib.error.HTTPError as exc:
-            raise IndependentVerificationError(f"GitHub artifact download returned HTTP {exc.code}") from None
-        except urllib.error.URLError:
-            raise IndependentVerificationError("GitHub artifact download transport failed") from None
-        except TimeoutError:
-            raise IndependentVerificationError("GitHub artifact download timed out") from None
-        if len(payload) > MAX_ARCHIVE_BYTES:
-            raise IndependentVerificationError("semantic test artifact exceeds size limit")
-        return payload
 
     def download_job_logs(self, job_id: int) -> bytes:
         """Download plain-text logs for one job through the Actions read-only API."""
@@ -391,7 +356,7 @@ def _extract_junit_reports_from_job_logs(
     *,
     expected_reports: dict[str, int],
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Recover bounded JUnit reports from the ZIP returned by the Actions job-log API."""
+    """Recover bounded JUnit reports from the plain-text Actions job-log response."""
     if not isinstance(raw_logs, bytes) or not raw_logs or len(raw_logs) > MAX_JOB_LOG_BYTES:
         raise IndependentVerificationError("source job logs are missing or exceed size limit")
     logs_sha256 = hashlib.sha256(raw_logs).hexdigest()
