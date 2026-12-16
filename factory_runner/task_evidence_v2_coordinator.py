@@ -34,8 +34,8 @@ CONTEXT_SCHEMA = ROOT / "UPKB" / "SCHEMA" / "task_evidence_v2_trusted_context.sc
 MAX_CONTEXT_BYTES = 2 * 1024 * 1024
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-CONTEXT_MEMBER = "task-evidence-v2-trusted-context.json"
-CONTEXT_ARTIFACT_PREFIX = "task-evidence-v2-context-"
+CONTEXT_JSON_MARKER = "UAI_JSON_LOG_V1"
+CONTEXT_JSON_KIND = "context"
 
 
 class TaskEvidenceV2CoordinatorError(ValueError):
@@ -50,8 +50,9 @@ class TrustedTaskEvidenceV2:
     independent_verification: Mapping[str, Any]
     observer_run_id: int
     source_run_id: int
-    context_artifact_id: int
-    context_artifact_sha256: str
+    context_job_id: int
+    context_job_logs_sha256: str
+    context_payload_sha256: str
 
 
 def _load_repo_tool_module(name: str, filename: str):
@@ -80,7 +81,8 @@ def _load_repo_tool_module(name: str, filename: str):
 
 
 def _load_context_builder():
-    # The builder imports the two sibling tools by their stable module names.
+    # Load the shared ZIP/marker transport before modules that import it.
+    _load_repo_tool_module("job_log_transport", "job_log_transport.py")
     _load_repo_tool_module("collect_github_actions_evidence", "collect_github_actions_evidence.py")
     _load_repo_tool_module("verify_github_actions_evidence", "verify_github_actions_evidence.py")
     return _load_repo_tool_module(
@@ -127,72 +129,32 @@ def _validate_context_schema(report: dict[str, Any]) -> None:
         raise TaskEvidenceV2CoordinatorError("trusted context artifact schema mismatch: " + details)
 
 
-def _get_context_artifact(api: Any, observer_run_id: int, source_run_id: int) -> dict[str, Any]:
-    wanted = f"{CONTEXT_ARTIFACT_PREFIX}{source_run_id}"
-    matches = [
-        item for item in api.get_artifacts(observer_run_id)
-        if isinstance(item, dict) and item.get("name") == wanted
-    ]
-    if len(matches) != 1:
-        raise TaskEvidenceV2CoordinatorError(
-            f"expected exactly one context artifact {wanted!r} in observer run"
+def _read_context_job_log(
+    api: Any,
+    job: dict[str, Any],
+) -> tuple[dict[str, Any], bytes, str, str]:
+    job_id = job.get("id")
+    if not _positive_id(job_id):
+        raise TaskEvidenceV2CoordinatorError("context job ID is invalid")
+    if job.get("status") != "completed" or job.get("conclusion") != "success":
+        raise TaskEvidenceV2CoordinatorError("context job has not completed successfully")
+    if not hasattr(api, "download_job_logs"):
+        raise TaskEvidenceV2CoordinatorError("GitHub API client cannot download Actions job logs")
+    transport = _load_repo_tool_module("job_log_transport", "job_log_transport.py")
+    try:
+        raw_zip = api.download_job_logs(job_id)
+        payload, payload_sha, archive_sha = transport.extract_payload_from_job_log_zip(
+            raw_zip,
+            marker=CONTEXT_JSON_MARKER,
+            key=CONTEXT_JSON_KIND,
+            max_raw_bytes=MAX_CONTEXT_BYTES,
         )
-    artifact = matches[0]
-    artifact_id = artifact.get("id")
-    if not _positive_id(artifact_id):
-        raise TaskEvidenceV2CoordinatorError("trusted context artifact ID is invalid")
-    if artifact.get("expired") is True:
-        raise TaskEvidenceV2CoordinatorError("trusted context artifact has expired")
-    run_ref = artifact.get("workflow_run")
-    if not isinstance(run_ref, dict) or run_ref.get("id") != observer_run_id:
-        raise TaskEvidenceV2CoordinatorError(
-            "trusted context artifact is not explicitly bound to the selected observer run"
-        )
-    return artifact
-
-
-def _read_context_member(api: Any, artifact: dict[str, Any]) -> tuple[dict[str, Any], bytes, str]:
-    try:
-        raw_zip = api.download_artifact(artifact["id"])
     except Exception as exc:
         raise TaskEvidenceV2CoordinatorError(
-            f"trusted context artifact download failed: {type(exc).__name__}"
+            f"context job log receipt is invalid: {type(exc).__name__}"
         ) from None
-    builder = _load_context_builder()
-    try:
-        hashes = builder._hash_zip_members(raw_zip)
-    except Exception as exc:
-        raise TaskEvidenceV2CoordinatorError(
-            f"trusted context ZIP rejected: {type(exc).__name__}: {exc}"
-        ) from None
-    digest = artifact.get("digest")
-    if isinstance(digest, str) and digest.startswith("sha256:"):
-        if digest[7:].lower() != hashes["zip_sha256"]:
-            raise TaskEvidenceV2CoordinatorError("trusted context ZIP digest differs from GitHub metadata")
-    try:
-        import io
-        import zipfile
-        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as archive:
-            members = [info for info in archive.infolist() if info.filename == CONTEXT_MEMBER]
-            if len(members) != 1 or members[0].is_dir():
-                raise TaskEvidenceV2CoordinatorError(
-                    f"trusted context ZIP must contain exactly one {CONTEXT_MEMBER!r}"
-                )
-            info = members[0]
-            if info.file_size < 0 or info.file_size > MAX_CONTEXT_BYTES:
-                raise TaskEvidenceV2CoordinatorError("trusted context JSON member exceeds size limit")
-            with archive.open(info, "r") as stream:
-                raw_member = stream.read(MAX_CONTEXT_BYTES + 1)
-    except TaskEvidenceV2CoordinatorError:
-        raise
-    except Exception as exc:
-        raise TaskEvidenceV2CoordinatorError(
-            f"trusted context ZIP member cannot be read: {type(exc).__name__}"
-        ) from None
-    if len(raw_member) != info.file_size or len(raw_member) > MAX_CONTEXT_BYTES:
-        raise TaskEvidenceV2CoordinatorError("trusted context member size differs from ZIP header")
-    report = _read_bounded_json(raw_member, CONTEXT_MEMBER)
-    return report, raw_member, hashlib.sha256(raw_member).hexdigest()
+    report = _read_bounded_json(payload, "Task Evidence v2 context job-log receipt")
+    return report, payload, archive_sha, payload_sha
 
 
 def _stable_context_projection(report: dict[str, Any]) -> dict[str, Any]:
@@ -206,8 +168,8 @@ def _stable_context_projection(report: dict[str, Any]) -> dict[str, Any]:
         "source_event_payload",
         "trusted_context",
         "independent_verification",
-        "collector_artifact",
-        "verifier_artifact",
+        "collector_job_log",
+        "verifier_job_log",
         "collector_report_sha256",
         "event_payload_sha256",
         "trust_limitations",
