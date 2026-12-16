@@ -32,7 +32,7 @@ class TestUpkbSqlBackup(unittest.TestCase):
                 connection.execute("SELECT name FROM projects WHERE project_id='P1'").fetchone()[0],
                 "Project One",
             )
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 4)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 5)
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_backup_includes_committed_wal_content(self) -> None:
