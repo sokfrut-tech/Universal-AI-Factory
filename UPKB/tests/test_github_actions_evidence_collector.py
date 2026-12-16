@@ -5,6 +5,8 @@ import hashlib
 import io
 import sys
 import unittest
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -15,7 +17,10 @@ sys.path.insert(0, str(TOOLS))
 
 from collect_github_actions_evidence import (  # noqa: E402
     EvidenceCollectionError,
+    USER_AGENT,
+    _SafeGitHubRedirectHandler,
     _hash_zip_members,
+    _safe_redirect_host,
     collect_run_evidence,
 )
 
@@ -107,6 +112,36 @@ def make_event() -> dict:
             }],
         },
     }
+
+
+class CollectorRedirectSecurityTests(unittest.TestCase):
+    def test_rejects_untrusted_and_non_default_port_redirects(self):
+        self.assertFalse(_safe_redirect_host("http://productionresultssa1.blob.core.windows.net/logs"))
+        self.assertFalse(_safe_redirect_host("https://evil.example/logs"))
+        self.assertFalse(_safe_redirect_host("https://productionresultssa1.blob.core.windows.net:9443/logs"))
+        self.assertFalse(_safe_redirect_host("https://user:pass@productionresultssa1.blob.core.windows.net/logs"))
+
+    def test_redirect_does_not_forward_bearer_authorization(self):
+        source = urllib.request.Request(
+            "https://api.github.com/repos/example/repo/actions/jobs/123/logs",
+            headers={"Authorization": "Bearer SECRET_GITHUB_TOKEN"},
+            method="GET",
+        )
+        target = "https://productionresultssa1.blob.core.windows.net/actions/logs/signed"
+        redirected = _SafeGitHubRedirectHandler().redirect_request(
+            source, None, 302, "Found", {}, target
+        )
+        headers = {key.lower(): value for key, value in redirected.header_items()}
+        self.assertNotIn("authorization", headers)
+        self.assertEqual(headers.get("user-agent"), USER_AGENT)
+
+    def test_redirect_handler_rejects_untrusted_target(self):
+        handler = _SafeGitHubRedirectHandler()
+        source = urllib.request.Request("https://api.github.com/actions/jobs/123/logs")
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(
+                source, None, 302, "Found", {}, "https://evil.example/logs"
+            )
 
 
 class CollectorTests(unittest.TestCase):
