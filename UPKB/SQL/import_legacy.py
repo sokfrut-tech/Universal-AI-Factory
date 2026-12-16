@@ -152,7 +152,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
         source_id = "SRC-" + _sha256(source_key.encode("utf-8"))[:32]
         if uri.startswith("https://github.com/"):
             source_type = "repository"
-        elif uri.startswith(("https://", "http://")):
+        elif uri.startswith(("https://", "http://", "repo-file://")):
             source_type = "webpage"
         else:
             source_type = "file"
@@ -174,7 +174,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
     for project in projects:
         for source in (project.get("primary_sources") or []):
             if isinstance(source, str) and source:
-                uri = source if source.startswith(("https://", "http://")) else f"repo-file://{source}"
+                uri = source if source.startswith(("https://", "http://", "repo-file://")) else f"repo-file://{source}"
                 add_source(
                     project["project_id"], uri, source, project_observed_at,
                     project.get("repository"),
@@ -230,7 +230,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
                 if isinstance(evidence_item, dict) and isinstance(evidence_item.get("uri"), str):
                     source_candidates.append(evidence_item["uri"])
         for source in source_candidates:
-            uri = source if source.startswith(("https://", "http://")) else f"repo-file://{source}"
+            uri = source if source.startswith(("https://", "http://", "repo-file://")) else f"repo-file://{source}"
             add_source(
                 research_record.get("project_id"), uri, research_record.get("title", ""),
                 _timestamp(research_record.get("source_date"), research_fallback),
@@ -353,7 +353,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
                 uri = evidence_item.get("uri")
                 source_id = evidence_item.get("source_id")
                 if isinstance(uri, str) and uri:
-                    canonical_uri = uri if uri.startswith(("https://", "http://")) else f"repo-file://{uri}"
+                    canonical_uri = uri if uri.startswith(("https://", "http://", "repo-file://")) else f"repo-file://{uri}"
                     source_key = f"{research_record['project_id']}\n{canonical_uri}"
                     resolved_source_id = "SRC-" + _sha256(source_key.encode("utf-8"))[:32]
                 elif isinstance(source_id, str) and source_id:
