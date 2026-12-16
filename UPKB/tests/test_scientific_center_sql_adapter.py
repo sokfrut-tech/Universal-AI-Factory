@@ -1,0 +1,70 @@
+"""Feature-flagged SQL retrieval tests for Scientific Center."""
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from scientific_center.federated_query import FederatedQueryEngine, QueryRequest
+
+
+class ScientificCenterSqlAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "INDEX").mkdir()
+        for name, payload in (
+            ("PROJECT_INDEX.json", '{"projects": []}'),
+            ("DOCUMENT_INDEX.json", '{"records": []}'),
+            ("TASK_INDEX.json", '{"records": []}'),
+            ("RESEARCH_INDEX.json", '{"records": []}'),
+            ("CHECKPOINT_INDEX.json", '{"records": []}'),
+        ):
+            (self.root / "INDEX" / name).write_text(payload, encoding="utf-8")
+        self.db = self.root / "upkb.sqlite"
+        connection = sqlite3.connect(self.db)
+        connection.executescript("""
+            CREATE TABLE tasks(task_id TEXT, title TEXT, description TEXT, project_id TEXT);
+            CREATE TABLE research(research_id TEXT, title TEXT, question TEXT, project_id TEXT);
+            CREATE TABLE checkpoints(checkpoint_id TEXT, summary TEXT, next_action TEXT, project_id TEXT);
+            CREATE TABLE sources(source_id TEXT, title TEXT, canonical_uri TEXT, project_id TEXT);
+            CREATE TABLE legacy_records(record_id TEXT, record_type TEXT, record_json TEXT, project_id TEXT);
+            INSERT INTO tasks VALUES ('TASK-A', 'SQL isolation target', 'alpha-only evidence', 'PROJECT-A');
+            INSERT INTO tasks VALUES ('TASK-B', 'SQL isolation target', 'beta-only evidence', 'PROJECT-B');
+        """)
+        connection.commit()
+        connection.close()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_sql_adapter_is_disabled_by_default(self) -> None:
+        engine = FederatedQueryEngine(self.root)
+        response = engine.search(QueryRequest("alpha-only", frozenset({"PROJECT-A"})))
+        self.assertNotIn("upkb_sql", response.adapters_used)
+        self.assertEqual((), response.hits)
+
+    def test_opt_in_sql_adapter_returns_scoped_hit(self) -> None:
+        engine = FederatedQueryEngine(self.root, sql_database_path=self.db)
+        response = engine.search(QueryRequest("alpha-only", frozenset({"PROJECT-A"})))
+        self.assertIn("upkb_sql", response.adapters_used)
+        self.assertTrue(any(hit.record_id == "TASK-A" for hit in response.hits))
+        self.assertTrue(all(hit.project_id == "PROJECT-A" for hit in response.hits))
+
+    def test_sql_adapter_does_not_leak_other_project(self) -> None:
+        engine = FederatedQueryEngine(self.root, sql_database_path=self.db)
+        response = engine.search(QueryRequest("SQL isolation target", frozenset({"PROJECT-A"})))
+        self.assertTrue(all(hit.project_id == "PROJECT-A" for hit in response.hits))
+        self.assertFalse(any(hit.record_id == "TASK-B" for hit in response.hits))
+
+    def test_missing_database_degrades_without_breaking_json_search(self) -> None:
+        engine = FederatedQueryEngine(self.root, sql_database_path=self.root / "missing.sqlite")
+        response = engine.search(QueryRequest("alpha-only", frozenset({"PROJECT-A"})))
+        self.assertTrue(response.degraded)
+        self.assertIn(("upkb_sql", "FileNotFoundError"), response.degraded_adapters)
+        self.assertEqual((), response.hits)
+
+
+if __name__ == "__main__":
+    unittest.main()
