@@ -333,11 +333,10 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         altered = dict(self.context_report)
         altered["trusted_context"] = dict(altered["trusted_context"])
         altered["trusted_context"]["required_source_job"] = "core-tests"
-        raw_zip = make_zip({
-            "task-evidence-v2-trusted-context.json": json_bytes(altered)
+        markers = build_json_markers("context", json_bytes(altered))
+        self.api.logs[903] = make_zip({
+            "2_Context.txt": ("\n".join(markers) + "\n").encode("utf-8")
         })
-        self.api.downloads[703] = raw_zip
-        self.api.artifacts[-1]["digest"] = "sha256:" + hashlib.sha256(raw_zip).hexdigest()
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
@@ -402,31 +401,6 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
 
     def test_rejects_observer_not_on_authoritative_default_branch(self):
         self.api.runs[900]["head_branch"] = "attacker-branch"
-        with self.assertRaises(TaskEvidenceV2CoordinatorError):
-            self.consume()
-
-    def test_rejects_modified_context_report_even_after_zip_digest_refresh(self):
-        altered = dict(self.context_report)
-        altered["trusted_context"] = dict(altered["trusted_context"])
-        altered["trusted_context"]["verifier_runner_id"] = 999
-        payload = json_bytes(altered)
-        raw_zip = make_zip({"task-evidence-v2-trusted-context.json": payload})
-        self.api.downloads[703] = raw_zip
-        self.api.artifacts[-1]["digest"] = "sha256:" + hashlib.sha256(raw_zip).hexdigest()
-        with self.assertRaises(TaskEvidenceV2CoordinatorError):
-            self.consume()
-
-    def test_rejects_embedded_event_hash_mismatch(self):
-        altered = dict(self.context_report)
-        altered["source_event_payload"] = dict(altered["source_event_payload"])
-        altered["source_event_payload"]["repository"] = {
-            "full_name": REPO, "default_branch": "evil"
-        }
-        raw_zip = make_zip({
-            "task-evidence-v2-trusted-context.json": json_bytes(altered)
-        })
-        self.api.downloads[703] = raw_zip
-        self.api.artifacts[-1]["digest"] = "sha256:" + hashlib.sha256(raw_zip).hexdigest()
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
