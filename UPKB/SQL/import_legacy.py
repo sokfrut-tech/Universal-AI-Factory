@@ -207,7 +207,8 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
         "counts": counts,
         "normalized": {
             "projects": len(projects),
-            "repositories": len(repository_rows),
+            "repositories": len({(row["owner"], row["name"]) for row in repository_rows}),
+            "project_repository_links": len(repository_rows),
             "agents": len(agents),
             "sources": len(source_rows),
         },
