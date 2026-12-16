@@ -26,6 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker, SchemaError
+from job_log_transport import (
+    JobLogTransportError,
+    extract_chunked_payload,
+    extract_payload_from_job_log_zip,
+)
 
 API_ROOT = "https://api.github.com"
 USER_AGENT = "Universal-AI-Factory-Independent-Verifier/1"
@@ -388,87 +393,41 @@ def _extract_junit_reports_from_job_logs(
     *,
     expected_reports: dict[str, int],
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Recover only complete, bounded JUnit markers from plain-text job logs."""
+    """Recover bounded JUnit reports from the ZIP returned by the Actions job-log API."""
     if not isinstance(raw_logs, bytes) or not raw_logs or len(raw_logs) > MAX_JOB_LOG_BYTES:
         raise IndependentVerificationError("source job logs are missing or exceed size limit")
     logs_sha256 = hashlib.sha256(raw_logs).hexdigest()
     try:
-        text = raw_logs.decode("utf-8")
-    except UnicodeDecodeError:
-        raise IndependentVerificationError("source job logs are not valid UTF-8") from None
-
-    chunks_by_name: dict[str, dict[int, str]] = {}
-    metadata_by_name: dict[str, tuple[str, int, int]] = {}
-    marker_count = 0
-    for line in text.splitlines():
-        if JUNIT_LOG_MARKER not in line:
-            continue
-        marker_count += 1
-        if marker_count > 1024:
-            raise IndependentVerificationError("source job logs contain too many JUnit markers")
-        suffix = line[line.find(JUNIT_LOG_MARKER):].strip()
-        fields = suffix.split("|")
-        if len(fields) != 6 or fields[0] != JUNIT_LOG_MARKER:
-            raise IndependentVerificationError("source job log contains a malformed JUnit marker")
-        name, digest, raw_size_text, chunk_position, chunk = fields[1:]
-        if name not in expected_reports:
-            raise IndependentVerificationError("source job log contains an unexpected JUnit report name")
-        if not re.fullmatch(r"[a-f0-9]{64}", digest):
-            raise IndependentVerificationError("source JUnit marker SHA-256 is invalid")
-        if not re.fullmatch(r"[1-9][0-9]{0,6}", raw_size_text):
-            raise IndependentVerificationError("source JUnit marker size is invalid")
-        raw_size = int(raw_size_text)
-        if raw_size > MAX_REPORT_BYTES:
-            raise IndependentVerificationError("source JUnit marker exceeds the report size limit")
-        position = re.fullmatch(r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2})", chunk_position)
-        if position is None:
-            raise IndependentVerificationError("source JUnit chunk position is invalid")
-        index, total = int(position.group(1)), int(position.group(2))
-        if total > MAX_JUNIT_CHUNKS or index > total:
-            raise IndependentVerificationError("source JUnit chunk count exceeds limit")
-        if not chunk or len(chunk) > MAX_JUNIT_CHUNK_CHARS or not re.fullmatch(r"[A-Za-z0-9+/=]+", chunk):
-            raise IndependentVerificationError("source JUnit chunk data is invalid")
-        metadata = (digest, raw_size, total)
-        prior = metadata_by_name.setdefault(name, metadata)
-        if prior != metadata:
-            raise IndependentVerificationError("source JUnit chunks disagree on digest, size or total")
-        by_index = chunks_by_name.setdefault(name, {})
-        if index in by_index:
-            raise IndependentVerificationError("source job log contains a duplicate JUnit chunk")
-        by_index[index] = chunk
-
-    if set(chunks_by_name) != set(expected_reports):
-        missing = sorted(set(expected_reports) - set(chunks_by_name))
-        raise IndependentVerificationError(
-            "source job logs are missing required JUnit reports: " + ", ".join(missing)
-        )
+        log_texts = read_job_log_archive(raw_logs)
+    except JobLogTransportError as exc:
+        raise IndependentVerificationError(f"source job log archive rejected: {exc}") from None
 
     reports: list[dict[str, Any]] = []
     total_uncompressed = 0
     for name in sorted(expected_reports):
-        digest, raw_size, expected_chunks = metadata_by_name[name]
-        found = chunks_by_name[name]
-        if len(found) != expected_chunks or set(found) != set(range(1, expected_chunks + 1)):
-            raise IndependentVerificationError(f"JUnit report {name!r} has missing or out-of-order chunks")
-        encoded = "".join(found[index] for index in range(1, expected_chunks + 1))
         try:
-            compressed = base64.b64decode(encoded, validate=True)
-        except (ValueError, binascii.Error):
-            raise IndependentVerificationError(f"JUnit report {name!r} has invalid Base64 chunks") from None
-        try:
-            with gzip.GzipFile(fileobj=BytesIO(compressed), mode="rb") as stream:
-                raw = stream.read(MAX_REPORT_BYTES + 1)
-        except (OSError, EOFError):
-            raise IndependentVerificationError(f"JUnit report {name!r} has an invalid gzip stream") from None
-        if len(raw) != raw_size or len(raw) > MAX_REPORT_BYTES:
-            raise IndependentVerificationError(f"JUnit report {name!r} reconstructed size mismatch")
-        if hashlib.sha256(raw).hexdigest() != digest:
-            raise IndependentVerificationError(f"JUnit report {name!r} reconstructed SHA-256 mismatch")
+            raw, _payload_sha = extract_chunked_payload(
+                log_texts,
+                marker=JUNIT_LOG_MARKER,
+                key=name,
+                max_raw_bytes=MAX_REPORT_BYTES,
+            )
+        except JobLogTransportError as exc:
+            raise IndependentVerificationError(f"JUnit report {name!r}: {exc}") from None
         total_uncompressed += len(raw)
         if total_uncompressed > MAX_TOTAL_REPORT_BYTES:
             raise IndependentVerificationError("source JUnit reports exceed total size limit")
         reports.append(_parse_junit_report(name, raw, expected_reports[name]))
 
+    # Do not silently accept additional JUnit report markers outside the reviewed set.
+    for text in log_texts:
+        for line in text.splitlines():
+            if JUNIT_LOG_MARKER in line:
+                suffix = line[line.find(JUNIT_LOG_MARKER):].strip()
+                fields = suffix.split("|")
+                if len(fields) >= 2 and fields[0] == JUNIT_LOG_MARKER:
+                    if fields[1] not in expected_reports:
+                        raise IndependentVerificationError("source job log contains an unexpected JUnit report name")
     return logs_sha256, reports
 
 
