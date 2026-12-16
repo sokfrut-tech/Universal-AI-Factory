@@ -326,7 +326,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
             claim_id = claim.get("claim_id")
             if claim_id is None:
                 claim_id = "CLM-" + _sha256(
-                    f"{research_record['research_id']}\\n{claim_index}\\n{statement}".encode("utf-8")
+                    f"{research_record['research_id']}\n{claim_index}\n{statement}".encode("utf-8")
                 )[:32]
             if not isinstance(claim_id, str) or not claim_id:
                 raise ImportError("claim_id must be a non-empty string")
@@ -354,7 +354,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
                 source_id = evidence_item.get("source_id")
                 if isinstance(uri, str) and uri:
                     canonical_uri = uri if uri.startswith(("https://", "http://")) else f"repo-file://{uri}"
-                    source_key = f"{research_record['project_id']}\\n{canonical_uri}"
+                    source_key = f"{research_record['project_id']}\n{canonical_uri}"
                     resolved_source_id = "SRC-" + _sha256(source_key.encode("utf-8"))[:32]
                 elif isinstance(source_id, str) and source_id:
                     resolved_source_id = source_id
@@ -380,7 +380,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
                 evidence_id = evidence_item.get("evidence_id")
                 if evidence_id is None:
                     evidence_id = "EVD-" + _sha256(
-                        f"{claim_id}\\n{resolved_source_id}\\n{evidence_index}".encode("utf-8")
+                        f"{claim_id}\n{resolved_source_id}\n{evidence_index}".encode("utf-8")
                     )[:32]
                 evidence_data.append({
                     "evidence_id": evidence_id,
@@ -644,6 +644,54 @@ def import_legacy(
                      research["updated_at"], research["conclusions_json"]),
                 )
 
+            for claim in plan["claims_data"]:
+                existing = connection.execute(
+                    "SELECT research_id, statement FROM claims WHERE claim_id=?",
+                    (claim["claim_id"],),
+                ).fetchone()
+                if existing and existing != (claim["research_id"], claim["statement"]):
+                    raise ImportError(f"claim conflict requires manual reconciliation: {claim['claim_id']}")
+                connection.execute(
+                    "INSERT OR IGNORE INTO claims(claim_id, research_id, statement, status, confidence, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (claim["claim_id"], claim["research_id"], claim["statement"],
+                     claim["status"], claim["confidence"], claim["created_at"]),
+                )
+
+            for experiment in plan["experiments_data"]:
+                existing = connection.execute(
+                    "SELECT project_id, title FROM experiments WHERE experiment_id=?",
+                    (experiment["experiment_id"],),
+                ).fetchone()
+                if existing and existing != (experiment["project_id"], experiment["title"]):
+                    raise ImportError(f"experiment conflict requires manual reconciliation: {experiment['experiment_id']}")
+                connection.execute(
+                    "INSERT OR IGNORE INTO experiments(experiment_id, project_id, research_id, task_id, "
+                    "title, status, config_json, seed, code_revision, started_at, completed_at, result_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (experiment["experiment_id"], experiment["project_id"], experiment["research_id"],
+                     experiment["task_id"], experiment["title"], experiment["status"],
+                     experiment["config_json"], experiment["seed"], experiment["code_revision"],
+                     experiment["started_at"], experiment["completed_at"], experiment["result_json"]),
+                )
+
+            for evidence in plan["evidence_data"]:
+                existing = connection.execute(
+                    "SELECT claim_id, source_id FROM evidence WHERE evidence_id=?",
+                    (evidence["evidence_id"],),
+                ).fetchone()
+                if existing and existing != (evidence["claim_id"], evidence["source_id"]):
+                    raise ImportError(f"evidence conflict requires manual reconciliation: {evidence['evidence_id']}")
+                connection.execute(
+                    "INSERT OR IGNORE INTO evidence(evidence_id, claim_id, source_id, evidence_role, "
+                    "excerpt, locator, verifier_agent_id, verification_status, observed_at, artifact_sha256) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (evidence["evidence_id"], evidence["claim_id"], evidence["source_id"],
+                     evidence["evidence_role"], evidence["excerpt"], evidence["locator"],
+                     evidence["verifier_agent_id"], evidence["verification_status"],
+                     evidence["observed_at"], evidence["artifact_sha256"]),
+                )
+
             for checkpoint in plan["checkpoints_data"]:
                 existing = connection.execute(
                     "SELECT project_id FROM checkpoints WHERE checkpoint_id=?",
@@ -682,6 +730,27 @@ def import_legacy(
                     "'checkpoint', ?, ?, ?)",
                     (checkpoint["project_id"], checkpoint["project_id"], checkpoint["checkpoint_id"], now,
                      _canonical_json({"source_index": "CHECKPOINT_INDEX.json", "import_batch_id": plan["import_batch_id"]})),
+                )
+
+            for claim in plan["claims_data"]:
+                project_id = connection.execute(
+                    "SELECT project_id FROM research WHERE research_id=?",
+                    (claim["research_id"],),
+                ).fetchone()[0]
+                connection.execute(
+                    "INSERT OR IGNORE INTO entity_links(project_id, from_kind, from_id, relation, "
+                    "to_kind, to_id, created_at, provenance_json) VALUES (?, 'research', ?, 'has_claim', "
+                    "'claim', ?, ?, ?)",
+                    (project_id, claim["research_id"], claim["claim_id"], now,
+                     _canonical_json({"source_index": "RESEARCH_INDEX.json", "import_batch_id": plan["import_batch_id"]})),
+                )
+            for experiment in plan["experiments_data"]:
+                connection.execute(
+                    "INSERT OR IGNORE INTO entity_links(project_id, from_kind, from_id, relation, "
+                    "to_kind, to_id, created_at, provenance_json) VALUES (?, 'project', ?, 'has_experiment', "
+                    "'experiment', ?, ?, ?)",
+                    (experiment["project_id"], experiment["project_id"], experiment["experiment_id"], now,
+                     _canonical_json({"source_index": "EXPERIMENT_INDEX.json", "import_batch_id": plan["import_batch_id"]})),
                 )
 
             for item in plan["records"]:
