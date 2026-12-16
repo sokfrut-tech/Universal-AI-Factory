@@ -1,10 +1,4 @@
-"""Build trusted Task Evidence v2 context from fresh GitHub Actions API data.
-
-This adapter downloads only two named JSON members from artifacts belonging to
-the selected observer run, validates their ZIP containers, recomputes content
-hashes, and re-runs the independent verifier against fresh API responses.
-No PR source code or artifact member is executed.
-"""
+"""Build trusted Task Evidence v2 context from observer job logs and live GitHub API."""
 from __future__ import annotations
 
 import argparse
@@ -12,23 +6,24 @@ import hashlib
 import json
 import os
 import sys
-import zipfile
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker, SchemaError
 
 from collect_github_actions_evidence import (
-    MAX_ARCHIVE_BYTES,
     MAX_JSON_BYTES,
     EvidenceCollectionError,
     GitHubActionsAPI,
-    _hash_zip_members,
+)
+from job_log_transport import (
+    JobLogTransportError,
+    extract_payload_from_job_log_zip,
 )
 from verify_github_actions_evidence import (
     IndependentVerificationError,
+    JSON_LOG_MARKER,
     verify_collected_evidence,
 )
 
@@ -77,69 +72,35 @@ def _read_json_file(path: str) -> dict[str, Any]:
     return _read_json_bytes(raw, "GitHub workflow_run event")
 
 
-def _artifact_by_name(api: GitHubActionsAPI, observer_run_id: int, name: str) -> dict[str, Any]:
-    matches = [
-        item for item in api.get_artifacts(observer_run_id)
-        if item.get("name") == name
-    ]
-    if len(matches) != 1:
-        raise TrustedContextBuildError(f"observer artifact {name!r} is missing or ambiguous")
-    artifact = matches[0]
-    if not _positive_id(artifact.get("id")):
-        raise TrustedContextBuildError(f"observer artifact {name!r} has an invalid ID")
-    if artifact.get("expired") is True:
-        raise TrustedContextBuildError(f"observer artifact {name!r} has expired")
-    run_ref = artifact.get("workflow_run")
-    if isinstance(run_ref, dict) and run_ref.get("id") not in (None, observer_run_id):
-        raise TrustedContextBuildError(f"observer artifact {name!r} belongs to another run")
-    return artifact
-
-
-def _read_named_json_member(
+def _load_job_payload(
     api: GitHubActionsAPI,
-    artifact: dict[str, Any],
-    member_name: str,
+    job: dict[str, Any],
+    *,
+    kind: str,
 ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
-    artifact_id = artifact["id"]
+    job_id = job.get("id")
+    if not _positive_id(job_id):
+        raise TrustedContextBuildError(f"{kind} job ID is invalid")
+    if job.get("status") != "completed" or job.get("conclusion") != "success":
+        raise TrustedContextBuildError(f"{kind} job has not completed successfully")
     try:
-        raw_zip = api.download_artifact(artifact_id)
-        hashes = _hash_zip_members(raw_zip)
-    except EvidenceCollectionError as exc:
-        raise TrustedContextBuildError(f"artifact {artifact.get('name')!r}: {exc}") from None
-
-    reported_digest = artifact.get("digest")
-    if isinstance(reported_digest, str) and reported_digest.startswith("sha256:"):
-        if reported_digest[7:].lower() != hashes["zip_sha256"]:
-            raise TrustedContextBuildError("artifact ZIP SHA-256 differs from GitHub metadata")
-
-    try:
-        archive = zipfile.ZipFile(BytesIO(raw_zip), "r")
-    except (zipfile.BadZipFile, OSError):
-        raise TrustedContextBuildError("artifact ZIP cannot be reopened") from None
-    with archive:
-        matches = [info for info in archive.infolist() if info.filename == member_name]
-        if len(matches) != 1:
-            raise TrustedContextBuildError(
-                f"artifact {artifact.get('name')!r} must contain exactly one {member_name!r}"
-            )
-        info = matches[0]
-        if info.is_dir() or info.file_size < 0 or info.file_size > MAX_RESULT_BYTES:
-            raise TrustedContextBuildError("requested artifact member is not a bounded regular file")
-        try:
-            with archive.open(info, "r") as stream:
-                raw_member = stream.read(MAX_RESULT_BYTES + 1)
-        except (zipfile.BadZipFile, RuntimeError, OSError):
-            raise TrustedContextBuildError("requested artifact member failed ZIP integrity checks") from None
-    if len(raw_member) != info.file_size or len(raw_member) > MAX_RESULT_BYTES:
-        raise TrustedContextBuildError("requested artifact member size differs from its ZIP header")
-    report = _read_json_bytes(raw_member, member_name, MAX_RESULT_BYTES)
-    return report, raw_member, {
-        "artifact_id": artifact_id,
-        "artifact_name": artifact.get("name"),
-        "artifact_zip_sha256": hashes["zip_sha256"],
-        "artifact_member_sha256": hashlib.sha256(raw_member).hexdigest(),
-        "artifact_member_size_bytes": len(raw_member),
-        "github_artifact_digest_present": isinstance(reported_digest, str),
+        raw_zip = api.download_job_logs(job_id)
+        payload, payload_sha, archive_sha = extract_payload_from_job_log_zip(
+            raw_zip,
+            marker=JSON_LOG_MARKER,
+            key=kind,
+            max_raw_bytes=MAX_RESULT_BYTES,
+        )
+    except (EvidenceCollectionError, JobLogTransportError) as exc:
+        raise TrustedContextBuildError(f"{kind} job log payload rejected: {exc}") from None
+    report = _read_json_bytes(payload, f"{kind} job log payload", MAX_RESULT_BYTES)
+    return report, payload, {
+        "job_id": job_id,
+        "job_name": kind,
+        "log_archive_sha256": archive_sha,
+        "payload_sha256": payload_sha,
+        "payload_size_bytes": len(payload),
+        "transport": "GITHUB_ACTIONS_JOB_LOGS_API",
     }
 
 
@@ -174,7 +135,7 @@ def build_trusted_task_evidence_context(
     observer_run_id: int,
     required_source_job: str,
 ) -> dict[str, Any]:
-    """Download and independently recheck the collector + verifier artifacts."""
+    """Read collector/verifier receipts from their job logs and recheck all evidence."""
     event = _object(event_payload, "workflow_run event")
     event_repository = _object(event.get("repository"), "event repository")
     if event_repository.get("full_name") != repository:
@@ -182,7 +143,7 @@ def build_trusted_task_evidence_context(
     event_run = _object(event.get("workflow_run"), "event workflow run")
     source_run_id = event_run.get("id")
     if not hasattr(api, "get_repository"):
-        raise TrustedContextBuildError("GitHub API client cannot confirm authoritative repository default branch")
+        raise TrustedContextBuildError("GitHub API client cannot confirm authoritative default branch")
     repository_metadata = _object(api.get_repository(), "GitHub repository metadata")
     if repository_metadata.get("full_name") != repository:
         raise TrustedContextBuildError("GitHub repository API returned a different repository")
@@ -210,26 +171,38 @@ def build_trusted_task_evidence_context(
         raise TrustedContextBuildError("selected observer run did not use the trusted evidence workflow")
     if observer_run.get("status") not in {"in_progress", "completed"}:
         raise TrustedContextBuildError("observer run has an invalid lifecycle state")
-    default_branch = event_repository.get("default_branch")
-    if isinstance(default_branch, str) and observer_run.get("head_branch") != default_branch:
-        raise TrustedContextBuildError("observer workflow did not run from the default branch")
+    if observer_run.get("head_branch") != authoritative_default_branch:
+        raise TrustedContextBuildError("observer workflow did not run from the authoritative default branch")
 
-    collector_name = f"verifier-evidence-{source_run_id}"
-    verifier_name = f"independent-verification-{source_run_id}"
-    collector_artifact = _artifact_by_name(api, observer_run_id, collector_name)
-    verifier_artifact = _artifact_by_name(api, observer_run_id, verifier_name)
+    observer_jobs = api.get_jobs(observer_run_id)
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for item in observer_jobs:
+        if not isinstance(item, dict):
+            raise TrustedContextBuildError("observer job inventory contains a malformed record")
+        name = item.get("name")
+        if not isinstance(name, str) or not name:
+            raise TrustedContextBuildError("observer job name is invalid")
+        by_name.setdefault(name, []).append(item)
 
-    collector_report, collector_bytes, collector_meta = _read_named_json_member(
-        api, collector_artifact, "verifier-run-evidence.json"
+    collector_matches = by_name.get("collect", [])
+    verifier_matches = by_name.get("verify", [])
+    if len(collector_matches) != 1 or len(verifier_matches) != 1:
+        raise TrustedContextBuildError("collector/verifier job inventory is missing or ambiguous")
+    collector_job = collector_matches[0]
+    verifier_job = verifier_matches[0]
+    if collector_job.get("status") != "completed" or collector_job.get("conclusion") != "success":
+        raise TrustedContextBuildError("collector job has not completed successfully")
+    if verifier_job.get("status") != "completed" or verifier_job.get("conclusion") != "success":
+        raise TrustedContextBuildError("verifier job has not completed successfully")
+
+    collector_report, collector_bytes, collector_log = _load_job_payload(
+        api, collector_job, kind="collect"
     )
-    verifier_report, verifier_bytes, verifier_meta = _read_named_json_member(
-        api, verifier_artifact, "independent-verification-result.json"
+    verifier_report, verifier_bytes, verifier_log = _load_job_payload(
+        api, verifier_job, kind="verify"
     )
     _validate_independent_result(verifier_report)
 
-    # Re-run the independent check against fresh GitHub API data and the
-    # original workflow_run event payload. The stored verifier artifact must
-    # match the newly computed result except for the expected verification time.
     try:
         recomputed = verify_collected_evidence(
             api,
@@ -244,12 +217,13 @@ def build_trusted_task_evidence_context(
 
     if _without_verified_at(verifier_report) != _without_verified_at(recomputed):
         raise TrustedContextBuildError(
-            "stored verifier report differs from independently recomputed API result"
+            "verifier job-log result differs from independently recomputed API evidence"
         )
     if verifier_report.get("verification_status") != "PASS":
-        raise TrustedContextBuildError("stored verifier result is not PASS")
+        raise TrustedContextBuildError("verifier job-log result is not PASS")
     if verifier_report.get("trust_limitations") != TRUST_LIMITATIONS:
-        raise TrustedContextBuildError("stored verifier report has unexpected trust limitation metadata")
+        raise TrustedContextBuildError("verifier result has unexpected trust limitation metadata")
+
     base_sha = verifier_report.get("base_commit_sha")
     source_sha = verifier_report.get("source_commit_sha")
     checked_out_sha = verifier_report.get("checked_out_commit_sha")
@@ -259,7 +233,7 @@ def build_trusted_task_evidence_context(
         for value in (base_sha, source_sha, checked_out_sha)
     ):
         raise TrustedContextBuildError(
-            "Task Evidence v2 context currently requires a pull-request run with full source/base/checkout SHAs"
+            "Task Evidence v2 context requires a pull-request run with source/base/checkout SHAs"
         )
 
     separation = verifier_report["runner_separation"]
@@ -274,12 +248,16 @@ def build_trusted_task_evidence_context(
         separation.get("verifier_runner_id"),
     )
     if any(not _positive_id(value) for value in job_ids + runner_ids):
-        raise TrustedContextBuildError("verifier report has missing or invalid job/runner IDs")
+        raise TrustedContextBuildError("verifier result has missing or invalid job/runner IDs")
     if len(set(job_ids)) != 3 or len(set(runner_ids)) != 3:
-        raise TrustedContextBuildError("job IDs and runner IDs must be pairwise distinct")
+        raise TrustedContextBuildError("source/collector/verifier job and runner IDs must be pairwise distinct")
+    if separation.get("collector_job_id") != collector_job.get("id"):
+        raise TrustedContextBuildError("verifier result collector job ID differs from live observer job inventory")
+    if separation.get("verifier_job_id") != verifier_job.get("id"):
+        raise TrustedContextBuildError("verifier result verifier job ID differs from live observer job inventory")
 
     report_sha256 = hashlib.sha256(verifier_bytes).hexdigest()
-    report_uri = f"https://github.com/{repository}/actions/runs/{observer_run_id}"
+    report_uri = f"https://github.com/{repository}/actions/runs/{observer_run_id}/job/{verifier_job['id']}"
     context = {
         "source_run_id": source_run_id,
         "observer_run_id": observer_run_id,
@@ -309,13 +287,13 @@ def build_trusted_task_evidence_context(
         "independent_verification": {
             "result": verifier_report,
             "evidence": {
-                "kind": "artifact",
+                "kind": "job_log",
                 "uri": report_uri,
                 "sha256": report_sha256,
             },
         },
-        "collector_artifact": collector_meta,
-        "verifier_artifact": verifier_meta,
+        "collector_job_log": collector_log,
+        "verifier_job_log": verifier_log,
         "collector_report_sha256": hashlib.sha256(collector_bytes).hexdigest(),
         "event_payload_sha256": hashlib.sha256(
             json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -355,8 +333,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         _write_json(args.output, report)
         print(
-            "Trusted Task Evidence v2 context rebuilt from fresh GitHub API data; "
-            "artifact bytes and verifier report hashes were recomputed."
+            "Trusted Task Evidence v2 context rebuilt from live observer job logs "
+            "and fresh GitHub Actions API data."
         )
         return 0
     except (TrustedContextBuildError, EvidenceCollectionError) as exc:
