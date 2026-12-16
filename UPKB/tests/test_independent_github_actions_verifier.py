@@ -4,9 +4,11 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import io
 import json
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -130,6 +132,21 @@ class IndependentVerifierTests(unittest.TestCase):
         self.install_reports()
 
     @staticmethod
+    def make_log_zip(text: str) -> bytes:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("1_Set up job.txt", "setup complete\n")
+            archive.writestr("2_Test and emit reports.txt", text)
+        return stream.getvalue()
+
+    def log_text(self, job_id=301) -> str:
+        with zipfile.ZipFile(io.BytesIO(self.api.logs[job_id]), "r") as archive:
+            return archive.read("2_Test and emit reports.txt").decode("utf-8")
+
+    def set_log_text(self, text: str, job_id=301) -> None:
+        self.api.logs[job_id] = self.make_log_zip(text)
+
+    @staticmethod
     def junit_xml(suite_name, count, *, failure=False, skipped=False, dtd=False):
         cases = []
         for index in range(count):
@@ -206,9 +223,9 @@ class IndependentVerifierTests(unittest.TestCase):
         lines = []
         for name, payload in sorted(files.items()):
             lines.extend(build_log_markers(name, payload))
-        self.api.logs[job_id] = (
+        self.api.logs[job_id] = self.make_log_zip(
             "\n".join("2026-12-15T10:00:00Z " + line for line in lines) + "\n"
-        ).encode("utf-8")
+        )
 
         if required_source_job == "core-tests":
             self.api.runs[123]["name"] = "Factory Core & Scientific Center Tests"
@@ -231,7 +248,10 @@ class IndependentVerifierTests(unittest.TestCase):
             self.report["artifacts"] = []
 
         if malformed_report:
-            self.api.logs[job_id] += f"UAI_JUNIT_LOG_V1|malformed\n".encode("ascii")
+            self.set_log_text(
+                self.log_text(job_id) + "UAI_JUNIT_LOG_V1|malformed\n",
+                job_id,
+            )
 
         return job_id
 
@@ -282,7 +302,7 @@ class IndependentVerifierTests(unittest.TestCase):
         self.assertEqual([], errors)
 
     def test_rejects_missing_or_incomplete_junit_log_markers(self):
-        self.api.logs[301] = b"no semantic JUnit markers present\n"
+        self.set_log_text("no semantic JUnit markers present\n")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
         self.install_reports(omit="worker-contract-tests.xml")
@@ -290,13 +310,13 @@ class IndependentVerifierTests(unittest.TestCase):
             self.verify()
 
     def test_rejects_marker_sha_mismatch(self):
-        lines = self.api.logs[301].decode("utf-8").splitlines()
+        lines = self.log_text().splitlines()
         marker_index = next(i for i, line in enumerate(lines) if "UAI_JUNIT_LOG_V1|" in line)
         prefix, marker = lines[marker_index].split("UAI_JUNIT_LOG_V1|", 1)
         fields = marker.split("|")
         fields[1] = "0" * 64
         lines[marker_index] = prefix + "UAI_JUNIT_LOG_V1|" + "|".join(fields)
-        self.api.logs[301] = ("\n".join(lines) + "\n").encode("utf-8")
+        self.set_log_text("\n".join(lines) + "\n")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
@@ -316,28 +336,28 @@ class IndependentVerifierTests(unittest.TestCase):
 
     def test_rejects_duplicate_chunks_and_incomplete_chunk_sequences(self):
         lines = self.api.logs[301].decode("utf-8").splitlines()
-        self.api.logs[301] = ("\n".join(lines + [lines[0]]) + "\n").encode("utf-8")
+        self.set_log_text("\n".join(lines + [lines[0]]) + "\n")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
     def test_rejects_unexpected_report_names(self):
         malicious = self.raw_marker("../unexpected.xml", self.junit_xml("escape", 5))
-        self.api.logs[301] += ("\n".join(malicious) + "\n").encode("utf-8")
+        self.set_log_text(self.log_text() + "\n".join(malicious) + "\n")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
     def test_rejects_dtd_and_entity_declarations(self):
         raw = self.junit_xml("dtd", 100, dtd=True)
         markers = self.raw_marker("upkb-contract-tests.xml", raw)
-        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
+        self.set_log_text("\n".join(markers) + "\n")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
     def test_rejects_malformed_gzip_chunks(self):
-        self.api.logs[301] = (
+        self.set_log_text(
             "UAI_JUNIT_LOG_V1|upkb-contract-tests.xml|" + ("a" * 64) +
             "|100|1/1|QUJDREVGR0g=\n"
-        ).encode("ascii")
+        )
         with self.assertRaises(IndependentVerificationError):
             self.verify()
 
