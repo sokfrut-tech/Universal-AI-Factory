@@ -7,7 +7,7 @@ This directory defines the normalized SQLite persistence layer for the existing 
 - Foreign keys are mandatory. The runner enables them per connection.
 - JSON columns are validated with SQLite `json_valid`; the runner checks JSON1 support before applying migrations.
 - Evidence is source-linked and confidence is separate from lifecycle state.
-- The five numbered migrations create 19 tables; each migration and its SHA-256 journal row are committed atomically under `BEGIN IMMEDIATE`.
+- The five numbered migrations create 19 tables; each migration and its SHA-256 journal row are committed atomically under `BEGIN IMMEDIATE`. The migration journal is re-read only after acquiring the write reservation, so concurrent bootstraps serialize instead of racing on the same version.
 - Applied migrations are immutable: checksum drift or missing historical migration files fail closed.
 - SQL statements are parsed with SQLite's statement parser, including multi-statement trigger bodies.
 - Task events are append-only and hash-linked. Existing `factory_runner/task_ledger.py` remains authoritative for its current JSONL format until a separately reviewed adapter/migration exists.
