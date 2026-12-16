@@ -17,6 +17,28 @@ This directory defines the normalized SQLite persistence layer for the existing 
 ## Tables
 `projects`, `repositories`, `agents`, `sessions`, `tasks`, `task_events`, `decisions`, `research`, `sources`, `claims`, `evidence`, `experiments`, `artifacts`, `checkpoints`, `entity_links`, `project_repositories`, `legacy_records`, `schema_migrations`, `access_audit_log`.
 
+## Create the local project database
+
+From a clean checkout, first inspect the import plan without creating a database:
+
+```bash
+python -m UPKB.SQL.bootstrap --root . --db ./data/upkb.sqlite
+```
+
+When the plan is acceptable, create the database and import the checked-in indexes:
+
+```bash
+python -m UPKB.SQL.bootstrap --root . --db ./data/upkb.sqlite --apply
+```
+
+If the database already exists, bootstrap requires a separate, non-existing backup destination before it will apply:
+
+```bash
+python -m UPKB.SQL.bootstrap --root . --db ./data/upkb.sqlite --apply --backup-before-apply ./backups/upkb-before.sqlite
+```
+
+The SQLite file is local runtime state and is intentionally not committed to Git. CI only tests disposable databases; it does not provision a production database.
+
 ## Apply migrations
 From repository root:
 
