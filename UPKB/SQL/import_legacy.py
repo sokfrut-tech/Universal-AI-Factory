@@ -278,11 +278,24 @@ def import_legacy(
                     (repository["project_id"], repository["owner"], repository["name"], repository["canonical_url"]),
                 )
                 existing = connection.execute(
-                    "SELECT project_id FROM repositories WHERE host='github.com' AND owner=? AND name=?",
+                    "SELECT repository_id FROM repositories WHERE host='github.com' AND owner=? AND name=?",
                     (repository["owner"], repository["name"]),
                 ).fetchone()
-                if not existing or existing[0] != repository["project_id"]:
-                    raise ImportError(f"repository ownership conflict: {repository['owner']}/{repository['name']}")
+                if not existing:
+                    raise ImportError(f"repository insert failed: {repository['owner']}/{repository['name']}")
+                repository_id = existing[0]
+                relationship = "primary" if not connection.execute(
+                    "SELECT 1 FROM project_repositories WHERE repository_id=?",
+                    (repository_id,),
+                ).fetchone() else "shared"
+                connection.execute(
+                    "INSERT OR IGNORE INTO project_repositories(project_id, repository_id, relationship, "
+                    "is_primary, provenance_json) VALUES (?, ?, ?, ?, ?)",
+                    (repository["project_id"], repository_id, relationship,
+                     1 if relationship == "primary" else 0,
+                     _canonical_json({"source": "PROJECT_INDEX.json",
+                                      "project_id": repository["project_id"]})),
+                )
 
             for agent in plan["agents_data"]:
                 verification = agent.get("verification_status", "UNKNOWN")
