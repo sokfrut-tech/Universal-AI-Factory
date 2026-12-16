@@ -103,7 +103,7 @@
         "runner_identity": {"const": "NOT_AUTHENTICATED_BY_THIS_CONTRACT"},
         "process_independence": {"const": "NOT_PROVEN"},
         "test_semantics": {"const": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE"},
-        "artifact_execution": {"const": "NEVER_EXECUTED; downloaded ZIP members are hashed in memory only"},
+        "artifact_execution": {"const": "NO_ARTIFACTS_REQUIRED; optional artifact ZIP members are never executed and are only hashed in memory"},
         "scope": {"type": "string"}
       }
     }
