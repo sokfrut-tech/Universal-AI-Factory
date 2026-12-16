@@ -38,10 +38,6 @@ SOURCE_SHA = "b" * 40
 BASE_SHA = "c" * 40
 
 
-def make_log(text: str) -> bytes:
-    return text.encode("utf-8")
-
-
 def json_bytes(value: dict) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -107,9 +103,6 @@ class FakeAPI:
                  "conclusion": "success", "runner_id": 44},
             ],
         }
-        self.source_artifacts = []
-        self.artifacts = []
-        self.downloads = {}
         self.logs = {}
 
     def get_repository(self):
@@ -120,12 +113,6 @@ class FakeAPI:
 
     def get_jobs(self, run_id):
         return [dict(item) for item in self.jobs[run_id]]
-
-    def get_artifacts(self, run_id):
-        return list(self.source_artifacts if run_id == 123 else self.artifacts)
-
-    def download_artifact(self, artifact_id):
-        return self.downloads[artifact_id]
 
     def download_job_logs(self, job_id):
         return self.logs[job_id]
