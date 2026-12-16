@@ -17,6 +17,7 @@ from build_task_evidence_v2_context import (  # noqa: E402
     build_trusted_task_evidence_context,
 )
 from verify_github_actions_evidence import verify_collected_evidence  # noqa: E402
+from emit_junit_logs import build_log_markers  # noqa: E402
 from emit_json_logs import build_markers as build_json_markers  # noqa: E402
 
 REPO = "sokfrut-tech/Universal-AI-Factory"
@@ -203,7 +204,9 @@ class TrustedContextBuilderTests(unittest.TestCase):
         markers = []
         for name, payload in sorted(semantic_reports.items()):
             markers.extend(build_log_markers(name, payload))
-        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
+        self.api.logs[301] = make_zip({
+            "2_Validate and emit reports.txt": ("\n".join(markers) + "\n").encode("utf-8")
+        })
         self.collector["verification_class"] = "PLATFORM_METADATA_ONLY"
         self.collector["artifacts"] = []
         self.recomputed_result = verify_collected_evidence(
@@ -223,10 +226,10 @@ class TrustedContextBuilderTests(unittest.TestCase):
         collect_markers = build_json_markers("collect", self.collector_bytes)
         verify_markers = build_json_markers("verify", self.verifier_bytes)
         self.api.logs[901] = make_zip({
-            "2_Collect evidence.txt": ("\\n".join(collect_markers) + "\\n").encode("utf-8")
+            "2_Collect evidence.txt": ("\n".join(collect_markers) + "\n").encode("utf-8")
         })
         self.api.logs[902] = make_zip({
-            "2_Verify evidence.txt": ("\\n".join(verify_markers) + "\\n").encode("utf-8")
+            "2_Verify evidence.txt": ("\n".join(verify_markers) + "\n").encode("utf-8")
         })
 
     def build(self):
@@ -270,10 +273,10 @@ class TrustedContextBuilderTests(unittest.TestCase):
     def test_rejects_modified_verifier_result_against_fresh_api(self):
         altered = dict(self.recomputed_result)
         altered["source_commit_sha"] = "d" * 40
-        raw = (json.dumps(altered, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+        raw = (json.dumps(altered, sort_keys=True, indent=2) + "\n").encode("utf-8")
         markers = build_json_markers("verify", raw)
         self.api.logs[902] = make_zip({
-            "2_Verify evidence.txt": ("\\n".join(markers) + "\\n").encode("utf-8")
+            "2_Verify evidence.txt": ("\n".join(markers) + "\n").encode("utf-8")
         })
         with self.assertRaises(TrustedContextBuildError):
             self.build()
