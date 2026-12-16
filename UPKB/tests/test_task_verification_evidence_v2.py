@@ -138,7 +138,7 @@ def evidence_payload() -> dict:
         "independent_verification": {
             "result": independent_result(),
             "evidence": {
-                "kind": "artifact",
+                "kind": "job_log",
                 "uri": REPORT_URI,
                 "sha256": REPORT_SHA,
             },
