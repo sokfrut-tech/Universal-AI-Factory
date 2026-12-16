@@ -90,7 +90,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
             "THIS IS NOT VALID SQL;\n",
             encoding="utf-8",
         )
-        with self.assertRaises(sqlite3.DatabaseError):
+        with self.assertRaises(MigrationError):
             migrate(self.db, migrations)
         with sqlite3.connect(self.db) as connection:
             table = connection.execute(
