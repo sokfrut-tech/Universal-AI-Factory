@@ -137,6 +137,7 @@ class JobLogRedirectSecurityTests(unittest.TestCase):
         self.assertFalse(_safe_job_log_redirect("https://evil.example/logs"))
         self.assertFalse(_safe_job_log_redirect("https://user:pass@productionresultssa1.blob.core.windows.net/logs"))
         self.assertFalse(_safe_job_log_redirect("https://productionresultssa1.blob.core.windows.net:8443/logs"))
+        self.assertFalse(_safe_job_log_redirect("https://productionresultssa1.blob.core.windows.net:not-a-port/logs"))
 
     def test_redirect_strips_github_bearer_token(self):
         source = urllib.request.Request(
