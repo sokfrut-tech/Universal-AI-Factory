@@ -85,7 +85,7 @@ def _load_job_payload(
         raise TrustedContextBuildError(f"{kind} job has not completed successfully")
     try:
         raw_logs = api.download_job_logs(job_id)
-        payload, payload_sha, archive_sha = extract_payload_from_job_logs(
+        payload, payload_sha, job_logs_sha = extract_payload_from_job_logs(
             raw_logs,
             marker=JSON_LOG_MARKER,
             key=kind,
@@ -97,7 +97,7 @@ def _load_job_payload(
     return report, payload, {
         "job_id": job_id,
         "job_name": kind,
-        "job_logs_sha256": archive_sha,
+        "job_logs_sha256": job_logs_sha,
         "payload_sha256": payload_sha,
         "payload_size_bytes": len(payload),
         "transport": "GITHUB_ACTIONS_JOB_LOGS_API",
