@@ -132,7 +132,7 @@ class JobLogRedirectSecurityTests(unittest.TestCase):
         self.assertTrue(_safe_job_log_redirect("https://api.github.com/repos/example/repo/actions/jobs/1/logs"))
         self.assertTrue(_safe_job_log_redirect("https://productionresultssa1.blob.core.windows.net/actions/logs"))
         self.assertTrue(_safe_job_log_redirect("https://pipelines.actions.githubusercontent.com/token"))
-        self.assertTrue(_safe_job_log_redirect("https://github.com/user-attachments/logs"))
+        self.assertFalse(_safe_job_log_redirect("https://github.com/user-attachments/logs"))
         self.assertFalse(_safe_job_log_redirect("http://productionresultssa1.blob.core.windows.net/logs"))
         self.assertFalse(_safe_job_log_redirect("https://evil.example/logs"))
         self.assertFalse(_safe_job_log_redirect("https://user:pass@productionresultssa1.blob.core.windows.net/logs"))
