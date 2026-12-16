@@ -34,6 +34,7 @@ def extract_chunked_payload(
     marker: str,
     key: str,
     max_raw_bytes: int,
+    allow_other_keys: bool = False,
 ) -> tuple[bytes, str]:
     """Rebuild exactly one payload from complete SHA-256-bound marker chunks."""
     if not isinstance(marker, str) or not re.fullmatch(r"[A-Z0-9_]{3,48}", marker):
@@ -63,6 +64,8 @@ def extract_chunked_payload(
                 raise JobLogTransportError("job logs contain a malformed payload marker")
             actual_key, digest, raw_size_text, chunk_position, chunk = fields[1:]
             if actual_key != key:
+                if allow_other_keys:
+                    continue
                 raise JobLogTransportError("job logs contain an unexpected payload marker key")
             if not re.fullmatch(r"[a-f0-9]{64}", digest):
                 raise JobLogTransportError("payload marker SHA-256 is invalid")
