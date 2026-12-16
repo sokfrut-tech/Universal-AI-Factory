@@ -63,13 +63,26 @@ class TestUpkbSqlReader(unittest.TestCase):
             {"research_id": "RESEARCH-P1", "project_id": "P1", "title": "Alpha research",
              "source": "docs/alpha.md", "source_date": "2026-12-16",
              "project_scope": ["alpha"], "summary": "Alpha findings",
-             "adoption_status": "under-review", "verification_status": "REPORTED"},
+             "adoption_status": "under-review", "verification_status": "REPORTED",
+             "claims": [{
+                 "claim_id": "CLAIM-P1", "statement": "A testable alpha claim",
+                 "status": "unverified",
+                 "evidence": [{
+                     "uri": "https://example.com/alpha-proof",
+                     "role": "context", "verification_status": "REPORTED",
+                     "excerpt": "unique-evidence-needle", "locator": "section 4"
+                 }]
+             }]},
             {"research_id": "RESEARCH-P2", "project_id": "P2", "title": "Secret beta research",
              "source": "docs/beta.md", "source_date": "2026-12-16",
              "project_scope": ["beta"], "summary": "Beta findings",
              "adoption_status": "planned", "verification_status": "PLANNED"},
         ])
-        self.write_index("EXPERIMENT_INDEX.json", "records", [])
+        self.write_index("EXPERIMENT_INDEX.json", "records", [
+            {"experiment_id": "EXP-P1", "project_id": "P1", "research_id": "RESEARCH-P1",
+             "title": "Alpha experiment needle", "status": "planned", "config": {"seed": 11},
+             "seed": 11, "result": {}}
+        ])
         self.write_index("ENVIRONMENT_INDEX.json", "records", [])
         self.write_index("CHECKPOINT_INDEX.json", "records", [])
         self.write_index("PULL_REQUEST_INDEX.json", "records", [])
@@ -100,6 +113,19 @@ class TestUpkbSqlReader(unittest.TestCase):
                             and "beta" not in (item["snippet"] or "").lower()
                             for item in results))
         self.assertEqual(reader.search_project("P1", "Secret beta"), [])
+
+    def test_context_and_search_include_claims_evidence_and_experiments(self) -> None:
+        reader = ProjectKnowledgeReader(self.db, {"P1"})
+        context = reader.get_project_context("P1")
+        self.assertEqual([item["claim_id"] for item in context["claims"]], ["CLAIM-P1"])
+        self.assertEqual([item["evidence_id"] for item in context["evidence"]], [
+            context["evidence"][0]["evidence_id"]
+        ])
+        self.assertEqual([item["experiment_id"] for item in context["experiments"]], ["EXP-P1"])
+        evidence_hits = reader.search_project("P1", "unique-evidence-needle")
+        self.assertTrue(any(item["kind"] == "evidence" for item in evidence_hits))
+        experiment_hits = reader.search_project("P1", "experiment needle")
+        self.assertTrue(any(item["kind"] == "experiment" for item in experiment_hits))
 
     def test_connection_is_sqlite_read_only(self) -> None:
         reader = ProjectKnowledgeReader(self.db, {"P1"})
