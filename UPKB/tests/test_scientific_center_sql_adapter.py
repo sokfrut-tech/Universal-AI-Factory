@@ -53,7 +53,7 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
         engine = FederatedQueryEngine(self.root)
         response = engine.search(QueryRequest("alpha-only", frozenset({"PROJECT-A"})))
         self.assertNotIn("upkb_sql", response.adapters_used)
-        self.assertEqual((), response.hits)
+        self.assertTrue(any(hit.record_id == "TASK-A" for hit in response.hits))
 
     def test_opt_in_sql_adapter_returns_scoped_hit(self) -> None:
         engine = FederatedQueryEngine(self.root, sql_database_path=self.db)
@@ -80,7 +80,8 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
         response = engine.search(QueryRequest("alpha-only", frozenset({"PROJECT-A"})))
         self.assertTrue(response.degraded)
         self.assertIn(("upkb_sql", "FileNotFoundError"), response.degraded_adapters)
-        self.assertEqual((), response.hits)
+        self.assertTrue(any(hit.record_id == "TASK-A" for hit in response.hits))
+        self.assertNotIn("upkb_sql", response.adapters_used)
 
 
 if __name__ == "__main__":
