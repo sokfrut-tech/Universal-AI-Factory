@@ -28,7 +28,7 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
             CREATE TABLE tasks(task_id TEXT, title TEXT, description TEXT, project_id TEXT);
             CREATE TABLE research(research_id TEXT, title TEXT, question TEXT, project_id TEXT);
             CREATE TABLE checkpoints(checkpoint_id TEXT, summary TEXT, next_action TEXT, project_id TEXT);
-            CREATE TABLE sources(source_id TEXT, title TEXT, canonical_uri TEXT, project_id TEXT);
+            CREATE TABLE sources(source_id TEXT, project_id TEXT, source_type TEXT, canonical_uri TEXT, title TEXT, publisher TEXT, observed_at TEXT, content_sha256 TEXT, provenance_json TEXT);
             CREATE TABLE legacy_records(record_id TEXT, record_type TEXT, record_json TEXT, project_id TEXT);
             INSERT INTO tasks VALUES ('TASK-A', 'SQL isolation target', 'alpha-only evidence', 'PROJECT-A');
             INSERT INTO tasks VALUES ('TASK-B', 'SQL isolation target', 'beta-only evidence', 'PROJECT-B');
