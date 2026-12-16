@@ -7,6 +7,8 @@ import hashlib
 import json
 import sys
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -18,6 +20,9 @@ sys.path.insert(0, str(TOOLS))
 from emit_junit_logs import build_log_markers  # noqa: E402
 from verify_github_actions_evidence import (  # noqa: E402
     IndependentVerificationError,
+    USER_AGENT,
+    _SafeJobLogRedirectHandler,
+    _safe_job_log_redirect,
     verify_collected_evidence,
 )
 
@@ -120,6 +125,51 @@ def evidence_report() -> dict:
             "scope": "read-only run/job/artifact metadata; semantic JUnit summaries are rechecked from bounded source job logs",
         },
     }
+
+
+class JobLogRedirectSecurityTests(unittest.TestCase):
+    def test_allows_only_reviewed_https_redirect_hosts(self):
+        self.assertTrue(_safe_job_log_redirect("https://api.github.com/repos/example/repo/actions/jobs/1/logs"))
+        self.assertTrue(_safe_job_log_redirect("https://productionresultssa1.blob.core.windows.net/actions/logs"))
+        self.assertTrue(_safe_job_log_redirect("https://pipelines.actions.githubusercontent.com/token"))
+        self.assertTrue(_safe_job_log_redirect("https://github.com/user-attachments/logs"))
+        self.assertFalse(_safe_job_log_redirect("http://productionresultssa1.blob.core.windows.net/logs"))
+        self.assertFalse(_safe_job_log_redirect("https://evil.example/logs"))
+        self.assertFalse(_safe_job_log_redirect("https://user:pass@productionresultssa1.blob.core.windows.net/logs"))
+        self.assertFalse(_safe_job_log_redirect("https://productionresultssa1.blob.core.windows.net:8443/logs"))
+
+    def test_redirect_strips_github_bearer_token(self):
+        source = urllib.request.Request(
+            "https://api.github.com/repos/example/repo/actions/jobs/123/logs",
+            headers={
+                "Authorization": "Bearer SECRET_GITHUB_TOKEN",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "Factory-Test-Agent",
+            },
+            method="GET",
+        )
+        target = "https://productionresultssa1.blob.core.windows.net/actions/logs/signed"
+        redirected = _SafeJobLogRedirectHandler().redirect_request(
+            source, None, 302, "Found", {}, target
+        )
+        self.assertEqual(redirected.full_url, target)
+        headers = {key.lower(): value for key, value in redirected.header_items()}
+        self.assertNotIn("authorization", headers)
+        self.assertEqual(headers.get("user-agent"), USER_AGENT)
+        self.assertNotIn("secret_github_token", str(redirected.header_items()).lower())
+
+    def test_redirect_rejects_untrusted_host_and_non_https_scheme(self):
+        handler = _SafeJobLogRedirectHandler()
+        source = urllib.request.Request("https://api.github.com/actions/jobs/123/logs")
+        for target in (
+            "http://productionresultssa1.blob.core.windows.net/logs",
+            "https://evil.example/logs",
+            "https://productionresultssa1.blob.core.windows.net:444/logs",
+            "https://user@productionresultssa1.blob.core.windows.net/logs",
+        ):
+            with self.subTest(target=target):
+                with self.assertRaises(urllib.error.URLError):
+                    handler.redirect_request(source, None, 302, "Found", {}, target)
 
 
 class IndependentVerifierTests(unittest.TestCase):
