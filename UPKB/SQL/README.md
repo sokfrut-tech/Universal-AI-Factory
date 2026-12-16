@@ -41,7 +41,7 @@ context = reader.get_project_context("UNIVERSAL_AI_FACTORY", limit=20)
 hits = reader.search_project("UNIVERSAL_AI_FACTORY", "task evidence", limit=10)
 ```
 
-This is a read-only seam; the current Scientific Center pipeline has not yet been switched to it.
+Scientific Center now has an optional, feature-flagged read-only adapter for this seam. It is disabled by default; existing JSON retrieval (sql_fts, vector_tfidf, graph_links) remains active and unchanged. Enable it only by setting PipelineConfig.sql_reader_enabled=True and PipelineConfig.sql_database_path to an existing migrated database. If the configured database is missing or unreadable, the SQL adapter is reported as degraded and JSON retrieval continues. SQL hits are merged into the existing RRF ranking, deduplicated against same-project JSON records, and project-scoped before scoring. The SQL hit's source_sha256 is a canonical row-snapshot fingerprint, not a hash of the SQLite database file (WAL sidecars may be present).
 
 ## Deliberate non-goals in v1
 - No automatic import of stale or unverified JSON records.
@@ -52,7 +52,7 @@ This is a read-only seam; the current Scientific Center pipeline has not yet bee
 
 ## Next integration gates
 1. Normalize claim-level evidence and experiments without weakening independent verification requirements.
-2. Connect Scientific Center to the read-only project query API behind an explicit feature flag and parity tests.
+2. Complete SQL/JSON parity and failure-mode validation for the optional Scientific Center adapter; the runtime remains opt-in.
 3. Add MCP/API access using project-scoped authorization and audit logging.
 4. Add an explicitly opt-in write adapter only after parity and concurrency tests.
 5. Verify backup/restore and corruption recovery before using the DB as production authority.
