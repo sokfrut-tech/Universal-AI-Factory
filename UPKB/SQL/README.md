@@ -26,7 +26,7 @@ python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import -v
 python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
 ```
 
-The runner creates parent directories, enables foreign keys, validates JSON support, applies pending files in lexical order, and stores checksums. Re-running it is idempotent. The legacy importer defaults to dry-run and reports source hashes, record counts and normalized projections without creating a database or writing rows. Only the explicit `--apply` flag writes data. The first import slice normalizes projects, shared repository links, agents and document sources while preserving every index record verbatim in `legacy_records`.
+The runner creates parent directories, enables foreign keys, validates JSON support, applies pending files in lexical order, and stores checksums. Re-running it is idempotent. The legacy importer defaults to dry-run and reports source hashes, record counts and normalized projections without creating a database or writing rows. Only the explicit `--apply` flag writes data. The current import slice normalizes projects, shared repository links, agents, document/research sources, tasks, research records and project checkpoints. It builds project-to-task/research/checkpoint graph links and preserves every index record verbatim in the append-only `legacy_records` archive. Task status is a current-state projection only: no synthetic task event history is generated.
 
 ## Deliberate non-goals in v1
 - No automatic import of stale or unverified JSON records.
@@ -36,7 +36,7 @@ The runner creates parent directories, enables foreign keys, validates JSON supp
 - No secrets, provider tokens, or personal data.
 
 ## Next integration gates
-1. Extend normalized projections to tasks, research, claims, experiments and checkpoints; keep exact source payloads in the import archive.
+1. Normalize claim-level evidence and experiments without weakening independent verification requirements.
 2. Add query APIs and project-level access-control tests.
 3. Add a read-only compatibility view for current Scientific Center search.
 4. Add an explicitly opt-in write adapter only after parity and concurrency tests.
