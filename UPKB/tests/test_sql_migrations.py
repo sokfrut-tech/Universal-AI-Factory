@@ -26,7 +26,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
         return connection
 
     def test_initial_migration_creates_expected_schema_and_is_idempotent(self) -> None:
-        self.assertEqual(migrate(self.db, MIGRATIONS), ["0001_initial_core", "0002_legacy_record_archive", "0003_project_repository_links", "0004_legacy_records_append_only"])
+        self.assertEqual(migrate(self.db, MIGRATIONS), ["0001_initial_core", "0002_legacy_record_archive", "0003_project_repository_links", "0004_legacy_records_append_only", "0005_access_audit_log"])
         self.assertEqual(migrate(self.db, MIGRATIONS), [])
         with self.connect() as connection:
             names = {
