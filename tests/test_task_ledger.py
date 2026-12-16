@@ -352,7 +352,7 @@ class TaskLedgerTests(unittest.TestCase):
                     },
                 },
                 "evidence": {
-                    "kind": "artifact",
+                    "kind": "job_log",
                     "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/900",
                     "sha256": "d" * 64,
                 },
