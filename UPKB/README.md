@@ -107,7 +107,7 @@ The separate verify job independently re-fetches source/observer run and job met
 
 Source CI produces minimal JUnit XML for the Factory Core/Scientific Center, Event Intelligence E0 and UPKB suites. Python unittest reports omit assertion values, traceback text, captured output and environment variables. UPKB/tools/emit_junit_logs.py emits approved report files as gzip/Base64 UAI_JUNIT_LOG_V1 chunks in the source job's ordinary plain-text log.
 
-GitHub's Actions endpoint GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs returns a redirect to a plain-text log file. The verifier follows the HTTPS redirect, bounds the downloaded bytes, requires valid UTF-8 and reconstructs the exact marker chunks in memory. It verifies SHA-256 and exact raw sizes, then validates JUnit counters, unique testcase identities and zero failure/error/skip counts.
+GitHub's Actions endpoint GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs returns a redirect to a plain-text log file; GitHub says the redirect URL expires after one minute. The verifier follows the HTTPS redirect, bounds the downloaded bytes, requires valid UTF-8 and reconstructs the exact marker chunks in memory. It verifies SHA-256 and exact raw sizes, then validates JUnit counters, unique testcase identities and zero failure/error/skip counts.
 
 Verification class PLATFORM_METADATA_RUNNER_SEPARATION_AND_JUNIT_RECHECK means JUnit summaries were re-read and structurally validated. It does not prove that test code is correct, complete or resistant to deliberate manipulation. Runner IDs remain platform-reported, not cryptographically attested.
 
