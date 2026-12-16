@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
+from UPKB.SQL.bootstrap import bootstrap
 from UPKB.SQL.import_legacy import ImportError, import_legacy
 
 
@@ -154,6 +155,24 @@ class TestUpkbSqlImport(unittest.TestCase):
                 "SELECT record_json FROM legacy_records WHERE record_type='task' AND record_id='TASK-A'"
             ).fetchone()[0]
             self.assertEqual(json.loads(archived)["next_action"], "implement")
+
+    def test_bootstrap_dry_run_does_not_create_database(self) -> None:
+        report = bootstrap(self.root, self.db)
+        self.assertEqual(report["mode"], "dry-run")
+        self.assertFalse(self.db.exists())
+
+    def test_bootstrap_apply_creates_database_and_backs_up_existing_database(self) -> None:
+        first = bootstrap(self.root, self.db, apply=True)
+        self.assertEqual(first["mode"], "apply")
+        self.assertTrue(self.db.is_file())
+        with self.assertRaisesRegex(ValueError, "requires backup_before_apply"):
+            bootstrap(self.root, self.db, apply=True)
+        backup = self.root / "backups" / "before.sqlite"
+        second = bootstrap(
+            self.root, self.db, apply=True, backup_before_apply=backup
+        )
+        self.assertEqual(second["backup_path"], str(backup))
+        self.assertTrue(backup.is_file())
 
     def test_unknown_project_reference_fails_before_database_write(self) -> None:
         task_path = self.index / "TASK_INDEX.json"
