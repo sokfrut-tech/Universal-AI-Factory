@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from UPKB.SQL.audit import (
     AuditedProjectKnowledgeService,
@@ -58,6 +59,28 @@ class TestUpkbSqlAudit(unittest.TestCase):
                 connection.execute("UPDATE access_audit_log SET outcome='denied'")
             with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
                 connection.execute("DELETE FROM access_audit_log")
+        self.assertTrue(verify_audit_chain(self.db))
+
+    def test_concurrent_audit_writers_preserve_hash_chain(self) -> None:
+        def write_batch(worker: int) -> None:
+            for index in range(5):
+                self.writer.record(
+                    actor_id=f"agent:{worker}",
+                    actor_kind="agent",
+                    action="search_project",
+                    project_id="P1",
+                    outcome="allowed",
+                    request_id=f"{worker}-{index}",
+                    query_sha256=hashlib.sha256(f"{worker}:{index}".encode()).hexdigest(),
+                )
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            list(executor.map(write_batch, range(4)))
+        with sqlite3.connect(self.db) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM access_audit_log").fetchone()[0],
+                20,
+            )
         self.assertTrue(verify_audit_chain(self.db))
 
     def test_writer_rejects_invalid_actor_and_query_digest(self) -> None:
