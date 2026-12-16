@@ -142,9 +142,9 @@ def _read_context_job_log(
         raise TaskEvidenceV2CoordinatorError("GitHub API client cannot download Actions job logs")
     transport = _load_repo_tool_module("job_log_transport", "job_log_transport.py")
     try:
-        raw_zip = api.download_job_logs(job_id)
-        payload, payload_sha, archive_sha = transport.extract_payload_from_job_log_zip(
-            raw_zip,
+        raw_logs = api.download_job_logs(job_id)
+        payload, payload_sha, archive_sha = transport.extract_payload_from_job_logs(
+            raw_logs,
             marker=CONTEXT_JSON_MARKER,
             key=CONTEXT_JSON_KIND,
             max_raw_bytes=MAX_CONTEXT_BYTES,
