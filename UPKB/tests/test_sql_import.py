@@ -62,9 +62,23 @@ class TestUpkbSqlImport(unittest.TestCase):
             {"research_id": "RESEARCH-A", "project_id": "PROJECT_B", "title": "Research",
              "source": "docs/research.md", "source_date": "2026-12-16",
              "project_scope": ["core"], "summary": "Summary",
-             "adoption_status": "under-review", "verification_status": "REPORTED"}
+             "adoption_status": "under-review", "verification_status": "REPORTED",
+             "claims": [{
+                 "claim_id": "CLAIM-A", "statement": "Explicit testable claim",
+                 "status": "unverified",
+                 "evidence": [{
+                     "uri": "https://example.com/claim-proof",
+                     "role": "supports", "verification_status": "REPORTED",
+                     "excerpt": "A bounded evidence excerpt", "locator": "section 2"
+                 }]
+             }]}
         ])
-        self.write_index("EXPERIMENT_INDEX.json", "records", [])
+        self.write_index("EXPERIMENT_INDEX.json", "records", [{
+            "experiment_id": "EXPERIMENT-A", "project_id": "PROJECT_B",
+            "research_id": "RESEARCH-A", "title": "Planned baseline",
+            "status": "planned", "config": {"seed": 7}, "seed": 7,
+            "code_revision": "abc123", "result": {}
+        }])
         self.write_index("ENVIRONMENT_INDEX.json", "records", [])
         checkpoint_dir = self.root / "UPKB" / "PROJECTS" / "PROJECT_A"
         checkpoint_dir.mkdir(parents=True)
@@ -94,11 +108,14 @@ class TestUpkbSqlImport(unittest.TestCase):
         self.assertEqual(report["normalized"]["project_repository_links"], 2)
         self.assertEqual(report["normalized"]["agents"], 1)
         self.assertGreaterEqual(report["normalized"]["sources"], 3)
-        self.assertEqual(sum(report["counts"].values()), 8)
+        self.assertEqual(sum(report["counts"].values()), 9)
         self.assertEqual(report["normalized"]["tasks"], 1)
         self.assertEqual(report["normalized"]["research"], 1)
         self.assertEqual(report["normalized"]["checkpoints"], 1)
-        self.assertEqual(report["normalized"]["entity_links"], 3)
+        self.assertEqual(report["normalized"]["claims"], 1)
+        self.assertEqual(report["normalized"]["evidence"], 1)
+        self.assertEqual(report["normalized"]["experiments"], 1)
+        self.assertEqual(report["normalized"]["entity_links"], 5)
 
     def test_apply_preserves_all_records_and_shared_repository_links(self) -> None:
         first = import_legacy(self.root, self.db, apply=True)
@@ -114,7 +131,13 @@ class TestUpkbSqlImport(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM research").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0], 1)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM entity_links").fetchone()[0], 3)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT status FROM claims WHERE claim_id='CLAIM-A'").fetchone()[0], "unverified")
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT verification_status FROM evidence WHERE evidence_id=(SELECT evidence_id FROM evidence)").fetchone()[0], "REPORTED")
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM experiments").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT status FROM experiments WHERE experiment_id='EXPERIMENT-A'").fetchone()[0], "planned")
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM entity_links").fetchone()[0], 5)
             self.assertEqual(connection.execute("SELECT status FROM tasks WHERE task_id='TASK-A'").fetchone()[0], "running")
             self.assertEqual(connection.execute("SELECT lifecycle_status FROM research WHERE research_id='RESEARCH-A'").fetchone()[0], "analyzing")
             with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
