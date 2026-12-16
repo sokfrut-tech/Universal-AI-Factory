@@ -118,8 +118,8 @@ def evidence_report() -> dict:
             "runner_identity": "NOT_AUTHENTICATED_BY_THIS_CONTRACT",
             "process_independence": "NOT_PROVEN",
             "test_semantics": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE",
-            "artifact_execution": "NOT_USED; source JUnit markers are read from bounded job logs",
-            "scope": "read-only run/job metadata and independent bounded JUnit job-log recheck",
+            "artifact_execution": "NO_ARTIFACTS_REQUIRED; optional artifact ZIP members are never executed and are only hashed in memory",
+            "scope": "read-only run/job/artifact metadata; semantic JUnit summaries are rechecked from bounded source job logs",
         },
     }
 
