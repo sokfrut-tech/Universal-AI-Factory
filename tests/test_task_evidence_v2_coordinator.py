@@ -16,6 +16,7 @@ sys.path.insert(0, str(TOOLS))
 
 from build_task_evidence_v2_context import build_trusted_task_evidence_context  # noqa: E402
 from emit_junit_logs import build_log_markers  # noqa: E402
+from emit_json_logs import build_markers as build_json_markers  # noqa: E402
 from verify_github_actions_evidence import verify_collected_evidence  # noqa: E402
 from factory_runner.task_evidence_v2_coordinator import (  # noqa: E402
     TaskEvidenceV2CoordinatorError,
@@ -206,7 +207,9 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         markers = []
         for name, payload in sorted(semantic_reports.items()):
             markers.extend(build_log_markers(name, payload))
-        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
+        self.api.logs[301] = make_zip({
+            "2_Validate and emit reports.txt": ("\n".join(markers) + "\n").encode("utf-8")
+        })
         self.collector_report["verification_class"] = "PLATFORM_METADATA_ONLY"
         self.collector_report["artifacts"] = []
         self.collector_bytes = json_bytes(self.collector_report)
@@ -219,21 +222,14 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             required_source_job="validate",
         )
         self.verifier_bytes = json_bytes(self.verifier_report)
-        collector_zip = make_zip({"verifier-run-evidence.json": self.collector_bytes})
-        verifier_zip = make_zip({"independent-verification-result.json": self.verifier_bytes})
-        self.api.downloads.update({701: collector_zip, 702: verifier_zip})
-        self.api.artifacts = [
-            {
-                "id": 701, "name": "verifier-evidence-123", "expired": False,
-                "digest": "sha256:" + hashlib.sha256(collector_zip).hexdigest(),
-                "workflow_run": {"id": 900},
-            },
-            {
-                "id": 702, "name": "independent-verification-123", "expired": False,
-                "digest": "sha256:" + hashlib.sha256(verifier_zip).hexdigest(),
-                "workflow_run": {"id": 900},
-            },
-        ]
+        collect_markers = build_json_markers("collect", self.collector_bytes)
+        verify_markers = build_json_markers("verify", self.verifier_bytes)
+        self.api.logs[901] = make_zip({
+            "2_Collect evidence.txt": ("\n".join(collect_markers) + "\n").encode("utf-8")
+        })
+        self.api.logs[902] = make_zip({
+            "2_Verify evidence.txt": ("\n".join(verify_markers) + "\n").encode("utf-8")
+        })
         self.context_report = build_trusted_task_evidence_context(
             self.api,
             self.event,
@@ -242,16 +238,9 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             required_source_job="validate",
         )
         self.context_bytes = json_bytes(self.context_report)
-        context_zip = make_zip({
-            "task-evidence-v2-trusted-context.json": self.context_bytes
-        })
-        self.api.downloads[703] = context_zip
-        self.api.artifacts.append({
-            "id": 703,
-            "name": "task-evidence-v2-context-123",
-            "expired": False,
-            "digest": "sha256:" + hashlib.sha256(context_zip).hexdigest(),
-            "workflow_run": {"id": 900},
+        context_markers = build_json_markers("context", self.context_bytes)
+        self.api.logs[903] = make_zip({
+            "2_Rebuild trusted Task Evidence context.txt": ("\n".join(context_markers) + "\n").encode("utf-8")
         })
         self.task_context = VerificationContext(
             project_id="UNIVERSAL_AI_FACTORY",
@@ -315,10 +304,14 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         trusted = self.consume()
         self.assertEqual(trusted.source_run_id, 123)
         self.assertEqual(trusted.observer_run_id, 900)
-        self.assertEqual(trusted.context_artifact_id, 703)
+        self.assertEqual(trusted.context_job_id, 903)
         self.assertEqual(
-            trusted.context_artifact_sha256,
+            trusted.context_payload_sha256,
             hashlib.sha256(self.context_bytes).hexdigest(),
+        )
+        self.assertEqual(
+            trusted.context_job_logs_sha256,
+            hashlib.sha256(self.api.logs[903]).hexdigest(),
         )
         self.assertEqual(
             trusted.verification_context.expected_independent_verification,
@@ -349,28 +342,51 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             self.consume()
 
 
-    def test_rejects_context_artifact_from_another_observer_run(self):
-        self.api.artifacts[-1]["workflow_run"] = {"id": 901}
+    def test_rejects_missing_or_ambiguous_context_job(self):
+        self.api.jobs[900] = [job for job in self.api.jobs[900] if job["name"] != "context"]
+        with self.assertRaises(TaskEvidenceV2CoordinatorError):
+            self.consume()
+        self.api.jobs[900].append({
+            "id": 904, "name": "context", "status": "completed",
+            "conclusion": "success", "runner_id": 45,
+        })
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
-    def test_rejects_expired_context_artifact(self):
-        self.api.artifacts[-1]["expired"] = True
+    def test_rejects_missing_context_job_log_marker(self):
+        self.api.logs[903] = make_zip({"2_Context.txt": b"no context receipt"})
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
-    def test_rejects_github_artifact_zip_digest_mismatch(self):
-        self.api.artifacts[-1]["digest"] = "sha256:" + ("0" * 64)
+    def test_rejects_unsafe_context_job_log_archive(self):
+        self.api.logs[903] = make_zip({
+            "../outside.txt": b"escape",
+            "2_Context.txt": b"no context receipt",
+        })
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
-    def test_rejects_missing_or_ambiguous_context_artifact(self):
-        self.api.artifacts = self.api.artifacts[:-1]
+    def test_rejects_modified_context_receipt_even_with_recomputed_marker_sha(self):
+        altered = dict(self.context_report)
+        altered["trusted_context"] = dict(altered["trusted_context"])
+        altered["trusted_context"]["verifier_runner_id"] = 999
+        payload = json_bytes(altered)
+        markers = build_json_markers("context", payload)
+        self.api.logs[903] = make_zip({
+            "2_Context.txt": ("\n".join(markers) + "\n").encode("utf-8")
+        })
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
-        self.api.artifacts.append({
-            "id": 704, "name": "task-evidence-v2-context-123", "expired": False,
-            "workflow_run": {"id": 900},
+
+    def test_rejects_embedded_event_hash_mismatch(self):
+        altered = dict(self.context_report)
+        altered["source_event_payload"] = dict(altered["source_event_payload"])
+        altered["source_event_payload"]["repository"] = {
+            "full_name": REPO, "default_branch": "evil"
+        }
+        markers = build_json_markers("context", json_bytes(altered))
+        self.api.logs[903] = make_zip({
+            "2_Context.txt": ("\n".join(markers) + "\n").encode("utf-8")
         })
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
