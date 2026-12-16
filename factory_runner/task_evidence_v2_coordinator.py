@@ -81,7 +81,7 @@ def _load_repo_tool_module(name: str, filename: str):
 
 
 def _load_context_builder():
-    # Load the shared ZIP/marker transport before modules that import it.
+    # Load the shared plain-text marker transport before modules that import it.
     _load_repo_tool_module("job_log_transport", "job_log_transport.py")
     _load_repo_tool_module("collect_github_actions_evidence", "collect_github_actions_evidence.py")
     _load_repo_tool_module("verify_github_actions_evidence", "verify_github_actions_evidence.py")
@@ -143,7 +143,7 @@ def _read_context_job_log(
     transport = _load_repo_tool_module("job_log_transport", "job_log_transport.py")
     try:
         raw_logs = api.download_job_logs(job_id)
-        payload, payload_sha, archive_sha = transport.extract_payload_from_job_logs(
+        payload, payload_sha, job_logs_sha = transport.extract_payload_from_job_logs(
             raw_logs,
             marker=CONTEXT_JSON_MARKER,
             key=CONTEXT_JSON_KIND,
@@ -154,7 +154,7 @@ def _read_context_job_log(
             f"context job log receipt is invalid: {type(exc).__name__}"
         ) from None
     report = _read_bounded_json(payload, "Task Evidence v2 context job-log receipt")
-    return report, payload, archive_sha, payload_sha
+    return report, payload, job_logs_sha, payload_sha
 
 
 def _stable_context_projection(report: dict[str, Any]) -> dict[str, Any]:
