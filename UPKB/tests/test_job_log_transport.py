@@ -1,108 +1,124 @@
-"""Tests for safe in-memory GitHub job-log ZIP and marker payload handling."""
+"""Tests for bounded GitHub Actions plain-text job-log marker transport."""
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import sys
 import unittest
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
 
-from emit_json_logs import build_markers  # noqa: E402
+from emit_json_logs import build_markers as build_json_markers  # noqa: E402
+from emit_junit_logs import build_log_markers as build_junit_markers  # noqa: E402
 from job_log_transport import (  # noqa: E402
+    MAX_JOB_LOG_BYTES,
     JobLogTransportError,
     extract_chunked_payload,
-    extract_payload_from_job_log_zip,
-    read_job_log_archive,
+    extract_payload_from_job_logs,
+    read_job_log_text,
 )
 
 
 class JobLogTransportTests(unittest.TestCase):
-    def make_zip(self, members: dict[str, bytes]) -> bytes:
-        stream = io.BytesIO()
-        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, payload in members.items():
-                archive.writestr(name, payload)
-        return stream.getvalue()
-
-    def test_round_trip_json_payload_from_realistic_job_log_zip(self):
+    def test_round_trip_json_payload_from_plain_job_log(self):
         value = {"contract": "factory.test", "status": "PASS", "numbers": list(range(100))}
         raw = json.dumps(value, sort_keys=True).encode("utf-8")
-        markers = build_markers("verify", raw)
-        log_text = "2026-12-16T08:00:00Z normal workflow output\n" + "\n".join(markers)
-        archive = self.make_zip({
-            "1_Set up job.txt": b"setup ok\n",
-            "2_Verify evidence.txt": log_text.encode("utf-8"),
-        })
-        recovered, payload_sha, archive_sha = extract_payload_from_job_log_zip(
-            archive,
+        markers = build_json_markers("verify", raw)
+        text = "2026-12-16T08:00:00Z normal workflow output\n" + "\n".join(markers)
+        logs = text.encode("utf-8")
+
+        recovered, payload_sha, logs_sha = extract_payload_from_job_logs(
+            logs,
             marker="UAI_JSON_LOG_V1",
             key="verify",
             max_raw_bytes=2 * 1024 * 1024,
         )
         self.assertEqual(recovered, raw)
         self.assertEqual(payload_sha, hashlib.sha256(raw).hexdigest())
-        self.assertEqual(archive_sha, hashlib.sha256(archive).hexdigest())
+        self.assertEqual(logs_sha, hashlib.sha256(logs).hexdigest())
 
     def test_round_trip_junit_marker(self):
-        raw = b'<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="A" name="test_ok"/></testsuite>'
-        markers = [
-            line.replace("UAI_JSON_LOG_V1|verify|", "UAI_JUNIT_LOG_V1|upkb-contract-tests.xml|")
-            for line in build_markers("verify", raw)
-        ]
-        recovered, _ = extract_chunked_payload(
-            markers,
+        raw = (
+            b'<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            b'<testcase classname="A" name="test_ok"/></testsuite>'
+        )
+        markers = build_junit_markers("worker-contract-tests.xml", raw)
+        recovered, digest = extract_chunked_payload(
+            "\n".join(markers),
             marker="UAI_JUNIT_LOG_V1",
-            key="upkb-contract-tests.xml",
+            key="worker-contract-tests.xml",
             max_raw_bytes=1024 * 1024,
         )
         self.assertEqual(recovered, raw)
+        self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
 
     def test_rejects_duplicate_chunks_and_incomplete_payload(self):
         raw = b'{"ok":true}'
-        markers = build_markers("collect", raw)
+        markers = build_json_markers("collect", raw)
         with self.assertRaises(JobLogTransportError):
-            extract_chunked_payload(markers + [markers[0]], marker="UAI_JSON_LOG_V1", key="collect", max_raw_bytes=1000)
+            extract_chunked_payload(
+                markers + [markers[0]],
+                marker="UAI_JSON_LOG_V1",
+                key="collect",
+                max_raw_bytes=1000,
+            )
         with self.assertRaises(JobLogTransportError):
-            extract_chunked_payload(markers[:-1], marker="UAI_JSON_LOG_V1", key="collect", max_raw_bytes=1000)
+            extract_chunked_payload(
+                markers[:-1],
+                marker="UAI_JSON_LOG_V1",
+                key="collect",
+                max_raw_bytes=1000,
+            )
 
     def test_rejects_marker_digest_or_key_mismatch(self):
-        markers = build_markers("collect", b'{"ok":true}')
+        markers = build_json_markers("collect", b'{"ok":true}')
         fields = markers[0].split("|")
         fields[2] = "0" * 64
         bad = "|".join(fields)
         with self.assertRaises(JobLogTransportError):
-            extract_chunked_payload([bad], marker="UAI_JSON_LOG_V1", key="collect", max_raw_bytes=1000)
+            extract_chunked_payload(
+                [bad],
+                marker="UAI_JSON_LOG_V1",
+                key="collect",
+                max_raw_bytes=1000,
+            )
         with self.assertRaises(JobLogTransportError):
-            extract_chunked_payload(markers, marker="UAI_JSON_LOG_V1", key="verify", max_raw_bytes=1000)
+            extract_chunked_payload(
+                markers,
+                marker="UAI_JSON_LOG_V1",
+                key="verify",
+                max_raw_bytes=1000,
+            )
 
-    def test_rejects_zip_traversal_symlink_and_non_text_members(self):
+    def test_plain_text_reader_is_bounded_and_utf8_strict(self):
+        self.assertEqual(read_job_log_text(b"hello\nworld"), "hello\nworld")
         with self.assertRaises(JobLogTransportError):
-            read_job_log_archive(self.make_zip({"../escape.txt": b"x"}))
+            read_job_log_text(b"\xff")
         with self.assertRaises(JobLogTransportError):
-            read_job_log_archive(self.make_zip({"step.bin": b"x"}))
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w") as archive:
-            info = zipfile.ZipInfo("symlink.txt")
-            info.external_attr = (0o120777 << 16)
-            archive.writestr(info, "target")
+            read_job_log_text(b"x" * (MAX_JOB_LOG_BYTES + 1))
         with self.assertRaises(JobLogTransportError):
-            read_job_log_archive(output.getvalue())
+            read_job_log_text(b"")
 
-    def test_rejects_invalid_utf8_and_duplicate_member_names(self):
+    def test_rejects_wrong_marker_metadata_and_invalid_gzip(self):
+        marker = "UAI_JSON_LOG_V1|collect|" + ("a" * 64) + "|10|1/1|QUJDREVGR0g="
         with self.assertRaises(JobLogTransportError):
-            read_job_log_archive(self.make_zip({"step.txt": b"\xff"}))
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w") as archive:
-            archive.writestr("step.txt", b"first")
-            archive.writestr("step.txt", b"second")
+            extract_chunked_payload(
+                marker,
+                marker="UAI_JSON_LOG_V1",
+                key="collect",
+                max_raw_bytes=100,
+            )
+        bad_size = "UAI_JSON_LOG_V1|collect|" + ("a" * 64) + "|2|1/1|QUJDREVGR0g="
         with self.assertRaises(JobLogTransportError):
-            read_job_log_archive(output.getvalue())
+            extract_chunked_payload(
+                bad_size,
+                marker="UAI_JSON_LOG_V1",
+                key="collect",
+                max_raw_bytes=100,
+            )
 
 
 if __name__ == "__main__":
