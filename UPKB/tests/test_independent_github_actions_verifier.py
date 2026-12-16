@@ -335,7 +335,7 @@ class IndependentVerifierTests(unittest.TestCase):
             self.verify()
 
     def test_rejects_duplicate_chunks_and_incomplete_chunk_sequences(self):
-        lines = self.api.logs[301].decode("utf-8").splitlines()
+        lines = self.log_text().splitlines()
         self.set_log_text("\n".join(lines + [lines[0]]) + "\n")
         with self.assertRaises(IndependentVerificationError):
             self.verify()
