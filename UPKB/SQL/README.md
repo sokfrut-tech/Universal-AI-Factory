@@ -15,7 +15,7 @@ This directory defines the normalized SQLite persistence layer for the existing 
 - No secrets or raw credentials may be stored.
 
 ## Tables
-`projects`, `repositories`, `agents`, `sessions`, `tasks`, `task_events`, `decisions`, `research`, `sources`, `claims`, `evidence`, `experiments`, `artifacts`, `checkpoints`, `entity_links`, `project_repositories`, `legacy_records`, `schema_migrations`.
+`projects`, `repositories`, `agents`, `sessions`, `tasks`, `task_events`, `decisions`, `research`, `sources`, `claims`, `evidence`, `experiments`, `artifacts`, `checkpoints`, `entity_links`, `project_repositories`, `legacy_records`, `schema_migrations`, `access_audit_log`.
 
 ## Apply migrations
 From repository root:
@@ -43,6 +43,10 @@ hits = reader.search_project("UNIVERSAL_AI_FACTORY", "task evidence", limit=10)
 
 Scientific Center now has an optional, feature-flagged read-only adapter for this seam. It is disabled by default; existing JSON retrieval (sql_fts, vector_tfidf, graph_links) remains active and unchanged. Enable it only by setting PipelineConfig.sql_reader_enabled=True and PipelineConfig.sql_database_path to an existing migrated database. If the configured database is missing or unreadable, the SQL adapter is reported as degraded and JSON retrieval continues. SQL hits are merged into the existing RRF ranking, deduplicated against same-project JSON records, and project-scoped before scoring. The SQL hit's source_sha256 is a canonical row-snapshot fingerprint, not a hash of the SQLite database file (WAL sidecars may be present).
 
+## Project access audit
+
+Use `AuditedProjectKnowledgeService` as the application boundary for project reads. It requires an explicit actor identity and kind, delegates to the existing allowlisted read-only reader, and records allowed, denied and failed context/search requests. The audit writer stores a SHA-256 of search text rather than the raw query, serializes writes under `BEGIN IMMEDIATE`, and maintains a previous-hash/event-hash chain. The audit table has append-only update/delete triggers. The audit writer refuses to create a database or operate on a symlink. This is a local service seam for a future MCP/API adapter; it does not expose a network listener or grant provider access.
+
 ## Verified backup and restore
 
 Use the online backup API so committed WAL content is included in a consistent snapshot:
@@ -64,6 +68,6 @@ Both operations run SQLite `integrity_check` and `foreign_key_check`, require a 
 ## Next integration gates
 1. Populate claim/evidence/experiment rows only when authoritative structured source records exist; do not infer missing claims from summaries or free-text references.
 2. Complete SQL/JSON parity and failure-mode validation for the optional Scientific Center adapter; the runtime remains opt-in.
-3. Add MCP/API access using project-scoped authorization and audit logging.
+3. Add MCP/API transport around the audited service, with transport-level authentication, authorization and request throttling.
 4. Add an explicitly opt-in write adapter only after parity and concurrency tests.
 5. Verify backup/restore and corruption recovery before using the DB as production authority.
