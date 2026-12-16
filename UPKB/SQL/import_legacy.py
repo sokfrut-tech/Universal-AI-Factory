@@ -122,6 +122,9 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
     projects = project_document["projects"]
     agents = indexes["AGENT_INDEX.json"]["agents"]
     documents = indexes["DOCUMENT_INDEX.json"]["records"]
+    tasks = indexes["TASK_INDEX.json"]["records"]
+    research_records = indexes["RESEARCH_INDEX.json"]["records"]
+    checkpoint_index = indexes["CHECKPOINT_INDEX.json"]
 
     repository_rows = []
     for project in projects:
@@ -168,7 +171,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
         project_document.get("updated_at"), "1970-01-01T00:00:00Z"
     )
     for project in projects:
-        for source in project.get("primary_sources", []):
+        for source in (project.get("primary_sources") or []):
             if isinstance(source, str) and source:
                 uri = source if source.startswith(("https://", "http://")) else f"repo-file://{source}"
                 add_source(
@@ -198,6 +201,133 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
              "commit_hash": document.get("commit_hash")},
         )
 
+    research_index_hash = index_hashes["RESEARCH_INDEX.json"]
+    research_fallback = _timestamp(
+        indexes["RESEARCH_INDEX.json"].get("updated_at"), project_observed_at
+    )
+    for research_record in research_records:
+        source_candidates: list[str] = []
+        if isinstance(research_record.get("source"), str):
+            source_candidates.append(research_record["source"])
+        source_candidates.extend(
+            item for item in research_record.get("evidence", [])
+            if isinstance(item, str)
+        )
+        for nested_source in research_record.get("sources", []):
+            if isinstance(nested_source, dict) and isinstance(nested_source.get("uri"), str):
+                source_candidates.append(nested_source["uri"])
+        for source in source_candidates:
+            uri = source if source.startswith(("https://", "http://")) else f"repo-file://{source}"
+            add_source(
+                research_record.get("project_id"), uri, research_record.get("title", ""),
+                _timestamp(research_record.get("source_date"), research_fallback),
+                None,
+                {"index_path": "UPKB/INDEX/RESEARCH_INDEX.json",
+                 "index_sha256": research_index_hash,
+                 "research_id": research_record["research_id"],
+                 "verification_status": research_record.get("verification_status", "UNKNOWN")},
+            )
+
+    task_index_fallback = _timestamp(
+        indexes["TASK_INDEX.json"].get("updated_at"), project_observed_at
+    )
+    priority_map = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    status_map = {"active": "running", "pending": "pending", "completed": "completed", "blocked": "blocked"}
+    tasks_data = []
+    for task in tasks:
+        status = task.get("status")
+        priority = task.get("priority")
+        if status not in status_map:
+            raise ImportError(f"task {task['task_id']}: unsupported status {status!r}")
+        if priority not in priority_map:
+            raise ImportError(f"task {task['task_id']}: unsupported priority {priority!r}")
+        owner = task.get("owner") or task.get("assignee")
+        tasks_data.append({
+            "task_id": task["task_id"],
+            "project_id": task["project_id"],
+            "title": task["title"],
+            "description": task.get("next_action", ""),
+            "status": status_map[status],
+            "priority": priority_map[priority],
+            "assigned_agent_id": owner if owner in {a["agent_id"] for a in agents} else None,
+            "created_at": _timestamp(task.get("created_at"), task_index_fallback),
+            "updated_at": _timestamp(task.get("updated_at"), task_index_fallback),
+            "acceptance_json": _canonical_json({
+                "owner": owner,
+                "next_action": task.get("next_action", ""),
+                "evidence": task.get("evidence", []),
+                "dependencies": task.get("dependencies", []),
+                "verification_status": task.get("verification_status", "UNKNOWN"),
+                "branch": task.get("branch"),
+                "checkpoint_id": task.get("checkpoint_id"),
+            }),
+        })
+
+    research_data = []
+    valid_research_lifecycle = {
+        "planned", "collecting", "analyzing", "challenged", "verified", "rejected", "archived"
+    }
+    adoption_lifecycle = {
+        "planned": "planned", "under-review": "analyzing",
+        "adopted": "verified", "rejected": "rejected", "deferred": "planned",
+        "unknown": "planned",
+    }
+    for research_record in research_records:
+        lifecycle = research_record.get("lifecycle_status")
+        if lifecycle not in valid_research_lifecycle:
+            lifecycle = adoption_lifecycle.get(research_record.get("adoption_status"), "planned")
+        if lifecycle == "verified" and research_record.get("verification_status") != "VERIFIED":
+            lifecycle = "analyzing"
+        research_data.append({
+            "research_id": research_record["research_id"],
+            "project_id": research_record["project_id"],
+            "title": research_record["title"],
+            "question": research_record.get("summary") or research_record.get("source") or research_record["title"],
+            "lifecycle_status": lifecycle,
+            "confidence_status": research_record.get("verification_status", "UNKNOWN"),
+            "created_at": research_fallback,
+            "updated_at": research_fallback,
+            "conclusions_json": _canonical_json({
+                "summary": research_record.get("summary", ""),
+                "source": research_record.get("source"),
+                "project_scope": research_record.get("project_scope", []),
+                "adoption_status": research_record.get("adoption_status", "unknown"),
+                "evidence": research_record.get("evidence", []),
+            }),
+        })
+
+    checkpoints_data = []
+    checkpoint_fallback = _timestamp(
+        checkpoint_index.get("updated_at"), project_observed_at
+    )
+    for checkpoint_ref in checkpoint_index["records"]:
+        relative = checkpoint_ref.get("path")
+        if not isinstance(relative, str) or not relative:
+            raise ImportError(f"checkpoint {checkpoint_ref.get('checkpoint_id')}: missing path")
+        candidate = Path(relative)
+        if candidate.is_absolute() or ".." in candidate.parts or "\\" in relative:
+            raise ImportError(f"checkpoint path is unsafe: {relative!r}")
+        checkpoint_path = (root / candidate).resolve()
+        if root not in checkpoint_path.parents or checkpoint_path.is_symlink() or not checkpoint_path.is_file():
+            raise ImportError(f"checkpoint file is missing or unsafe: {relative}")
+        try:
+            checkpoint_payload = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ImportError(f"cannot read checkpoint {relative}: {exc}") from exc
+        if (checkpoint_payload.get("checkpoint_id") != checkpoint_ref.get("checkpoint_id")
+                or checkpoint_payload.get("project_id") != checkpoint_ref.get("project_id")):
+            raise ImportError(f"checkpoint identity mismatch: {relative}")
+        checkpoints_data.append({
+            "checkpoint_id": checkpoint_ref["checkpoint_id"],
+            "project_id": checkpoint_ref["project_id"],
+            "created_at": _timestamp(checkpoint_ref.get("updated_at"), checkpoint_fallback),
+            "repository_commit": checkpoint_payload.get("last_commit"),
+            "summary": checkpoint_payload.get("last_successful_step") or checkpoint_payload.get("next_action") or checkpoint_ref["checkpoint_id"],
+            "next_action": checkpoint_payload.get("next_action", ""),
+            "confidence_status": checkpoint_ref.get("verification_status", "UNKNOWN"),
+            "payload_json": _canonical_json(checkpoint_payload),
+        })
+
     counts = {}
     for item in raw_records:
         counts[item["record_type"]] = counts.get(item["record_type"], 0) + 1
@@ -211,12 +341,19 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
             "project_repository_links": len(repository_rows),
             "agents": len(agents),
             "sources": len(source_rows),
+            "tasks": len(tasks_data),
+            "research": len(research_data),
+            "checkpoints": len(checkpoints_data),
+            "entity_links": len(tasks_data) + len(research_data) + len(checkpoints_data),
         },
         "records": raw_records,
         "projects_data": projects,
         "repositories_data": repository_rows,
         "agents_data": agents,
         "sources_data": list(source_rows.values()),
+        "tasks_data": tasks_data,
+        "research_data": research_data,
+        "checkpoints_data": checkpoints_data,
     }
 
 
@@ -323,6 +460,77 @@ def import_legacy(
                     (source["source_id"], source["project_id"], source["source_type"],
                      source["canonical_uri"], source["title"], source["publisher"],
                      source["observed_at"], source["provenance_json"]),
+                )
+
+            for task in plan["tasks_data"]:
+                existing = connection.execute(
+                    "SELECT project_id, title FROM tasks WHERE task_id=?", (task["task_id"],)
+                ).fetchone()
+                if existing and existing != (task["project_id"], task["title"]):
+                    raise ImportError(f"task conflict requires manual reconciliation: {task['task_id']}")
+                connection.execute(
+                    "INSERT OR IGNORE INTO tasks(task_id, project_id, title, description, status, priority, "
+                    "assigned_agent_id, created_at, updated_at, acceptance_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (task["task_id"], task["project_id"], task["title"], task["description"],
+                     task["status"], task["priority"], task["assigned_agent_id"],
+                     task["created_at"], task["updated_at"], task["acceptance_json"]),
+                )
+
+            for research in plan["research_data"]:
+                existing = connection.execute(
+                    "SELECT project_id, title FROM research WHERE research_id=?",
+                    (research["research_id"],),
+                ).fetchone()
+                if existing and existing != (research["project_id"], research["title"]):
+                    raise ImportError(f"research conflict requires manual reconciliation: {research['research_id']}")
+                connection.execute(
+                    "INSERT OR IGNORE INTO research(research_id, project_id, title, question, lifecycle_status, "
+                    "confidence_status, created_at, updated_at, conclusions_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (research["research_id"], research["project_id"], research["title"], research["question"],
+                     research["lifecycle_status"], research["confidence_status"], research["created_at"],
+                     research["updated_at"], research["conclusions_json"]),
+                )
+
+            for checkpoint in plan["checkpoints_data"]:
+                existing = connection.execute(
+                    "SELECT project_id FROM checkpoints WHERE checkpoint_id=?",
+                    (checkpoint["checkpoint_id"],),
+                ).fetchone()
+                if existing and existing[0] != checkpoint["project_id"]:
+                    raise ImportError(f"checkpoint project conflict: {checkpoint['checkpoint_id']}")
+                connection.execute(
+                    "INSERT OR IGNORE INTO checkpoints(checkpoint_id, project_id, created_at, repository_commit, "
+                    "summary, next_action, confidence_status, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (checkpoint["checkpoint_id"], checkpoint["project_id"], checkpoint["created_at"],
+                     checkpoint["repository_commit"], checkpoint["summary"], checkpoint["next_action"],
+                     checkpoint["confidence_status"], checkpoint["payload_json"]),
+                )
+
+            for task in plan["tasks_data"]:
+                connection.execute(
+                    "INSERT OR IGNORE INTO entity_links(project_id, from_kind, from_id, relation, "
+                    "to_kind, to_id, created_at, provenance_json) VALUES (?, 'project', ?, 'has_task', "
+                    "'task', ?, ?, ?)",
+                    (task["project_id"], task["project_id"], task["task_id"], now,
+                     _canonical_json({"source_index": "TASK_INDEX.json", "import_batch_id": plan["import_batch_id"]})),
+                )
+            for research in plan["research_data"]:
+                connection.execute(
+                    "INSERT OR IGNORE INTO entity_links(project_id, from_kind, from_id, relation, "
+                    "to_kind, to_id, created_at, provenance_json) VALUES (?, 'project', ?, 'has_research', "
+                    "'research', ?, ?, ?)",
+                    (research["project_id"], research["project_id"], research["research_id"], now,
+                     _canonical_json({"source_index": "RESEARCH_INDEX.json", "import_batch_id": plan["import_batch_id"]})),
+                )
+            for checkpoint in plan["checkpoints_data"]:
+                connection.execute(
+                    "INSERT OR IGNORE INTO entity_links(project_id, from_kind, from_id, relation, "
+                    "to_kind, to_id, created_at, provenance_json) VALUES (?, 'project', ?, 'has_checkpoint', "
+                    "'checkpoint', ?, ?, ?)",
+                    (checkpoint["project_id"], checkpoint["project_id"], checkpoint["checkpoint_id"], now,
+                     _canonical_json({"source_index": "CHECKPOINT_INDEX.json", "import_batch_id": plan["import_batch_id"]})),
                 )
 
             for item in plan["records"]:
