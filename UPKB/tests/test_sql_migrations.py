@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from UPKB.SQL.migrate import MigrationError, migrate
 
@@ -52,6 +53,20 @@ class TestUpkbSqlMigrations(unittest.TestCase):
                 (MIGRATIONS / "0001_initial_core.sql").read_bytes()
             ).hexdigest()
             self.assertEqual(checksum, migration_hash)
+
+    def test_concurrent_migration_bootstraps_are_idempotent(self) -> None:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            results = list(executor.map(lambda _: migrate(self.db, MIGRATIONS), range(4)))
+        with self.connect() as connection:
+            versions = [
+                row[0] for row in connection.execute(
+                    "SELECT version FROM schema_migrations ORDER BY version"
+                )
+            ]
+            self.assertEqual(len(versions), 5)
+            self.assertEqual(len(set(versions)), 5)
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(sum(len(items) for items in results), 5)
 
     def test_foreign_keys_and_append_only_task_events_are_enforced(self) -> None:
         migrate(self.db, MIGRATIONS)
