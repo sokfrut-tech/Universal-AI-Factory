@@ -13,15 +13,15 @@ UPKB/tools/validate_trusted_evidence_workflow.py statically checks .github/workf
 - one default-branch checkout per job with persisted Git credentials disabled;
 - collect accepts only successful same-repository source runs and maps each reviewed source workflow to its exact required job;
 - verify depends on successful collection; context depends on successful verification and runs only for pull-request source events;
-- each job emits one bounded UAI_JSON_LOG_V1 receipt into its own job log;
-- source report files are emitted as UAI_JUNIT_LOG_V1 markers in the required source CI job's log;
+- each job emits one bounded UAI_JSON_LOG_V1 receipt into its own plain-text job log;
+- source report files are emitted as UAI_JUNIT_LOG_V1 markers in the required source CI job's plain-text log;
 - no actions/upload-artifact or actions/download-artifact usage anywhere in the trusted observer.
 
 ## Source JUnit report contract
 
-Source CI uses UPKB/tools/run_unittest_report.py for unittest suites and pytest's JUnit output for Event Intelligence E0. UPKB/tools/emit_junit_logs.py emits bounded gzip/Base64 marker chunks into the source job log.
+Source CI uses UPKB/tools/run_unittest_report.py for unittest suites and pytest's JUnit output for Event Intelligence E0. UPKB/tools/emit_junit_logs.py emits bounded gzip/Base64 marker chunks into the source job's plain-text log.
 
-The independent verifier downloads the required source job's log ZIP through the read-only GitHub Actions API. It reconstructs the reviewed report set, validates contiguous chunks, SHA-256 and exact byte length, then parses JUnit in memory. It rejects missing/extra markers, malformed chunk sequences, invalid Base64/gzip, DTD/entity declarations, malformed XML, inconsistent counters, duplicate testcase identities, failures/errors/skips and counts below reviewed minima.
+The independent verifier downloads the required source job's plain-text log through the read-only GitHub Actions API. It reconstructs the reviewed report set, validates contiguous chunks, SHA-256 and exact byte length, then parses JUnit in memory. It rejects missing/extra markers, malformed chunk sequences, invalid Base64/gzip, DTD/entity declarations, malformed XML, inconsistent counters, duplicate testcase identities, failures/errors/skips and counts below reviewed minima.
 
 Required report sets:
 - validate: upkb-contract-tests.xml (minimum 100 tests) and worker-contract-tests.xml (minimum 5).
@@ -29,11 +29,11 @@ Required report sets:
 
 ## Receipt flow without Actions artifact storage
 
-The three observer jobs exchange receipts only through their own logs:
+The three observer jobs exchange receipts only through their own plain-text logs:
 1. collect writes collector evidence JSON to the collect job log.
 2. verify reads that payload from the collect job log, independently rechecks source API and JUnit logs, then writes the verifier result to the verify job log.
 3. context reads both prior job logs, reruns the verifier against fresh data, constructs the Task Evidence v2 context and writes it to the context job log.
-4. The opt-in Task Ledger v2 coordinator retrieves the context job-log receipt through the read-only Actions API, then rebuilds the context again before using it.
+4. The opt-in Task Ledger v2 coordinator retrieves the context JSON from the context job's plain-text log through the read-only Actions API, then rebuilds the context again before using it.
 
 No Actions artifacts are uploaded or downloaded in this flow. It therefore does not consume repository/account Actions artifact storage quota. GitHub Actions job logs remain subject to GitHub's own retention and access controls.
 
