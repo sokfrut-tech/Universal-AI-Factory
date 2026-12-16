@@ -409,7 +409,7 @@ class ScientificCenterPipelineTests(unittest.TestCase):
         independent = {
             "result": result,
             "evidence": {
-                "kind": "artifact",
+                "kind": "job_log",
                 "uri": report_uri,
                 "sha256": report_sha,
             },
