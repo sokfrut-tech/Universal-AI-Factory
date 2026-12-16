@@ -352,9 +352,7 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         altered["trusted_context"]["verifier_runner_id"] = 999
         payload = json_bytes(altered)
         markers = build_json_markers("context", payload)
-        self.api.logs[903] = make_zip({
-            "2_Context.txt": ("\n".join(markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[903] = ("\n".join(markers) + "\n").encode("utf-8")
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
@@ -365,9 +363,7 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             "full_name": REPO, "default_branch": "evil"
         }
         markers = build_json_markers("context", json_bytes(altered))
-        self.api.logs[903] = make_zip({
-            "2_Context.txt": ("\n".join(markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[903] = ("\n".join(markers) + "\n").encode("utf-8")
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
