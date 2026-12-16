@@ -19,7 +19,7 @@ from collect_github_actions_evidence import (
 )
 from job_log_transport import (
     JobLogTransportError,
-    extract_payload_from_job_log_zip,
+    extract_payload_from_job_logs,
 )
 from verify_github_actions_evidence import (
     IndependentVerificationError,
@@ -84,9 +84,9 @@ def _load_job_payload(
     if job.get("status") != "completed" or job.get("conclusion") != "success":
         raise TrustedContextBuildError(f"{kind} job has not completed successfully")
     try:
-        raw_zip = api.download_job_logs(job_id)
-        payload, payload_sha, archive_sha = extract_payload_from_job_log_zip(
-            raw_zip,
+        raw_logs = api.download_job_logs(job_id)
+        payload, payload_sha, archive_sha = extract_payload_from_job_logs(
+            raw_logs,
             marker=JSON_LOG_MARKER,
             key=kind,
             max_raw_bytes=MAX_RESULT_BYTES,
@@ -97,7 +97,7 @@ def _load_job_payload(
     return report, payload, {
         "job_id": job_id,
         "job_name": kind,
-        "log_archive_sha256": archive_sha,
+        "job_logs_sha256": archive_sha,
         "payload_sha256": payload_sha,
         "payload_size_bytes": len(payload),
         "transport": "GITHUB_ACTIONS_JOB_LOGS_API",
