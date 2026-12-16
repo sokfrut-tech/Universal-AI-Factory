@@ -185,11 +185,11 @@ def consume_trusted_task_evidence_v2_context(
     task_context: VerificationContext,
     required_source_job: str | None = None,
 ) -> TrustedTaskEvidenceV2:
-    """Rebuild and consume an exact observer-run context artifact.
+    """Rebuild and consume the context receipt emitted into the context job log.
 
     The stored trusted_context is never trusted directly. It must equal the
-    independently rebuilt context derived from its embedded event payload and
-    fresh API/artifact data. The resulting VerificationContextV2 is immutable.
+    independently rebuilt context derived from its embedded workflow_run event
+    plus fresh GitHub API and job-log data.
     """
     if not isinstance(task_context, VerificationContext):
         raise TaskEvidenceV2CoordinatorError("task_context must be a trusted VerificationContext")
@@ -223,33 +223,29 @@ def consume_trusted_task_evidence_v2_context(
     if observer_run.get("head_branch") != default_branch:
         raise TaskEvidenceV2CoordinatorError("observer workflow did not run from the authoritative default branch")
 
-    # The source run ID is discovered only from the actual context artifact name.
-    artifacts = api.get_artifacts(observer_run_id)
-    candidates = [
-        item for item in artifacts
-        if isinstance(item, dict)
-        and isinstance(item.get("name"), str)
-        and re.fullmatch(r"task-evidence-v2-context-[1-9][0-9]*", item["name"])
+    if not hasattr(api, "get_jobs") or not hasattr(api, "download_job_logs"):
+        raise TaskEvidenceV2CoordinatorError("GitHub API client cannot inspect observer job logs")
+    jobs = api.get_jobs(observer_run_id)
+    matches = [
+        item for item in jobs
+        if isinstance(item, dict) and item.get("name") == "context"
     ]
-    if len(candidates) != 1:
-        raise TaskEvidenceV2CoordinatorError(
-            "observer run must contain exactly one task-evidence-v2-context artifact"
-        )
-    match = re.fullmatch(
-        r"task-evidence-v2-context-([1-9][0-9]*)", candidates[0]["name"]
+    if len(matches) != 1:
+        raise TaskEvidenceV2CoordinatorError("observer run must contain exactly one context job")
+    context_job = matches[0]
+    report, context_bytes, context_logs_sha256, context_payload_sha256 = _read_context_job_log(
+        api, context_job
     )
-    assert match is not None
-    source_run_id = int(match.group(1))
-    artifact = _get_context_artifact(api, observer_run_id, source_run_id)
-    report, context_bytes, context_sha256 = _read_context_member(api, artifact)
     _validate_context_schema(report)
 
     if report.get("repository") != repository:
-        raise TaskEvidenceV2CoordinatorError("context artifact repository mismatch")
+        raise TaskEvidenceV2CoordinatorError("context job-log receipt repository mismatch")
     if report.get("observer_run_id") != observer_run_id:
-        raise TaskEvidenceV2CoordinatorError("context artifact observer run mismatch")
-    if report.get("source_run_id") != source_run_id:
-        raise TaskEvidenceV2CoordinatorError("context artifact source run mismatch")
+        raise TaskEvidenceV2CoordinatorError("context job-log receipt observer run mismatch")
+    source_run_id = report.get("source_run_id")
+    if not _positive_id(source_run_id) or source_run_id == observer_run_id:
+        raise TaskEvidenceV2CoordinatorError("context job-log receipt source run ID is invalid")
+
     event = _object(report.get("source_event_payload"), "context source event payload")
     event_run = _object(event.get("workflow_run"), "context source workflow run")
     if event_run.get("id") != source_run_id:
@@ -274,6 +270,7 @@ def consume_trusted_task_evidence_v2_context(
             "requested required source job does not match the authoritative source workflow"
         )
     required_source_job = mapped_required_job
+
     event_digest = hashlib.sha256(
         json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -300,7 +297,7 @@ def consume_trusted_task_evidence_v2_context(
         ) from None
     if _stable_context_projection(report) != _stable_context_projection(recomputed):
         raise TaskEvidenceV2CoordinatorError(
-            "stored context artifact differs from the independently reconstructed GitHub context"
+            "stored context job-log receipt differs from the independently reconstructed GitHub context"
         )
 
     trusted = _object(recomputed.get("trusted_context"), "recomputed trusted context")
@@ -310,20 +307,20 @@ def consume_trusted_task_evidence_v2_context(
         raise TaskEvidenceV2CoordinatorError("task context base commit does not match the live GitHub evidence")
     if task_context.tested_commit.lower() != str(tested_sha).lower():
         raise TaskEvidenceV2CoordinatorError("task context tested commit does not match the live GitHub checkout")
-    independent = _object(recomputed.get("independent_verification"), "recomputed independent verification")
-    expected = dict(trusted)
 
+    independent = _object(recomputed.get("independent_verification"), "recomputed independent verification")
     verification_context_v2 = VerificationContextV2(
         task_context=task_context,
-        expected_independent_verification=expected,
+        expected_independent_verification=dict(trusted),
     )
     return TrustedTaskEvidenceV2(
         verification_context=verification_context_v2,
         independent_verification=independent,
         observer_run_id=observer_run_id,
         source_run_id=source_run_id,
-        context_artifact_id=artifact["id"],
-        context_artifact_sha256=context_sha256,
+        context_job_id=context_job["id"],
+        context_job_logs_sha256=context_logs_sha256,
+        context_payload_sha256=context_payload_sha256,
     )
 
 
