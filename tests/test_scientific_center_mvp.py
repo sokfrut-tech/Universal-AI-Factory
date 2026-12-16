@@ -423,8 +423,9 @@ class ScientificCenterPipelineTests(unittest.TestCase):
             independent_verification=independent,
             observer_run_id=900,
             source_run_id=123,
-            context_artifact_id=701,
-            context_artifact_sha256="e" * 64,
+            context_job_id=403,
+            context_job_logs_sha256="e" * 64,
+            context_payload_sha256=report_sha,
         )
         return task_context, trusted
 
