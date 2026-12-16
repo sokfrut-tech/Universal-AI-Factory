@@ -227,30 +227,33 @@ class ProjectKnowledgeReader:
                     "snippet": row["snippet"],
                 } for row in rows)
                 if len(results) >= limit:
-                    extra_queries = (
-            (
-                "claim",
-                "SELECT c.claim_id AS record_id, c.statement AS title, c.statement AS snippet "
-                "FROM claims c JOIN research r ON r.research_id=c.research_id "
-                "WHERE r.project_id=? AND (instr(lower(c.statement), ?) > 0 OR instr(lower(c.status), ?) > 0)",
-            ),
-            (
-                "evidence",
-                "SELECT e.evidence_id AS record_id, s.title AS title, e.excerpt AS snippet "
-                "FROM evidence e JOIN claims c ON c.claim_id=e.claim_id "
-                "JOIN research r ON r.research_id=c.research_id "
-                "JOIN sources s ON s.source_id=e.source_id "
-                "WHERE r.project_id=? AND (instr(lower(e.excerpt), ?) > 0 OR instr(lower(s.canonical_uri), ?) > 0)",
-            ),
-            (
-                "experiment",
-                "SELECT experiment_id AS record_id, title AS title, result_json AS snippet "
-                "FROM experiments WHERE project_id=? AND (instr(lower(title), ?) > 0 OR instr(lower(result_json), ?) > 0)",
-            ),
-        )
-        with self._connect() as connection:
+                    return results[:limit]
+
+            extra_queries = (
+                (
+                    "claim",
+                    "SELECT c.claim_id AS record_id, c.statement AS title, c.statement AS snippet "
+                    "FROM claims c JOIN research r ON r.research_id=c.research_id "
+                    "WHERE r.project_id=? AND (instr(lower(c.statement), ?) > 0 OR instr(lower(c.status), ?) > 0)",
+                ),
+                (
+                    "evidence",
+                    "SELECT e.evidence_id AS record_id, s.title AS title, e.excerpt AS snippet "
+                    "FROM evidence e JOIN claims c ON c.claim_id=e.claim_id "
+                    "JOIN research r ON r.research_id=c.research_id "
+                    "JOIN sources s ON s.source_id=e.source_id "
+                    "WHERE r.project_id=? AND (instr(lower(e.excerpt), ?) > 0 OR instr(lower(s.canonical_uri), ?) > 0)",
+                ),
+                (
+                    "experiment",
+                    "SELECT experiment_id AS record_id, title AS title, result_json AS snippet "
+                    "FROM experiments WHERE project_id=? AND (instr(lower(title), ?) > 0 OR instr(lower(result_json), ?) > 0)",
+                ),
+            )
             for kind, statement in extra_queries:
-                rows = connection.execute(statement + " LIMIT ?", (project_id, pattern, pattern, limit)).fetchall()
+                rows = connection.execute(
+                    statement + " LIMIT ?", (project_id, pattern, pattern, limit)
+                ).fetchall()
                 results.extend({
                     "kind": kind,
                     "record_id": row["record_id"],
@@ -259,5 +262,4 @@ class ProjectKnowledgeReader:
                 } for row in rows)
                 if len(results) >= limit:
                     return results[:limit]
-        return results[:limit]
         return results[:limit]
