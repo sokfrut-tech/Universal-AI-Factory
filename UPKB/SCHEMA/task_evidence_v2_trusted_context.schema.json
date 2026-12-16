@@ -206,7 +206,7 @@
       "required": [
         "job_id",
         "job_name",
-        "log_archive_sha256",
+        "job_logs_sha256",
         "payload_sha256",
         "payload_size_bytes",
         "transport"
@@ -223,7 +223,7 @@
             "verify"
           ]
         },
-        "log_archive_sha256": {
+        "job_logs_sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
@@ -246,7 +246,7 @@
       "required": [
         "job_id",
         "job_name",
-        "log_archive_sha256",
+        "job_logs_sha256",
         "payload_sha256",
         "payload_size_bytes",
         "transport"
@@ -263,7 +263,7 @@
             "verify"
           ]
         },
-        "log_archive_sha256": {
+        "job_logs_sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
