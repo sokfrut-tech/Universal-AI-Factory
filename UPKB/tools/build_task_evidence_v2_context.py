@@ -257,7 +257,7 @@ def build_trusted_task_evidence_context(
         raise TrustedContextBuildError("verifier result verifier job ID differs from live observer job inventory")
 
     report_sha256 = hashlib.sha256(verifier_bytes).hexdigest()
-    report_uri = f"https://github.com/{repository}/actions/runs/{observer_run_id}/job/{verifier_job['id']}"
+    report_uri = f"https://github.com/{repository}/actions/runs/{observer_run_id}"
     context = {
         "source_run_id": source_run_id,
         "observer_run_id": observer_run_id,
