@@ -29,7 +29,7 @@ from jsonschema import Draft202012Validator, FormatChecker, SchemaError
 from job_log_transport import (
     JobLogTransportError,
     extract_chunked_payload,
-    extract_payload_from_job_log_zip,
+    read_job_log_archive,
 )
 
 API_ROOT = "https://api.github.com"
