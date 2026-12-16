@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "UPKB/SQL/**"
+      - "UPKB/tests/test_sql_audit.py"
       - "UPKB/tests/test_sql_backup.py"
       - "UPKB/tests/test_sql_migrations.py"
       - "UPKB/tests/test_sql_import.py"
@@ -40,7 +41,7 @@ jobs:
         run: |
           python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version); c=sqlite3.connect(':memory:'); assert c.execute(\"SELECT json_valid('{}')\").fetchone()[0] == 1"
       - name: Run SQL migration and integrity tests
-        run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import UPKB.tests.test_sql_reader UPKB.tests.test_scientific_center_sql_adapter UPKB.tests.test_sql_backup -v
+        run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import UPKB.tests.test_sql_reader UPKB.tests.test_scientific_center_sql_adapter UPKB.tests.test_sql_backup UPKB.tests.test_sql_audit -v
       - name: Dry-run import of repository UPKB indexes
         run: python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
       - name: Apply import to disposable CI database
