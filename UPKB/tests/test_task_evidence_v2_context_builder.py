@@ -154,7 +154,7 @@ def collector_report() -> dict:
             "runner_identity": "NOT_AUTHENTICATED_BY_THIS_CONTRACT",
             "process_independence": "NOT_PROVEN",
             "test_semantics": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE",
-            "artifact_execution": "NO_ARTIFACTS_REQUIRED; optional artifact ZIP members are never executed and are only hashed in memory",
+            "artifact_execution": "NO_ARTIFACTS_REQUIRED; this evidence flow reads plain-text job logs and does not download or execute Actions artifacts",
             "scope": "read-only run/job/artifact metadata; semantic JUnit summaries are rechecked from bounded source job logs",
         },
     }
