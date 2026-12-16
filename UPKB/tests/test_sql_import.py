@@ -94,6 +94,10 @@ class TestUpkbSqlImport(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_repositories").fetchone()[0], 2)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM legacy_records").fetchone()[0], 7)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+                connection.execute("UPDATE legacy_records SET record_json='{}' WHERE record_id='TASK-A'")
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+                connection.execute("DELETE FROM legacy_records WHERE record_id='TASK-A'")
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM sources").fetchone()[0], first["normalized"]["sources"])
             links = connection.execute(
                 "SELECT p.project_id, pr.relationship FROM project_repositories pr "
