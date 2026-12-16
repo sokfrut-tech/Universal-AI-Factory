@@ -14,7 +14,6 @@ import sqlite3
 from typing import Iterable
 
 _MIGRATION_RE = re.compile(r"^(?P<version>\\d{4}_[a-z0-9_]+)\\.sql$")
-_HASH_LENGTH = 64
 
 
 class MigrationError(RuntimeError):
