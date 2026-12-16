@@ -27,6 +27,7 @@ USER_AGENT = "Universal-AI-Factory-Evidence-Collector/1"
 API_VERSION = "2022-11-28"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_JOB_LOG_BYTES = 16 * 1024 * 1024
 MAX_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_ZIP_ENTRIES = 256
@@ -147,6 +148,15 @@ class GitHubActionsAPI:
         return self._open(
             f"{API_ROOT}/repos/{self.repository}/actions/artifacts/{artifact_id}/zip",
             MAX_ARCHIVE_BYTES,
+        )
+
+    def download_job_logs(self, job_id: int) -> bytes:
+        """Download the bounded ZIP archive of one GitHub Actions job's logs."""
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            raise EvidenceCollectionError("job ID must be a positive integer")
+        return self._open(
+            f"{API_ROOT}/repos/{self.repository}/actions/jobs/{job_id}/logs",
+            MAX_JOB_LOG_BYTES,
         )
 
 
