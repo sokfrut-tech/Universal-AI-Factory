@@ -26,7 +26,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
         return connection
 
     def test_initial_migration_creates_expected_schema_and_is_idempotent(self) -> None:
-        self.assertEqual(migrate(self.db, MIGRATIONS), ["0001_initial_core"])
+        self.assertEqual(migrate(self.db, MIGRATIONS), [\n            "0001_initial_core", "0002_legacy_record_archive",\n            "0003_project_repository_links",\n        ])
         self.assertEqual(migrate(self.db, MIGRATIONS), [])
         with self.connect() as connection:
             names = {
@@ -36,7 +36,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
                 )
             }
             expected = {
-                "schema_migrations", "projects", "repositories", "agents", "sessions",
+                "schema_migrations", "projects", "repositories", "project_repositories",\n                "legacy_records", "agents", "sessions",
                 "tasks", "task_events", "decisions", "research", "sources", "claims",
                 "evidence", "experiments", "artifacts", "checkpoints", "entity_links",
             }
@@ -45,7 +45,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
                 connection.execute("PRAGMA foreign_keys").fetchone()[0], 1
             )
             version, checksum = connection.execute(
-                "SELECT version, checksum_sha256 FROM schema_migrations"
+                "SELECT version, checksum_sha256 FROM schema_migrations ORDER BY version LIMIT 1"
             ).fetchone()
             self.assertEqual(version, "0001_initial_core")
             migration_hash = hashlib.sha256(
