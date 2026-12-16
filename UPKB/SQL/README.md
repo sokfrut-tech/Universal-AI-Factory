@@ -27,7 +27,7 @@ python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
 python -m unittest UPKB.tests.test_sql_reader -v
 ```
 
-The runner creates parent directories, enables foreign keys, validates JSON support, applies pending files in lexical order, and stores checksums. Re-running it is idempotent. The legacy importer defaults to dry-run and reports source hashes, record counts and normalized projections without creating a database or writing rows. Only the explicit `--apply` flag writes data. The importer normalizes projects, shared repository links, agents, document/research sources, tasks, research records and project checkpoints. It also normalizes only explicitly structured `research.claims[]` entries, their nested `evidence[]` records and `EXPERIMENT_INDEX.json` records. It never promotes free-text research summaries or legacy `research.evidence` URI lists into verified claims. Missing claim status defaults to `unverified`; evidence defaults to `UNVERIFIED`/`context`; experiments default to `planned`. Project-to-task/research/checkpoint/claim/experiment graph links are created, and every index record remains verbatim in the append-only `legacy_records` archive. Task status is a current-state projection only: no synthetic task event history is generated.
+The runner creates parent directories, enables foreign keys, validates JSON support, applies pending files in lexical order, and stores checksums. Re-running it is idempotent. The legacy importer defaults to dry-run and reports source hashes, record counts and normalized projections without creating a database or writing rows. Only the explicit `--apply` flag writes data. The importer normalizes projects, shared repository links, agents, document/research sources, tasks, research records and project checkpoints. It also normalizes only explicitly structured `research.claims[]` entries, their nested `evidence[]` records and `EXPERIMENT_INDEX.json` records. It never promotes free-text research summaries or legacy `research.evidence` URI lists into verified claims. Missing claim status defaults to `unverified`; evidence defaults to `UNVERIFIED`/`context`; experiments default to `planned`. Project-to-task/research/checkpoint/claim/experiment graph links are created, and every index record remains verbatim in the append-only `legacy_records` archive. Task status is a current-state projection only: no synthetic task event history is generated. The current checked-in legacy indexes contain no structured claim/evidence objects and no experiment records, so the real-index import correctly produces zero rows in those three tables; fixture tests prove that explicit structured records are normalized when supplied.
 
 ## Read-only project queries
 
@@ -51,7 +51,7 @@ Scientific Center now has an optional, feature-flagged read-only adapter for thi
 - No secrets, provider tokens, or personal data.
 
 ## Next integration gates
-1. Normalize claim-level evidence and experiments without weakening independent verification requirements.
+1. Populate claim/evidence/experiment rows only when authoritative structured source records exist; do not infer missing claims from summaries or free-text references.
 2. Complete SQL/JSON parity and failure-mode validation for the optional Scientific Center adapter; the runtime remains opt-in.
 3. Add MCP/API access using project-scoped authorization and audit logging.
 4. Add an explicitly opt-in write adapter only after parity and concurrency tests.
