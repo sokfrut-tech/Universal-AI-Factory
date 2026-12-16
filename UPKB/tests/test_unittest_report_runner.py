@@ -1,6 +1,8 @@
 """Tests for the minimal secret-free unittest-to-JUnit report runner."""
 from __future__ import annotations
 
+import io
+from contextlib import redirect_stderr, redirect_stdout
 import tempfile
 import unittest
 from pathlib import Path
@@ -112,13 +114,14 @@ class JUnitReportRunnerTests(unittest.TestCase):
                 encoding="utf-8",
             )
             output = root / "reports" / "sample.xml"
-            status = run_discovery(
-                start_dir=str(tests_dir),
-                pattern="test_*.py",
-                top_level_dir=str(root),
-                suite_name="sample",
-                output=str(output),
-            )
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                status = run_discovery(
+                    start_dir=str(tests_dir),
+                    pattern="test_*.py",
+                    top_level_dir=str(root),
+                    suite_name="sample",
+                    output=str(output),
+                )
             self.assertEqual(status, 1)
             self.assertTrue(output.is_file())
             xml = output.read_bytes()
