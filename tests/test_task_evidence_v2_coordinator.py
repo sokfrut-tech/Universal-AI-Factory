@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import sys
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,12 +38,8 @@ SOURCE_SHA = "b" * 40
 BASE_SHA = "c" * 40
 
 
-def make_zip(files: dict[str, bytes]) -> bytes:
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, payload in files.items():
-            archive.writestr(name, payload)
-    return output.getvalue()
+def make_log(text: str) -> bytes:
+    return text.encode("utf-8")
 
 
 def json_bytes(value: dict) -> bytes:
@@ -207,9 +201,7 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         markers = []
         for name, payload in sorted(semantic_reports.items()):
             markers.extend(build_log_markers(name, payload))
-        self.api.logs[301] = make_zip({
-            "2_Validate and emit reports.txt": ("\n".join(markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
         self.collector_report["verification_class"] = "PLATFORM_METADATA_ONLY"
         self.collector_report["artifacts"] = []
         self.collector_bytes = json_bytes(self.collector_report)
@@ -224,12 +216,8 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         self.verifier_bytes = json_bytes(self.verifier_report)
         collect_markers = build_json_markers("collect", self.collector_bytes)
         verify_markers = build_json_markers("verify", self.verifier_bytes)
-        self.api.logs[901] = make_zip({
-            "2_Collect evidence.txt": ("\n".join(collect_markers) + "\n").encode("utf-8")
-        })
-        self.api.logs[902] = make_zip({
-            "2_Verify evidence.txt": ("\n".join(verify_markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[901] = ("\n".join(collect_markers) + "\n").encode("utf-8")
+        self.api.logs[902] = ("\n".join(verify_markers) + "\n").encode("utf-8")
         self.context_report = build_trusted_task_evidence_context(
             self.api,
             self.event,
@@ -239,9 +227,7 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         )
         self.context_bytes = json_bytes(self.context_report)
         context_markers = build_json_markers("context", self.context_bytes)
-        self.api.logs[903] = make_zip({
-            "2_Rebuild trusted Task Evidence context.txt": ("\n".join(context_markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[903] = ("\n".join(context_markers) + "\n").encode("utf-8")
         self.task_context = VerificationContext(
             project_id="UNIVERSAL_AI_FACTORY",
             repository=REPO,
@@ -334,9 +320,7 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
         altered["trusted_context"] = dict(altered["trusted_context"])
         altered["trusted_context"]["required_source_job"] = "core-tests"
         markers = build_json_markers("context", json_bytes(altered))
-        self.api.logs[903] = make_zip({
-            "2_Context.txt": ("\n".join(markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[903] = ("\n".join(markers) + "\n").encode("utf-8")
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
@@ -353,15 +337,12 @@ class TaskEvidenceV2CoordinatorTests(unittest.TestCase):
             self.consume()
 
     def test_rejects_missing_context_job_log_marker(self):
-        self.api.logs[903] = make_zip({"2_Context.txt": b"no context receipt"})
+        self.api.logs[903] = b"no context receipt"
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
-    def test_rejects_unsafe_context_job_log_archive(self):
-        self.api.logs[903] = make_zip({
-            "../outside.txt": b"escape",
-            "2_Context.txt": b"no context receipt",
-        })
+    def test_rejects_non_utf8_context_job_log(self):
+        self.api.logs[903] = b"\xff"
         with self.assertRaises(TaskEvidenceV2CoordinatorError):
             self.consume()
 
