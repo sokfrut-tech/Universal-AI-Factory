@@ -96,6 +96,23 @@ def migrate(
         except sqlite3.DatabaseError as exc:
             raise MigrationError("SQLite JSON1/json_valid support is required") from exc
 
+        # Validate the full historical journal even when this source tree
+        # has no migration files, while serializing the check with writers.
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            applied = _applied(connection)
+            unknown = set(applied) - known_versions
+            if unknown:
+                raise MigrationError(
+                    "database contains migrations missing from this source tree: "
+                    + ", ".join(sorted(unknown))
+                )
+            connection.execute("COMMIT")
+        except Exception:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
+
         pending: list[str] = []
         for version, path in files:
             raw = path.read_bytes()
