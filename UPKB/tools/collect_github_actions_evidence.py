@@ -416,8 +416,8 @@ def collect_run_evidence(
             "runner_identity": "NOT_AUTHENTICATED_BY_THIS_CONTRACT",
             "process_independence": "NOT_PROVEN",
             "test_semantics": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE",
-            "artifact_execution": "NEVER_EXECUTED; downloaded ZIP members are hashed in memory only",
-            "scope": "read-only run/job/artifact metadata and optional bounded artifact hashing",
+            "artifact_execution": "NO_ARTIFACTS_REQUIRED; optional artifact ZIP members are never executed and are only hashed in memory",
+            "scope": "read-only run/job/artifact metadata; semantic JUnit summaries are rechecked from bounded source job logs",
         },
     }
 
