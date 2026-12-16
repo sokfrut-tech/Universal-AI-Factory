@@ -26,12 +26,8 @@ SOURCE_SHA = "b" * 40
 BASE_SHA = "c" * 40
 
 
-def make_zip(files: dict[str, bytes]) -> bytes:
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, payload in files.items():
-            archive.writestr(name, payload)
-    return output.getvalue()
+def make_log(text: str) -> bytes:
+    return text.encode("utf-8")
 
 
 class FakeAPI:
@@ -204,9 +200,7 @@ class TrustedContextBuilderTests(unittest.TestCase):
         markers = []
         for name, payload in sorted(semantic_reports.items()):
             markers.extend(build_log_markers(name, payload))
-        self.api.logs[301] = make_zip({
-            "2_Validate and emit reports.txt": ("\n".join(markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[301] = ("\n".join(markers) + "\n").encode("utf-8")
         self.collector["verification_class"] = "PLATFORM_METADATA_ONLY"
         self.collector["artifacts"] = []
         self.recomputed_result = verify_collected_evidence(
@@ -225,12 +219,8 @@ class TrustedContextBuilderTests(unittest.TestCase):
         ).encode("utf-8")
         collect_markers = build_json_markers("collect", self.collector_bytes)
         verify_markers = build_json_markers("verify", self.verifier_bytes)
-        self.api.logs[901] = make_zip({
-            "2_Collect evidence.txt": ("\n".join(collect_markers) + "\n").encode("utf-8")
-        })
-        self.api.logs[902] = make_zip({
-            "2_Verify evidence.txt": ("\n".join(verify_markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[901] = ("\n".join(collect_markers) + "\n").encode("utf-8")
+        self.api.logs[902] = ("\n".join(verify_markers) + "\n").encode("utf-8")
 
     def build(self):
         return build_trusted_task_evidence_context(
@@ -261,7 +251,7 @@ class TrustedContextBuilderTests(unittest.TestCase):
         self.assertEqual(report["independent_verification"]["result"], self.recomputed_result)
 
     def test_rejects_missing_collector_job_log_receipt(self):
-        self.api.logs[901] = make_zip({"step.txt": b"no collector receipt"})
+        self.api.logs[901] = b"no collector receipt"
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
@@ -275,9 +265,7 @@ class TrustedContextBuilderTests(unittest.TestCase):
         altered["source_commit_sha"] = "d" * 40
         raw = (json.dumps(altered, sort_keys=True, indent=2) + "\n").encode("utf-8")
         markers = build_json_markers("verify", raw)
-        self.api.logs[902] = make_zip({
-            "2_Verify evidence.txt": ("\n".join(markers) + "\n").encode("utf-8")
-        })
+        self.api.logs[902] = ("\n".join(markers) + "\n").encode("utf-8")
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
@@ -311,16 +299,13 @@ class TrustedContextBuilderTests(unittest.TestCase):
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
-    def test_rejects_zip_traversal_in_job_log(self):
-        self.api.logs[902] = make_zip({
-            "../outside.txt": b"no",
-            "2_Verify evidence.txt": b"ordinary log",
-        })
+    def test_rejects_non_utf8_job_log(self):
+        self.api.logs[902] = b"\xff"
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
     def test_rejects_missing_verifier_json_marker(self):
-        self.api.logs[902] = make_zip({"2_Verify evidence.txt": b"ordinary log only"})
+        self.api.logs[902] = b"ordinary log only"
         with self.assertRaises(TrustedContextBuildError):
             self.build()
 
