@@ -15,17 +15,18 @@ This directory defines the normalized SQLite persistence layer for the existing 
 - No secrets or raw credentials may be stored.
 
 ## Tables
-`projects`, `repositories`, `agents`, `sessions`, `tasks`, `task_events`, `decisions`, `research`, `sources`, `claims`, `evidence`, `experiments`, `artifacts`, `checkpoints`, `entity_links`, `schema_migrations`.
+`projects`, `repositories`, `agents`, `sessions`, `tasks`, `task_events`, `decisions`, `research`, `sources`, `claims`, `evidence`, `experiments`, `artifacts`, `checkpoints`, `entity_links`, `project_repositories`, `legacy_records`, `schema_migrations`.
 
 ## Apply migrations
 From repository root:
 
 ```bash
 python -m UPKB.SQL.migrate --db ./data/upkb.sqlite
-python -m unittest UPKB.tests.test_sql_migrations -v
+python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import -v
+python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
 ```
 
-The runner creates parent directories, enables foreign keys, validates JSON support, applies pending files in lexical order, and stores checksums. Re-running it is idempotent. It does not import historical project data.
+The runner creates parent directories, enables foreign keys, validates JSON support, applies pending files in lexical order, and stores checksums. Re-running it is idempotent. The legacy importer defaults to dry-run and reports source hashes, record counts and normalized projections without creating a database or writing rows. Only the explicit `--apply` flag writes data. The first import slice normalizes projects, shared repository links, agents and document sources while preserving every index record verbatim in `legacy_records`.
 
 ## Deliberate non-goals in v1
 - No automatic import of stale or unverified JSON records.
@@ -35,9 +36,8 @@ The runner creates parent directories, enables foreign keys, validates JSON supp
 - No secrets, provider tokens, or personal data.
 
 ## Next integration gates
-1. Add a migration runner with checksum verification and transaction rollback.
-2. Add import/export adapters for current UPKB JSON indexes with provenance-preserving dry-run.
-3. Add repository/task/evidence query APIs and project-level access-control tests.
-4. Add a read-only compatibility view for current Scientific Center search.
-5. Add an explicitly opt-in write adapter only after parity and concurrency tests.
-6. Verify backup/restore and corruption recovery before using the DB as production authority.
+1. Extend normalized projections to tasks, research, claims, experiments and checkpoints; keep exact source payloads in the import archive.
+2. Add query APIs and project-level access-control tests.
+3. Add a read-only compatibility view for current Scientific Center search.
+4. Add an explicitly opt-in write adapter only after parity and concurrency tests.
+5. Verify backup/restore and corruption recovery before using the DB as production authority.
