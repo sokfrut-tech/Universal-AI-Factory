@@ -40,11 +40,12 @@ def read_job_log_archive(raw_zip: bytes) -> list[str]:
         for info in infos:
             raw_name = info.filename
             path = PurePosixPath(raw_name)
+            raw_parts = raw_name.split("/")
             if (
                 not raw_name
                 or "\\" in raw_name
                 or path.is_absolute()
-                or any(part in {"", ".", ".."} for part in path.parts)
+                or any(part in {"", ".", ".."} for part in raw_parts)
                 or ":" in raw_name
                 or raw_name.endswith("/")
             ):
