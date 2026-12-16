@@ -36,7 +36,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
                 )
             }
             expected = {
-                "schema_migrations", "projects", "repositories", "project_repositories",
+                "schema_migrations", "projects", "repositories", "project_repositories", "legacy_records",
                 "tasks", "task_events", "decisions", "research", "sources", "claims",
                 "evidence", "experiments", "artifacts", "checkpoints", "entity_links",
             }
@@ -106,8 +106,11 @@ class TestUpkbSqlMigrations(unittest.TestCase):
         migrate(self.db, MIGRATIONS)
         altered = self.root / "migrations"
         altered.mkdir()
-        source = (MIGRATIONS / "0001_initial_core.sql").read_text(encoding="utf-8")
-        (altered / "0001_initial_core.sql").write_text(source + "\n-- modified\n", encoding="utf-8")
+        for migration in MIGRATIONS.glob("*.sql"):
+            source = migration.read_text(encoding="utf-8")
+            if migration.name == "0001_initial_core.sql":
+                source += "\n-- modified\n"
+            (altered / migration.name).write_text(source, encoding="utf-8")
         with self.assertRaisesRegex(MigrationError, "checksum mismatch"):
             migrate(self.db, altered)
 
