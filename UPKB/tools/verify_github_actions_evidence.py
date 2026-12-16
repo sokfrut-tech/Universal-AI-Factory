@@ -8,9 +8,6 @@ cryptographic runner attestation or prove the adequacy/truth of test code.
 from __future__ import annotations
 
 import argparse
-import base64
-import binascii
-import gzip
 import hashlib
 import json
 import os
@@ -21,7 +18,6 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +25,7 @@ from jsonschema import Draft202012Validator, FormatChecker, SchemaError
 from job_log_transport import (
     JobLogTransportError,
     extract_chunked_payload,
-    read_job_log_archive,
+    read_job_log_text,
 )
 
 API_ROOT = "https://api.github.com"
@@ -400,16 +396,16 @@ def _extract_junit_reports_from_job_logs(
         raise IndependentVerificationError("source job logs are missing or exceed size limit")
     logs_sha256 = hashlib.sha256(raw_logs).hexdigest()
     try:
-        log_texts = read_job_log_archive(raw_logs)
+        log_text = read_job_log_text(raw_logs)
     except JobLogTransportError as exc:
-        raise IndependentVerificationError(f"source job log archive rejected: {exc}") from None
+        raise IndependentVerificationError(f"source job logs rejected: {exc}") from None
 
     reports: list[dict[str, Any]] = []
     total_uncompressed = 0
     for name in sorted(expected_reports):
         try:
             raw, _payload_sha = extract_chunked_payload(
-                log_texts,
+                log_text,
                 marker=JUNIT_LOG_MARKER,
                 key=name,
                 max_raw_bytes=MAX_REPORT_BYTES,
@@ -422,14 +418,13 @@ def _extract_junit_reports_from_job_logs(
         reports.append(_parse_junit_report(name, raw, expected_reports[name]))
 
     # Do not silently accept additional JUnit report markers outside the reviewed set.
-    for text in log_texts:
-        for line in text.splitlines():
-            if JUNIT_LOG_MARKER in line:
-                suffix = line[line.find(JUNIT_LOG_MARKER):].strip()
-                fields = suffix.split("|")
-                if len(fields) >= 2 and fields[0] == JUNIT_LOG_MARKER:
-                    if fields[1] not in expected_reports:
-                        raise IndependentVerificationError("source job log contains an unexpected JUnit report name")
+    for line in log_text.splitlines():
+        if JUNIT_LOG_MARKER in line:
+            suffix = line[line.find(JUNIT_LOG_MARKER):].strip()
+            fields = suffix.split("|")
+            if len(fields) >= 2 and fields[0] == JUNIT_LOG_MARKER:
+                if fields[1] not in expected_reports:
+                    raise IndependentVerificationError("source job log contains an unexpected JUnit report name")
     return logs_sha256, reports
 
 
@@ -739,9 +734,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise IndependentVerificationError("collector job ID is invalid")
             raw_logs = api.download_job_logs(collector_job_id)
             try:
-                log_texts = read_job_log_archive(raw_logs)
+                log_text = read_job_log_text(raw_logs)
                 raw_report, _payload_sha = extract_chunked_payload(
-                    log_texts,
+                    log_text,
                     marker=JSON_LOG_MARKER,
                     key="collect",
                     max_raw_bytes=MAX_JSON_PAYLOAD_BYTES,
