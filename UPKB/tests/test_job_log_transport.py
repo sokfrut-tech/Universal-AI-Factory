@@ -55,6 +55,31 @@ class JobLogTransportTests(unittest.TestCase):
         self.assertEqual(recovered, raw)
         self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
 
+    def test_extracts_one_junit_report_from_a_multi_report_job_log(self):
+        report_a = b'<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="A" name="test_a"/></testsuite>'
+        report_b = b'<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="B" name="test_b"/></testsuite>'
+        lines = (
+            build_junit_markers("upkb-contract-tests.xml", report_a)
+            + build_junit_markers("worker-contract-tests.xml", report_b)
+        )
+        log_text = "\n".join(lines)
+        with self.assertRaises(JobLogTransportError):
+            extract_chunked_payload(
+                log_text,
+                marker="UAI_JUNIT_LOG_V1",
+                key="upkb-contract-tests.xml",
+                max_raw_bytes=1024 * 1024,
+            )
+        recovered, digest = extract_chunked_payload(
+            log_text,
+            marker="UAI_JUNIT_LOG_V1",
+            key="upkb-contract-tests.xml",
+            max_raw_bytes=1024 * 1024,
+            allow_other_keys=True,
+        )
+        self.assertEqual(recovered, report_a)
+        self.assertEqual(digest, hashlib.sha256(report_a).hexdigest())
+
     def test_rejects_duplicate_chunks_and_incomplete_payload(self):
         raw = b'{"ok":true}'
         markers = build_json_markers("collect", raw)
