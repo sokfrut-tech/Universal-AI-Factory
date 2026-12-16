@@ -411,7 +411,7 @@ class FederatedQueryEngine:
                     if not record_id:
                         continue
                     kind = str(item.get("kind") or "sql_record")
-                    key = f"{kind}:{record_id}"
+                    key = f"{project_id}:{kind}:{record_id}"
                     snapshot = json.dumps(item, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
                     digest = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
                     sql_record = _CorpusRecord(
