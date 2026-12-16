@@ -13,7 +13,7 @@ import re
 import sqlite3
 from typing import Iterable
 
-_MIGRATION_RE = re.compile(r"^(?P<version>\\d{4}_[a-z0-9_]+)\\.sql$")
+_MIGRATION_RE = re.compile(r"^(?P<version>\d{4}_[a-z0-9_]+)\.sql$")
 
 
 class MigrationError(RuntimeError):
