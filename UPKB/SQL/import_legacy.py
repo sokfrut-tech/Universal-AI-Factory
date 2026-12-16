@@ -124,6 +124,7 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
     documents = indexes["DOCUMENT_INDEX.json"]["records"]
     tasks = indexes["TASK_INDEX.json"]["records"]
     research_records = indexes["RESEARCH_INDEX.json"]["records"]
+    experiment_records = indexes["EXPERIMENT_INDEX.json"]["records"]
     checkpoint_index = indexes["CHECKPOINT_INDEX.json"]
 
     repository_rows = []
@@ -216,6 +217,18 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
         for nested_source in research_record.get("sources", []):
             if isinstance(nested_source, dict) and isinstance(nested_source.get("uri"), str):
                 source_candidates.append(nested_source["uri"])
+        claims = research_record.get("claims", [])
+        if not isinstance(claims, list):
+            raise ImportError(f"research {research_record['research_id']}: claims must be an array")
+        for claim in claims:
+            if not isinstance(claim, dict):
+                raise ImportError(f"research {research_record['research_id']}: every claim must be an object")
+            claim_evidence = claim.get("evidence", [])
+            if not isinstance(claim_evidence, list):
+                raise ImportError(f"claim evidence must be an array: {claim.get('claim_id', '<generated>')}")
+            for evidence_item in claim_evidence:
+                if isinstance(evidence_item, dict) and isinstance(evidence_item.get("uri"), str):
+                    source_candidates.append(evidence_item["uri"])
         for source in source_candidates:
             uri = source if source.startswith(("https://", "http://")) else f"repo-file://{source}"
             add_source(
@@ -296,6 +309,135 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
             }),
         })
 
+    # Normalize only explicitly structured claim/evidence records. Legacy
+    # free-text research.evidence remains a source list and is not promoted into
+    # claim-level evidence or a verification decision.
+    claims_data = []
+    evidence_data = []
+    valid_claim_status = {"unverified", "supported", "challenged", "refuted", "inconclusive"}
+    valid_evidence_roles = {"supports", "contradicts", "context"}
+    valid_evidence_status = {"VERIFIED", "REPORTED", "UNVERIFIED", "REJECTED"}
+    known_agent_ids = {agent["agent_id"] for agent in agents}
+    for research_record in research_records:
+        for claim_index, claim in enumerate(research_record.get("claims", [])):
+            statement = claim.get("statement")
+            if not isinstance(statement, str) or not statement.strip():
+                raise ImportError(f"research {research_record['research_id']}: claim statement is required")
+            claim_id = claim.get("claim_id")
+            if claim_id is None:
+                claim_id = "CLM-" + _sha256(
+                    f"{research_record['research_id']}\\n{claim_index}\\n{statement}".encode("utf-8")
+                )[:32]
+            if not isinstance(claim_id, str) or not claim_id:
+                raise ImportError("claim_id must be a non-empty string")
+            status = claim.get("status", "unverified")
+            if status not in valid_claim_status:
+                raise ImportError(f"claim {claim_id}: unsupported status {status!r}")
+            confidence = claim.get("confidence")
+            if confidence is not None and (
+                isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+                or not 0.0 <= confidence <= 1.0
+            ):
+                raise ImportError(f"claim {claim_id}: confidence must be between 0 and 1")
+            claims_data.append({
+                "claim_id": claim_id,
+                "research_id": research_record["research_id"],
+                "statement": statement.strip(),
+                "status": status,
+                "confidence": confidence,
+                "created_at": _timestamp(claim.get("created_at"), research_fallback),
+            })
+            for evidence_index, evidence_item in enumerate(claim.get("evidence", [])):
+                if not isinstance(evidence_item, dict):
+                    raise ImportError(f"claim {claim_id}: evidence entries must be objects")
+                uri = evidence_item.get("uri")
+                source_id = evidence_item.get("source_id")
+                if isinstance(uri, str) and uri:
+                    canonical_uri = uri if uri.startswith(("https://", "http://")) else f"repo-file://{uri}"
+                    source_key = f"{research_record['project_id']}\\n{canonical_uri}"
+                    resolved_source_id = "SRC-" + _sha256(source_key.encode("utf-8"))[:32]
+                elif isinstance(source_id, str) and source_id:
+                    resolved_source_id = source_id
+                else:
+                    raise ImportError(f"claim {claim_id}: evidence requires uri or source_id")
+                if resolved_source_id not in source_rows:
+                    raise ImportError(f"claim {claim_id}: evidence source is not registered: {resolved_source_id}")
+                role = evidence_item.get("role", "context")
+                verification = evidence_item.get("verification_status", "UNVERIFIED")
+                verifier = evidence_item.get("verifier_agent_id")
+                if role not in valid_evidence_roles:
+                    raise ImportError(f"claim {claim_id}: unsupported evidence role {role!r}")
+                if verification not in valid_evidence_status:
+                    raise ImportError(f"claim {claim_id}: unsupported evidence verification status {verification!r}")
+                if verifier is not None and verifier not in known_agent_ids:
+                    raise ImportError(f"claim {claim_id}: unknown verifier agent {verifier!r}")
+                artifact_hash = evidence_item.get("artifact_sha256")
+                if artifact_hash is not None and (
+                    not isinstance(artifact_hash, str) or len(artifact_hash) != 64
+                    or any(ch not in "0123456789abcdefABCDEF" for ch in artifact_hash)
+                ):
+                    raise ImportError(f"claim {claim_id}: artifact_sha256 must be 64 hex characters")
+                evidence_id = evidence_item.get("evidence_id")
+                if evidence_id is None:
+                    evidence_id = "EVD-" + _sha256(
+                        f"{claim_id}\\n{resolved_source_id}\\n{evidence_index}".encode("utf-8")
+                    )[:32]
+                evidence_data.append({
+                    "evidence_id": evidence_id,
+                    "claim_id": claim_id,
+                    "source_id": resolved_source_id,
+                    "evidence_role": role,
+                    "excerpt": evidence_item.get("excerpt", ""),
+                    "locator": evidence_item.get("locator", ""),
+                    "verifier_agent_id": verifier,
+                    "verification_status": verification,
+                    "observed_at": _timestamp(evidence_item.get("observed_at"), research_fallback),
+                    "artifact_sha256": artifact_hash,
+                })
+
+    experiment_data = []
+    valid_experiment_status = {"planned", "running", "passed", "failed", "blocked", "cancelled"}
+    known_project_ids = {project["project_id"] for project in projects}
+    known_research_ids = {item["research_id"] for item in research_records}
+    known_task_ids = {item["task_id"] for item in tasks}
+    experiment_fallback = _timestamp(
+        indexes["EXPERIMENT_INDEX.json"].get("updated_at"), project_observed_at
+    )
+    for experiment in experiment_records:
+        project_id = experiment.get("project_id")
+        if project_id not in known_project_ids:
+            raise ImportError(f"experiment {experiment['experiment_id']}: unknown project {project_id!r}")
+        research_id = experiment.get("research_id")
+        task_id = experiment.get("task_id")
+        if research_id is not None and research_id not in known_research_ids:
+            raise ImportError(f"experiment {experiment['experiment_id']}: unknown research {research_id!r}")
+        if task_id is not None and task_id not in known_task_ids:
+            raise ImportError(f"experiment {experiment['experiment_id']}: unknown task {task_id!r}")
+        status = experiment.get("status", "planned")
+        if status not in valid_experiment_status:
+            raise ImportError(f"experiment {experiment['experiment_id']}: unsupported status {status!r}")
+        config = experiment.get("config", {})
+        result = experiment.get("result", {})
+        if not isinstance(config, dict) or not isinstance(result, dict):
+            raise ImportError(f"experiment {experiment['experiment_id']}: config and result must be objects")
+        seed = experiment.get("seed")
+        if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+            raise ImportError(f"experiment {experiment['experiment_id']}: seed must be an integer")
+        experiment_data.append({
+            "experiment_id": experiment["experiment_id"],
+            "project_id": project_id,
+            "research_id": research_id,
+            "task_id": task_id,
+            "title": experiment.get("title") or experiment["experiment_id"],
+            "status": status,
+            "config_json": _canonical_json(config),
+            "seed": seed,
+            "code_revision": experiment.get("code_revision"),
+            "started_at": _timestamp(experiment.get("started_at"), experiment_fallback) if experiment.get("started_at") else None,
+            "completed_at": _timestamp(experiment.get("completed_at"), experiment_fallback) if experiment.get("completed_at") else None,
+            "result_json": _canonical_json(result),
+        })
+
     checkpoints_data = []
     checkpoint_fallback = _timestamp(
         checkpoint_index.get("updated_at"), project_observed_at
@@ -347,7 +489,10 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
             "tasks": len(tasks_data),
             "research": len(research_data),
             "checkpoints": len(checkpoints_data),
-            "entity_links": len(tasks_data) + len(research_data) + len(checkpoints_data),
+            "claims": len(claims_data),
+            "evidence": len(evidence_data),
+            "experiments": len(experiment_data),
+            "entity_links": len(tasks_data) + len(research_data) + len(checkpoints_data) + len(claims_data) + len(experiment_data),
         },
         "records": raw_records,
         "projects_data": projects,
@@ -357,6 +502,9 @@ def build_import_plan(repository_root: str | Path) -> dict[str, Any]:
         "tasks_data": tasks_data,
         "research_data": research_data,
         "checkpoints_data": checkpoints_data,
+        "claims_data": claims_data,
+        "evidence_data": evidence_data,
+        "experiments_data": experiment_data,
     }
 
 
