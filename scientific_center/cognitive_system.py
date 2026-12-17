@@ -755,6 +755,11 @@ class ModelPromotionManager:
         if not expected_start_token:
             # Backward compatibility for pre-identity locks; fail closed.
             return True
+        expected_prefix = "win-filetime:" if os.name == "nt" else "proc-starttime:"
+        token_value = expected_start_token.removeprefix(expected_prefix)
+        if not expected_start_token.startswith(expected_prefix) or not token_value.isdecimal():
+            # Corrupt or foreign identity metadata is not evidence of PID reuse.
+            return True
         actual = cls._process_start_token(pid)
         if actual is None:
             # Cannot prove PID reuse on this platform / under current permissions.
@@ -865,8 +870,11 @@ class ModelPromotionManager:
                 # explicit operator inspection rather than risk evicting a live owner.
                 return False
 
-            # Never break a lock held by a still-alive PID regardless of elapsed time.
-            if owner_pid <= 0 or self._is_process_owner_alive(owner_pid, process_start_token):
+            # Invalid/missing PID metadata cannot prove that the owner is dead.
+            # Only a positive PID with a confirmed-dead process may be recovered.
+            if owner_pid <= 0:
+                return False
+            if self._is_process_owner_alive(owner_pid, process_start_token):
                 return False
 
             # Revalidate the exact directory entry while holding the same OS guard
