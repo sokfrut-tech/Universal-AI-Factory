@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scientific_center import (
     ActionConsequencePredictor,
@@ -938,6 +939,66 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertIn("crashed_promotion_auto_rolled_back", ev_types)
             self.assertTrue(rec_store.verify_integrity()[0])
             rec_store.close()
+
+    def test_p0_c_pid_reuse_is_detected_but_matching_process_identity_is_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "pid_reuse.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=root / "pid_reuse_registry",
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            live_pid = os.getpid()
+
+            # A PID can still be live while belonging to a different process generation.
+            mgr.lock_path.write_text(
+                json.dumps(
+                    {
+                        "pid": live_pid,
+                        "process_start_token": "old-process-generation",
+                        "owner_token": "stale-owner",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(ModelPromotionManager, "_is_pid_alive", return_value=True), patch.object(
+                ModelPromotionManager,
+                "_process_start_token",
+                return_value="new-process-generation",
+            ):
+                self.assertTrue(mgr._try_recover_stale_lock(300.0))
+            self.assertFalse(mgr.lock_path.exists())
+
+            # A matching PID + process-start identity must remain protected.
+            mgr.lock_path.write_text(
+                json.dumps(
+                    {
+                        "pid": live_pid,
+                        "process_start_token": "same-process-generation",
+                        "owner_token": "current-owner",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(ModelPromotionManager, "_is_pid_alive", return_value=True), patch.object(
+                ModelPromotionManager,
+                "_process_start_token",
+                return_value="same-process-generation",
+            ):
+                self.assertFalse(mgr._try_recover_stale_lock(300.0))
+            self.assertTrue(mgr.lock_path.exists())
+
+            # Legacy locks without process identity remain fail-closed.
+            legacy = root / "legacy-lock.json"
+            legacy.write_text(
+                json.dumps({"pid": live_pid, "owner_token": "legacy-owner"}),
+                encoding="utf-8",
+            )
+            with patch.object(ModelPromotionManager, "_is_pid_alive", return_value=True):
+                self.assertTrue(ModelPromotionManager._is_process_owner_alive(live_pid, None))
+            self.assertTrue(mgr.store.verify_integrity()[0])
+            store.close()
 
     def test_p0_c_recovery_guard_releases_after_sigkill_and_allows_recovery(self) -> None:
         import time
