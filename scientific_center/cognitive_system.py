@@ -644,6 +644,13 @@ class ModelPromotionManager:
         self.actor_id = actor_id
 
     @staticmethod
+    def _posix_kill_zero_failure_means_alive(error_number: int) -> bool:
+        """Only ESRCH proves absence; EPERM and all inconclusive errors fail closed."""
+        import errno
+
+        return int(error_number) != errno.ESRCH
+
+    @staticmethod
     def _windows_open_process_failure_means_alive(error_code: int) -> bool:
         """Treat only ERROR_INVALID_PARAMETER as proof that a Windows PID is absent."""
         return int(error_code) != 87
@@ -682,12 +689,10 @@ class ModelPromotionManager:
         try:
             os.kill(int(pid), 0)
             return True
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return False
+        except OSError as exc:
+            # ESRCH alone proves the PID is absent. Permission and unknown OS errors
+            # are inconclusive and must never authorize stale-lock eviction.
+            return cls._posix_kill_zero_failure_means_alive(exc.errno or 0)
 
     @staticmethod
     def _process_start_token(pid: int) -> str | None:
