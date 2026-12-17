@@ -1118,6 +1118,10 @@ with patch("os.link", side_effect=pause_before_publish):
             with self.subTest(error_code=error_code):
                 self.assertTrue(ModelPromotionManager._windows_open_process_failure_means_alive(error_code))
 
+        self.assertTrue(ModelPromotionManager._windows_exit_query_means_alive(False, 0))
+        self.assertTrue(ModelPromotionManager._windows_exit_query_means_alive(True, 259))
+        self.assertFalse(ModelPromotionManager._windows_exit_query_means_alive(True, 0))
+
     def test_p0_c_pid_reuse_is_detected_but_matching_process_identity_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
