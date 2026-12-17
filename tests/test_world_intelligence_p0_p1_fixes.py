@@ -1110,6 +1110,14 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertTrue(store.verify_integrity()[0])
             store.close()
 
+    def test_p0_c_windows_process_query_failures_are_fail_closed(self) -> None:
+        # OpenProcess ERROR_INVALID_PARAMETER (87) is the only failure that proves
+        # the PID is absent. ACCESS_DENIED and resource/unknown errors are inconclusive.
+        self.assertFalse(ModelPromotionManager._windows_open_process_failure_means_alive(87))
+        for error_code in (5, 6, 8, 14, 87_001):
+            with self.subTest(error_code=error_code):
+                self.assertTrue(ModelPromotionManager._windows_open_process_failure_means_alive(error_code))
+
     def test_p0_c_pid_reuse_is_detected_but_matching_process_identity_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
