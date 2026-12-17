@@ -1071,6 +1071,40 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertTrue(store.verify_integrity()[0])
             store.close()
 
+    def test_p0_c_stale_recovery_rejects_lock_inode_replacement_between_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "inode_race.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=root / "inode_race_registry",
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            dead_record = {"pid": 99999999, "owner_token": "dead-owner"}
+            replacement_record = {"pid": 99999998, "owner_token": "replacement-owner"}
+            mgr.lock_path.write_text(json.dumps(dead_record), encoding="utf-8")
+            original_read_text = Path.read_text
+            replaced = False
+
+            def replace_during_read(path_obj: Path, *args, **kwargs):
+                nonlocal replaced
+                if path_obj == mgr.lock_path and not replaced:
+                    replaced = True
+                    replacement = mgr.lock_path.with_suffix(".replacement")
+                    replacement.write_text(json.dumps(replacement_record), encoding="utf-8")
+                    os.replace(replacement, mgr.lock_path)
+                return original_read_text(path_obj, *args, **kwargs)
+
+            with patch.object(Path, "read_text", replace_during_read), patch.object(
+                mgr, "_is_process_owner_alive", return_value=False
+            ):
+                self.assertFalse(mgr._try_recover_stale_lock(0.0))
+
+            self.assertTrue(replaced)
+            self.assertEqual(json.loads(mgr.lock_path.read_text(encoding="utf-8")), replacement_record)
+            self.assertTrue(store.verify_integrity()[0])
+            store.close()
+
     def test_p0_c_pid_reuse_is_detected_but_matching_process_identity_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
