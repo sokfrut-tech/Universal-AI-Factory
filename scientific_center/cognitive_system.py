@@ -670,25 +670,69 @@ class ModelPromotionManager:
         except OSError:
             return False
 
-    def _try_recover_stale_lock(self, stale_lock_ttl_s: float) -> bool:
-        """Atomically recover a lock ONLY when its owner PID is confirmed dead.
+    def _acquire_recovery_guard(self) -> int | None:
+        """Acquire a crash-released OS advisory lock for stale-lock recovery.
 
-        Uses an exclusive `.promotion.recovery.lock` guard and re-verifies `owner_token`
-        before clearing the dead lock so two concurrent recoverers can never race or
-        delete a newly acquired live lock. Never evicts a live PID by age/TTL.
+        The guard file is intentionally persistent: unlinking a lock file while another
+        process may have it open can split waiters across different inodes. The OS lock
+        itself is released automatically if its owning process exits or is hard-killed.
         """
         rec_lock = self.registry_dir / ".promotion.recovery.lock"
-        fd: int | None = None
         try:
-            fd = os.open(str(rec_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode("utf-8"))
+            fd = os.open(str(rec_lock), os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            return None
+
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                # msvcrt.locking locks a byte range; ensure byte zero exists.
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\\0")
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            # Keep diagnostic ownership metadata, but never use it as the lock primitive.
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, json.dumps({"pid": os.getpid(), "owner_token": uuid.uuid4().hex}).encode("utf-8"))
+            return fd
+        except (BlockingIOError, OSError):
             os.close(fd)
-            fd = None
-        except FileExistsError:
-            return False
+            return None
         except Exception:
-            if fd is not None:
-                os.close(fd)
+            os.close(fd)
+            return None
+
+    @staticmethod
+    def _release_recovery_guard(fd: int) -> None:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def _try_recover_stale_lock(self, stale_lock_ttl_s: float) -> bool:
+        """Recover only a confirmed-dead promotion owner under an OS crash-safe guard.
+
+        The advisory guard serializes concurrent recoverers and is released by the OS
+        even after SIGKILL/TerminateProcess. A persistent guard file avoids inode races.
+        Never evicts a live PID by age/TTL.
+        """
+        guard_fd = self._acquire_recovery_guard()
+        if guard_fd is None:
             return False
 
         try:
@@ -701,11 +745,11 @@ class ModelPromotionManager:
             except Exception:
                 return False
 
-            # Never break a lock held by a still-alive PID regardless of elapsed time
+            # Never break a lock held by a still-alive PID regardless of elapsed time.
             if owner_pid <= 0 or self._is_pid_alive(owner_pid):
                 return False
 
-            # Re-read owner_token immediately before removal to guard against TOCTOU replacement
+            # Re-read owner_token immediately before removal to guard against TOCTOU replacement.
             try:
                 info2 = json.loads(self.lock_path.read_text(encoding="utf-8"))
                 if int(info2.get("pid", -1)) != owner_pid or str(info2.get("owner_token", "")) != owner_token:
@@ -724,10 +768,7 @@ class ModelPromotionManager:
             )
             return True
         finally:
-            try:
-                rec_lock.unlink(missing_ok=True)
-            except OSError:
-                pass
+            self._release_recovery_guard(guard_fd)
 
     def _write_intent_atomic(self, payload: dict[str, Any]) -> None:
         tmp = self.intent_path.with_suffix(".json.tmp")
