@@ -1147,7 +1147,7 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertEqual(sig.hex(), expected_sig)
             self.assertTrue(ed25519_pure.verify_bytes(pub, b"", sig))
 
-            identity = b"\\x01" + (b"\\x00" * 31)
+            identity = bytes([1]) + bytes(31)
             # Forgery accepted by the old fallback: [0]B == identity + [k]identity.
             self.assertFalse(ed25519_pure.verify_bytes(identity, b"forged", identity + (0).to_bytes(32, "little")))
 
