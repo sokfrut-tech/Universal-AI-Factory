@@ -1,7 +1,9 @@
 """Verification tests for all 6 PR #61 review findings (P0: A, B, C; P1: D, E, F)."""
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -1022,6 +1024,106 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertEqual(event_types.count("crashed_promotion_auto_rolled_back"), 1)
             self.assertTrue(rec_store.verify_integrity()[0])
             rec_store.close()
+
+    def test_p0_b_real_pr60_migration_runner_plus_pr61_0006_integration(self) -> None:
+        pr60_root_value = os.environ.get("UPKB_SQL_CORE_ROOT")
+        if not pr60_root_value:
+            self.skipTest("set UPKB_SQL_CORE_ROOT to a checkout of the PR #60 SQL Core branch")
+        pr60_root = Path(pr60_root_value).resolve()
+        migrate_path = pr60_root / "UPKB" / "SQL" / "migrate.py"
+        source_migrations = pr60_root / "UPKB" / "SQL" / "migrations"
+        self.assertTrue(migrate_path.is_file())
+        self.assertTrue(source_migrations.is_dir())
+
+        # Load the actual PR #60 migration runner without shadowing PR #61 modules.
+        spec = importlib.util.spec_from_file_location("pr60_upkb_migrate", migrate_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        migration_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration_module)
+        migrate = migration_module.migrate
+
+        repo_root = Path(__file__).resolve().parents[1]
+        pr61_migration = repo_root / "UPKB" / "SQL" / "migrations" / "0006_world_intelligence_tables.sql"
+        self.assertTrue(pr61_migration.is_file())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "joint_pr60_pr61.sqlite"
+            migrations_dir = root / "migrations"
+            migrations_dir.mkdir()
+
+            pr60_files = sorted(source_migrations.glob("*.sql"))
+            self.assertEqual(
+                [p.name for p in pr60_files],
+                [
+                    "0001_initial_core.sql",
+                    "0002_legacy_record_archive.sql",
+                    "0003_project_repository_links.sql",
+                    "0004_legacy_records_append_only.sql",
+                    "0005_access_audit_log.sql",
+                ],
+            )
+            for source in pr60_files:
+                (migrations_dir / source.name).write_bytes(source.read_bytes())
+            (migrations_dir / pr61_migration.name).write_bytes(pr61_migration.read_bytes())
+
+            expected_versions = [
+                "0001_initial_core",
+                "0002_legacy_record_archive",
+                "0003_project_repository_links",
+                "0004_legacy_records_append_only",
+                "0005_access_audit_log",
+                "0006_world_intelligence_tables",
+            ]
+            self.assertEqual(migrate(db_path, migrations_dir), expected_versions)
+            self.assertEqual(migrate(db_path, migrations_dir), [])
+
+            store = WorldKnowledgeStore(db_path=root / "world.sqlite")
+            observed = store.record(
+                subject="joint_integration",
+                predicate="observed_state",
+                object_value="stable",
+                layer="technological",
+                status="observed",
+                raw_evidence="joint_pr60_pr61_integration_evidence",
+            )
+            inferred = store.record(
+                subject="joint_integration",
+                predicate="possible_cause",
+                object_value="io_wait",
+                layer="technological",
+                status="inferred",
+                raw_evidence="joint_pr60_pr61_integration_hypothesis",
+            )
+            bridge = UPKBSQLBridge(
+                db_path,
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+            )
+            counts = bridge.export_store_to_upkb(
+                store,
+                project_id="UNIVERSAL_AI_FACTORY",
+                research_id="RES-JOINT-PR60-PR61",
+            )
+            self.assertEqual(counts, {"claims": 2, "evidence": 2})
+            rows = {row["claim_id"]: row for row in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
+            self.assertEqual(
+                rows[f"UNIVERSAL_AI_FACTORY:{observed.assertion_id}"]["verification_status"],
+                "REPORTED",
+            )
+            self.assertEqual(
+                rows[f"UNIVERSAL_AI_FACTORY:{inferred.assertion_id}"]["verification_status"],
+                "UNVERIFIED",
+            )
+
+            with sqlite3.connect(db_path) as conn:
+                applied = conn.execute(
+                    "SELECT version FROM schema_migrations ORDER BY version"
+                ).fetchall()
+                self.assertEqual([row[0] for row in applied], expected_versions)
+                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            store.close()
 
     def test_p0_b_ed25519_rfc8032_official_test_vector(self) -> None:
         # RFC 8032 Section 7.1 TEST 1 (empty message)
