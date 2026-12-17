@@ -686,11 +686,17 @@ class PR61P0P1FixesTests(unittest.TestCase):
             store.close()
 
     def test_p0_c_promotion_manager_true_multiprocess_serialization(self) -> None:
+        import time
+
         repo_root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db_path = root / "mp_world.sqlite"
             reg_dir = root / "mp_reg"
+            p1_entered = root / "p1_entered.txt"
+            p1_exiting = root / "p1_exiting.txt"
+            p2_entered = root / "p2_entered.txt"
+
             store = WorldKnowledgeStore(db_path=db_path)
             gate = ControlledSelfImprovementGate(store)
             mgr = ModelPromotionManager(registry_dir=reg_dir, store=store, gate=gate)
@@ -711,8 +717,15 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 "from scientific_center import WorldKnowledgeStore, ControlledSelfImprovementGate, ModelPromotionManager\n"
                 "store = WorldKnowledgeStore(db_path=Path(sys.argv[2]))\n"
                 "mgr = ModelPromotionManager(registry_dir=Path(sys.argv[3]), store=store, gate=ControlledSelfImprovementGate(store))\n"
-                "def _slow_verifier(_p):\n"
-                "    time.sleep(0.2)\n"
+                "entered_file = Path(sys.argv[6])\n"
+                "exiting_file = Path(sys.argv[7]) if sys.argv[7] else None\n"
+                "hold_s = float(sys.argv[8])\n"
+                "def _synchronized_verifier(_p):\n"
+                "    entered_file.write_text(f'{time.time():.6f}', encoding='utf-8')\n"
+                "    if hold_s > 0:\n"
+                "        time.sleep(hold_s)\n"
+                "    if exiting_file is not None:\n"
+                "        exiting_file.write_text(f'{time.time():.6f}', encoding='utf-8')\n"
                 "    return True\n"
                 "res = mgr.execute_promotion(\n"
                 "    candidate_id=sys.argv[4],\n"
@@ -722,20 +735,37 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 "    champion_brier=0.15,\n"
                 "    candidate_brier=0.10,\n"
                 "    retester_approved=True,\n"
-                "    post_switch_verifier=_slow_verifier,\n"
-                "    lock_timeout_s=10.0,\n"
+                "    post_switch_verifier=_synchronized_verifier,\n"
+                "    lock_timeout_s=15.0,\n"
+                "    stale_lock_ttl_s=0.05,\n"
                 ")\n"
                 "assert res.final_status == 'PROMOTED'\n"
                 "store.close()\n"
             )
+            # Launch Process 1 (holds critical section for 0.35s — longer than stale_lock_ttl_s=0.05!)
             p1 = subprocess.Popen(
-                [sys.executable, "-c", worker_code, str(repo_root), str(db_path), str(reg_dir), "mp_c1", str(c1)],
+                [
+                    sys.executable, "-c", worker_code,
+                    str(repo_root), str(db_path), str(reg_dir), "mp_c1", str(c1),
+                    str(p1_entered), str(p1_exiting), "0.35",
+                ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
             )
+            # Deterministic barrier: wait until Process 1 is strictly INSIDE critical section before starting Process 2
+            deadline = time.monotonic() + 10.0
+            while not p1_entered.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(p1_entered.exists(), "Process 1 did not enter critical section")
+
+            # Launch Process 2 while Process 1 holds the lock -> must WAIT and NEVER steal live PID lock
             p2 = subprocess.Popen(
-                [sys.executable, "-c", worker_code, str(repo_root), str(db_path), str(reg_dir), "mp_c2", str(c2)],
+                [
+                    sys.executable, "-c", worker_code,
+                    str(repo_root), str(db_path), str(reg_dir), "mp_c2", str(c2),
+                    str(p2_entered), "", "0.0",
+                ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -745,13 +775,79 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertEqual(p1.returncode, 0, f"p1 failed: {out1} {err1}")
             self.assertEqual(p2.returncode, 0, f"p2 failed: {out2} {err2}")
 
-            # Both independent OS processes succeeded cleanly without lock/ledger corruption
+            # Prove strict mutual exclusion: Process 2 entered critical section AFTER Process 1 exited
+            t1_exit = float(p1_exiting.read_text(encoding="utf-8"))
+            t2_enter = float(p2_entered.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(t2_enter, t1_exit)
+
             self.assertFalse((reg_dir / ".promotion.lock").exists())
             verify_store = WorldKnowledgeStore(db_path=db_path)
             self.assertTrue(verify_store.verify_integrity()[0])
-            verified_events = [e for e in verify_store.read_events() if e.event_type == "model_switch_verified"]
-            self.assertEqual(len(verified_events), 2)
+            events = verify_store.read_events()
+            # Live lock was NEVER stolen even though hold_s (0.35s) > stale_lock_ttl_s (0.05s)
+            self.assertEqual([e for e in events if e.event_type == "stale_promotion_lock_recovered"], [])
+            self.assertEqual(len([e for e in events if e.event_type == "model_switch_verified"]), 2)
             verify_store.close()
+
+    def test_p0_c_concurrent_two_process_stale_lock_recovery(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "dual_rec_world.sqlite"
+            reg_dir = root / "dual_rec_reg"
+            store = WorldKnowledgeStore(db_path=db_path)
+            mgr = ModelPromotionManager(registry_dir=reg_dir, store=store, gate=ControlledSelfImprovementGate(store))
+
+            c0 = root / "c0.json"
+            c1 = root / "c1.json"
+            DJEPACandidateScorer(weights={"grounded": 0.3}, bias=0.0).save_weights(c0)
+            DJEPACandidateScorer(weights={"grounded": 0.8}, bias=0.1).save_weights(c1)
+            champ_sha = mgr.install_initial_champion(c0)
+            backup_path, _ = mgr._backup_current_champion()
+            # Simulate hard-crashed dead PID leaving both lock and mid-switch intent
+            mgr._atomic_copy(c1, mgr.active_weights_path)
+            mgr.lock_path.write_text(
+                json.dumps({"pid": 99999999, "owner_token": "dead_tok", "created_at_epoch": 1.0}),
+                encoding="utf-8",
+            )
+            mgr._write_intent_atomic(
+                {
+                    "pid": 99999999,
+                    "owner_token": "dead_tok",
+                    "candidate_id": "dead_cand",
+                    "champion_backup": str(backup_path),
+                    "champion_sha256": champ_sha,
+                    "state": "SWITCHING",
+                }
+            )
+            store.close()
+
+            rec_code = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from scientific_center import WorldKnowledgeStore, ControlledSelfImprovementGate, ModelPromotionManager\n"
+                "store = WorldKnowledgeStore(db_path=Path(sys.argv[2]))\n"
+                "mgr = ModelPromotionManager(registry_dir=Path(sys.argv[3]), store=store, gate=ControlledSelfImprovementGate(store))\n"
+                "mgr.recover_if_needed(lock_timeout_s=10.0)\n"
+                "store.close()\n"
+            )
+            p1 = subprocess.Popen([sys.executable, "-c", rec_code, str(repo_root), str(db_path), str(reg_dir)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            p2 = subprocess.Popen([sys.executable, "-c", rec_code, str(repo_root), str(db_path), str(reg_dir)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            o1, e1 = p1.communicate(timeout=15)
+            o2, e2 = p2.communicate(timeout=15)
+            self.assertEqual(p1.returncode, 0, f"p1 failed: {o1} {e1}")
+            self.assertEqual(p2.returncode, 0, f"p2 failed: {o2} {e2}")
+
+            vs = WorldKnowledgeStore(db_path=db_path)
+            vm = ModelPromotionManager(registry_dir=reg_dir, store=vs, gate=ControlledSelfImprovementGate(vs))
+            self.assertEqual(vm._file_sha256(vm.active_weights_path), champ_sha)
+            evs = vs.read_events()
+            # Exactly one process recovered the dead lock and rolled back the interrupted switch
+            self.assertEqual(len([e for e in evs if e.event_type == "stale_promotion_lock_recovered"]), 1)
+            self.assertEqual(len([e for e in evs if e.event_type == "crashed_promotion_auto_rolled_back"]), 1)
+            self.assertTrue(vs.verify_integrity()[0])
+            vs.close()
 
     def test_p0_c_promotion_manager_real_sigkill_mid_switch_recovery(self) -> None:
         import time

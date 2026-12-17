@@ -648,15 +648,18 @@ class ModelPromotionManager:
             return False
         if os.name == "nt":
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            ERROR_ACCESS_DENIED = 5
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
             if not handle:
-                return False
+                # ACCESS_DENIED means the process IS alive under another security context -> fail safe!
+                return ctypes.get_last_error() == ERROR_ACCESS_DENIED
             try:
                 code = ctypes.c_ulong()
-                ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
                 return bool(ok and code.value == 259)  # STILL_ACTIVE
             finally:
-                ctypes.windll.kernel32.CloseHandle(handle)
+                kernel32.CloseHandle(handle)
         try:
             os.kill(int(pid), 0)
             return True
@@ -668,29 +671,63 @@ class ModelPromotionManager:
             return False
 
     def _try_recover_stale_lock(self, stale_lock_ttl_s: float) -> bool:
-        """Recover a lock ONLY when its owner PID is confirmed dead (never evict a live process by age)."""
+        """Atomically recover a lock ONLY when its owner PID is confirmed dead.
+
+        Uses an exclusive `.promotion.recovery.lock` guard and re-verifies `owner_token`
+        before clearing the dead lock so two concurrent recoverers can never race or
+        delete a newly acquired live lock. Never evicts a live PID by age/TTL.
+        """
+        rec_lock = self.registry_dir / ".promotion.recovery.lock"
+        fd: int | None = None
         try:
-            raw = self.lock_path.read_text(encoding="utf-8")
-            info = json.loads(raw)
-            owner_pid = int(info.get("pid", -1))
-            owner_token = str(info.get("owner_token", ""))
+            fd = os.open(str(rec_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("utf-8"))
+            os.close(fd)
+            fd = None
+        except FileExistsError:
+            return False
         except Exception:
-            return False
-
-        # Never break a lock held by a still-alive PID regardless of elapsed time
-        if owner_pid <= 0 or self._is_pid_alive(owner_pid):
+            if fd is not None:
+                os.close(fd)
             return False
 
         try:
-            self.lock_path.unlink(missing_ok=True)
-        except OSError:
-            return False
-        self.store.append_event(
-            event_type="stale_promotion_lock_recovered",
-            actor_id=self.actor_id,
-            payload={"stale_pid": owner_pid, "stale_owner_token": owner_token, "dead_pid": True},
-        )
-        return True
+            if not self.lock_path.exists():
+                return False
+            try:
+                info = json.loads(self.lock_path.read_text(encoding="utf-8"))
+                owner_pid = int(info.get("pid", -1))
+                owner_token = str(info.get("owner_token", ""))
+            except Exception:
+                return False
+
+            # Never break a lock held by a still-alive PID regardless of elapsed time
+            if owner_pid <= 0 or self._is_pid_alive(owner_pid):
+                return False
+
+            # Re-read owner_token immediately before removal to guard against TOCTOU replacement
+            try:
+                info2 = json.loads(self.lock_path.read_text(encoding="utf-8"))
+                if int(info2.get("pid", -1)) != owner_pid or str(info2.get("owner_token", "")) != owner_token:
+                    return False
+            except Exception:
+                return False
+
+            try:
+                self.lock_path.unlink(missing_ok=True)
+            except OSError:
+                return False
+            self.store.append_event(
+                event_type="stale_promotion_lock_recovered",
+                actor_id=self.actor_id,
+                payload={"stale_pid": owner_pid, "stale_owner_token": owner_token, "dead_pid": True},
+            )
+            return True
+        finally:
+            try:
+                rec_lock.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _write_intent_atomic(self, payload: dict[str, Any]) -> None:
         tmp = self.intent_path.with_suffix(".json.tmp")
