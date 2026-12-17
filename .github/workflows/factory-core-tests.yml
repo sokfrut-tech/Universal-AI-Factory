@@ -57,3 +57,29 @@ jobs:
         run: pytest research/EVENT_INTELLIGENCE/e0_prototype/tests -v
       - name: Run UPKB contract tests
         run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
+
+  windows-recovery-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout UPKB SQL Core PR #60 migrations
+        uses: actions/checkout@v4
+        with:
+          repository: sokfrut-tech/Universal-AI-Factory
+          ref: feat/upkb-sql-core-v1-2026-12-16
+          path: .pr60-upkb-core
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install focused test dependencies
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
+      - name: Run World Intelligence recovery and trust tests on Windows
+        env:
+          UPKB_SQL_CORE_ROOT: .pr60-upkb-core
+        run: python -m unittest discover -s tests -p "test_world_intelligence_p0_p1_fixes.py" -v
