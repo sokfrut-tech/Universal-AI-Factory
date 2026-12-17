@@ -1039,6 +1039,10 @@ with patch("os.link", side_effect=pause_before_publish):
                 {"owner_token": "missing-pid"},
                 {"pid": 0, "owner_token": "zero-pid"},
                 {"pid": -1, "owner_token": "negative-pid"},
+                {"pid": str(os.getpid()), "owner_token": "string-pid"},
+                {"pid": True, "owner_token": "boolean-pid"},
+                {"pid": os.getpid(), "owner_token": ""},
+                {"pid": os.getpid()},
                 {
                     "pid": os.getpid(),
                     "owner_token": "corrupt-process-token",
