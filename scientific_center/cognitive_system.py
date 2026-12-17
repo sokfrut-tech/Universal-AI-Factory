@@ -648,6 +648,11 @@ class ModelPromotionManager:
         """Treat only ERROR_INVALID_PARAMETER as proof that a Windows PID is absent."""
         return int(error_code) != 87
 
+    @staticmethod
+    def _windows_exit_query_means_alive(query_succeeded: bool, exit_code: int) -> bool:
+        """An unreadable exit code is inconclusive; only a successful non-active code is dead."""
+        return not query_succeeded or int(exit_code) == 259
+
     @classmethod
     def _is_pid_alive(cls, pid: int) -> bool:
         if pid <= 0:
@@ -671,7 +676,7 @@ class ModelPromotionManager:
                 code = ctypes.c_ulong()
                 ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
                 # A failed query is inconclusive, never proof that the owner has exited.
-                return True if not ok else code.value == 259  # STILL_ACTIVE
+                return cls._windows_exit_query_means_alive(bool(ok), code.value)
             finally:
                 kernel32.CloseHandle(handle)
         try:
