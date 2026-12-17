@@ -177,6 +177,18 @@ def verify_bytes(public_key: bytes, message: bytes, signature: bytes) -> bool:
         s = int.from_bytes(signature[32:], "little")
         if s >= _L:
             return False
+
+        # Strict subgroup validation: reject identity and points outside the prime-order
+        # subgroup. Without this, an identity/small-order public key can make forged
+        # signatures satisfy the verification equation in the pure-Python fallback.
+        identity_encoding = b"\\x01" + (b"\\x00" * 31)
+        if _point_encode(a_pt) == identity_encoding or _point_encode(r_pt) == identity_encoding:
+            return False
+        if _point_encode(_scalar_mul(a_pt, _L)) != identity_encoding:
+            return False
+        if _point_encode(_scalar_mul(r_pt, _L)) != identity_encoding:
+            return False
+
         k = int.from_bytes(_sha512(r_bytes + public_key + message), "little") % _L
         lhs = _scalar_mul(_B, s)
         rhs = _point_add(r_pt, _scalar_mul(a_pt, k))
