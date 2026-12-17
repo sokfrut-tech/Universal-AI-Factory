@@ -34,6 +34,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Checkout UPKB SQL Core PR #60 migrations
+        uses: actions/checkout@v4
+        with:
+          repository: sokfrut-tech/Universal-AI-Factory
+          ref: feat/upkb-sql-core-v1-2026-12-16
+          path: .pr60-upkb-core
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -41,6 +48,8 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5" "pytest>=8.0"
       - name: Run factory_runner, patch validator, and Scientific Center MVP tests
+        env:
+          UPKB_SQL_CORE_ROOT: .pr60-upkb-core
         run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Run Event Intelligence E0 pytest suite
         env:
