@@ -956,19 +956,28 @@ class ModelPromotionManager:
             }
         ).encode("utf-8")
         while True:
-            try:
-                self._publish_promotion_lock_atomically(lock_payload)
+            # Serialize publication with stale-lock recovery. Without this shared
+            # critical section, a writer could publish a new lock between a recoverer's
+            # owner recheck and unlink of the old directory entry.
+            guard_fd = self._acquire_recovery_guard()
+            published = False
+            already_exists = False
+            if guard_fd is not None:
+                try:
+                    self._publish_promotion_lock_atomically(lock_payload)
+                    published = True
+                except FileExistsError:
+                    already_exists = True
+                finally:
+                    self._release_recovery_guard(guard_fd)
+
+            if published:
                 break
-            except FileExistsError:
-                if self._try_recover_stale_lock(stale_lock_ttl_s):
-                    continue
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"promotion lock busy: {self.lock_path}")
-                time.sleep(0.01)
-            except Exception:
-                if fd is not None:
-                    os.close(fd)
-                raise
+            if already_exists and self._try_recover_stale_lock(stale_lock_ttl_s):
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"promotion lock busy: {self.lock_path}")
+            time.sleep(0.01)
         try:
             if auto_recover_intent:
                 self._recover_incomplete_intent_locked()
