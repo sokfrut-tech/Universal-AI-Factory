@@ -835,7 +835,6 @@ class ModelPromotionManager:
             if not self.lock_path.exists():
                 return False
             try:
-                lock_stat = self.lock_path.stat()
                 info = json.loads(self.lock_path.read_text(encoding="utf-8"))
                 owner_pid = int(info.get("pid", -1))
                 owner_token = str(info.get("owner_token", ""))
