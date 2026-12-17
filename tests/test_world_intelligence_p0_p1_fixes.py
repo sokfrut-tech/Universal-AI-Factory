@@ -1084,15 +1084,20 @@ with patch("os.link", side_effect=pause_before_publish):
             replacement_record = {"pid": 99999998, "owner_token": "replacement-owner"}
             mgr.lock_path.write_text(json.dumps(dead_record), encoding="utf-8")
             original_read_text = Path.read_text
+            matching_reads = 0
             replaced = False
 
             def replace_during_read(path_obj: Path, *args, **kwargs):
-                nonlocal replaced
-                if path_obj == mgr.lock_path and not replaced:
-                    replaced = True
-                    replacement = mgr.lock_path.with_suffix(".replacement")
-                    replacement.write_text(json.dumps(replacement_record), encoding="utf-8")
-                    os.replace(replacement, mgr.lock_path)
+                nonlocal matching_reads, replaced
+                if path_obj == mgr.lock_path:
+                    matching_reads += 1
+                    # First read parses the owner. Replace only on the second read,
+                    # after the recovery code has captured the original inode.
+                    if matching_reads == 2:
+                        replaced = True
+                        replacement = mgr.lock_path.with_suffix(".replacement")
+                        replacement.write_text(json.dumps(replacement_record), encoding="utf-8")
+                        os.replace(replacement, mgr.lock_path)
                 return original_read_text(path_obj, *args, **kwargs)
 
             with patch.object(Path, "read_text", replace_during_read), patch.object(
