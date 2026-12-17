@@ -98,6 +98,8 @@ def _point_decode(s: bytes) -> tuple[int, int, int, int]:
         raise ValueError("invalid Ed25519 point coordinate")
     u = (y * y - 1) % _P
     v = (_D * y * y + 1) % _P
+    if v == 0:
+        raise ValueError("invalid Ed25519 point denominator")
     x2 = (u * pow(v, _P - 2, _P)) % _P
     if x2 == 0:
         if sign == 1:
@@ -160,10 +162,35 @@ def sign_bytes(seed: bytes, message: bytes) -> bytes:
     return r_pt + s.to_bytes(32, "little")
 
 
+def _is_prime_order_non_identity(encoded: bytes) -> bool:
+    """Accept only canonical, non-identity points in Ed25519's prime-order subgroup."""
+    try:
+        point = _point_decode(encoded)
+        identity_encoding = bytes([1]) + bytes(31)
+        if _point_encode(point) == identity_encoding:
+            return False
+        return _point_encode(_scalar_mul(point, _L)) == identity_encoding
+    except Exception:
+        return False
+
+
 def verify_bytes(public_key: bytes, message: bytes, signature: bytes) -> bool:
     """Verify RFC 8032 Ed25519 signature using ONLY the 32-byte public key."""
     if len(public_key) != 32 or len(signature) != 64:
         return False
+
+    # Apply strict point and scalar checks BEFORE selecting either backend. Some native
+    # Ed25519 APIs accept degenerate identity public keys/signature points unless callers
+    # enforce prime-subgroup membership themselves.
+    r_bytes = signature[:32]
+    s = int.from_bytes(signature[32:], "little")
+    if s >= _L:
+        return False
+    if not _is_prime_order_non_identity(public_key):
+        return False
+    if not _is_prime_order_non_identity(r_bytes):
+        return False
+
     if _CryptoEd25519PublicKey is not None:
         try:
             _CryptoEd25519PublicKey.from_public_bytes(public_key).verify(signature, message)
@@ -172,23 +199,7 @@ def verify_bytes(public_key: bytes, message: bytes, signature: bytes) -> bool:
             return False
     try:
         a_pt = _point_decode(public_key)
-        r_bytes = signature[:32]
         r_pt = _point_decode(r_bytes)
-        s = int.from_bytes(signature[32:], "little")
-        if s >= _L:
-            return False
-
-        # Strict subgroup validation: reject identity and points outside the prime-order
-        # subgroup. Without this, an identity/small-order public key can make forged
-        # signatures satisfy the verification equation in the pure-Python fallback.
-        identity_encoding = bytes([1]) + bytes(31)
-        if _point_encode(a_pt) == identity_encoding or _point_encode(r_pt) == identity_encoding:
-            return False
-        if _point_encode(_scalar_mul(a_pt, _L)) != identity_encoding:
-            return False
-        if _point_encode(_scalar_mul(r_pt, _L)) != identity_encoding:
-            return False
-
         k = int.from_bytes(_sha512(r_bytes + public_key + message), "little") % _L
         lhs = _scalar_mul(_B, s)
         rhs = _point_add(r_pt, _scalar_mul(a_pt, k))
