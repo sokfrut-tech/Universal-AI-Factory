@@ -1026,6 +1026,33 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertFalse(final_lock.exists())
             store.close()
 
+    def test_p0_c_invalid_owner_identity_metadata_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "invalid_owner.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=root / "invalid_owner_registry",
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            invalid_records = (
+                {"owner_token": "missing-pid"},
+                {"pid": 0, "owner_token": "zero-pid"},
+                {"pid": -1, "owner_token": "negative-pid"},
+                {
+                    "pid": os.getpid(),
+                    "owner_token": "corrupt-process-token",
+                    "process_start_token": "not-a-valid-os-token",
+                },
+            )
+            for record in invalid_records:
+                with self.subTest(record=record):
+                    mgr.lock_path.write_text(json.dumps(record), encoding="utf-8")
+                    self.assertFalse(mgr._try_recover_stale_lock(0.0))
+                    self.assertTrue(mgr.lock_path.exists())
+            self.assertTrue(store.verify_integrity()[0])
+            store.close()
+
     def test_p0_c_malformed_promotion_lock_fails_closed_even_after_ttl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
