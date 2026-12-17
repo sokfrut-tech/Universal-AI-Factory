@@ -858,11 +858,19 @@ class ModelPromotionManager:
                 return False
             try:
                 info = json.loads(self.lock_path.read_text(encoding="utf-8"))
-                owner_pid = int(info.get("pid", -1))
-                owner_token = str(info.get("owner_token", ""))
+                raw_pid = info.get("pid")
+                raw_owner_token = info.get("owner_token")
                 process_start_token = info.get("process_start_token")
-                if process_start_token is not None:
-                    process_start_token = str(process_start_token)
+                # JSON booleans, floats, numeric strings, missing fields, and empty
+                # owner tokens are malformed metadata, not proof of a dead owner.
+                if type(raw_pid) is not int or raw_pid <= 0:
+                    return False
+                if not isinstance(raw_owner_token, str) or not raw_owner_token:
+                    return False
+                if process_start_token is not None and not isinstance(process_start_token, str):
+                    return False
+                owner_pid = raw_pid
+                owner_token = raw_owner_token
             except Exception:
                 # A malformed owner record cannot prove that its writer is dead.
                 # Age/TTL is not a liveness signal: a legacy writer may still be
