@@ -326,7 +326,14 @@ class PR61P0P1FixesTests(unittest.TestCase):
                     store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_tampered_verdict,)
                 )
 
-            # 3e. Key-swap attack in SQLite `agents` table blocked by external pinned_verifier_pubkeys
+            # 3e. Missing external trust anchor (key only in SQLite DB, no pinned_verifier_pubkeys) MUST FAIL CLOSED
+            bridge_no_pin = UPKBSQLBridge(upkb_db, allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}))
+            with self.assertRaises(PermissionError):
+                bridge_no_pin.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_valid,)
+                )
+
+            # 3e-2. Key-swap attack in SQLite `agents` table blocked by external pinned_verifier_pubkeys
             bridge_pin_check = UPKBSQLBridge(
                 upkb_db,
                 allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
@@ -745,6 +752,93 @@ class PR61P0P1FixesTests(unittest.TestCase):
             verified_events = [e for e in verify_store.read_events() if e.event_type == "model_switch_verified"]
             self.assertEqual(len(verified_events), 2)
             verify_store.close()
+
+    def test_p0_c_promotion_manager_real_sigkill_mid_switch_recovery(self) -> None:
+        import time
+
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "sigkill_world.sqlite"
+            reg_dir = root / "sigkill_reg"
+            marker = root / "switched.flag"
+            store = WorldKnowledgeStore(db_path=db_path)
+            mgr = ModelPromotionManager(registry_dir=reg_dir, store=store, gate=ControlledSelfImprovementGate(store))
+
+            c0 = root / "champ.json"
+            c1 = root / "cand.json"
+            DJEPACandidateScorer(weights={"grounded": 0.3}, bias=0.0).save_weights(c0)
+            DJEPACandidateScorer(weights={"grounded": 0.95}, bias=0.4).save_weights(c1)
+            champ_sha = mgr.install_initial_champion(c0)
+            cand_sha = mgr._file_sha256(c1)
+            self.assertNotEqual(champ_sha, cand_sha)
+            store.close()
+
+            # Child OS process switches active_weights.json, signals marker, and hangs until hard-killed (proc.kill)
+            killer_child = (
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from scientific_center import WorldKnowledgeStore, ControlledSelfImprovementGate, ModelPromotionManager\n"
+                "store = WorldKnowledgeStore(db_path=Path(sys.argv[2]))\n"
+                "mgr = ModelPromotionManager(registry_dir=Path(sys.argv[3]), store=store, gate=ControlledSelfImprovementGate(store))\n"
+                "def _hang_after_switch(_active_path):\n"
+                "    Path(sys.argv[5]).write_text('switched', encoding='utf-8')\n"
+                "    time.sleep(60)\n"
+                "    return True\n"
+                "mgr.execute_promotion(\n"
+                "    candidate_id='cand_killed_mid_switch',\n"
+                "    candidate_weights_path=Path(sys.argv[4]),\n"
+                "    champion_domains={'physical': 0.9},\n"
+                "    candidate_domains={'physical': 0.95},\n"
+                "    champion_brier=0.15,\n"
+                "    candidate_brier=0.10,\n"
+                "    retester_approved=True,\n"
+                "    post_switch_verifier=_hang_after_switch,\n"
+                ")\n"
+            )
+            proc = subprocess.Popen(
+                [sys.executable, "-c", killer_child, str(repo_root), str(db_path), str(reg_dir), str(c1), str(marker)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            deadline = time.monotonic() + 10.0
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), "child did not reach post-switch point in time")
+
+            # Hard-kill child process (SIGKILL / TerminateProcess): finally NEVER runs!
+            proc.kill()
+            proc.wait(timeout=10)
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+
+            # Confirm dirty crash state: lock + WAL intent remain and active_weights holds unverified candidate
+            self.assertTrue((reg_dir / ".promotion.lock").exists())
+            self.assertTrue((reg_dir / ".promotion_intent.json").exists())
+            self.assertEqual(mgr._file_sha256(reg_dir / "active" / "active_weights.json"), cand_sha)
+
+            # Recovery detects dead PID, removes stale lock, rolls back active_weights to exact champion SHA-256
+            rec_store = WorldKnowledgeStore(db_path=db_path)
+            rec_mgr = ModelPromotionManager(
+                registry_dir=reg_dir, store=rec_store, gate=ControlledSelfImprovementGate(rec_store)
+            )
+            rec_info = rec_mgr.recover_if_needed()
+            self.assertIsNotNone(rec_info)
+            self.assertTrue(rec_info["recovered"])
+            self.assertEqual(rec_info["restored_champion_sha256"], champ_sha)
+            self.assertEqual(rec_mgr._file_sha256(rec_mgr.active_weights_path), champ_sha)
+            self.assertFalse(rec_mgr.lock_path.exists())
+            self.assertFalse(rec_mgr.intent_path.exists())
+
+            ev_types = [e.event_type for e in rec_store.read_events()]
+            self.assertIn("stale_promotion_lock_recovered", ev_types)
+            self.assertIn("crashed_promotion_auto_rolled_back", ev_types)
+            self.assertTrue(rec_store.verify_integrity()[0])
+            rec_store.close()
 
     def test_p0_b_ed25519_rfc8032_official_test_vector(self) -> None:
         # RFC 8032 Section 7.1 TEST 1 (empty message)

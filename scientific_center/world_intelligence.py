@@ -1108,14 +1108,24 @@ class UPKBSQLBridge:
                             f"revoked_verifier_key: public key for {att.verifier_agent_id!r} is on revocation list"
                         )
 
-                    # If caller also supplied an external trust-anchor key pin, require exact match (blocks DB key swap)
-                    if att.verifier_agent_id in self.pinned_verifier_pubkeys:
-                        if self.pinned_verifier_pubkeys[att.verifier_agent_id] != db_pub_norm:
-                            raise PermissionError(
-                                f"pinned_pubkey_mismatch: DB key for {att.verifier_agent_id!r} does not match external pin"
-                            )
+                    # External trust anchor is MANDATORY for every verifier issuing attestations:
+                    # SQLite `agents.metadata_json` is only a secondary copy checked for drift/tampering.
+                    if att.verifier_agent_id not in self.pinned_verifier_pubkeys:
+                        raise PermissionError(
+                            f"missing_external_trust_anchor: verifier {att.verifier_agent_id!r} "
+                            f"is not pinned in pinned_verifier_pubkeys"
+                        )
+                    pinned_pub = self.pinned_verifier_pubkeys[att.verifier_agent_id]
+                    if pinned_pub in self.revoked_verifier_pubkeys:
+                        raise PermissionError(
+                            f"revoked_verifier_key: pinned key for {att.verifier_agent_id!r} is on revocation list"
+                        )
+                    if pinned_pub != db_pub_norm:
+                        raise PermissionError(
+                            f"pinned_pubkey_mismatch: DB key for {att.verifier_agent_id!r} does not match external pin"
+                        )
 
-                    if not att.verify_signature(db_pub_norm):
+                    if not att.verify_signature(pinned_pub):
                         raise PermissionError(
                             f"invalid_ed25519_signature: attestation for {att.assertion_id!r} failed signature check"
                         )

@@ -25,6 +25,7 @@ from pathlib import Path
 import shutil
 import time
 from typing import Any, Callable
+import uuid
 
 from .world_intelligence import (
     CandidateAction,
@@ -636,6 +637,7 @@ class ModelPromotionManager:
         self.champions_dir.mkdir(parents=True, exist_ok=True)
         self.active_weights_path = self.active_dir / "active_weights.json"
         self.lock_path = self.registry_dir / ".promotion.lock"
+        self.intent_path = self.registry_dir / ".promotion_intent.json"
         self.store = store
         self.gate = gate
         self.actor_id = actor_id
@@ -666,46 +668,99 @@ class ModelPromotionManager:
             return False
 
     def _try_recover_stale_lock(self, stale_lock_ttl_s: float) -> bool:
-        """Safely clear a stale lock left behind by a crashed process or expired TTL."""
+        """Recover a lock ONLY when its owner PID is confirmed dead (never evict a live process by age)."""
         try:
             raw = self.lock_path.read_text(encoding="utf-8")
             info = json.loads(raw)
             owner_pid = int(info.get("pid", -1))
-            created_epoch = float(info.get("created_at_epoch", 0.0))
+            owner_token = str(info.get("owner_token", ""))
         except Exception:
-            # Corrupted or unreadable lock older than TTL can be recovered
-            try:
-                age = time.time() - self.lock_path.stat().st_mtime
-            except OSError:
-                return False
-            if age < stale_lock_ttl_s:
-                return False
-            owner_pid = -1
-            created_epoch = 0.0
+            return False
 
-        expired = (time.time() - created_epoch) >= stale_lock_ttl_s
-        dead = owner_pid > 0 and not self._is_pid_alive(owner_pid)
-        if dead or expired:
-            try:
-                self.lock_path.unlink(missing_ok=True)
-            except OSError:
-                return False
-            self.store.append_event(
-                event_type="stale_promotion_lock_recovered",
-                actor_id=self.actor_id,
-                payload={"stale_pid": owner_pid, "dead_pid": dead, "expired_ttl": expired},
-            )
-            return True
-        return False
+        # Never break a lock held by a still-alive PID regardless of elapsed time
+        if owner_pid <= 0 or self._is_pid_alive(owner_pid):
+            return False
+
+        try:
+            self.lock_path.unlink(missing_ok=True)
+        except OSError:
+            return False
+        self.store.append_event(
+            event_type="stale_promotion_lock_recovered",
+            actor_id=self.actor_id,
+            payload={"stale_pid": owner_pid, "stale_owner_token": owner_token, "dead_pid": True},
+        )
+        return True
+
+    def _write_intent_atomic(self, payload: dict[str, Any]) -> None:
+        tmp = self.intent_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, self.intent_path)
+
+    def _clear_intent(self) -> None:
+        try:
+            self.intent_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _recover_incomplete_intent_locked(self) -> dict[str, Any] | None:
+        """If a previous process was hard-killed mid-switch, roll back active_weights to champion."""
+        if not self.intent_path.exists():
+            return None
+        intent = json.loads(self.intent_path.read_text(encoding="utf-8"))
+        backup_str = intent.get("champion_backup")
+        champ_sha = intent.get("champion_sha256")
+        cand_id = str(intent.get("candidate_id", "unknown"))
+
+        if backup_str and Path(backup_str).exists():
+            backup_path = Path(backup_str)
+            self._atomic_copy(backup_path, self.active_weights_path)
+            restored_sha = self._file_sha256(self.active_weights_path)
+            if champ_sha and restored_sha != champ_sha:
+                raise RuntimeError("crash-recovery champion checksum mismatch")
+        else:
+            if self.active_weights_path.exists():
+                self.active_weights_path.unlink()
+            restored_sha = "0" * 64
+
+        self._clear_intent()
+        ev = self.store.append_event(
+            event_type="crashed_promotion_auto_rolled_back",
+            actor_id=self.actor_id,
+            payload={
+                "crashed_pid": intent.get("pid"),
+                "crashed_owner_token": intent.get("owner_token"),
+                "candidate_id": cand_id,
+                "restored_champion_sha256": restored_sha,
+            },
+        )
+        return {
+            "recovered": True,
+            "candidate_id": cand_id,
+            "restored_champion_sha256": restored_sha,
+            "ledger_event_id": ev.event_id,
+        }
+
+    def recover_if_needed(self, *, lock_timeout_s: float = 10.0) -> dict[str, Any] | None:
+        """Explicit crash-recovery entry point: clears dead lock and rolls back any interrupted switch."""
+        with self._promotion_lock(timeout_s=lock_timeout_s, auto_recover_intent=False):
+            return self._recover_incomplete_intent_locked()
 
     @contextlib.contextmanager
-    def _promotion_lock(self, timeout_s: float = 10.0, stale_lock_ttl_s: float = 300.0):
-        """Cross-platform exclusive lock file with stale-lock recovery for concurrent promotions/rollbacks."""
+    def _promotion_lock(
+        self,
+        timeout_s: float = 10.0,
+        stale_lock_ttl_s: float = 300.0,
+        auto_recover_intent: bool = True,
+    ):
+        """Cross-platform exclusive lock file with dead-PID stale-lock & WAL intent recovery."""
         deadline = time.monotonic() + max(0.05, float(timeout_s))
         fd: int | None = None
+        owner_token = uuid.uuid4().hex
         lock_payload = json.dumps(
             {
                 "pid": os.getpid(),
+                "owner_token": owner_token,
                 "created_at_epoch": round(time.time(), 4),
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             }
@@ -728,10 +783,17 @@ class ModelPromotionManager:
                     os.close(fd)
                 raise
         try:
-            yield
+            if auto_recover_intent:
+                self._recover_incomplete_intent_locked()
+            yield owner_token
         finally:
             try:
-                self.lock_path.unlink(missing_ok=True)
+                # Only remove lock if we still own it
+                cur_owner = ""
+                if self.lock_path.exists():
+                    cur_owner = str(json.loads(self.lock_path.read_text(encoding="utf-8")).get("owner_token", ""))
+                if not cur_owner or cur_owner == owner_token:
+                    self.lock_path.unlink(missing_ok=True)
             except OSError:
                 pass
 
@@ -813,7 +875,7 @@ class ModelPromotionManager:
         lock_timeout_s: float = 10.0,
         stale_lock_ttl_s: float = 300.0,
     ) -> PromotionExecutionResult:
-        with self._promotion_lock(timeout_s=lock_timeout_s, stale_lock_ttl_s=stale_lock_ttl_s):
+        with self._promotion_lock(timeout_s=lock_timeout_s, stale_lock_ttl_s=stale_lock_ttl_s) as owner_token:
             return self._execute_promotion_locked(
                 candidate_id=candidate_id,
                 candidate_weights_path=candidate_weights_path,
@@ -823,6 +885,7 @@ class ModelPromotionManager:
                 candidate_brier=candidate_brier,
                 retester_approved=retester_approved,
                 post_switch_verifier=post_switch_verifier,
+                owner_token=owner_token,
             )
 
     def _execute_promotion_locked(
@@ -836,6 +899,7 @@ class ModelPromotionManager:
         candidate_brier: float,
         retester_approved: bool,
         post_switch_verifier: Callable[[Path], bool],
+        owner_token: str = "",
     ) -> PromotionExecutionResult:
         cand_path = Path(candidate_weights_path)
         # 1. Verify candidate weights integrity fail-closed before touching active champion
@@ -867,7 +931,18 @@ class ModelPromotionManager:
                 ledger_event_id=decision.ledger_event_id,
             )
 
-        # 4. Atomic switch of active weights
+        # 4. Write-ahead intent record BEFORE atomic switch so a hard kill (SIGKILL) is recoverable
+        self._write_intent_atomic(
+            {
+                "pid": os.getpid(),
+                "owner_token": owner_token,
+                "candidate_id": candidate_id,
+                "candidate_sha256": cand_file_sha,
+                "champion_backup": str(backup_path) if backup_path else None,
+                "champion_sha256": champ_sha,
+                "state": "SWITCHING",
+            }
+        )
         self._atomic_copy(cand_path, self.active_weights_path)
 
         # 5. Post-switch independent verification + checksum check
@@ -879,6 +954,7 @@ class ModelPromotionManager:
             post_ok = False
 
         if post_ok:
+            self._clear_intent()
             active_sha = self._file_sha256(self.active_weights_path)
             ev = self.store.append_event(
                 event_type="model_switch_verified",
@@ -898,7 +974,7 @@ class ModelPromotionManager:
                 ledger_event_id=ev.event_id,
             )
 
-        # 6. Post-switch verification failed -> atomically restore champion & log rollback
+        # 6. Post-switch verification failed -> atomically restore champion, clear intent & log rollback
         if backup_path is not None and backup_path.exists():
             self._atomic_copy(backup_path, self.active_weights_path)
             restored_sha = self._file_sha256(self.active_weights_path)
@@ -908,6 +984,7 @@ class ModelPromotionManager:
             if self.active_weights_path.exists():
                 self.active_weights_path.unlink()
             restored_sha = "0" * 64
+        self._clear_intent()
 
         ev_rb = self.store.append_event(
             event_type="model_switch_rolled_back",

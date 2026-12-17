@@ -1,15 +1,31 @@
-"""Pure-Python RFC 8032 Ed25519 digital signature primitives (zero external dependencies).
+"""RFC 8032 Ed25519 digital signature primitives (prefers `cryptography` C/Rust backend, falls back to pure Python).
 
-Provides authentic asymmetric signing and verification for `VerificationAttestation`
-without requiring external C/Rust packages in minimal CI environments:
-- Private seed: 32 bytes (64 hex chars), held exclusively by the verifier.
-- Public key: 32 bytes (64 hex chars), pinned in the `agents` registry (`metadata_json`).
-- Signature: 64 bytes (128 hex chars), RFC 8032 deterministic Ed25519.
+Security notice:
+- When the `cryptography` library is installed, signing and verification delegate to its audited,
+  constant-time OpenSSL/Rust Ed25519 implementation (`BACKEND == "cryptography"`).
+- When `cryptography` is unavailable in minimal CI environments, this module falls back to a
+  pure-Python RFC 8032 implementation (`BACKEND == "pure_python_non_constant_time_fallback"`).
+  Pure-Python big-integer scalar multiplication is NOT constant-time; production private-key
+  signing MUST use `cryptography` or an isolated signing service.
 """
 from __future__ import annotations
 
 import hashlib
 import secrets
+
+try:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey as _CryptoEd25519PrivateKey,
+        Ed25519PublicKey as _CryptoEd25519PublicKey,
+    )
+    from cryptography.hazmat.primitives import serialization as _crypto_serialization
+
+    BACKEND = "cryptography"
+except Exception:  # pragma: no cover - minimal stdlib-only environment
+    _CryptoEd25519PrivateKey = None
+    _CryptoEd25519PublicKey = None
+    _crypto_serialization = None
+    BACKEND = "pure_python_non_constant_time_fallback"
 
 _P = 2**255 - 19
 _L = 2**252 + 27742317777372353535851937790883648493
@@ -116,6 +132,11 @@ def generate_keypair() -> tuple[str, str]:
 def public_key_from_seed(seed: bytes) -> bytes:
     if len(seed) != 32:
         raise ValueError("Ed25519 seed must be 32 bytes")
+    if _CryptoEd25519PrivateKey is not None and _crypto_serialization is not None:
+        return _CryptoEd25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
+            encoding=_crypto_serialization.Encoding.Raw,
+            format=_crypto_serialization.PublicFormat.Raw,
+        )
     h = _sha512(seed)
     a = _clamp_scalar(h[:32])
     return _point_encode(_scalar_mul(_B, a))
@@ -125,6 +146,8 @@ def sign_bytes(seed: bytes, message: bytes) -> bytes:
     """RFC 8032 deterministic Ed25519 signature (64 bytes)."""
     if len(seed) != 32:
         raise ValueError("Ed25519 seed must be 32 bytes")
+    if _CryptoEd25519PrivateKey is not None:
+        return _CryptoEd25519PrivateKey.from_private_bytes(seed).sign(message)
     h = _sha512(seed)
     a = _clamp_scalar(h[:32])
     prefix = h[32:]
@@ -141,6 +164,12 @@ def verify_bytes(public_key: bytes, message: bytes, signature: bytes) -> bool:
     """Verify RFC 8032 Ed25519 signature using ONLY the 32-byte public key."""
     if len(public_key) != 32 or len(signature) != 64:
         return False
+    if _CryptoEd25519PublicKey is not None:
+        try:
+            _CryptoEd25519PublicKey.from_public_bytes(public_key).verify(signature, message)
+            return True
+        except Exception:
+            return False
     try:
         a_pt = _point_decode(public_key)
         r_bytes = signature[:32]
