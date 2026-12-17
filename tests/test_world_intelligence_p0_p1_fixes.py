@@ -940,6 +940,62 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertTrue(rec_store.verify_integrity()[0])
             rec_store.close()
 
+    def test_p0_c_atomic_promotion_lock_never_publishes_partial_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "atomic_lock.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=root / "atomic_lock_registry",
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            payload = json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "process_start_token": mgr._process_start_token(os.getpid()),
+                    "owner_token": "atomic-owner",
+                }
+            ).encode("utf-8")
+            mgr._publish_promotion_lock_atomically(payload)
+            self.assertEqual(json.loads(mgr.lock_path.read_text(encoding="utf-8"))["owner_token"], "atomic-owner")
+            self.assertEqual(
+                list(mgr.registry_dir.glob(".promotion.lock.*.tmp")),
+                [],
+                "temporary lock staging files should be cleaned after publication",
+            )
+            # Existing locks must never be replaced by a competing publisher.
+            with self.assertRaises(FileExistsError):
+                mgr._publish_promotion_lock_atomically(b'{"owner_token":"intruder"}')
+            self.assertEqual(json.loads(mgr.lock_path.read_text(encoding="utf-8"))["owner_token"], "atomic-owner")
+            mgr.lock_path.unlink()
+            store.close()
+
+    def test_p0_c_malformed_promotion_lock_recovery_is_ttl_bounded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "malformed_lock.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=root / "malformed_lock_registry",
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            mgr.lock_path.write_text('{"pid":', encoding="utf-8")
+            stat = mgr.lock_path.stat()
+
+            # A fresh malformed lock may be an in-flight legacy writer: preserve it.
+            with patch("scientific_center.cognitive_system.time.time", return_value=stat.st_mtime + 1):
+                self.assertFalse(mgr._try_recover_stale_lock(60.0))
+            self.assertTrue(mgr.lock_path.exists())
+
+            # A malformed legacy lock older than TTL is recoverable under the OS guard.
+            with patch("scientific_center.cognitive_system.time.time", return_value=stat.st_mtime + 120):
+                self.assertTrue(mgr._try_recover_stale_lock(60.0))
+            self.assertFalse(mgr.lock_path.exists())
+            event_types = [event.event_type for event in store.list_events()]
+            self.assertIn("malformed_promotion_lock_recovered", event_types)
+            self.assertTrue(store.verify_integrity()[0])
+            store.close()
+
     def test_p0_c_pid_reuse_is_detected_but_matching_process_identity_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
