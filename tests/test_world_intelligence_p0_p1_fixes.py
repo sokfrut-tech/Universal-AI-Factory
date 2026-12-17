@@ -991,7 +991,7 @@ class PR61P0P1FixesTests(unittest.TestCase):
             with patch("scientific_center.cognitive_system.time.time", return_value=stat.st_mtime + 120):
                 self.assertTrue(mgr._try_recover_stale_lock(60.0))
             self.assertFalse(mgr.lock_path.exists())
-            event_types = [event.event_type for event in store.list_events()]
+            event_types = [event.event_type for event in store.read_events()]
             self.assertIn("malformed_promotion_lock_recovered", event_types)
             self.assertTrue(store.verify_integrity()[0])
             store.close()
