@@ -14,6 +14,7 @@ Implements W4 on top of W0-W3 without heavy ML dependencies:
 """
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -21,6 +22,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import time
 from typing import Any, Callable
 
 from .world_intelligence import (
@@ -632,9 +634,38 @@ class ModelPromotionManager:
         self.active_dir.mkdir(parents=True, exist_ok=True)
         self.champions_dir.mkdir(parents=True, exist_ok=True)
         self.active_weights_path = self.active_dir / "active_weights.json"
+        self.lock_path = self.registry_dir / ".promotion.lock"
         self.store = store
         self.gate = gate
         self.actor_id = actor_id
+
+    @contextlib.contextmanager
+    def _promotion_lock(self, timeout_s: float = 10.0):
+        """Cross-platform exclusive lock file serializing concurrent promotion/rollback operations."""
+        deadline = time.monotonic() + max(0.05, float(timeout_s))
+        fd: int | None = None
+        while True:
+            try:
+                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, f"{os.getpid()}|{datetime.now(timezone.utc).isoformat()}\n".encode("utf-8"))
+                os.close(fd)
+                fd = None
+                break
+            except FileExistsError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"promotion lock busy: {self.lock_path}")
+                time.sleep(0.01)
+            except Exception:
+                if fd is not None:
+                    os.close(fd)
+                raise
+        try:
+            yield
+        finally:
+            try:
+                self.lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     @staticmethod
     def _file_sha256(path: Path) -> str:
@@ -647,12 +678,12 @@ class ModelPromotionManager:
         shutil.copyfile(src, tmp)
         os.replace(tmp, dst)
 
-    def install_initial_champion(self, weights_path: Path | str) -> str:
+    def install_initial_champion(self, weights_path: Path | str, *, lock_timeout_s: float = 10.0) -> str:
         src = Path(weights_path)
-        # Validate checksum integrity before installing
         DJEPACandidateScorer.load_weights(src)
-        self._atomic_copy(src, self.active_weights_path)
-        return self._file_sha256(self.active_weights_path)
+        with self._promotion_lock(timeout_s=lock_timeout_s):
+            self._atomic_copy(src, self.active_weights_path)
+            return self._file_sha256(self.active_weights_path)
 
     def _backup_current_champion(self) -> tuple[Path | None, str | None]:
         if not self.active_weights_path.exists():
@@ -664,6 +695,31 @@ class ModelPromotionManager:
         return backup_path, champ_sha
 
     def execute_promotion(
+        self,
+        *,
+        candidate_id: str,
+        candidate_weights_path: Path | str,
+        champion_domains: dict[str, float],
+        candidate_domains: dict[str, float],
+        champion_brier: float,
+        candidate_brier: float,
+        retester_approved: bool,
+        post_switch_verifier: Callable[[Path], bool],
+        lock_timeout_s: float = 10.0,
+    ) -> PromotionExecutionResult:
+        with self._promotion_lock(timeout_s=lock_timeout_s):
+            return self._execute_promotion_locked(
+                candidate_id=candidate_id,
+                candidate_weights_path=candidate_weights_path,
+                champion_domains=champion_domains,
+                candidate_domains=candidate_domains,
+                champion_brier=champion_brier,
+                candidate_brier=candidate_brier,
+                retester_approved=retester_approved,
+                post_switch_verifier=post_switch_verifier,
+            )
+
+    def _execute_promotion_locked(
         self,
         *,
         candidate_id: str,

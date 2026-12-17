@@ -511,6 +511,48 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertIn("tampered_assertion_superseded_by", detail2)
             reopened2.close()
 
+    def test_p0_c_promotion_manager_serializes_concurrent_promotions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "world_lock.sqlite")
+            gate = ControlledSelfImprovementGate(store)
+            mgr = ModelPromotionManager(registry_dir=root / "reg", store=store, gate=gate)
+
+            champ = DJEPACandidateScorer(weights={"grounded": 0.4}, bias=-0.1)
+            champ_src = root / "c0.json"
+            champ.save_weights(champ_src)
+            mgr.install_initial_champion(champ_src)
+
+            # Simulate an active promotion lock held by another process -> second caller times out fail-closed
+            with mgr._promotion_lock(timeout_s=1.0):
+                with self.assertRaises(TimeoutError):
+                    mgr.execute_promotion(
+                        candidate_id="cand_blocked",
+                        candidate_weights_path=champ_src,
+                        champion_domains={"physical": 0.9},
+                        candidate_domains={"physical": 0.95},
+                        champion_brier=0.15,
+                        candidate_brier=0.10,
+                        retester_approved=True,
+                        post_switch_verifier=lambda _p: True,
+                        lock_timeout_s=0.05,
+                    )
+            # After lock release, lock file is cleaned up and promotion succeeds
+            self.assertFalse(mgr.lock_path.exists())
+            res = mgr.execute_promotion(
+                candidate_id="cand_after_lock",
+                candidate_weights_path=champ_src,
+                champion_domains={"physical": 0.9},
+                candidate_domains={"physical": 0.95},
+                champion_brier=0.15,
+                candidate_brier=0.10,
+                retester_approved=True,
+                post_switch_verifier=lambda _p: True,
+            )
+            self.assertEqual(res.final_status, "PROMOTED")
+            self.assertFalse(mgr.lock_path.exists())
+            store.close()
+
 
 if __name__ == "__main__":
     unittest.main()
