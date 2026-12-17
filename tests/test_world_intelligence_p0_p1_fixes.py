@@ -1110,6 +1110,13 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertTrue(store.verify_integrity()[0])
             store.close()
 
+    def test_p0_c_posix_process_query_failures_are_fail_closed(self) -> None:
+        # ESRCH proves the PID is absent; EPERM/EACCES and unknown errors do not.
+        self.assertFalse(ModelPromotionManager._posix_kill_zero_failure_means_alive(3))
+        for error_number in (1, 5, 13, 22, 0, 9876):
+            with self.subTest(error_number=error_number):
+                self.assertTrue(ModelPromotionManager._posix_kill_zero_failure_means_alive(error_number))
+
     def test_p0_c_windows_process_query_failures_are_fail_closed(self) -> None:
         # OpenProcess ERROR_INVALID_PARAMETER (87) is the only failure that proves
         # the PID is absent. ACCESS_DENIED and resource/unknown errors are inconclusive.
