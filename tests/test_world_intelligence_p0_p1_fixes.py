@@ -1051,6 +1051,26 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertTrue(store.verify_integrity()[0])
             store.close()
 
+    def test_p0_c_promotion_cleanup_does_not_unlink_malformed_unowned_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "cleanup_malformed.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=root / "cleanup_malformed_registry",
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            with mgr._promotion_lock(timeout_s=2.0):
+                # Simulate corruption/replacement after acquisition. Cleanup must not
+                # treat an unreadable owner token as proof that this process owns it.
+                mgr.lock_path.write_text('{"pid":', encoding="utf-8")
+            self.assertTrue(mgr.lock_path.exists())
+            self.assertEqual(mgr.lock_path.read_text(encoding="utf-8"), '{"pid":')
+            self.assertFalse(mgr._try_recover_stale_lock(0.0))
+            self.assertTrue(mgr.lock_path.exists())
+            self.assertTrue(store.verify_integrity()[0])
+            store.close()
+
     def test_p0_c_pid_reuse_is_detected_but_matching_process_identity_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
