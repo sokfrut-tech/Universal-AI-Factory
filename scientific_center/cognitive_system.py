@@ -670,6 +670,61 @@ class ModelPromotionManager:
         except OSError:
             return False
 
+    @staticmethod
+    def _process_start_token(pid: int) -> str | None:
+        """Return an OS process-creation identity token, or None when unavailable."""
+        if pid <= 0:
+            return None
+        if os.name == "nt":
+            class _FILETIME(ctypes.Structure):
+                _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return None
+            try:
+                creation, exit_time, kernel_time, user_time = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
+                ok = kernel32.GetProcessTimes(
+                    handle,
+                    ctypes.byref(creation),
+                    ctypes.byref(exit_time),
+                    ctypes.byref(kernel_time),
+                    ctypes.byref(user_time),
+                )
+                if not ok:
+                    return None
+                ticks = (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
+                return f"win-filetime:{ticks}"
+            finally:
+                kernel32.CloseHandle(handle)
+
+        if os.path.exists(f"/proc/{pid}/stat"):
+            try:
+                stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+                # comm is parenthesized and may contain spaces or ')'; fields after its
+                # final ')' begin with field 3 (state), so starttime (field 22) is index 19.
+                tail = stat_text[stat_text.rfind(")") + 2 :].split()
+                return f"proc-starttime:{tail[19]}"
+            except (OSError, IndexError, ValueError):
+                return None
+        return None
+
+    @classmethod
+    def _is_process_owner_alive(cls, pid: int, expected_start_token: str | None) -> bool:
+        """Distinguish a live original owner from a reused PID when the OS exposes identity."""
+        if not cls._is_pid_alive(pid):
+            return False
+        if not expected_start_token:
+            # Backward compatibility for pre-identity locks; fail closed.
+            return True
+        actual = cls._process_start_token(pid)
+        if actual is None:
+            # Cannot prove PID reuse on this platform / under current permissions.
+            return True
+        return actual == expected_start_token
+
     def _acquire_recovery_guard(self) -> int | None:
         """Acquire a crash-released OS advisory lock for stale-lock recovery.
 
@@ -742,11 +797,14 @@ class ModelPromotionManager:
                 info = json.loads(self.lock_path.read_text(encoding="utf-8"))
                 owner_pid = int(info.get("pid", -1))
                 owner_token = str(info.get("owner_token", ""))
+                process_start_token = info.get("process_start_token")
+                if process_start_token is not None:
+                    process_start_token = str(process_start_token)
             except Exception:
                 return False
 
             # Never break a lock held by a still-alive PID regardless of elapsed time.
-            if owner_pid <= 0 or self._is_pid_alive(owner_pid):
+            if owner_pid <= 0 or self._is_process_owner_alive(owner_pid, process_start_token):
                 return False
 
             # Re-read owner_token immediately before removal to guard against TOCTOU replacement.
@@ -838,6 +896,7 @@ class ModelPromotionManager:
         lock_payload = json.dumps(
             {
                 "pid": os.getpid(),
+                "process_start_token": self._process_start_token(os.getpid()),
                 "owner_token": owner_token,
                 "created_at_epoch": round(time.time(), 4),
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
