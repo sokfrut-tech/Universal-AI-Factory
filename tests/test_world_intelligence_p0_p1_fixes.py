@@ -21,6 +21,7 @@ from scientific_center import (
     OutcomeEpisode,
     RetesterAssessment,
     UPKBSQLBridge,
+    VerificationAttestation,
     WorldKnowledgeStore,
     validate_sha256_hex,
 )
@@ -210,19 +211,96 @@ class PR61P0P1FixesTests(unittest.TestCase):
             )
 
             bridge = UPKBSQLBridge(upkb_db, allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}))
-            # Export WITHOUT independent verifier -> observed must be REPORTED, inferred UNVERIFIED (never VERIFIED!)
+            # 1. Export WITHOUT attestations -> observed is REPORTED, inferred is UNVERIFIED (never VERIFIED!)
             bridge.export_store_to_upkb(store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60")
             rows = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
             self.assertEqual(rows[f"UNIVERSAL_AI_FACTORY:{a_obs.assertion_id}"]["verification_status"], "REPORTED")
             self.assertEqual(rows[f"UNIVERSAL_AI_FACTORY:{a_inf.assertion_id}"]["verification_status"], "UNVERIFIED")
 
-            # Export WITH explicit independent verifier -> only explicitly verified assertion becomes VERIFIED
+            # 2. Unregistered verifier MUST fail closed (bridge must NOT auto-register agents!)
+            att_unreg = VerificationAttestation.create(
+                assertion_id=a_obs.assertion_id,
+                verifier_agent_id="UNREGISTERED-VERIFIER",
+                verdict="VERIFIED",
+                evidence_sha256=a_obs.evidence_sha256,
+            )
+            with self.assertRaises(PermissionError):
+                bridge.export_store_to_upkb(
+                    store,
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    research_id="RES-PR60",
+                    attestations=(att_unreg,),
+                )
+
+            # 3. Pre-register an untrusted agent and a self-author agent, plus one legitimate trusted verifier
+            conn = sqlite3.connect(str(upkb_db))
+            try:
+                with conn:
+                    conn.execute(
+                        "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
+                        "VALUES ('UNTRUSTED-V', 'Untrusted', 'factory', 'verifier', 'unverified', '{}')"
+                    )
+                    conn.execute(
+                        "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
+                        "VALUES ('SCIENTIFIC-CENTER', 'SelfAuthor', 'factory', 'verifier', 'verified', '{}')"
+                    )
+                    conn.execute(
+                        "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
+                        "VALUES ('INDEPENDENT-VERIFIER-1', 'IndVerifier', 'factory', 'verifier', 'verified', '{}')"
+                    )
+            finally:
+                conn.close()
+
+            # 3a. Untrusted verifier fails closed
+            att_untrusted = VerificationAttestation.create(
+                assertion_id=a_obs.assertion_id,
+                verifier_agent_id="UNTRUSTED-V",
+                verdict="VERIFIED",
+                evidence_sha256=a_obs.evidence_sha256,
+            )
+            with self.assertRaises(PermissionError):
+                bridge.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_untrusted,)
+                )
+
+            # 3b. Self-verification (recording actor_id == verifier_agent_id) fails closed
+            att_self = VerificationAttestation.create(
+                assertion_id=a_obs.assertion_id,
+                verifier_agent_id="SCIENTIFIC-CENTER",
+                verdict="VERIFIED",
+                evidence_sha256=a_obs.evidence_sha256,
+            )
+            with self.assertRaises(PermissionError):
+                bridge.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_self,)
+                )
+
+            # 3c. Tampered attestation digest fails closed
+            att_valid = VerificationAttestation.create(
+                assertion_id=a_obs.assertion_id,
+                verifier_agent_id="INDEPENDENT-VERIFIER-1",
+                verdict="VERIFIED",
+                evidence_sha256=a_obs.evidence_sha256,
+            )
+            att_bad_digest = VerificationAttestation(
+                assertion_id=att_valid.assertion_id,
+                verifier_agent_id=att_valid.verifier_agent_id,
+                verdict=att_valid.verdict,
+                evidence_sha256=att_valid.evidence_sha256,
+                checked_at=att_valid.checked_at,
+                attestation_sha256="f" * 64,
+            )
+            with self.assertRaises(ValueError):
+                bridge.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_bad_digest,)
+                )
+
+            # 4. Legitimate pre-registered independent verifier attestation promotes ONLY attested assertion
             bridge.export_store_to_upkb(
                 store,
                 project_id="UNIVERSAL_AI_FACTORY",
                 research_id="RES-PR60",
-                verifier_agent_id="INDEPENDENT-VERIFIER-1",
-                verified_assertion_ids=frozenset({a_obs.assertion_id}),
+                attestations=(att_valid,),
             )
             rows2 = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
             self.assertEqual(rows2[f"UNIVERSAL_AI_FACTORY:{a_obs.assertion_id}"]["verification_status"], "VERIFIED")
@@ -378,6 +456,60 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertFalse(ok2)
             self.assertIn("tampered_assertion_row", detail)
             reopened.close()
+
+    def test_p1_f_status_category_and_superseded_by_tamper_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "status_tamper.sqlite"
+            store = WorldKnowledgeStore(db_path=db)
+            a_inf = store.record(
+                subject="claim_x",
+                predicate="state",
+                object_value="maybe_true",
+                layer="technological",
+                status="inferred",
+                raw_evidence="hyp_1",
+            )
+            ok0, _ = store.verify_integrity()
+            self.assertTrue(ok0)
+            store.close()
+
+            # Drop trigger and tamper ONLY with status + knowledge_category (inferred -> observed/fact)
+            conn = sqlite3.connect(str(db))
+            try:
+                conn.execute("DROP TRIGGER world_assertions_only_retract_update")
+                conn.execute(
+                    "UPDATE world_assertions SET status = 'observed', knowledge_category = 'fact' "
+                    "WHERE assertion_id = ?",
+                    (a_inf.assertion_id,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            reopened = WorldKnowledgeStore(db_path=db)
+            ok1, detail1 = reopened.verify_integrity()
+            self.assertFalse(ok1)
+            self.assertIn("tampered_assertion_status", detail1)
+            reopened.close()
+
+            # Drop recreated trigger, restore status, tamper ONLY with superseded_by
+            conn = sqlite3.connect(str(db))
+            try:
+                conn.execute("DROP TRIGGER IF EXISTS world_assertions_only_retract_update")
+                conn.execute(
+                    "UPDATE world_assertions SET status = 'inferred', knowledge_category = 'hypothesis', "
+                    "superseded_by = 'WA-999999' WHERE assertion_id = ?",
+                    (a_inf.assertion_id,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            reopened2 = WorldKnowledgeStore(db_path=db)
+            ok2, detail2 = reopened2.verify_integrity()
+            self.assertFalse(ok2)
+            self.assertIn("tampered_assertion_superseded_by", detail2)
+            reopened2.close()
 
 
 if __name__ == "__main__":

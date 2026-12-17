@@ -637,29 +637,44 @@ class WorldKnowledgeStore:
         )
 
     def verify_integrity(self) -> tuple[bool, str]:
-        """Verify event hash-chain AND cross-check every world_assertions row against immutable events."""
+        """Verify event hash-chain AND replay every assertion's content, status, category, and retraction lineage."""
         chain_ok, head = self.verify_event_chain()
         if not chain_ok:
             return False, head
 
-        recorded_digests: dict[str, str] = {}
+        # Replay immutable world_events to reconstruct authoritative state of every assertion
+        replayed: dict[str, dict[str, Any]] = {}
         for ev in self.read_events():
             if ev.event_type in ("assertion_recorded", "assertion_superseded"):
                 aid = str(ev.payload.get("assertion_id", ""))
                 cs = str(ev.payload.get("assertion_content_sha256", ""))
+                st = str(ev.payload.get("status", ""))
+                cat = str(ev.payload.get("knowledge_category", ""))
                 if aid and cs:
-                    recorded_digests[aid] = cs
+                    replayed[aid] = {
+                        "content_sha": cs,
+                        "status": st,
+                        "knowledge_category": cat,
+                        "superseded_by": None,
+                        "actor_id": ev.actor_id,
+                    }
+                for old_id in ev.payload.get("retracted_ids") or []:
+                    old_key = str(old_id)
+                    if old_key in replayed:
+                        replayed[old_key]["status"] = "retracted"
+                        replayed[old_key]["knowledge_category"] = "retracted"
+                        replayed[old_key]["superseded_by"] = aid
 
         rows = self.query(include_retracted=True)
-        if len(rows) != len(recorded_digests):
-            return False, f"assertion_count_mismatch:{len(rows)}!=events:{len(recorded_digests)}"
+        if len(rows) != len(replayed):
+            return False, f"assertion_count_mismatch:{len(rows)}!=events:{len(replayed)}"
 
         for a in rows:
             try:
                 validate_sha256_hex(a.evidence_sha256, label="evidence_sha256")
             except ValueError:
                 return False, f"invalid_evidence_sha256:{a.assertion_id}"
-            expected = recorded_digests.get(a.assertion_id)
+            expected = replayed.get(a.assertion_id)
             if expected is None:
                 return False, f"unlogged_assertion:{a.assertion_id}"
             actual = self._assertion_content_sha256(
@@ -677,8 +692,14 @@ class WorldKnowledgeStore:
                 observed_time=a.observed_time,
                 evidence_sha256=a.evidence_sha256,
             )
-            if actual != expected:
+            if actual != expected["content_sha"]:
                 return False, f"tampered_assertion_row:{a.assertion_id}"
+            if a.status != expected["status"]:
+                return False, f"tampered_assertion_status:{a.assertion_id}"
+            if a.knowledge_category != expected["knowledge_category"]:
+                return False, f"tampered_assertion_category:{a.assertion_id}"
+            if a.superseded_by != expected["superseded_by"]:
+                return False, f"tampered_assertion_superseded_by:{a.assertion_id}"
         return True, head
 
     def query(
@@ -788,8 +809,70 @@ class WorldKnowledgeStore:
 
 
 # =============================================================================
-# W3: UPKB SQL CORE (PR #60) COMPATIBILITY BRIDGE
+# W3: UPKB SQL CORE (PR #60) COMPATIBILITY BRIDGE + VERIFIABLE ATTESTATIONS
 # =============================================================================
+@dataclass(frozen=True)
+class VerificationAttestation:
+    """Cryptographically checkable attestation issued by a pre-registered independent verifier."""
+
+    assertion_id: str
+    verifier_agent_id: str
+    verdict: str  # "VERIFIED" | "REJECTED"
+    evidence_sha256: str
+    checked_at: str
+    attestation_sha256: str
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        assertion_id: str,
+        verifier_agent_id: str,
+        verdict: str,
+        evidence_sha256: str,
+        checked_at: str | None = None,
+    ) -> "VerificationAttestation":
+        if verdict not in ("VERIFIED", "REJECTED"):
+            raise ValueError(f"unsupported attestation verdict: {verdict!r}")
+        if not assertion_id.strip() or not verifier_agent_id.strip():
+            raise ValueError("assertion_id and verifier_agent_id must be non-empty")
+        ev_sha = validate_sha256_hex(evidence_sha256, label="evidence_sha256")
+        ts = checked_at or _utc_now_iso()
+        digest = _sha256_text(
+            _canonical_json(
+                {
+                    "assertion_id": assertion_id.strip(),
+                    "verifier_agent_id": verifier_agent_id.strip(),
+                    "verdict": verdict,
+                    "evidence_sha256": ev_sha,
+                    "checked_at": ts,
+                }
+            )
+        )
+        return cls(
+            assertion_id=assertion_id.strip(),
+            verifier_agent_id=verifier_agent_id.strip(),
+            verdict=verdict,
+            evidence_sha256=ev_sha,
+            checked_at=ts,
+            attestation_sha256=digest,
+        )
+
+    def verify_digest(self) -> bool:
+        expected = _sha256_text(
+            _canonical_json(
+                {
+                    "assertion_id": self.assertion_id,
+                    "verifier_agent_id": self.verifier_agent_id,
+                    "verdict": self.verdict,
+                    "evidence_sha256": self.evidence_sha256.lower(),
+                    "checked_at": self.checked_at,
+                }
+            )
+        )
+        return self.attestation_sha256.lower() == expected
+
+
 class UPKBSQLBridge:
     """Allowlisted bridge synchronizing WorldKnowledgeStore assertions with UPKB SQL Core (PR #60).
 
@@ -893,25 +976,63 @@ class UPKBSQLBridge:
         *,
         project_id: str,
         research_id: str,
-        verifier_agent_id: str | None = None,
-        verified_assertion_ids: frozenset[str] = frozenset(),
+        attestations: tuple[VerificationAttestation, ...] = (),
     ) -> dict[str, int]:
         """Project versioned assertions from WorldKnowledgeStore into UPKB SQL Core tables.
 
-        Trust rule (P0-B): `observed`/`derived` assertions are NEVER auto-promoted to
-        `verification_status = 'VERIFIED'`. They default to `'REPORTED'` (and hypotheses/
-        predictions to `'UNVERIFIED'`). `'VERIFIED'` requires both an explicit independent
-        `verifier_agent_id` AND explicit inclusion in `verified_assertion_ids`.
+        Strict trust rules (P0-B):
+        1. `observed`/`derived` assertions are NEVER auto-promoted to `'VERIFIED'`; they default to `'REPORTED'`.
+        2. This bridge NEVER auto-registers or creates verifier agents in the `agents` table.
+        3. Promoting an assertion to `'VERIFIED'` requires a valid `VerificationAttestation` whose
+           `attestation_sha256` and `evidence_sha256` match, issued by a PRE-REGISTERED agent in
+           `agents` with `agent_kind = 'verifier'` AND `trust_level = 'verified'`, and independent
+           from both the assertion's `source` and recording `actor_id`.
         """
         self._check_project(project_id)
-        if verified_assertion_ids and not (verifier_agent_id and verifier_agent_id.strip()):
-            raise ValueError("verifier_agent_id is required when marking verified_assertion_ids")
         now = _utc_now_iso()
         assertions = store.query(include_retracted=True)
 
+        # Map assertion_id -> recording actor_id from immutable world_events for independence check
+        assertion_actors: dict[str, str] = {}
+        for ev in store.read_events():
+            if ev.event_type in ("assertion_recorded", "assertion_superseded"):
+                aid = str(ev.payload.get("assertion_id", ""))
+                if aid:
+                    assertion_actors[aid] = ev.actor_id
+
+        attest_by_id: dict[str, VerificationAttestation] = {}
+        for att in attestations:
+            if not att.verify_digest():
+                raise ValueError(f"tampered VerificationAttestation digest for {att.assertion_id}")
+            attest_by_id[att.assertion_id] = att
+
         conn = sqlite3.connect(str(self.db_path), timeout=15)
+        conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA foreign_keys = ON;")
+
+            # Fail-closed check: every verifier referenced in attestations MUST be pre-registered & trusted
+            if attest_by_id:
+                has_agents = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents'"
+                ).fetchone()
+                if has_agents is None:
+                    raise PermissionError("access_denied: agents registry table is required for VERIFIED attestations")
+                for att in attest_by_id.values():
+                    row_ag = conn.execute(
+                        "SELECT agent_kind, trust_level FROM agents WHERE agent_id = ?",
+                        (att.verifier_agent_id,),
+                    ).fetchone()
+                    if row_ag is None:
+                        raise PermissionError(
+                            f"unregistered_verifier: agent {att.verifier_agent_id!r} is not pre-registered"
+                        )
+                    if str(row_ag["agent_kind"]) != "verifier" or str(row_ag["trust_level"]) != "verified":
+                        raise PermissionError(
+                            f"untrusted_verifier: agent {att.verifier_agent_id!r} must have "
+                            f"agent_kind='verifier' and trust_level='verified'"
+                        )
+
             with conn:
                 conn.execute(
                     """
@@ -931,20 +1052,6 @@ class UPKBSQLBridge:
                     """,
                     (research_id, project_id, f"World Memory {research_id}", "Epistemic world assertions", now, now),
                 )
-                # Ensure verifier agent exists in `agents` table if PR #60 full FK schema is present
-                if verifier_agent_id:
-                    has_agents = conn.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents'"
-                    ).fetchone()
-                    if has_agents:
-                        conn.execute(
-                            """
-                            INSERT OR IGNORE INTO agents(
-                                agent_id, display_name, provider, agent_kind, trust_level, metadata_json
-                            ) VALUES (?, ?, 'factory', 'verifier', 'verified', '{}')
-                            """,
-                            (verifier_agent_id.strip(), verifier_agent_id.strip()),
-                        )
 
                 exported_claims = 0
                 exported_evidence = 0
@@ -988,12 +1095,25 @@ class UPKBSQLBridge:
                         (claim_id, research_id, statement, claim_status, a.confidence, a.observed_time),
                     )
                     exported_claims += 1
-                    is_independently_verified = bool(
-                        verifier_agent_id and a.assertion_id in verified_assertion_ids and a.status != "retracted"
-                    )
-                    if is_independently_verified:
-                        ver_status = "VERIFIED"
-                        ver_actor = verifier_agent_id.strip()
+
+                    att = attest_by_id.get(a.assertion_id)
+                    if att is not None:
+                        if att.evidence_sha256.lower() != ev_sha:
+                            raise ValueError(
+                                f"attestation_evidence_mismatch: {a.assertion_id} digest does not match assertion"
+                            )
+                        recording_actor = assertion_actors.get(a.assertion_id, "")
+                        if att.verifier_agent_id in (a.source, recording_actor):
+                            raise PermissionError(
+                                f"self_verification_forbidden: verifier {att.verifier_agent_id!r} "
+                                f"cannot verify own assertion {a.assertion_id}"
+                            )
+                        if att.verdict == "VERIFIED" and a.status != "retracted":
+                            ver_status = "VERIFIED"
+                            ver_actor: str | None = att.verifier_agent_id
+                        else:
+                            ver_status = "REJECTED"
+                            ver_actor = att.verifier_agent_id
                     elif a.status == "retracted":
                         ver_status = "REJECTED"
                         ver_actor = None
@@ -1003,6 +1123,7 @@ class UPKBSQLBridge:
                     else:
                         ver_status = "UNVERIFIED"
                         ver_actor = None
+
                     ev_role = "contradicts" if a.status in ("disputed", "retracted") else "supports"
                     conn.execute(
                         """
