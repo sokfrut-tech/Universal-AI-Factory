@@ -1026,7 +1026,7 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertFalse(final_lock.exists())
             store.close()
 
-    def test_p0_c_malformed_promotion_lock_recovery_is_ttl_bounded(self) -> None:
+    def test_p0_c_malformed_promotion_lock_fails_closed_even_after_ttl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             store = WorldKnowledgeStore(db_path=root / "malformed_lock.sqlite")
@@ -1038,17 +1038,16 @@ with patch("os.link", side_effect=pause_before_publish):
             mgr.lock_path.write_text('{"pid":', encoding="utf-8")
             stat = mgr.lock_path.stat()
 
-            # A fresh malformed lock may be an in-flight legacy writer: preserve it.
+            # A malformed owner record cannot prove process death. Preserve it both
+            # while fresh and long after TTL: TTL must never evict a possible live owner.
             with patch("scientific_center.cognitive_system.time.time", return_value=stat.st_mtime + 1):
                 self.assertFalse(mgr._try_recover_stale_lock(60.0))
+            with patch("scientific_center.cognitive_system.time.time", return_value=stat.st_mtime + 86400):
+                self.assertFalse(mgr._try_recover_stale_lock(60.0))
             self.assertTrue(mgr.lock_path.exists())
-
-            # A malformed legacy lock older than TTL is recoverable under the OS guard.
-            with patch("scientific_center.cognitive_system.time.time", return_value=stat.st_mtime + 120):
-                self.assertTrue(mgr._try_recover_stale_lock(60.0))
-            self.assertFalse(mgr.lock_path.exists())
+            self.assertEqual(mgr.lock_path.read_text(encoding="utf-8"), '{"pid":')
             event_types = [event.event_type for event in store.read_events()]
-            self.assertIn("malformed_promotion_lock_recovered", event_types)
+            self.assertNotIn("malformed_promotion_lock_recovered", event_types)
             self.assertTrue(store.verify_integrity()[0])
             store.close()
 
