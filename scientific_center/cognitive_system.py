@@ -852,9 +852,17 @@ class ModelPromotionManager:
             if owner_pid <= 0 or self._is_process_owner_alive(owner_pid, process_start_token):
                 return False
 
-            # Re-read owner_token immediately before removal to guard against TOCTOU replacement.
+            # Revalidate the exact directory entry while holding the same OS guard
+            # used by lock publishers. This serializes cooperating writers/recoverers
+            # and rejects replacement or mutation observed between the two reads.
             try:
+                first_stat = self.lock_path.stat()
                 info2 = json.loads(self.lock_path.read_text(encoding="utf-8"))
+                second_stat = self.lock_path.stat()
+                identity1 = (first_stat.st_dev, first_stat.st_ino, first_stat.st_mtime_ns, first_stat.st_size)
+                identity2 = (second_stat.st_dev, second_stat.st_ino, second_stat.st_mtime_ns, second_stat.st_size)
+                if identity1 != identity2:
+                    return False
                 if int(info2.get("pid", -1)) != owner_pid or str(info2.get("owner_token", "")) != owner_token:
                     return False
             except Exception:
