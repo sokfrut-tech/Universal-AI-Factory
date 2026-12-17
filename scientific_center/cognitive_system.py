@@ -842,27 +842,11 @@ class ModelPromotionManager:
                 if process_start_token is not None:
                     process_start_token = str(process_start_token)
             except Exception:
-                # Legacy partial/corrupt lock records can only be removed after the
-                # conservative TTL, under the recovery guard, and after inode/mtime recheck.
-                try:
-                    first_stat = self.lock_path.stat()
-                    age_s = max(0.0, time.time() - first_stat.st_mtime)
-                    if age_s < max(0.0, float(stale_lock_ttl_s)):
-                        return False
-                    second_stat = self.lock_path.stat()
-                    if (first_stat.st_ino, first_stat.st_mtime_ns, first_stat.st_size) != (
-                        second_stat.st_ino, second_stat.st_mtime_ns, second_stat.st_size
-                    ):
-                        return False
-                    self.lock_path.unlink(missing_ok=True)
-                    self.store.append_event(
-                        event_type="malformed_promotion_lock_recovered",
-                        actor_id=self.actor_id,
-                        payload={"age_s": round(age_s, 3), "size_bytes": first_stat.st_size},
-                    )
-                    return True
-                except OSError:
-                    return False
+                # A malformed owner record cannot prove that its writer is dead.
+                # Age/TTL is not a liveness signal: a legacy writer may still be
+                # active after an arbitrarily long promotion. Fail closed and require
+                # explicit operator inspection rather than risk evicting a live owner.
+                return False
 
             # Never break a lock held by a still-alive PID regardless of elapsed time.
             if owner_pid <= 0 or self._is_process_owner_alive(owner_pid, process_start_token):
