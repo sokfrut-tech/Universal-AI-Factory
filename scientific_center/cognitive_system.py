@@ -23,6 +23,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import tempfile
 import time
 from typing import Any, Callable
 import uuid
@@ -797,6 +798,28 @@ class ModelPromotionManager:
         finally:
             os.close(fd)
 
+    def _publish_promotion_lock_atomically(self, payload: bytes) -> None:
+        """Publish a complete lock record atomically; never expose an empty/partial lock."""
+        fd, temp_name = tempfile.mkstemp(
+            prefix=".promotion.lock.",
+            suffix=".tmp",
+            dir=str(self.registry_dir),
+        )
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Hard-link creation is atomic and fails if the destination already exists.
+            # The temp file lives in the same directory/filesystem as the final lock.
+            os.link(str(temp_path), str(self.lock_path))
+        finally:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def _try_recover_stale_lock(self, stale_lock_ttl_s: float) -> bool:
         """Recover only a confirmed-dead promotion owner under an OS crash-safe guard.
 
@@ -812,6 +835,7 @@ class ModelPromotionManager:
             if not self.lock_path.exists():
                 return False
             try:
+                lock_stat = self.lock_path.stat()
                 info = json.loads(self.lock_path.read_text(encoding="utf-8"))
                 owner_pid = int(info.get("pid", -1))
                 owner_token = str(info.get("owner_token", ""))
@@ -819,7 +843,27 @@ class ModelPromotionManager:
                 if process_start_token is not None:
                     process_start_token = str(process_start_token)
             except Exception:
-                return False
+                # Legacy partial/corrupt lock records can only be removed after the
+                # conservative TTL, under the recovery guard, and after inode/mtime recheck.
+                try:
+                    first_stat = self.lock_path.stat()
+                    age_s = max(0.0, time.time() - first_stat.st_mtime)
+                    if age_s < max(0.0, float(stale_lock_ttl_s)):
+                        return False
+                    second_stat = self.lock_path.stat()
+                    if (first_stat.st_ino, first_stat.st_mtime_ns, first_stat.st_size) != (
+                        second_stat.st_ino, second_stat.st_mtime_ns, second_stat.st_size
+                    ):
+                        return False
+                    self.lock_path.unlink(missing_ok=True)
+                    self.store.append_event(
+                        event_type="malformed_promotion_lock_recovered",
+                        actor_id=self.actor_id,
+                        payload={"age_s": round(age_s, 3), "size_bytes": first_stat.st_size},
+                    )
+                    return True
+                except OSError:
+                    return False
 
             # Never break a lock held by a still-alive PID regardless of elapsed time.
             if owner_pid <= 0 or self._is_process_owner_alive(owner_pid, process_start_token):
@@ -922,10 +966,7 @@ class ModelPromotionManager:
         ).encode("utf-8")
         while True:
             try:
-                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, lock_payload)
-                os.close(fd)
-                fd = None
+                self._publish_promotion_lock_atomically(lock_payload)
                 break
             except FileExistsError:
                 if self._try_recover_stale_lock(stale_lock_ttl_s):
