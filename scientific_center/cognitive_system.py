@@ -644,12 +644,17 @@ class ModelPromotionManager:
         self.actor_id = actor_id
 
     @staticmethod
+    def _windows_open_process_failure_means_alive(error_code: int) -> bool:
+        """Treat only ERROR_INVALID_PARAMETER as proof that a Windows PID is absent."""
+        return int(error_code) != 87
+
+    @staticmethod
     def _is_pid_alive(pid: int) -> bool:
         if pid <= 0:
             return False
         if os.name == "nt":
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            ERROR_ACCESS_DENIED = 5
+            ERROR_INVALID_PARAMETER = 87
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
             kernel32.OpenProcess.restype = ctypes.c_void_p
@@ -659,12 +664,14 @@ class ModelPromotionManager:
             kernel32.GetExitCodeProcess.restype = ctypes.c_int
             handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
             if not handle:
-                # ACCESS_DENIED means the process IS alive under another security context -> fail safe!
-                return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+                # Only ERROR_INVALID_PARAMETER proves that the PID does not identify a process.
+                # ACCESS_DENIED and every unknown OS failure remain conservatively "alive".
+                return cls._windows_open_process_failure_means_alive(ctypes.get_last_error())
             try:
                 code = ctypes.c_ulong()
                 ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-                return bool(ok and code.value == 259)  # STILL_ACTIVE
+                # A failed query is inconclusive, never proof that the owner has exited.
+                return True if not ok else code.value == 259  # STILL_ACTIVE
             finally:
                 kernel32.CloseHandle(handle)
         try:
