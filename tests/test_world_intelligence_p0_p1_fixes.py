@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -335,6 +337,42 @@ class PR61P0P1FixesTests(unittest.TestCase):
                     store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_valid,)
                 )
 
+            # 3f. Revoked verifier public key (revocation list) fails closed
+            bridge_revoked = UPKBSQLBridge(
+                upkb_db,
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                revoked_verifier_pubkeys=frozenset({legit_pub}),
+            )
+            with self.assertRaises(PermissionError):
+                bridge_revoked.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_valid,)
+                )
+
+            # 3g. Revoked key flag in agents.metadata_json fails closed
+            conn = sqlite3.connect(str(upkb_db))
+            try:
+                with conn:
+                    conn.execute(
+                        "UPDATE agents SET metadata_json = ? WHERE agent_id = 'INDEPENDENT-VERIFIER-1'",
+                        (json.dumps({"ed25519_public_key_hex": legit_pub, "ed25519_key_revoked": True}),),
+                    )
+            finally:
+                conn.close()
+            with self.assertRaises(PermissionError):
+                bridge.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_valid,)
+                )
+            # Restore active key status for step 4
+            conn = sqlite3.connect(str(upkb_db))
+            try:
+                with conn:
+                    conn.execute(
+                        "UPDATE agents SET metadata_json = ? WHERE agent_id = 'INDEPENDENT-VERIFIER-1'",
+                        (json.dumps({"ed25519_public_key_hex": legit_pub}),),
+                    )
+            finally:
+                conn.close()
+
             # 4. Authentic Ed25519-signed attestation from pre-registered independent verifier succeeds
             bridge.export_store_to_upkb(
                 store,
@@ -615,7 +653,98 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertEqual(res_crash.active_weights_sha256, champ_sha_before)
             self.assertEqual(mgr._file_sha256(mgr.active_weights_path), champ_sha_before)
             self.assertFalse(mgr.lock_path.exists())
+
+            # Stale lock recovery (expired lock left by dead/crashed process) + locked explicit rollback
+            mgr.lock_path.write_text(
+                json.dumps({"pid": 99999999, "created_at_epoch": 1.0}),
+                encoding="utf-8",
+            )
+            res_recovered = mgr.execute_promotion(
+                candidate_id="cand_after_stale",
+                candidate_weights_path=cand2_src,
+                champion_domains={"physical": 0.9},
+                candidate_domains={"physical": 0.95},
+                champion_brier=0.15,
+                candidate_brier=0.10,
+                retester_approved=True,
+                post_switch_verifier=lambda _p: True,
+                stale_lock_ttl_s=1.0,
+            )
+            self.assertEqual(res_recovered.final_status, "PROMOTED")
+            self.assertIsNotNone(res_recovered.champion_backup_path)
+            rb_explicit = mgr.rollback_to_backup(res_recovered.champion_backup_path)
+            self.assertEqual(rb_explicit.final_status, "ROLLED_BACK")
+            self.assertEqual(rb_explicit.active_weights_sha256, champ_sha_before)
+            self.assertTrue(store.verify_integrity()[0])
             store.close()
+
+    def test_p0_c_promotion_manager_true_multiprocess_serialization(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "mp_world.sqlite"
+            reg_dir = root / "mp_reg"
+            store = WorldKnowledgeStore(db_path=db_path)
+            gate = ControlledSelfImprovementGate(store)
+            mgr = ModelPromotionManager(registry_dir=reg_dir, store=store, gate=gate)
+
+            c0 = root / "c0.json"
+            c1 = root / "c1.json"
+            c2 = root / "c2.json"
+            DJEPACandidateScorer(weights={"grounded": 0.3}, bias=0.0).save_weights(c0)
+            DJEPACandidateScorer(weights={"grounded": 0.7}, bias=0.1).save_weights(c1)
+            DJEPACandidateScorer(weights={"grounded": 0.9}, bias=0.2).save_weights(c2)
+            mgr.install_initial_champion(c0)
+            store.close()
+
+            worker_code = (
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from scientific_center import WorldKnowledgeStore, ControlledSelfImprovementGate, ModelPromotionManager\n"
+                "store = WorldKnowledgeStore(db_path=Path(sys.argv[2]))\n"
+                "mgr = ModelPromotionManager(registry_dir=Path(sys.argv[3]), store=store, gate=ControlledSelfImprovementGate(store))\n"
+                "def _slow_verifier(_p):\n"
+                "    time.sleep(0.2)\n"
+                "    return True\n"
+                "res = mgr.execute_promotion(\n"
+                "    candidate_id=sys.argv[4],\n"
+                "    candidate_weights_path=Path(sys.argv[5]),\n"
+                "    champion_domains={'physical': 0.9},\n"
+                "    candidate_domains={'physical': 0.95},\n"
+                "    champion_brier=0.15,\n"
+                "    candidate_brier=0.10,\n"
+                "    retester_approved=True,\n"
+                "    post_switch_verifier=_slow_verifier,\n"
+                "    lock_timeout_s=10.0,\n"
+                ")\n"
+                "assert res.final_status == 'PROMOTED'\n"
+                "store.close()\n"
+            )
+            p1 = subprocess.Popen(
+                [sys.executable, "-c", worker_code, str(repo_root), str(db_path), str(reg_dir), "mp_c1", str(c1)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            p2 = subprocess.Popen(
+                [sys.executable, "-c", worker_code, str(repo_root), str(db_path), str(reg_dir), "mp_c2", str(c2)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            out1, err1 = p1.communicate(timeout=20)
+            out2, err2 = p2.communicate(timeout=20)
+            self.assertEqual(p1.returncode, 0, f"p1 failed: {out1} {err1}")
+            self.assertEqual(p2.returncode, 0, f"p2 failed: {out2} {err2}")
+
+            # Both independent OS processes succeeded cleanly without lock/ledger corruption
+            self.assertFalse((reg_dir / ".promotion.lock").exists())
+            verify_store = WorldKnowledgeStore(db_path=db_path)
+            self.assertTrue(verify_store.verify_integrity()[0])
+            verified_events = [e for e in verify_store.read_events() if e.event_type == "model_switch_verified"]
+            self.assertEqual(len(verified_events), 2)
+            verify_store.close()
 
     def test_p0_b_ed25519_rfc8032_official_test_vector(self) -> None:
         # RFC 8032 Section 7.1 TEST 1 (empty message)

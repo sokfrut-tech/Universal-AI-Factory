@@ -939,6 +939,7 @@ class UPKBSQLBridge:
         *,
         allowed_projects: frozenset[str],
         pinned_verifier_pubkeys: dict[str, str] | None = None,
+        revoked_verifier_pubkeys: frozenset[str] = frozenset(),
     ) -> None:
         if not allowed_projects:
             raise PermissionError("access_denied: allowed_projects must be non-empty")
@@ -948,6 +949,9 @@ class UPKBSQLBridge:
             k.strip(): validate_sha256_hex(v, label=f"pinned_pubkey[{k}]")
             for k, v in (pinned_verifier_pubkeys or {}).items()
         }
+        self.revoked_verifier_pubkeys: frozenset[str] = frozenset(
+            validate_sha256_hex(v, label="revoked_pubkey") for v in revoked_verifier_pubkeys
+        )
 
     def _check_project(self, project_id: str) -> None:
         if project_id not in self.allowed_projects:
@@ -1086,6 +1090,10 @@ class UPKBSQLBridge:
                         meta = json.loads(str(row_ag["metadata_json"] or "{}"))
                     except Exception as exc:
                         raise PermissionError("invalid_verifier_metadata_json") from exc
+                    if bool(meta.get("ed25519_key_revoked", False)):
+                        raise PermissionError(
+                            f"revoked_verifier_key: verifier {att.verifier_agent_id!r} key is revoked"
+                        )
                     db_pub = meta.get("ed25519_public_key_hex")
                     if not isinstance(db_pub, str):
                         raise PermissionError(
@@ -1095,6 +1103,10 @@ class UPKBSQLBridge:
                         db_pub_norm = validate_sha256_hex(db_pub, label="ed25519_public_key_hex")
                     except ValueError as exc:
                         raise PermissionError("invalid_pinned_pubkey_format") from exc
+                    if db_pub_norm in self.revoked_verifier_pubkeys:
+                        raise PermissionError(
+                            f"revoked_verifier_key: public key for {att.verifier_agent_id!r} is on revocation list"
+                        )
 
                     # If caller also supplied an external trust-anchor key pin, require exact match (blocks DB key swap)
                     if att.verifier_agent_id in self.pinned_verifier_pubkeys:

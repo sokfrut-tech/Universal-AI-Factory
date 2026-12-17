@@ -15,6 +15,7 @@ Implements W4 on top of W0-W3 without heavy ML dependencies:
 from __future__ import annotations
 
 import contextlib
+import ctypes
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -639,19 +640,86 @@ class ModelPromotionManager:
         self.gate = gate
         self.actor_id = actor_id
 
+    @staticmethod
+    def _is_pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        if os.name == "nt":
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                return bool(ok and code.value == 259)  # STILL_ACTIVE
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
+    def _try_recover_stale_lock(self, stale_lock_ttl_s: float) -> bool:
+        """Safely clear a stale lock left behind by a crashed process or expired TTL."""
+        try:
+            raw = self.lock_path.read_text(encoding="utf-8")
+            info = json.loads(raw)
+            owner_pid = int(info.get("pid", -1))
+            created_epoch = float(info.get("created_at_epoch", 0.0))
+        except Exception:
+            # Corrupted or unreadable lock older than TTL can be recovered
+            try:
+                age = time.time() - self.lock_path.stat().st_mtime
+            except OSError:
+                return False
+            if age < stale_lock_ttl_s:
+                return False
+            owner_pid = -1
+            created_epoch = 0.0
+
+        expired = (time.time() - created_epoch) >= stale_lock_ttl_s
+        dead = owner_pid > 0 and not self._is_pid_alive(owner_pid)
+        if dead or expired:
+            try:
+                self.lock_path.unlink(missing_ok=True)
+            except OSError:
+                return False
+            self.store.append_event(
+                event_type="stale_promotion_lock_recovered",
+                actor_id=self.actor_id,
+                payload={"stale_pid": owner_pid, "dead_pid": dead, "expired_ttl": expired},
+            )
+            return True
+        return False
+
     @contextlib.contextmanager
-    def _promotion_lock(self, timeout_s: float = 10.0):
-        """Cross-platform exclusive lock file serializing concurrent promotion/rollback operations."""
+    def _promotion_lock(self, timeout_s: float = 10.0, stale_lock_ttl_s: float = 300.0):
+        """Cross-platform exclusive lock file with stale-lock recovery for concurrent promotions/rollbacks."""
         deadline = time.monotonic() + max(0.05, float(timeout_s))
         fd: int | None = None
+        lock_payload = json.dumps(
+            {
+                "pid": os.getpid(),
+                "created_at_epoch": round(time.time(), 4),
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+        ).encode("utf-8")
         while True:
             try:
                 fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, f"{os.getpid()}|{datetime.now(timezone.utc).isoformat()}\n".encode("utf-8"))
+                os.write(fd, lock_payload)
                 os.close(fd)
                 fd = None
                 break
             except FileExistsError:
+                if self._try_recover_stale_lock(stale_lock_ttl_s):
+                    continue
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"promotion lock busy: {self.lock_path}")
                 time.sleep(0.01)
@@ -694,6 +762,43 @@ class ModelPromotionManager:
         self._atomic_copy(self.active_weights_path, backup_path)
         return backup_path, champ_sha
 
+    def rollback_to_backup(
+        self,
+        backup_path: Path | str,
+        *,
+        reason: str = "explicit_champion_rollback",
+        lock_timeout_s: float = 10.0,
+        stale_lock_ttl_s: float = 300.0,
+    ) -> PromotionExecutionResult:
+        """Locked explicit rollback to a verified champion backup checkpoint."""
+        src = Path(backup_path)
+        if not src.exists():
+            raise FileNotFoundError(f"champion backup not found: {src}")
+        with self._promotion_lock(timeout_s=lock_timeout_s, stale_lock_ttl_s=stale_lock_ttl_s):
+            DJEPACandidateScorer.load_weights(src)
+            expected_sha = self._file_sha256(src)
+            self._atomic_copy(src, self.active_weights_path)
+            restored_sha = self._file_sha256(self.active_weights_path)
+            if restored_sha != expected_sha:
+                raise RuntimeError("explicit rollback checksum mismatch")
+            ev = self.store.append_event(
+                event_type="manual_champion_rollback",
+                actor_id=self.actor_id,
+                payload={
+                    "reason": reason,
+                    "backup_file": src.name,
+                    "restored_champion_sha256": restored_sha,
+                },
+            )
+            return PromotionExecutionResult(
+                final_status="ROLLED_BACK",
+                reason=reason,
+                active_weights_sha256=restored_sha,
+                champion_backup_path=src,
+                post_switch_verified=True,
+                ledger_event_id=ev.event_id,
+            )
+
     def execute_promotion(
         self,
         *,
@@ -706,8 +811,9 @@ class ModelPromotionManager:
         retester_approved: bool,
         post_switch_verifier: Callable[[Path], bool],
         lock_timeout_s: float = 10.0,
+        stale_lock_ttl_s: float = 300.0,
     ) -> PromotionExecutionResult:
-        with self._promotion_lock(timeout_s=lock_timeout_s):
+        with self._promotion_lock(timeout_s=lock_timeout_s, stale_lock_ttl_s=stale_lock_ttl_s):
             return self._execute_promotion_locked(
                 candidate_id=candidate_id,
                 candidate_weights_path=candidate_weights_path,
