@@ -971,7 +971,7 @@ class ModelPromotionManager:
                 cur_owner = ""
                 if self.lock_path.exists():
                     cur_owner = str(json.loads(self.lock_path.read_text(encoding="utf-8")).get("owner_token", ""))
-                if not cur_owner or cur_owner == owner_token:
+                if cur_owner == owner_token:
                     self.lock_path.unlink(missing_ok=True)
             except OSError:
                 pass
