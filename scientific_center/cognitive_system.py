@@ -648,8 +648,8 @@ class ModelPromotionManager:
         """Treat only ERROR_INVALID_PARAMETER as proof that a Windows PID is absent."""
         return int(error_code) != 87
 
-    @staticmethod
-    def _is_pid_alive(pid: int) -> bool:
+    @classmethod
+    def _is_pid_alive(cls, pid: int) -> bool:
         if pid <= 0:
             return False
         if os.name == "nt":
