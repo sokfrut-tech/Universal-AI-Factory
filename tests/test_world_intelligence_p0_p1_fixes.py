@@ -1,0 +1,384 @@
+"""Verification tests for all 6 PR #61 review findings (P0: A, B, C; P1: D, E, F)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from scientific_center import (
+    ActionConsequencePredictor,
+    CandidateAction,
+    CausalSample,
+    CausalVerifier,
+    CognitiveControlLoop,
+    ControlledSelfImprovementGate,
+    DJEPACandidateScorer,
+    DualGraphMemory,
+    ExecutionOutcome,
+    ModelPromotionManager,
+    OutcomeEpisode,
+    RetesterAssessment,
+    UPKBSQLBridge,
+    WorldKnowledgeStore,
+    validate_sha256_hex,
+)
+
+
+# Exact core DDL constraints from PR #60 `UPKB/SQL/migrations/0001_initial_core.sql`
+_PR60_CORE_DDL = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE projects (
+    project_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    lifecycle_status TEXT NOT NULL DEFAULT 'active'
+        CHECK(lifecycle_status IN ('active','paused','archived','blocked')),
+    confidence_status TEXT NOT NULL DEFAULT 'UNKNOWN'
+        CHECK(confidence_status IN ('VERIFIED','REPORTED','PLANNED','UNKNOWN')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json))
+);
+CREATE TABLE agents (
+    agent_id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model_name TEXT,
+    agent_kind TEXT NOT NULL DEFAULT 'assistant'
+        CHECK(agent_kind IN ('assistant','critic','verifier','planner','executor','human','service')),
+    trust_level TEXT NOT NULL DEFAULT 'unverified'
+        CHECK(trust_level IN ('unverified','reported','verified')),
+    metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json))
+);
+CREATE TABLE research (
+    research_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE RESTRICT,
+    title TEXT NOT NULL,
+    question TEXT NOT NULL,
+    lifecycle_status TEXT NOT NULL DEFAULT 'planned'
+        CHECK(lifecycle_status IN ('planned','collecting','analyzing','challenged','verified','rejected','archived')),
+    confidence_status TEXT NOT NULL DEFAULT 'UNKNOWN'
+        CHECK(confidence_status IN ('VERIFIED','REPORTED','PLANNED','UNKNOWN')),
+    owner_agent_id TEXT REFERENCES agents(agent_id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    conclusions_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(conclusions_json))
+);
+CREATE TABLE sources (
+    source_id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(project_id) ON DELETE RESTRICT,
+    source_type TEXT NOT NULL
+        CHECK(source_type IN ('repository','file','webpage','paper','dataset','conversation','runtime','other')),
+    canonical_uri TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    publisher TEXT,
+    observed_at TEXT NOT NULL,
+    content_sha256 TEXT CHECK(content_sha256 IS NULL OR length(content_sha256) = 64),
+    license_id TEXT,
+    provenance_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(provenance_json))
+);
+CREATE TABLE claims (
+    claim_id TEXT PRIMARY KEY,
+    research_id TEXT NOT NULL REFERENCES research(research_id) ON DELETE RESTRICT,
+    statement TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unverified'
+        CHECK(status IN ('unverified','supported','challenged','refuted','inconclusive')),
+    confidence REAL CHECK(confidence IS NULL OR (confidence >= 0.0 AND confidence <= 1.0)),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE evidence (
+    evidence_id TEXT PRIMARY KEY,
+    claim_id TEXT NOT NULL REFERENCES claims(claim_id) ON DELETE RESTRICT,
+    source_id TEXT NOT NULL REFERENCES sources(source_id) ON DELETE RESTRICT,
+    evidence_role TEXT NOT NULL DEFAULT 'supports'
+        CHECK(evidence_role IN ('supports','contradicts','context')),
+    excerpt TEXT NOT NULL DEFAULT '',
+    locator TEXT NOT NULL DEFAULT '',
+    verifier_agent_id TEXT REFERENCES agents(agent_id) ON DELETE SET NULL,
+    verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED'
+        CHECK(verification_status IN ('VERIFIED','REPORTED','UNVERIFIED','REJECTED')),
+    observed_at TEXT NOT NULL,
+    artifact_sha256 TEXT CHECK(artifact_sha256 IS NULL OR length(artifact_sha256) = 64)
+);
+"""
+
+
+class PR61P0P1FixesTests(unittest.TestCase):
+    def test_p0_a_retester_gates_transition_learning_and_separates_goal_failure(self) -> None:
+        store = WorldKnowledgeStore()
+        dual = DualGraphMemory()
+        scorer = DJEPACandidateScorer()
+        predictor = ActionConsequencePredictor(state_dim=2, action_dim=2)
+        loop = CognitiveControlLoop(store=store, dual_graph=dual, scorer=scorer, predictor=predictor)
+
+        cand = CandidateAction("a1", "act_1", {"grounded": 0.8, "low_risk": 0.9, "reversibility": 1.0})
+
+        # Case 1: Retester rejects transition authenticity (Worker spoofed state) -> NO updates at all
+        res1 = loop.run_step(
+            task_id="t_unverified",
+            layer="technological",
+            current_state=[0.0, 0.0],
+            goal_state=[1.0, 0.0],
+            candidates=[(cand, [1.0, 0.0])],
+            worker_executor=lambda _: ExecutionOutcome([1.0, 0.0], True, "spoofed_log"),
+            independent_retester=lambda _p, _o: RetesterAssessment(
+                transition_verified=False,
+                goal_succeeded=False,
+                reason="state_telemetry_mismatch",
+            ),
+            learn_online=True,
+        )
+        self.assertFalse(res1.transition_verified)
+        self.assertFalse(res1.predictor_updated)
+        self.assertFalse(res1.scorer_updated)
+        self.assertEqual(predictor.updates, 0)
+        self.assertEqual(scorer.updates, 0)
+
+        # Case 2: Legacy bool False callback also fails closed -> NO updates
+        res2 = loop.run_step(
+            task_id="t_bool_false",
+            layer="technological",
+            current_state=[0.0, 0.0],
+            goal_state=[1.0, 0.0],
+            candidates=[(cand, [1.0, 0.0])],
+            worker_executor=lambda _: ExecutionOutcome([-1.0, 0.0], True, "bad_log"),
+            independent_retester=lambda _p, _o: False,
+            learn_online=True,
+        )
+        self.assertFalse(res2.predictor_updated)
+        self.assertEqual(predictor.updates, 0)
+
+        # Case 3: Transition independently verified, but goal failed -> predictor learns dynamics, scorer gets negative label
+        res3 = loop.run_step(
+            task_id="t_verified_failure",
+            layer="technological",
+            current_state=[0.0, 0.0],
+            goal_state=[1.0, 0.0],
+            candidates=[(cand, [1.0, 0.0])],
+            worker_executor=lambda _: ExecutionOutcome([-0.5, 0.0], False, "verified_failure_telemetry"),
+            independent_retester=lambda _p, _o: RetesterAssessment(
+                transition_verified=True,
+                goal_succeeded=False,
+                reason="transition_confirmed_goal_missed",
+            ),
+            learn_online=True,
+        )
+        self.assertTrue(res3.transition_verified)
+        self.assertFalse(res3.goal_succeeded)
+        self.assertEqual(res3.retester_verdict, "REJECTED")
+        self.assertTrue(res3.predictor_updated)
+        self.assertTrue(res3.scorer_updated)
+        self.assertEqual(predictor.updates, 1)
+        self.assertEqual(scorer.updates, 1)
+        store.close()
+        dual.close()
+
+    def test_p0_b_upkb_real_pr60_ddl_schema_no_auto_verified(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        mig_0006 = (repo_root / "UPKB" / "SQL" / "migrations" / "0006_world_intelligence_tables.sql").read_text(encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            upkb_db = Path(tmp) / "upkb_pr60_real.sqlite"
+            world_db = Path(tmp) / "world.sqlite"
+
+            # Apply full PR #60 core DDL + migration 0006 (NOT ensure_compatible_schema!)
+            conn = sqlite3.connect(str(upkb_db))
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                conn.executescript(mig_0006)
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_db)
+            a_obs = store.record(
+                subject="engine_core",
+                predicate="latency_ms",
+                object_value="12.4",
+                layer="technological",
+                status="observed",
+                raw_evidence="bench_stdout_1",
+            )
+            a_inf = store.record(
+                subject="engine_core",
+                predicate="bottleneck",
+                object_value="io_wait",
+                layer="technological",
+                status="inferred",
+                raw_evidence="analyst_hypothesis_1",
+            )
+
+            bridge = UPKBSQLBridge(upkb_db, allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}))
+            # Export WITHOUT independent verifier -> observed must be REPORTED, inferred UNVERIFIED (never VERIFIED!)
+            bridge.export_store_to_upkb(store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60")
+            rows = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
+            self.assertEqual(rows[f"UNIVERSAL_AI_FACTORY:{a_obs.assertion_id}"]["verification_status"], "REPORTED")
+            self.assertEqual(rows[f"UNIVERSAL_AI_FACTORY:{a_inf.assertion_id}"]["verification_status"], "UNVERIFIED")
+
+            # Export WITH explicit independent verifier -> only explicitly verified assertion becomes VERIFIED
+            bridge.export_store_to_upkb(
+                store,
+                project_id="UNIVERSAL_AI_FACTORY",
+                research_id="RES-PR60",
+                verifier_agent_id="INDEPENDENT-VERIFIER-1",
+                verified_assertion_ids=frozenset({a_obs.assertion_id}),
+            )
+            rows2 = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
+            self.assertEqual(rows2[f"UNIVERSAL_AI_FACTORY:{a_obs.assertion_id}"]["verification_status"], "VERIFIED")
+            self.assertEqual(rows2[f"UNIVERSAL_AI_FACTORY:{a_inf.assertion_id}"]["verification_status"], "UNVERIFIED")
+
+            # Verify zero FK violations across entire PR #60 schema
+            conn = sqlite3.connect(str(upkb_db))
+            try:
+                fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
+                self.assertEqual(fk_errors, [])
+            finally:
+                conn.close()
+            store.close()
+
+    def test_p0_c_model_promotion_manager_atomic_switch_and_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorldKnowledgeStore(db_path=root / "world.sqlite")
+            gate = ControlledSelfImprovementGate(store)
+            mgr = ModelPromotionManager(registry_dir=root / "registry", store=store, gate=gate)
+
+            # Save initial champion weights
+            champ = DJEPACandidateScorer(weights={"grounded": 0.5, "low_risk": 0.5}, bias=-0.2)
+            champ_src = root / "champ_src.json"
+            champ.save_weights(champ_src)
+            champ_file_sha = mgr.install_initial_champion(champ_src)
+
+            # Train a new candidate model
+            cand = DJEPACandidateScorer()
+            cand.train_on_outcomes(
+                [
+                    OutcomeEpisode(
+                        winner=CandidateAction("w", "good", {"grounded": 0.9, "low_risk": 0.9}),
+                        loser=CandidateAction("l", "bad", {"grounded": 0.1, "low_risk": 0.1}),
+                        winner_passed=True,
+                    )
+                ],
+                epochs=5,
+            )
+            cand_src = root / "cand_src.json"
+            cand.save_weights(cand_src)
+            cand_file_sha = mgr._file_sha256(cand_src)
+            self.assertNotEqual(champ_file_sha, cand_file_sha)
+
+            # 1. Post-switch verifier fails -> active file MUST be rolled back to exact champion SHA-256
+            res_rb = mgr.execute_promotion(
+                candidate_id="cand_post_fail",
+                candidate_weights_path=cand_src,
+                champion_domains={"physical": 0.9, "biological": 0.9, "social": 0.9, "technological": 0.8},
+                candidate_domains={"physical": 0.95, "biological": 0.95, "social": 0.95, "technological": 0.95},
+                champion_brier=0.15,
+                candidate_brier=0.09,
+                retester_approved=True,
+                post_switch_verifier=lambda _active_path: False,
+            )
+            self.assertEqual(res_rb.final_status, "ROLLED_BACK")
+            self.assertEqual(res_rb.reason, "post_switch_verification_failed")
+            self.assertEqual(res_rb.active_weights_sha256, champ_file_sha)
+            self.assertEqual(mgr._file_sha256(mgr.active_weights_path), champ_file_sha)
+
+            # 2. Post-switch verifier succeeds -> active file atomically switches to candidate SHA-256
+            res_ok = mgr.execute_promotion(
+                candidate_id="cand_verified",
+                candidate_weights_path=cand_src,
+                champion_domains={"physical": 0.9, "biological": 0.9, "social": 0.9, "technological": 0.8},
+                candidate_domains={"physical": 0.95, "biological": 0.95, "social": 0.95, "technological": 0.95},
+                champion_brier=0.15,
+                candidate_brier=0.09,
+                retester_approved=True,
+                post_switch_verifier=lambda active_path: DJEPACandidateScorer.load_weights(active_path).updates > 0,
+            )
+            self.assertEqual(res_ok.final_status, "PROMOTED")
+            self.assertTrue(res_ok.post_switch_verified)
+            self.assertEqual(res_ok.active_weights_sha256, cand_file_sha)
+            self.assertEqual(mgr._file_sha256(mgr.active_weights_path), cand_file_sha)
+            self.assertTrue(res_ok.champion_backup_path is not None and res_ok.champion_backup_path.exists())
+
+            ok_int, _ = store.verify_integrity()
+            self.assertTrue(ok_int)
+            store.close()
+
+    def test_p1_d_e_transition_baseline_label_and_causal_positivity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p_path = Path(tmp) / "trans.json"
+            model = ActionConsequencePredictor(state_dim=2, action_dim=1)
+            model.save(p_path)
+            saved = json.loads(p_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["model_kind"], "jepa_style_transition_baseline")
+
+        # CausalVerifier positivity violation: stratum Z=1 has ONLY X=1 (no X=0 control)
+        verifier = CausalVerifier()
+        no_overlap = (
+            [CausalSample(x=1, y=1, z=1, is_intervention=False)] * 5
+            + [CausalSample(x=0, y=0, z=0, is_intervention=False)] * 5
+        )
+        res = verifier.verify(cause="X", effect="Y", samples=no_overlap, require_intervention=False)
+        self.assertFalse(res.positivity_satisfied)
+        self.assertFalse(res.causal_claim_supported)
+        self.assertEqual(res.reason, "positivity_violated_insufficient_treatment_control_overlap")
+        self.assertEqual(res.evidence_scope, "causal_verification_prototype")
+        self.assertGreaterEqual(len(res.unverified_assumptions), 2)
+
+    def test_p1_f_strict_hex_digest_and_direct_sqlite_tamper_detection(self) -> None:
+        # Non-hex 64-char digest must fail closed
+        with self.assertRaises(ValueError):
+            validate_sha256_hex("z" * 64)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "tamper_test.sqlite"
+            store = WorldKnowledgeStore(db_path=db)
+
+            with self.assertRaises(ValueError):
+                store.record(
+                    subject="s1",
+                    predicate="p1",
+                    object_value="v1",
+                    evidence_sha256="g" * 64,
+                )
+
+            a1 = store.record(
+                subject="s1",
+                predicate="p1",
+                object_value="original_value",
+                raw_evidence="raw_1",
+            )
+            ok1, _ = store.verify_integrity()
+            self.assertTrue(ok1)
+            store.close()
+
+            # Direct SQLite UPDATE / DELETE on world_assertions must be blocked by triggers
+            conn = sqlite3.connect(str(db))
+            try:
+                with self.assertRaises(sqlite3.DatabaseError):
+                    conn.execute(
+                        "UPDATE world_assertions SET object_value = 'TAMPERED' WHERE assertion_id = ?",
+                        (a1.assertion_id,),
+                    )
+                with self.assertRaises(sqlite3.DatabaseError):
+                    conn.execute("DELETE FROM world_assertions WHERE assertion_id = ?", (a1.assertion_id,))
+
+                # Even if an attacker drops the trigger and edits the row directly, verify_integrity() MUST catch it!
+                conn.execute("DROP TRIGGER world_assertions_only_retract_update")
+                conn.execute(
+                    "UPDATE world_assertions SET object_value = 'SILENTLY_TAMPERED' WHERE assertion_id = ?",
+                    (a1.assertion_id,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            reopened = WorldKnowledgeStore(db_path=db)
+            ok2, detail = reopened.verify_integrity()
+            self.assertFalse(ok2)
+            self.assertIn("tampered_assertion_row", detail)
+            reopened.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

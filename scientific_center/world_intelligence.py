@@ -29,11 +29,20 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import sqlite3
 import time
 from typing import Any, Protocol
 
 GENESIS_HASH = "0" * 64
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def validate_sha256_hex(digest: str, label: str = "sha256") -> str:
+    """Strictly validate that `digest` is exactly 64 hexadecimal characters."""
+    if not isinstance(digest, str) or not _SHA256_HEX_RE.fullmatch(digest):
+        raise ValueError(f"{label} must be a 64-character hexadecimal SHA-256 digest")
+    return digest.lower()
 
 WORLD_LAYERS = frozenset({
     "physical",
@@ -246,13 +255,53 @@ class WorldKnowledgeStore:
                     valid_time TEXT NOT NULL,
                     observed_time TEXT NOT NULL,
                     superseded_by TEXT DEFAULT NULL,
-                    evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64)
+                    evidence_sha256 TEXT NOT NULL CHECK(
+                        length(evidence_sha256) = 64
+                        AND evidence_sha256 NOT GLOB '*[^0-9a-fA-F]*'
+                    )
                 )
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_subj_pred ON world_assertions(subject, predicate)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_status ON world_assertions(status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_category ON world_assertions(knowledge_category)")
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS world_assertions_no_delete
+                BEFORE DELETE ON world_assertions BEGIN
+                    SELECT RAISE(ABORT, 'world_assertions history cannot be deleted');
+                END
+                """
+            )
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS world_assertions_only_retract_update
+                BEFORE UPDATE ON world_assertions
+                WHEN (
+                    NEW.assertion_id != OLD.assertion_id
+                    OR NEW.subject != OLD.subject
+                    OR NEW.predicate != OLD.predicate
+                    OR NEW.object_value != OLD.object_value
+                    OR NEW.layer != OLD.layer
+                    OR NEW.version != OLD.version
+                    OR NEW.confidence != OLD.confidence
+                    OR NEW.uncertainty != OLD.uncertainty
+                    OR NEW.source != OLD.source
+                    OR NEW.method != OLD.method
+                    OR NEW.valid_time != OLD.valid_time
+                    OR NEW.observed_time != OLD.observed_time
+                    OR NEW.evidence_sha256 != OLD.evidence_sha256
+                    OR OLD.status = 'retracted'
+                    OR OLD.superseded_by IS NOT NULL
+                    OR NEW.status != 'retracted'
+                    OR NEW.knowledge_category != 'retracted'
+                    OR NEW.superseded_by IS NULL
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'world_assertions are immutable except one-way retraction');
+                END
+                """
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS world_events (
@@ -262,8 +311,14 @@ class WorldKnowledgeStore:
                     actor_id TEXT NOT NULL,
                     occurred_at TEXT NOT NULL,
                     payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
-                    previous_hash TEXT NOT NULL CHECK(length(previous_hash) = 64),
-                    event_hash TEXT NOT NULL CHECK(length(event_hash) = 64)
+                    previous_hash TEXT NOT NULL CHECK(
+                        length(previous_hash) = 64
+                        AND previous_hash NOT GLOB '*[^0-9a-fA-F]*'
+                    ),
+                    event_hash TEXT NOT NULL CHECK(
+                        length(event_hash) = 64
+                        AND event_hash NOT GLOB '*[^0-9a-fA-F]*'
+                    )
                 )
                 """
             )
@@ -445,9 +500,7 @@ class WorldKnowledgeStore:
         category = KNOWLEDGE_CATEGORY_BY_STATUS[status]
 
         if evidence_sha256 is not None:
-            if len(evidence_sha256) != 64:
-                raise ValueError("evidence_sha256 must be a 64-char hex SHA-256 digest")
-            ev_digest = evidence_sha256.lower()
+            ev_digest = validate_sha256_hex(evidence_sha256, label="evidence_sha256")
         elif raw_evidence is not None:
             ev_digest = _sha256_text(raw_evidence)
         else:
@@ -511,6 +564,21 @@ class WorldKnowledgeStore:
                     ev_digest,
                 ),
             )
+            content_sha = self._assertion_content_sha256(
+                assertion_id=new_id,
+                subject=subj,
+                predicate=pred,
+                object_value=obj_val,
+                layer=layer,
+                version=version,
+                confidence=conf,
+                uncertainty=unc,
+                source=source.strip(),
+                method=method.strip(),
+                valid_time=vt,
+                observed_time=ot,
+                evidence_sha256=ev_digest,
+            )
             self._append_event_tx(
                 conn,
                 event_type="assertion_superseded" if retracted_ids else "assertion_recorded",
@@ -524,11 +592,94 @@ class WorldKnowledgeStore:
                     "status": status,
                     "knowledge_category": category,
                     "evidence_sha256": ev_digest,
+                    "assertion_content_sha256": content_sha,
                     "retracted_ids": retracted_ids,
                 },
             )
             row = conn.execute("SELECT * FROM world_assertions WHERE assertion_id = ?", (new_id,)).fetchone()
             return self._row_to_assertion(row)
+
+    @staticmethod
+    def _assertion_content_sha256(
+        *,
+        assertion_id: str,
+        subject: str,
+        predicate: str,
+        object_value: str,
+        layer: str,
+        version: int,
+        confidence: float,
+        uncertainty: float,
+        source: str,
+        method: str,
+        valid_time: str,
+        observed_time: str,
+        evidence_sha256: str,
+    ) -> str:
+        return _sha256_text(
+            _canonical_json(
+                {
+                    "assertion_id": assertion_id,
+                    "subject": subject,
+                    "predicate": predicate,
+                    "object_value": object_value,
+                    "layer": layer,
+                    "version": int(version),
+                    "confidence": round(float(confidence), 4),
+                    "uncertainty": round(float(uncertainty), 4),
+                    "source": source,
+                    "method": method,
+                    "valid_time": valid_time,
+                    "observed_time": observed_time,
+                    "evidence_sha256": evidence_sha256.lower(),
+                }
+            )
+        )
+
+    def verify_integrity(self) -> tuple[bool, str]:
+        """Verify event hash-chain AND cross-check every world_assertions row against immutable events."""
+        chain_ok, head = self.verify_event_chain()
+        if not chain_ok:
+            return False, head
+
+        recorded_digests: dict[str, str] = {}
+        for ev in self.read_events():
+            if ev.event_type in ("assertion_recorded", "assertion_superseded"):
+                aid = str(ev.payload.get("assertion_id", ""))
+                cs = str(ev.payload.get("assertion_content_sha256", ""))
+                if aid and cs:
+                    recorded_digests[aid] = cs
+
+        rows = self.query(include_retracted=True)
+        if len(rows) != len(recorded_digests):
+            return False, f"assertion_count_mismatch:{len(rows)}!=events:{len(recorded_digests)}"
+
+        for a in rows:
+            try:
+                validate_sha256_hex(a.evidence_sha256, label="evidence_sha256")
+            except ValueError:
+                return False, f"invalid_evidence_sha256:{a.assertion_id}"
+            expected = recorded_digests.get(a.assertion_id)
+            if expected is None:
+                return False, f"unlogged_assertion:{a.assertion_id}"
+            actual = self._assertion_content_sha256(
+                assertion_id=a.assertion_id,
+                subject=a.subject,
+                predicate=a.predicate,
+                object_value=a.object_value,
+                layer=a.layer,
+                version=a.version,
+                confidence=a.confidence,
+                uncertainty=a.uncertainty,
+                source=a.source,
+                method=a.method,
+                valid_time=a.valid_time,
+                observed_time=a.observed_time,
+                evidence_sha256=a.evidence_sha256,
+            )
+            if actual != expected:
+                return False, f"tampered_assertion_row:{a.assertion_id}"
+        return True, head
 
     def query(
         self,
@@ -742,9 +893,19 @@ class UPKBSQLBridge:
         *,
         project_id: str,
         research_id: str,
+        verifier_agent_id: str | None = None,
+        verified_assertion_ids: frozenset[str] = frozenset(),
     ) -> dict[str, int]:
-        """Project versioned assertions from WorldKnowledgeStore into UPKB SQL Core tables."""
+        """Project versioned assertions from WorldKnowledgeStore into UPKB SQL Core tables.
+
+        Trust rule (P0-B): `observed`/`derived` assertions are NEVER auto-promoted to
+        `verification_status = 'VERIFIED'`. They default to `'REPORTED'` (and hypotheses/
+        predictions to `'UNVERIFIED'`). `'VERIFIED'` requires both an explicit independent
+        `verifier_agent_id` AND explicit inclusion in `verified_assertion_ids`.
+        """
         self._check_project(project_id)
+        if verified_assertion_ids and not (verifier_agent_id and verifier_agent_id.strip()):
+            raise ValueError("verifier_agent_id is required when marking verified_assertion_ids")
         now = _utc_now_iso()
         assertions = store.query(include_retracted=True)
 
@@ -770,10 +931,25 @@ class UPKBSQLBridge:
                     """,
                     (research_id, project_id, f"World Memory {research_id}", "Epistemic world assertions", now, now),
                 )
+                # Ensure verifier agent exists in `agents` table if PR #60 full FK schema is present
+                if verifier_agent_id:
+                    has_agents = conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents'"
+                    ).fetchone()
+                    if has_agents:
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO agents(
+                                agent_id, display_name, provider, agent_kind, trust_level, metadata_json
+                            ) VALUES (?, ?, 'factory', 'verifier', 'verified', '{}')
+                            """,
+                            (verifier_agent_id.strip(), verifier_agent_id.strip()),
+                        )
 
                 exported_claims = 0
                 exported_evidence = 0
                 for a in assertions:
+                    ev_sha = validate_sha256_hex(a.evidence_sha256, label="evidence_sha256")
                     claim_id = f"{project_id}:{a.assertion_id}"
                     source_id = f"SRC:{_sha256_text(project_id + '|' + a.source)[:16]}"
                     evidence_id = f"EV:{project_id}:{a.assertion_id}"
@@ -799,7 +975,7 @@ class UPKBSQLBridge:
                             title, observed_at, content_sha256, provenance_json
                         ) VALUES (?, ?, 'runtime', ?, ?, ?, ?, ?)
                         """,
-                        (source_id, project_id, a.source, a.source, a.observed_time, a.evidence_sha256, prov_json),
+                        (source_id, project_id, a.source, a.source, a.observed_time, ev_sha, prov_json),
                     )
                     conn.execute(
                         """
@@ -812,16 +988,28 @@ class UPKBSQLBridge:
                         (claim_id, research_id, statement, claim_status, a.confidence, a.observed_time),
                     )
                     exported_claims += 1
-                    ver_status = "VERIFIED" if a.status in ("observed", "derived") else (
-                        "REJECTED" if a.status == "retracted" else "REPORTED"
+                    is_independently_verified = bool(
+                        verifier_agent_id and a.assertion_id in verified_assertion_ids and a.status != "retracted"
                     )
+                    if is_independently_verified:
+                        ver_status = "VERIFIED"
+                        ver_actor = verifier_agent_id.strip()
+                    elif a.status == "retracted":
+                        ver_status = "REJECTED"
+                        ver_actor = None
+                    elif a.status in ("observed", "derived"):
+                        ver_status = "REPORTED"
+                        ver_actor = None
+                    else:
+                        ver_status = "UNVERIFIED"
+                        ver_actor = None
                     ev_role = "contradicts" if a.status in ("disputed", "retracted") else "supports"
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO evidence(
                             evidence_id, claim_id, source_id, evidence_role,
-                            excerpt, locator, verification_status, observed_at, artifact_sha256
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            excerpt, locator, verifier_agent_id, verification_status, observed_at, artifact_sha256
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             evidence_id,
@@ -830,9 +1018,10 @@ class UPKBSQLBridge:
                             ev_role,
                             a.object_value[:240],
                             f"{a.subject}.{a.predicate}#v{a.version}",
+                            ver_actor,
                             ver_status,
                             a.observed_time,
-                            a.evidence_sha256,
+                            ev_sha,
                         ),
                     )
                     exported_evidence += 1

@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS world_assertions (
     valid_time TEXT NOT NULL,
     observed_time TEXT NOT NULL,
     superseded_by TEXT DEFAULT NULL REFERENCES world_assertions(assertion_id) ON DELETE RESTRICT,
-    evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64)
+    evidence_sha256 TEXT NOT NULL CHECK(
+        length(evidence_sha256) = 64
+        AND evidence_sha256 NOT GLOB '*[^0-9a-fA-F]*'
+    )
 );
 
 CREATE TABLE IF NOT EXISTS world_events (
@@ -40,8 +43,14 @@ CREATE TABLE IF NOT EXISTS world_events (
     actor_id TEXT NOT NULL,
     occurred_at TEXT NOT NULL,
     payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
-    previous_hash TEXT NOT NULL CHECK(length(previous_hash) = 64),
-    event_hash TEXT NOT NULL CHECK(length(event_hash) = 64)
+    previous_hash TEXT NOT NULL CHECK(
+        length(previous_hash) = 64
+        AND previous_hash NOT GLOB '*[^0-9a-fA-F]*'
+    ),
+    event_hash TEXT NOT NULL CHECK(
+        length(event_hash) = 64
+        AND event_hash NOT GLOB '*[^0-9a-fA-F]*'
+    )
 );
 
 CREATE TABLE IF NOT EXISTS asset_nodes (
@@ -60,7 +69,10 @@ CREATE TABLE IF NOT EXISTS exploration_edges (
     action_hash TEXT NOT NULL,
     predicted_success REAL NOT NULL CHECK(predicted_success >= 0.0 AND predicted_success <= 1.0),
     actual_success INTEGER NOT NULL CHECK(actual_success IN (0, 1)),
-    evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
+    evidence_sha256 TEXT NOT NULL CHECK(
+        length(evidence_sha256) = 64
+        AND evidence_sha256 NOT GLOB '*[^0-9a-fA-F]*'
+    ),
     created_at TEXT NOT NULL
 );
 
@@ -72,6 +84,38 @@ CREATE INDEX IF NOT EXISTS idx_world_events_proj_seq
     ON world_events(project_id, sequence_no);
 CREATE INDEX IF NOT EXISTS idx_exploration_edges_proj_task
     ON exploration_edges(project_id, task_id);
+
+CREATE TRIGGER IF NOT EXISTS world_assertions_no_delete
+BEFORE DELETE ON world_assertions BEGIN
+    SELECT RAISE(ABORT, 'world_assertions history cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS world_assertions_only_retract_update
+BEFORE UPDATE ON world_assertions
+WHEN (
+    NEW.assertion_id != OLD.assertion_id
+    OR NEW.project_id != OLD.project_id
+    OR NEW.subject != OLD.subject
+    OR NEW.predicate != OLD.predicate
+    OR NEW.object_value != OLD.object_value
+    OR NEW.layer != OLD.layer
+    OR NEW.version != OLD.version
+    OR NEW.confidence != OLD.confidence
+    OR NEW.uncertainty != OLD.uncertainty
+    OR NEW.source != OLD.source
+    OR NEW.method != OLD.method
+    OR NEW.valid_time != OLD.valid_time
+    OR NEW.observed_time != OLD.observed_time
+    OR NEW.evidence_sha256 != OLD.evidence_sha256
+    OR OLD.status = 'retracted'
+    OR OLD.superseded_by IS NOT NULL
+    OR NEW.status != 'retracted'
+    OR NEW.knowledge_category != 'retracted'
+    OR NEW.superseded_by IS NULL
+)
+BEGIN
+    SELECT RAISE(ABORT, 'world_assertions are immutable except one-way retraction');
+END;
 
 CREATE TRIGGER IF NOT EXISTS world_events_no_update
 BEFORE UPDATE ON world_events BEGIN

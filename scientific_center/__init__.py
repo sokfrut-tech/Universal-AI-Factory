@@ -9,8 +9,11 @@ from .cognitive_system import (
     CognitiveStepResult,
     ControlledSelfImprovementGate,
     ExecutionOutcome,
+    ModelPromotionManager,
     PlannedAction,
     PromotionDecision,
+    PromotionExecutionResult,
+    RetesterAssessment,
 )
 from .federated_query import (
     FederatedQueryEngine,
@@ -45,6 +48,7 @@ from .world_intelligence import (
     run_multi_seed_w1_suite,
     run_w2_outcome_training_experiment,
     run_world_cognition_w1_benchmark,
+    validate_sha256_hex,
     verify_no_split_leakage,
 )
 
@@ -78,16 +82,19 @@ __all__ = [
     "DualGraphMemory",
     "ExecutionOutcome",
     "FederatedQueryEngine",
+    "ModelPromotionManager",
     "NaiveRandomControlAgent",
     "OutcomeEpisode",
     "PipelineConfig",
     "PipelineResult",
     "PlannedAction",
     "PromotionDecision",
+    "PromotionExecutionResult",
     "QueryHit",
     "QueryRequest",
     "QueryResponse",
     "ReferenceEpistemicDJEPAAgent",
+    "RetesterAssessment",
     "UPKBSQLBridge",
     "W1BenchmarkReport",
     "W2TrainingReport",
@@ -103,5 +110,6 @@ __all__ = [
     "run_scientific_center_mvp",
     "run_w2_outcome_training_experiment",
     "run_world_cognition_w1_benchmark",
+    "validate_sha256_hex",
     "verify_no_split_leakage",
 ]

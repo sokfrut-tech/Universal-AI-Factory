@@ -202,7 +202,8 @@ class WorldIntelligenceW3Tests(unittest.TestCase):
             rows = bridge.read_project_claims("UNIVERSAL_AI_FACTORY")
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["status"], "supported")
-            self.assertEqual(rows[0]["verification_status"], "VERIFIED")
+            # P0-B: observed assertions default to REPORTED, never auto-promoted to VERIFIED
+            self.assertEqual(rows[0]["verification_status"], "REPORTED")
             self.assertEqual(len(rows[0]["artifact_sha256"]), 64)
             store.close()
 

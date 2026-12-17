@@ -1,29 +1,26 @@
-"""World Intelligence W4: Cognitive System (Transition Predictor, Planner->Worker->Retester, Causal Verification).
+"""World Intelligence W4: Cognitive System (JEPA-style Transition Baseline, Planner->Worker->Retester, Causal Prototype, Promotion Manager).
 
 Implements W4 on top of W0-W3 without heavy ML dependencies:
-1. ActionConsequencePredictor: compact trainable residual transition model (state, action) -> predicted_next_state
-   with online MSE learning, goal-distance evaluation, and SHA-256 verified weight persistence.
-2. CausalVerifier: distinguishes observational correlation from interventional causation, checks confounder
-   stratification (backdoor adjustment), and rejects causal overclaims when intervention evidence is absent.
-3. CognitiveControlLoop (Planner -> Worker -> Independent Retester): enforces pairwise-distinct role IDs,
-   combines WorldKnowledgeStore + DualGraphMemory + DJEPACandidateScorer + ActionConsequencePredictor,
-   binds raw evidence digests, and writes every step to the append-only hash-chained world event ledger.
-4. ControlledSelfImprovementGate: promotes updated candidate weights only when per-domain scores across
-   physical/biological/social/technological domains pass anti-forgetting checks and Brier calibration;
-   otherwise executes an explicit rollback recorded in the ledger.
-
-Scientific scope & explicit boundaries:
-- `ActionConsequencePredictor` is a compact linear-residual transition prototype for structured/synthetic state
-  vectors, NOT a full visual/video neural JEPA (such as V-JEPA 2 or H-JEPA).
-- Full Gemma + JEPA multimodal evaluation requires a separate independent benchmark on real held-out tasks.
+1. ActionConsequencePredictor (P1-D: explicitly a `jepa_style_transition_baseline` — compact linear-residual
+   transition model without visual encoder/target-encoder or learned perceptual latent space).
+2. CausalVerifier (P1-E: causal verification prototype with explicit positivity checks and unverified-assumption
+   notices; separates observational correlation from backdoor-adjusted / interventional estimates).
+3. CognitiveControlLoop (P0-A: Planner -> Worker -> Independent Retester with strict separation of
+   `transition_verified` vs `goal_succeeded`; NEITHER the transition baseline NOR the outcome ranker updates
+   unless the observed transition is independently verified by Retester).
+4. ControlledSelfImprovementGate + ModelPromotionManager (P0-C: real champion snapshot -> candidate validation ->
+   independent approval -> atomic `os.replace` switch -> post-switch verification -> automatic champion restore
+   on failure, with every step logged to the append-only hash-chained event ledger).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
+from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
+import shutil
 from typing import Any, Callable
 
 from .world_intelligence import (
@@ -33,14 +30,21 @@ from .world_intelligence import (
     WorldKnowledgeStore,
     _canonical_json,
     _sha256_text,
+    validate_sha256_hex,
 )
 
 
 # =============================================================================
-# 1. JEPA-STYLE ACTION-CONDITIONED CONSEQUENCE PREDICTOR
+# 1. JEPA-STYLE TRANSITION BASELINE (LINEAR-RESIDUAL PROTOTYPE)
 # =============================================================================
 class ActionConsequencePredictor:
-    """Compact residual latent dynamics predictor: s_next_hat = s + W @ [s; a] + b."""
+    """JEPA-style transition baseline: compact linear-residual model s_next_hat = s + W @ [s; a] + b.
+
+    Explicit boundary (P1-D): this is a lightweight linear-residual transition baseline for structured
+    state vectors, NOT a full neural JEPA architecture (no encoder/target-encoder or learned visual latents).
+    """
+
+    MODEL_KIND = "jepa_style_transition_baseline"
 
     def __init__(self, state_dim: int, action_dim: int) -> None:
         if state_dim <= 0 or action_dim <= 0:
@@ -99,7 +103,8 @@ class ActionConsequencePredictor:
 
     def save(self, path: Path | str) -> str:
         core = {
-            "schema_version": "jepa-transition@v1",
+            "schema_version": "jepa-style-transition-baseline@v1",
+            "model_kind": self.MODEL_KIND,
             "state_dim": self.state_dim,
             "action_dim": self.action_dim,
             "weights": [[round(v, 6) for v in row] for row in self.weights],
@@ -116,10 +121,10 @@ class ActionConsequencePredictor:
     @classmethod
     def load(cls, path: Path | str) -> "ActionConsequencePredictor":
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        saved_sha = str(payload.get("weights_sha256", ""))
+        saved_sha = validate_sha256_hex(str(payload.get("weights_sha256", "")), label="weights_sha256")
         core = {k: v for k, v in payload.items() if k != "weights_sha256"}
         if saved_sha != _sha256_text(_canonical_json(core)):
-            raise ValueError("corrupted JEPA transition weights: SHA-256 mismatch")
+            raise ValueError("corrupted JEPA transition baseline weights: SHA-256 mismatch")
         model = cls(int(payload["state_dim"]), int(payload["action_dim"]))
         model.weights = [[float(v) for v in row] for row in payload["weights"]]
         model.bias = [float(v) for v in payload["bias"]]
@@ -128,14 +133,14 @@ class ActionConsequencePredictor:
 
 
 # =============================================================================
-# 2. CAUSAL VERIFICATION (CORRELATION VS INTERVENTION + CONFOUNDER CHECK)
+# 2. CAUSAL VERIFICATION PROTOTYPE (CORRELATION VS INTERVENTION + POSITIVITY)
 # =============================================================================
 @dataclass(frozen=True)
 class CausalSample:
     x: int  # treatment/cause indicator (0 or 1)
     y: int  # outcome indicator (0 or 1)
     z: int = 0  # observed confounder stratum
-    is_intervention: bool = False  # True only for randomized/controlled do(X) trials
+    is_intervention: bool = False  # Caller-supplied flag; randomization must still be verified externally
 
 
 @dataclass(frozen=True)
@@ -146,13 +151,19 @@ class CausalAssessment:
     adjusted_backdoor_ate: float | None
     interventional_ate: float | None
     confounding_detected: bool
+    positivity_satisfied: bool
     causal_claim_supported: bool
     recommended_status: str
     reason: str
+    evidence_scope: str = "causal_verification_prototype"
+    unverified_assumptions: tuple[str, ...] = (
+        "randomization_and_protocol_adherence_not_proven_by_boolean_flag_alone",
+        "unmeasured_confounders_outside_observed_strata_Z_cannot_be_ruled_out",
+    )
 
 
 class CausalVerifier:
-    """Separates observational correlation from backdoor-adjusted / interventional causation."""
+    """Causal verification prototype: checks positivity, backdoor adjustment, and interventional ATE."""
 
     @staticmethod
     def _mean_y(samples: list[CausalSample], x_val: int) -> float | None:
@@ -168,6 +179,7 @@ class CausalVerifier:
         effect: str,
         samples: list[CausalSample],
         min_effect: float = 0.15,
+        min_stratum_count: int = 1,
         require_intervention: bool = True,
     ) -> CausalAssessment:
         obs = [s for s in samples if not s.is_intervention]
@@ -179,30 +191,41 @@ class CausalVerifier:
             if m1 is not None and m0 is not None:
                 obs_diff = round(m1 - m0, 4)
 
-        # Backdoor adjustment over observed confounder strata Z
+        # Positivity & backdoor adjustment over observed confounder strata Z
         adj_ate: float | None = None
+        obs_positivity = False
         if obs:
             strata = sorted({s.z for s in obs})
             weighted_sum = 0.0
             total_w = 0
-            valid_strata = True
+            obs_positivity = True
             for z_val in strata:
                 sub = [s for s in obs if s.z == z_val]
-                m1, m0 = self._mean_y(sub, 1), self._mean_y(sub, 0)
-                if m1 is None or m0 is None:
-                    valid_strata = False
+                c1 = sum(1 for s in sub if s.x == 1)
+                c0 = sum(1 for s in sub if s.x == 0)
+                if c1 < min_stratum_count or c0 < min_stratum_count:
+                    obs_positivity = False
                     break
+                m1 = sum(s.y for s in sub if s.x == 1) / c1
+                m0 = sum(s.y for s in sub if s.x == 0) / c0
                 weighted_sum += len(sub) * (m1 - m0)
                 total_w += len(sub)
-            if valid_strata and total_w > 0:
+            if obs_positivity and total_w > 0:
                 adj_ate = round(weighted_sum / total_w, 4)
 
-        # Direct interventional ATE: P(Y=1 | do(X=1)) - P(Y=1 | do(X=0))
+        # Direct interventional ATE + intervention positivity check
         inter_ate: float | None = None
+        inter_positivity = False
         if inter:
-            m1, m0 = self._mean_y(inter, 1), self._mean_y(inter, 0)
-            if m1 is not None and m0 is not None:
+            ic1 = sum(1 for s in inter if s.x == 1)
+            ic0 = sum(1 for s in inter if s.x == 0)
+            if ic1 >= min_stratum_count and ic0 >= min_stratum_count:
+                inter_positivity = True
+                m1 = sum(s.y for s in inter if s.x == 1) / ic1
+                m0 = sum(s.y for s in inter if s.x == 0) / ic0
                 inter_ate = round(m1 - m0, 4)
+
+        positivity_satisfied = inter_positivity if inter else obs_positivity
 
         confounding = False
         if obs_diff is not None and adj_ate is not None and abs(obs_diff - adj_ate) >= 0.15:
@@ -210,8 +233,7 @@ class CausalVerifier:
         if obs_diff is not None and inter_ate is not None and abs(obs_diff - inter_ate) >= 0.15:
             confounding = True
 
-        # Decision policy: prevent causal overclaim from passive correlation alone
-        if inter_ate is not None:
+        if inter_ate is not None and inter_positivity:
             if inter_ate >= min_effect:
                 return CausalAssessment(
                     cause=cause,
@@ -220,6 +242,7 @@ class CausalVerifier:
                     adjusted_backdoor_ate=adj_ate,
                     interventional_ate=inter_ate,
                     confounding_detected=confounding,
+                    positivity_satisfied=True,
                     causal_claim_supported=True,
                     recommended_status="observed",
                     reason="intervention_supported_causal_effect",
@@ -231,9 +254,24 @@ class CausalVerifier:
                 adjusted_backdoor_ate=adj_ate,
                 interventional_ate=inter_ate,
                 confounding_detected=confounding,
+                positivity_satisfied=True,
                 causal_claim_supported=False,
                 recommended_status="retracted" if (obs_diff and obs_diff >= min_effect) else "inferred",
                 reason="spurious_correlation_refuted_by_intervention",
+            )
+
+        if not positivity_satisfied:
+            return CausalAssessment(
+                cause=cause,
+                effect=effect,
+                observational_diff=obs_diff,
+                adjusted_backdoor_ate=None,
+                interventional_ate=None,
+                confounding_detected=confounding,
+                positivity_satisfied=False,
+                causal_claim_supported=False,
+                recommended_status="inferred",
+                reason="positivity_violated_insufficient_treatment_control_overlap",
             )
 
         if require_intervention:
@@ -244,6 +282,7 @@ class CausalVerifier:
                 adjusted_backdoor_ate=adj_ate,
                 interventional_ate=None,
                 confounding_detected=confounding,
+                positivity_satisfied=obs_positivity,
                 causal_claim_supported=False,
                 recommended_status="inferred",
                 reason="observational_only_no_intervention_evidence",
@@ -257,6 +296,7 @@ class CausalVerifier:
             adjusted_backdoor_ate=adj_ate,
             interventional_ate=None,
             confounding_detected=confounding,
+            positivity_satisfied=obs_positivity,
             causal_claim_supported=supported,
             recommended_status="derived" if supported else "inferred",
             reason="backdoor_adjusted_effect" if supported else "insufficient_adjusted_effect",
@@ -264,7 +304,7 @@ class CausalVerifier:
 
 
 # =============================================================================
-# 3. PLANNER -> WORKER -> INDEPENDENT RETESTER COGNITIVE LOOP
+# 3. PLANNER -> WORKER -> INDEPENDENT RETESTER COGNITIVE LOOP (P0-A FIXED)
 # =============================================================================
 @dataclass(frozen=True)
 class PlannedAction:
@@ -283,6 +323,15 @@ class ExecutionOutcome:
 
 
 @dataclass(frozen=True)
+class RetesterAssessment:
+    """Explicit separation (P0-A) between transition truthfulness and task goal success."""
+
+    transition_verified: bool
+    goal_succeeded: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class CognitiveStepResult:
     task_id: str
     planner_id: str
@@ -293,13 +342,23 @@ class CognitiveStepResult:
     actual_next_state: list[float]
     prediction_error: float
     worker_reported_success: bool
+    transition_verified: bool
+    goal_succeeded: bool
+    predictor_updated: bool
+    scorer_updated: bool
     retester_verdict: str  # "ACCEPTED" | "REJECTED"
     evidence_sha256: str
     assertion_id: str
 
 
 class CognitiveControlLoop:
-    """Enforces ARTEX-inspired Planner -> Worker -> Independent Retester separation with JEPA prediction."""
+    """Enforces Planner -> Worker -> Independent Retester separation.
+
+    P0-A guarantee: NEITHER `ActionConsequencePredictor` NOR `DJEPACandidateScorer` updates
+    unless `RetesterAssessment.transition_verified` is True. Failed actions CAN train the
+    transition model ONLY when the observed transition itself is independently verified
+    (`transition_verified=True, goal_succeeded=False`).
+    """
 
     def __init__(
         self,
@@ -331,7 +390,6 @@ class CognitiveControlLoop:
         goal_state: list[float],
         candidates: list[tuple[CandidateAction, list[float]]],
     ) -> list[PlannedAction]:
-        """Planner scores each candidate by D-JEPA outcome probability minus JEPA goal distance."""
         if not candidates:
             raise ValueError("candidates must be non-empty")
         failed_hashes = self.dual_graph.failed_action_hashes(task_id)
@@ -341,7 +399,6 @@ class CognitiveControlLoop:
             pred_next = self.predictor.predict_next_state(current_state, act_vec)
             goal_dist = self.predictor.l2_distance(pred_next, goal_state)
             _, prob = self.scorer.score(cand, failed_hashes=failed_hashes)
-            # Composite utility: maximize success prob, minimize predicted distance to goal
             utility = prob - 0.35 * goal_dist
             plans.append(
                 (
@@ -367,10 +424,9 @@ class CognitiveControlLoop:
         goal_state: list[float],
         candidates: list[tuple[CandidateAction, list[float]]],
         worker_executor: Callable[[PlannedAction], ExecutionOutcome],
-        independent_retester: Callable[[PlannedAction, ExecutionOutcome], bool],
+        independent_retester: Callable[[PlannedAction, ExecutionOutcome], bool | RetesterAssessment],
         learn_online: bool = True,
     ) -> CognitiveStepResult:
-        """Execute one full Planner -> Worker -> Independent Retester cycle with evidence binding."""
         ranked_plans = self.plan(
             task_id=task_id,
             current_state=current_state,
@@ -379,53 +435,64 @@ class CognitiveControlLoop:
         )
         chosen = ranked_plans[0]
 
-        # Worker executes isolated action
         outcome = worker_executor(chosen)
         pred_err = self.predictor.l2_distance(chosen.predicted_next_state, outcome.actual_next_state)
 
-        # Independent Retester verifies independently (can reject even if Worker claims success!)
-        retest_passed = bool(independent_retester(chosen, outcome))
-        verdict = "ACCEPTED" if retest_passed else "REJECTED"
+        raw_retest = independent_retester(chosen, outcome)
+        if isinstance(raw_retest, RetesterAssessment):
+            assessment = raw_retest
+        else:
+            ok_bool = bool(raw_retest)
+            # Fail-closed default for legacy bool callbacks: False rejects both goal AND transition trust
+            assessment = RetesterAssessment(
+                transition_verified=ok_bool,
+                goal_succeeded=ok_bool,
+                reason="bool_retester_callback",
+            )
 
-        # Record in Dual-Graph Exploration Memory (bound to raw evidence SHA-256)
+        verdict = "ACCEPTED" if (assessment.transition_verified and assessment.goal_succeeded) else "REJECTED"
+
         exp_rec = self.dual_graph.record_exploration(
             task_id=task_id,
             action_repr=chosen.candidate.action_repr,
             predicted_success=chosen.predicted_success_prob,
-            actual_success=retest_passed,
+            actual_success=bool(assessment.transition_verified and assessment.goal_succeeded),
             raw_evidence=outcome.raw_evidence,
         )
 
-        # Record versioned assertion in WorldKnowledgeStore
         assertion = self.store.record(
             subject=task_id,
             predicate="last_verified_action",
             object_value=f"{chosen.candidate.action_id}:{verdict}",
             layer=layer,
-            status="observed" if retest_passed else "disputed",
-            confidence=0.95 if retest_passed else 0.20,
-            uncertainty=0.05 if retest_passed else 0.80,
+            status="observed" if assessment.transition_verified else "disputed",
+            confidence=0.95 if (assessment.transition_verified and assessment.goal_succeeded) else 0.20,
+            uncertainty=0.05 if assessment.transition_verified else 0.80,
             source=f"{self.worker_id}->{self.retester_id}",
-            method="planner_worker_retester_v1",
-            supersede_active=retest_passed,
+            method="planner_worker_retester_v2",
+            supersede_active=assessment.transition_verified,
             evidence_sha256=exp_rec.evidence_sha256,
             actor_id=self.retester_id,
         )
 
-        # Online learning: update JEPA dynamics predictor from true transition & D-JEPA from Retester verdict
-        if learn_online:
+        # P0-A: strictly gate ALL online learning on `assessment.transition_verified`
+        predictor_updated = False
+        scorer_updated = False
+        if learn_online and assessment.transition_verified:
             self.predictor.update(
                 state=current_state,
                 action=chosen.action_vector,
                 actual_next_state=outcome.actual_next_state,
             )
-            loser = ranked_plans[1].candidate if (retest_passed and len(ranked_plans) > 1) else None
+            predictor_updated = True
+            loser = ranked_plans[1].candidate if (assessment.goal_succeeded and len(ranked_plans) > 1) else None
             self.scorer.update_from_outcome(
                 winner=chosen.candidate,
                 loser=loser,
-                winner_passed=retest_passed,
+                winner_passed=assessment.goal_succeeded,
                 failed_hashes=self.dual_graph.failed_action_hashes(task_id),
             )
+            scorer_updated = True
 
         return CognitiveStepResult(
             task_id=task_id,
@@ -437,6 +504,10 @@ class CognitiveControlLoop:
             actual_next_state=list(outcome.actual_next_state),
             prediction_error=pred_err,
             worker_reported_success=outcome.worker_reported_success,
+            transition_verified=assessment.transition_verified,
+            goal_succeeded=assessment.goal_succeeded,
+            predictor_updated=predictor_updated,
+            scorer_updated=scorer_updated,
             retester_verdict=verdict,
             evidence_sha256=exp_rec.evidence_sha256,
             assertion_id=assertion.assertion_id,
@@ -444,7 +515,7 @@ class CognitiveControlLoop:
 
 
 # =============================================================================
-# 4. CONTROLLED SELF-IMPROVEMENT GATE (PER-DOMAIN ANTI-FORGETTING + ROLLBACK)
+# 4. CONTROLLED SELF-IMPROVEMENT GATE & ATOMIC MODEL PROMOTION MANAGER (P0-C)
 # =============================================================================
 @dataclass(frozen=True)
 class PromotionDecision:
@@ -483,6 +554,7 @@ class ControlledSelfImprovementGate:
         retester_approved: bool,
         weights_sha256: str,
     ) -> PromotionDecision:
+        valid_sha = validate_sha256_hex(weights_sha256, label="weights_sha256")
         regressions: list[dict[str, Any]] = []
         for dom, old_score in sorted(champion_domains.items()):
             new_score = float(candidate_domains.get(dom, 0.0))
@@ -520,7 +592,7 @@ class ControlledSelfImprovementGate:
                 "champion_brier": champion_brier,
                 "candidate_brier": candidate_brier,
                 "domain_regressions": regressions,
-                "weights_sha256": weights_sha256,
+                "weights_sha256": valid_sha,
             },
         )
         return PromotionDecision(
@@ -530,4 +602,166 @@ class ControlledSelfImprovementGate:
             candidate_brier=round(float(candidate_brier), 4),
             champion_brier=round(float(champion_brier), 4),
             ledger_event_id=ev.event_id,
+        )
+
+
+@dataclass(frozen=True)
+class PromotionExecutionResult:
+    final_status: str  # "PROMOTED" | "ROLLED_BACK"
+    reason: str
+    active_weights_sha256: str
+    champion_backup_path: Path | None
+    post_switch_verified: bool
+    ledger_event_id: str
+
+
+class ModelPromotionManager:
+    """Executive promotion layer (P0-C): champion backup -> gate -> atomic switch -> post-switch check -> rollback."""
+
+    def __init__(
+        self,
+        *,
+        registry_dir: Path | str,
+        store: WorldKnowledgeStore,
+        gate: ControlledSelfImprovementGate,
+        actor_id: str = "MODEL-PROMOTION-MANAGER",
+    ) -> None:
+        self.registry_dir = Path(registry_dir)
+        self.active_dir = self.registry_dir / "active"
+        self.champions_dir = self.registry_dir / "champions"
+        self.active_dir.mkdir(parents=True, exist_ok=True)
+        self.champions_dir.mkdir(parents=True, exist_ok=True)
+        self.active_weights_path = self.active_dir / "active_weights.json"
+        self.store = store
+        self.gate = gate
+        self.actor_id = actor_id
+
+    @staticmethod
+    def _file_sha256(path: Path) -> str:
+        return _sha256_text(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _atomic_copy(src: Path, dst: Path) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(dst.suffix + ".tmp")
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+
+    def install_initial_champion(self, weights_path: Path | str) -> str:
+        src = Path(weights_path)
+        # Validate checksum integrity before installing
+        DJEPACandidateScorer.load_weights(src)
+        self._atomic_copy(src, self.active_weights_path)
+        return self._file_sha256(self.active_weights_path)
+
+    def _backup_current_champion(self) -> tuple[Path | None, str | None]:
+        if not self.active_weights_path.exists():
+            return None, None
+        champ_sha = self._file_sha256(self.active_weights_path)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup_path = self.champions_dir / f"champion_{ts}_{champ_sha[:12]}.json"
+        self._atomic_copy(self.active_weights_path, backup_path)
+        return backup_path, champ_sha
+
+    def execute_promotion(
+        self,
+        *,
+        candidate_id: str,
+        candidate_weights_path: Path | str,
+        champion_domains: dict[str, float],
+        candidate_domains: dict[str, float],
+        champion_brier: float,
+        candidate_brier: float,
+        retester_approved: bool,
+        post_switch_verifier: Callable[[Path], bool],
+    ) -> PromotionExecutionResult:
+        cand_path = Path(candidate_weights_path)
+        # 1. Verify candidate weights integrity fail-closed before touching active champion
+        DJEPACandidateScorer.load_weights(cand_path)
+        cand_file_sha = self._file_sha256(cand_path)
+
+        # 2. Save immutable backup of current champion
+        backup_path, champ_sha = self._backup_current_champion()
+
+        # 3. Evaluate through ControlledSelfImprovementGate
+        decision = self.gate.evaluate_and_decide(
+            candidate_id=candidate_id,
+            champion_domains=champion_domains,
+            candidate_domains=candidate_domains,
+            champion_brier=champion_brier,
+            candidate_brier=candidate_brier,
+            retester_approved=retester_approved,
+            weights_sha256=cand_file_sha,
+        )
+
+        if decision.decision != "PROMOTED":
+            active_sha = self._file_sha256(self.active_weights_path) if self.active_weights_path.exists() else ("0" * 64)
+            return PromotionExecutionResult(
+                final_status="ROLLED_BACK",
+                reason=decision.reason,
+                active_weights_sha256=active_sha,
+                champion_backup_path=backup_path,
+                post_switch_verified=False,
+                ledger_event_id=decision.ledger_event_id,
+            )
+
+        # 4. Atomic switch of active weights
+        self._atomic_copy(cand_path, self.active_weights_path)
+
+        # 5. Post-switch independent verification + checksum check
+        post_ok = False
+        try:
+            DJEPACandidateScorer.load_weights(self.active_weights_path)
+            post_ok = bool(post_switch_verifier(self.active_weights_path))
+        except Exception:
+            post_ok = False
+
+        if post_ok:
+            active_sha = self._file_sha256(self.active_weights_path)
+            ev = self.store.append_event(
+                event_type="model_switch_verified",
+                actor_id=self.actor_id,
+                payload={
+                    "candidate_id": candidate_id,
+                    "active_weights_sha256": active_sha,
+                    "champion_backup": str(backup_path.name) if backup_path else None,
+                },
+            )
+            return PromotionExecutionResult(
+                final_status="PROMOTED",
+                reason="promoted_and_post_switch_verified",
+                active_weights_sha256=active_sha,
+                champion_backup_path=backup_path,
+                post_switch_verified=True,
+                ledger_event_id=ev.event_id,
+            )
+
+        # 6. Post-switch verification failed -> atomically restore champion & log rollback
+        if backup_path is not None and backup_path.exists():
+            self._atomic_copy(backup_path, self.active_weights_path)
+            restored_sha = self._file_sha256(self.active_weights_path)
+            if champ_sha is not None and restored_sha != champ_sha:
+                raise RuntimeError("champion restore checksum mismatch")
+        else:
+            if self.active_weights_path.exists():
+                self.active_weights_path.unlink()
+            restored_sha = "0" * 64
+
+        ev_rb = self.store.append_event(
+            event_type="model_switch_rolled_back",
+            actor_id=self.actor_id,
+            payload={
+                "candidate_id": candidate_id,
+                "reason": "post_switch_verification_failed",
+                "restored_champion_sha256": restored_sha,
+                "champion_backup": str(backup_path.name) if backup_path else None,
+            },
+        )
+        return PromotionExecutionResult(
+            final_status="ROLLED_BACK",
+            reason="post_switch_verification_failed",
+            active_weights_sha256=restored_sha,
+            champion_backup_path=backup_path,
+            post_switch_verified=False,
+            ledger_event_id=ev_rb.event_id,
         )
