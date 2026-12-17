@@ -936,6 +936,93 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertTrue(rec_store.verify_integrity()[0])
             rec_store.close()
 
+    def test_p0_c_recovery_guard_releases_after_sigkill_and_allows_recovery(self) -> None:
+        import time
+
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "recovery_guard_world.sqlite"
+            reg_dir = root / "recovery_guard_reg"
+            marker = root / "recovery_guard_held.flag"
+
+            store = WorldKnowledgeStore(db_path=db_path)
+            mgr = ModelPromotionManager(
+                registry_dir=reg_dir, store=store, gate=ControlledSelfImprovementGate(store)
+            )
+            champ = root / "champion.json"
+            candidate = root / "candidate.json"
+            DJEPACandidateScorer(weights={"grounded": 0.25}, bias=-0.1).save_weights(champ)
+            DJEPACandidateScorer(weights={"grounded": 0.95}, bias=0.4).save_weights(candidate)
+            champion_sha = mgr.install_initial_champion(champ)
+            backup_path, _ = mgr._backup_current_champion()
+            self.assertIsNotNone(backup_path)
+
+            # Reproduce a hard-killed promotion: candidate is active, intent and dead owner lock remain.
+            mgr._atomic_copy(candidate, mgr.active_weights_path)
+            mgr.lock_path.write_text(
+                json.dumps({"pid": 99999999, "owner_token": "dead_promotion_owner"}),
+                encoding="utf-8",
+            )
+            mgr._write_intent_atomic(
+                {
+                    "pid": 99999999,
+                    "owner_token": "dead_promotion_owner",
+                    "candidate_id": "candidate_interrupted",
+                    "champion_backup": str(backup_path),
+                    "champion_sha256": champion_sha,
+                    "state": "SWITCHING",
+                }
+            )
+            store.close()
+
+            # A separate process acquires the recovery guard and is then forcibly killed.
+            guard_child = (
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from scientific_center import WorldKnowledgeStore, ControlledSelfImprovementGate, ModelPromotionManager\n"
+                "store = WorldKnowledgeStore(db_path=Path(sys.argv[2]))\n"
+                "mgr = ModelPromotionManager(registry_dir=Path(sys.argv[3]), store=store, gate=ControlledSelfImprovementGate(store))\n"
+                "fd = mgr._acquire_recovery_guard()\n"
+                "assert fd is not None, 'child could not acquire recovery guard'\n"
+                "Path(sys.argv[4]).write_text('held', encoding='utf-8')\n"
+                "time.sleep(60)\n"
+            )
+            proc = subprocess.Popen(
+                [sys.executable, "-c", guard_child, str(repo_root), str(db_path), str(reg_dir), str(marker)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            deadline = time.monotonic() + 10.0
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), "child did not acquire the recovery guard")
+            proc.kill()
+            out, err = proc.communicate(timeout=10)
+            self.assertNotEqual(proc.returncode, 0, f"child unexpectedly exited normally: {out} {err}")
+
+            # The persistent guard file remains, but its OS advisory lock is released by process death.
+            self.assertTrue((reg_dir / ".promotion.recovery.lock").exists())
+            rec_store = WorldKnowledgeStore(db_path=db_path)
+            rec_mgr = ModelPromotionManager(
+                registry_dir=reg_dir, store=rec_store, gate=ControlledSelfImprovementGate(rec_store)
+            )
+            rec_info = rec_mgr.recover_if_needed(lock_timeout_s=3.0)
+            self.assertIsNotNone(rec_info)
+            self.assertTrue(rec_info["recovered"])
+            self.assertEqual(rec_info["restored_champion_sha256"], champion_sha)
+            self.assertEqual(rec_mgr._file_sha256(rec_mgr.active_weights_path), champion_sha)
+            self.assertFalse(rec_mgr.lock_path.exists())
+            self.assertFalse(rec_mgr.intent_path.exists())
+
+            event_types = [event.event_type for event in rec_store.read_events()]
+            self.assertEqual(event_types.count("stale_promotion_lock_recovered"), 1)
+            self.assertEqual(event_types.count("crashed_promotion_auto_rolled_back"), 1)
+            self.assertTrue(rec_store.verify_integrity()[0])
+            rec_store.close()
+
     def test_p0_b_ed25519_rfc8032_official_test_vector(self) -> None:
         # RFC 8032 Section 7.1 TEST 1 (empty message)
         seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
