@@ -1,6 +1,8 @@
 """Comprehensive tests for World Intelligence W2 (Outcome Training), W3 (Persistent Memory & UPKB SQL Bridge), and W4 (Cognitive System)."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import copy
 import json
 from pathlib import Path
 import sqlite3
@@ -20,9 +22,14 @@ from scientific_center import (
     OutcomeEpisode,
     UPKBSQLBridge,
     WorldKnowledgeStore,
+    build_task_evidence_payload,
+    canonical_w1_dataset_sha256,
+    run_multi_seed_w1_suite,
     run_w2_outcome_training_experiment,
+    run_world_cognition_w1_benchmark,
     verify_no_split_leakage,
 )
+from scientific_center.world_intelligence import _generate_seeded_w1_cases
 
 
 class WorldIntelligenceW2Tests(unittest.TestCase):
@@ -333,6 +340,169 @@ class WorldIntelligenceW4Tests(unittest.TestCase):
         self.assertTrue(chain_ok)
         store.close()
         dual.close()
+
+
+class WorldIntelligenceHardeningTests(unittest.TestCase):
+    def test_w1_full_dataset_sha256_detects_any_mutation(self) -> None:
+        base = _generate_seeded_w1_cases(seed=42, cases_per_domain=3)
+        base_sha = base["dataset_sha256"]
+        self.assertEqual(base_sha, canonical_w1_dataset_sha256(base))
+
+        # 1. Mutate a training feature vector
+        m_train = copy.deepcopy(base)
+        m_train["train_tech"][0]["winner"].features["grounded"] = 0.001
+        self.assertNotEqual(canonical_w1_dataset_sha256(m_train), base_sha)
+
+        # 2. Mutate a test feature vector
+        m_test = copy.deepcopy(base)
+        m_test["test_tech"][0]["candidates"][0].features["low_risk"] = 0.002
+        self.assertNotEqual(canonical_w1_dataset_sha256(m_test), base_sha)
+
+        # 3. Swap candidate order in test episode
+        m_order = copy.deepcopy(base)
+        m_order["test_tech"][0]["candidates"].reverse()
+        self.assertNotEqual(canonical_w1_dataset_sha256(m_order), base_sha)
+
+        # 4. Flip a ground-truth label
+        m_label = copy.deepcopy(base)
+        first_key = next(iter(m_label["test_tech"][0]["ground_truth"].keys()))
+        m_label["test_tech"][0]["ground_truth"][first_key] = not m_label["test_tech"][0]["ground_truth"][first_key]
+        self.assertNotEqual(canonical_w1_dataset_sha256(m_label), base_sha)
+
+    def test_w3_concurrent_sqlite_writes_preserve_ids_and_hash_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "concurrent_world.sqlite"
+            # Pre-initialize schema once before parallel workers start
+            init_store = WorldKnowledgeStore(db_path=db)
+            init_store.close()
+
+            def _worker(worker_idx: int) -> list[str]:
+                store = WorldKnowledgeStore(db_path=db)
+                ids: list[str] = []
+                for step in range(10):
+                    a = store.record(
+                        subject=f"entity_{worker_idx}_{step}",
+                        predicate="state",
+                        object_value=f"val_{step}",
+                        layer="technological",
+                        status="observed",
+                        raw_evidence=f"worker_{worker_idx}_step_{step}",
+                        actor_id=f"WORKER-{worker_idx}",
+                    )
+                    ids.append(a.assertion_id)
+                store.close()
+                return ids
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(_worker, range(4)))
+
+            all_ids = [aid for group in results for aid in group]
+            self.assertEqual(len(all_ids), 40)
+            self.assertEqual(len(set(all_ids)), 40)
+
+            reopened = WorldKnowledgeStore(db_path=db)
+            self.assertEqual(len(reopened.query(include_retracted=True)), 40)
+            self.assertEqual(len(reopened.read_events()), 40)
+            chain_ok, head_hash = reopened.verify_event_chain()
+            self.assertTrue(chain_ok)
+            self.assertEqual(len(head_hash), 64)
+            reopened.close()
+
+    def test_w2_noise_robustness_under_contradictory_outcomes(self) -> None:
+        # 10 training pairs: 8 clean + 2 contradictory/inverted (20% label noise)
+        train_eps: list[OutcomeEpisode] = []
+        for i in range(10):
+            good = CandidateAction(f"tw_{i}", f"tr_good_{i}", {"grounded": 0.92, "low_risk": 0.88, "reversibility": 0.9})
+            bad = CandidateAction(f"tl_{i}", f"tr_bad_{i}", {"grounded": 0.18, "low_risk": 0.22, "reversibility": 0.2})
+            if i < 8:
+                train_eps.append(OutcomeEpisode(task_id=f"nt_{i}", winner=good, loser=bad, winner_passed=True))
+            else:
+                # Contradictory noisy outcome: bad mistakenly recorded as winner
+                train_eps.append(OutcomeEpisode(task_id=f"nt_{i}", winner=bad, loser=good, winner_passed=True))
+
+        eval_eps = [
+            OutcomeEpisode(
+                task_id=f"ne_{i}",
+                winner=CandidateAction(f"ew_{i}", f"ev_good_{i}", {"grounded": 0.9, "low_risk": 0.85, "reversibility": 0.9}),
+                loser=CandidateAction(f"el_{i}", f"ev_bad_{i}", {"grounded": 0.2, "low_risk": 0.2, "reversibility": 0.2}),
+                winner_passed=True,
+            )
+            for i in range(5)
+        ]
+
+        rep = run_w2_outcome_training_experiment(train_eps, eval_eps, epochs=8, lr=0.2)
+        self.assertTrue(rep.leakage_free)
+        self.assertTrue(rep.beats_baseline)
+        self.assertEqual(rep.trained_pairwise_accuracy, 1.0)
+        self.assertLess(rep.trained_brier_score, rep.baseline_brier_score)
+
+    def test_w1_multi_seed_suite_and_task_evidence_v2_payload(self) -> None:
+        suite = run_multi_seed_w1_suite(seeds=(7, 42, 99, 2026), cases_per_domain=3)
+        self.assertTrue(suite["all_passed"])
+        self.assertTrue(suite["all_datasets_distinct"])
+        self.assertEqual(len(suite["per_seed"]), 4)
+        self.assertLess(suite["mean_brier_score"], 0.20)
+
+        w1_rep = run_world_cognition_w1_benchmark(seed=42, cases_per_domain=3)
+        ev_bundle = build_task_evidence_payload(
+            task_id="TASK-W1-42",
+            project_id="UNIVERSAL_AI_FACTORY",
+            verifier_id="INDEPENDENT-VERIFIER-1",
+            w1_report=w1_rep,
+            ledger_head_hash="c" * 64,
+        )
+        self.assertEqual(ev_bundle["overall_status"], "VERIFIED")
+        self.assertEqual(len(ev_bundle["evidence_bundle_sha256"]), 64)
+        self.assertIn("Synthetic W1/W2", ev_bundle["scientific_scope_notice"])
+
+    def test_w3_sql_migration_0006_applies_cleanly_with_fk_and_append_only_triggers(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        mig_path = repo_root / "UPKB" / "SQL" / "migrations" / "0006_world_intelligence_tables.sql"
+        self.assertTrue(mig_path.exists())
+        mig_sql = mig_path.read_text(encoding="utf-8")
+
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("PRAGMA foreign_keys = ON;")
+            # Minimal parent `projects` table matching PR #60 `0001_initial_core.sql`
+            conn.execute(
+                """
+                CREATE TABLE projects (
+                    project_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.executescript(mig_sql)
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute(
+                "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES ('UNIVERSAL_AI_FACTORY', 'UAF', '2026-12-17', '2026-12-17')"
+            )
+            # Valid insert succeeds
+            conn.execute(
+                """
+                INSERT INTO world_events(event_id, project_id, event_type, actor_id, occurred_at, payload_json, previous_hash, event_hash)
+                VALUES ('WE-000001', 'UNIVERSAL_AI_FACTORY', 'test', 'VERIFIER', '2026-12-17T00:00:00Z', '{}', ?, ?)
+                """,
+                ("0" * 64, "a" * 64),
+            )
+            # FK rejects unknown project
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    """
+                    INSERT INTO asset_nodes(project_id, asset_key, asset_type, attributes_json, updated_at)
+                    VALUES ('UNKNOWN_PROJECT', 'k1', 'model', '{}', '2026-12-17')
+                    """
+                )
+            # Append-only trigger blocks UPDATE and DELETE
+            with self.assertRaises(sqlite3.DatabaseError):
+                conn.execute("UPDATE world_events SET actor_id = 'BAD' WHERE event_id = 'WE-000001'")
+            with self.assertRaises(sqlite3.DatabaseError):
+                conn.execute("DELETE FROM world_events WHERE event_id = 'WE-000001'")
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

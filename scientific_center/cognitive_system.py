@@ -1,7 +1,7 @@
-"""World Intelligence W4: Cognitive System (JEPA Action Predictor, Planner->Worker->Retester, Causal Verification).
+"""World Intelligence W4: Cognitive System (Transition Predictor, Planner->Worker->Retester, Causal Verification).
 
 Implements W4 on top of W0-W3 without heavy ML dependencies:
-1. ActionConsequencePredictor: trainable residual latent transition model (state, action) -> predicted_next_state
+1. ActionConsequencePredictor: compact trainable residual transition model (state, action) -> predicted_next_state
    with online MSE learning, goal-distance evaluation, and SHA-256 verified weight persistence.
 2. CausalVerifier: distinguishes observational correlation from interventional causation, checks confounder
    stratification (backdoor adjustment), and rejects causal overclaims when intervention evidence is absent.
@@ -11,6 +11,11 @@ Implements W4 on top of W0-W3 without heavy ML dependencies:
 4. ControlledSelfImprovementGate: promotes updated candidate weights only when per-domain scores across
    physical/biological/social/technological domains pass anti-forgetting checks and Brier calibration;
    otherwise executes an explicit rollback recorded in the ledger.
+
+Scientific scope & explicit boundaries:
+- `ActionConsequencePredictor` is a compact linear-residual transition prototype for structured/synthetic state
+  vectors, NOT a full visual/video neural JEPA (such as V-JEPA 2 or H-JEPA).
+- Full Gemma + JEPA multimodal evaluation requires a separate independent benchmark on real held-out tasks.
 """
 from __future__ import annotations
 

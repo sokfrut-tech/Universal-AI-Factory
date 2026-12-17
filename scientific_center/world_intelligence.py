@@ -1,15 +1,23 @@
-"""World Intelligence W0/W1/W2/W3: Epistemic Store, UPKB SQL Bridge, Trainable D-JEPA, and Seeded Benchmarks.
+"""World Intelligence W0/W1/W2/W3: Epistemic Store, UPKB SQL Bridge, Outcome Ranker, and Seeded Benchmarks.
 
 Implements:
 - W0: Typed WorldAssertion contracts (8 layers, 8 statuses, 4 epistemic knowledge categories) + Dual-Graph memory.
-- W1: Seed-controlled benchmark evaluating external agents with non-circular Brier calibration.
-- W2: Real outcome-based D-JEPA training (pairwise Bradley-Terry + logistic calibration), persistent
-      SHA-256 verified weight serialization, strict train/eval split leakage guard, and comparison
-      against a uniform baseline ranker.
-- W3: Long-term world memory with append-only hash-chained SQLite event ledger (protected by SQLite
-      no-update/no-delete triggers), explicit assertion versioning, SHA-256 evidence binding, full
-      restart recovery, strict separation of facts/hypotheses/predictions/normative rules, and an
-      allowlisted UPKB SQL Core (PR #60) compatibility bridge.
+- W1: Seed-controlled synthetic contract benchmark evaluating external agents with non-circular Brier calibration
+      and full canonical SHA-256 dataset fingerprinting.
+- W2: Real outcome-based ranker training (pairwise Bradley-Terry + logistic calibration), persistent
+      SHA-256 verified weight serialization, strict train/eval split leakage guard, noise-robustness checks,
+      and comparison against a uniform baseline ranker.
+- W3: Long-term world memory with BEGIN IMMEDIATE serialized SQLite transactions, append-only hash-chained
+      event ledger (protected by SQLite no-update/no-delete triggers), explicit assertion versioning,
+      SHA-256 evidence binding, full restart recovery, strict separation of facts/hypotheses/predictions/
+      normative rules, and an allowlisted UPKB SQL Core (PR #60) compatibility bridge.
+
+Scientific scope & explicit boundaries:
+- `DJEPACandidateScorer` is a compact trainable outcome ranker (pairwise Bradley-Terry + logistic calibration);
+  it is NOT a full neural JEPA model with learned visual/perceptual representation spaces.
+- `run_world_cognition_w1_benchmark` evaluates synthetic deterministic contract scenarios (belief revision,
+  abstention, contradiction handling, held-out action calibration); it does NOT measure real-world Gemma
+  multimodal cognition or replace an independent Gemma + JEPA benchmark.
 """
 from __future__ import annotations
 
@@ -22,6 +30,7 @@ import math
 from pathlib import Path
 import random
 import sqlite3
+import time
 from typing import Any, Protocol
 
 GENESIS_HASH = "0" * 64
@@ -155,22 +164,50 @@ class WorldKnowledgeStore:
         if not self._is_memory:
             Path(self._db_target).parent.mkdir(parents=True, exist_ok=True)
         else:
-            self._mem_conn = sqlite3.connect(":memory:")
+            self._mem_conn = sqlite3.connect(":memory:", isolation_level=None)
             self._mem_conn.row_factory = sqlite3.Row
         self._init_db()
 
     @contextlib.contextmanager
-    def _session(self):
+    def _session(self, *, write: bool = False):
         if self._mem_conn is not None:
-            with self._mem_conn:
+            if write:
+                self._mem_conn.execute("BEGIN IMMEDIATE")
+                try:
+                    yield self._mem_conn
+                    self._mem_conn.execute("COMMIT")
+                except Exception:
+                    if self._mem_conn.in_transaction:
+                        self._mem_conn.execute("ROLLBACK")
+                    raise
+            else:
                 yield self._mem_conn
             return
-        conn = sqlite3.connect(self._db_target, timeout=15)
+
+        conn = sqlite3.connect(self._db_target, timeout=15, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA busy_timeout = 15000;")
         try:
-            with conn:
+            if write:
+                for attempt in range(25):
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                            raise
+                        if attempt == 24:
+                            raise
+                        time.sleep(0.01 * (attempt + 1))
+                try:
+                    yield conn
+                    conn.execute("COMMIT")
+                except Exception:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+            else:
                 yield conn
         finally:
             conn.close()
@@ -181,11 +218,17 @@ class WorldKnowledgeStore:
             self._mem_conn = None
 
     def _init_db(self) -> None:
-        with self._session() as conn:
-            conn.executescript(
+        if not self._is_memory:
+            conn = sqlite3.connect(self._db_target, timeout=15)
+            try:
+                conn.execute("PRAGMA busy_timeout = 15000;")
+                conn.execute("PRAGMA journal_mode = WAL;")
+            finally:
+                conn.close()
+        with self._session(write=True) as conn:
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute(
                 """
-                PRAGMA foreign_keys = ON;
-
                 CREATE TABLE IF NOT EXISTS world_assertions (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
                     assertion_id TEXT NOT NULL UNIQUE,
@@ -204,11 +247,14 @@ class WorldKnowledgeStore:
                     observed_time TEXT NOT NULL,
                     superseded_by TEXT DEFAULT NULL,
                     evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64)
-                );
-                CREATE INDEX IF NOT EXISTS idx_wa_subj_pred ON world_assertions(subject, predicate);
-                CREATE INDEX IF NOT EXISTS idx_wa_status ON world_assertions(status);
-                CREATE INDEX IF NOT EXISTS idx_wa_category ON world_assertions(knowledge_category);
-
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_subj_pred ON world_assertions(subject, predicate)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_status ON world_assertions(status)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_category ON world_assertions(knowledge_category)")
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS world_events (
                     sequence_no INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_id TEXT NOT NULL UNIQUE,
@@ -218,17 +264,23 @@ class WorldKnowledgeStore:
                     payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
                     previous_hash TEXT NOT NULL CHECK(length(previous_hash) = 64),
                     event_hash TEXT NOT NULL CHECK(length(event_hash) = 64)
-                );
-
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TRIGGER IF NOT EXISTS world_events_no_update
                 BEFORE UPDATE ON world_events BEGIN
                     SELECT RAISE(ABORT, 'world_events are append-only');
-                END;
-
+                END
+                """
+            )
+            conn.execute(
+                """
                 CREATE TRIGGER IF NOT EXISTS world_events_no_delete
                 BEFORE DELETE ON world_events BEGIN
                     SELECT RAISE(ABORT, 'world_events are append-only');
-                END;
+                END
                 """
             )
 
@@ -304,7 +356,7 @@ class WorldKnowledgeStore:
     def append_event(self, *, event_type: str, actor_id: str, payload: dict[str, Any]) -> WorldEvent:
         """Append an external audit/cognitive event to the hash-chained ledger."""
         now = _utc_now_iso()
-        with self._session() as conn:
+        with self._session(write=True) as conn:
             return self._append_event_tx(
                 conn,
                 event_type=event_type.strip(),
@@ -401,7 +453,7 @@ class WorldKnowledgeStore:
         else:
             ev_digest = _sha256_text(f"{source.strip()}|{subj}|{pred}|{obj_val}|{ot}")
 
-        with self._session() as conn:
+        with self._session(write=True) as conn:
             next_seq = int(conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM world_assertions").fetchone()[0])
             new_id = f"WA-{next_seq:06d}"
             prev_ver = int(
@@ -835,21 +887,48 @@ class DualGraphMemory:
         if not self._is_memory:
             Path(self._db_target).parent.mkdir(parents=True, exist_ok=True)
         else:
-            self._mem_conn = sqlite3.connect(":memory:")
+            self._mem_conn = sqlite3.connect(":memory:", isolation_level=None)
             self._mem_conn.row_factory = sqlite3.Row
         self._init_db()
 
     @contextlib.contextmanager
-    def _session(self):
+    def _session(self, *, write: bool = False):
         if self._mem_conn is not None:
-            with self._mem_conn:
+            if write:
+                self._mem_conn.execute("BEGIN IMMEDIATE")
+                try:
+                    yield self._mem_conn
+                    self._mem_conn.execute("COMMIT")
+                except Exception:
+                    if self._mem_conn.in_transaction:
+                        self._mem_conn.execute("ROLLBACK")
+                    raise
+            else:
                 yield self._mem_conn
             return
-        conn = sqlite3.connect(self._db_target, timeout=15)
+        conn = sqlite3.connect(self._db_target, timeout=15, isolation_level=None)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA busy_timeout = 15000;")
         try:
-            with conn:
+            if write:
+                for attempt in range(25):
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                            raise
+                        if attempt == 24:
+                            raise
+                        time.sleep(0.01 * (attempt + 1))
+                try:
+                    yield conn
+                    conn.execute("COMMIT")
+                except Exception:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+            else:
                 yield conn
         finally:
             conn.close()
@@ -860,14 +939,25 @@ class DualGraphMemory:
             self._mem_conn = None
 
     def _init_db(self) -> None:
-        with self._session() as conn:
-            conn.executescript(
+        if not self._is_memory:
+            conn = sqlite3.connect(self._db_target, timeout=15)
+            try:
+                conn.execute("PRAGMA busy_timeout = 15000;")
+                conn.execute("PRAGMA journal_mode = WAL;")
+            finally:
+                conn.close()
+        with self._session(write=True) as conn:
+            conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS asset_nodes (
                     asset_key TEXT PRIMARY KEY,
                     asset_type TEXT NOT NULL,
                     attributes_json TEXT NOT NULL
-                );
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS exploration_edges (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL,
@@ -875,14 +965,14 @@ class DualGraphMemory:
                     predicted_success REAL NOT NULL,
                     actual_success INTEGER NOT NULL,
                     evidence_sha256 TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_exp_task ON exploration_edges(task_id);
+                )
                 """
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_task ON exploration_edges(task_id)")
 
     def upsert_asset(self, asset_key: str, asset_type: str, attributes: dict[str, Any]) -> None:
         attrs_json = json.dumps(attributes, sort_keys=True, ensure_ascii=False)
-        with self._session() as conn:
+        with self._session(write=True) as conn:
             conn.execute(
                 """
                 INSERT INTO asset_nodes(asset_key, asset_type, attributes_json)
@@ -917,7 +1007,7 @@ class DualGraphMemory:
         action_hash = action_fingerprint(action_repr)
         ev_hash = _sha256_text(raw_evidence)
         pred = round(max(0.0, min(1.0, float(predicted_success))), 4)
-        with self._session() as conn:
+        with self._session(write=True) as conn:
             conn.execute(
                 """
                 INSERT INTO exploration_edges(task_id, action_hash, predicted_success, actual_success, evidence_sha256)
@@ -1407,24 +1497,51 @@ def _generate_seeded_w1_cases(seed: int, cases_per_domain: int = 3) -> dict[str,
     train_tech = [_make_tech_episode("train", i) for i in range(max(4, cases_per_domain * 2))]
     test_tech = [_make_tech_episode("heldout", i) for i in range(cases_per_domain)]
 
-    ds_fingerprint = json.dumps(
-        {
-            "seed": seed,
-            "physical": physical_cases,
-            "biological": biological_cases,
-            "social": social_cases,
-            "test_ids": [sorted(e["ground_truth"].keys()) for e in test_tech],
-        },
-        sort_keys=True,
-    )
-    return {
+    dataset: dict[str, Any] = {
+        "seed": seed,
+        "cases_per_domain": cases_per_domain,
         "physical": physical_cases,
         "biological": biological_cases,
         "social": social_cases,
         "train_tech": train_tech,
         "test_tech": test_tech,
-        "dataset_sha256": _sha256_text(ds_fingerprint),
     }
+    dataset["dataset_sha256"] = canonical_w1_dataset_sha256(dataset)
+    return dataset
+
+
+def _serialize_candidate(cand: CandidateAction) -> dict[str, Any]:
+    return {
+        "action_id": cand.action_id,
+        "action_repr": cand.action_repr,
+        "features": {k: float(v) for k, v in sorted(cand.features.items())},
+    }
+
+
+def _serialize_tech_episode(ep: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "task_id": ep["task_id"],
+        "failed_repr": ep["failed_repr"],
+        # Preserve exact candidate ordering in the canonical hash!
+        "candidates": [_serialize_candidate(c) for c in ep["candidates"]],
+        "ground_truth": {k: bool(v) for k, v in sorted(ep["ground_truth"].items())},
+        "winner": _serialize_candidate(ep["winner"]),
+        "loser": _serialize_candidate(ep["loser"]),
+    }
+
+
+def canonical_w1_dataset_sha256(dataset: dict[str, Any]) -> str:
+    """Full canonical SHA-256 fingerprint covering every train/test pair, feature vector, candidate order, and label."""
+    canonical_payload = {
+        "seed": dataset["seed"],
+        "cases_per_domain": dataset["cases_per_domain"],
+        "physical": dataset["physical"],
+        "biological": dataset["biological"],
+        "social": dataset["social"],
+        "train_tech": [_serialize_tech_episode(ep) for ep in dataset["train_tech"]],
+        "test_tech": [_serialize_tech_episode(ep) for ep in dataset["test_tech"]],
+    }
+    return _sha256_text(_canonical_json(canonical_payload))
 
 
 def run_world_cognition_w1_benchmark(
@@ -1595,3 +1712,105 @@ def run_world_cognition_w1_benchmark(
         report_sha256=report_sha,
         training_loss_curve=tuple(loss_curve),
     )
+
+
+def run_multi_seed_w1_suite(
+    seeds: tuple[int, ...] = (7, 42, 99, 2026),
+    *,
+    cases_per_domain: int = 3,
+) -> dict[str, Any]:
+    """Run W1 synthetic contract benchmark across multiple independent seeds with per-seed & per-domain reporting."""
+    if not seeds:
+        raise ValueError("seeds must be non-empty")
+    per_seed: list[dict[str, Any]] = []
+    dataset_hashes: set[str] = set()
+    for s in seeds:
+        rep = run_world_cognition_w1_benchmark(seed=s, cases_per_domain=cases_per_domain)
+        dataset_hashes.add(rep.dataset_sha256)
+        per_seed.append(
+            {
+                "seed": rep.seed,
+                "passed": rep.passed,
+                "domain_scores": rep.domain_scores,
+                "brier_score": rep.brier_score,
+                "dataset_sha256": rep.dataset_sha256,
+                "report_sha256": rep.report_sha256,
+            }
+        )
+    all_passed = all(item["passed"] for item in per_seed)
+    all_distinct = len(dataset_hashes) == len(set(seeds))
+    suite_sha = _sha256_text(_canonical_json(per_seed))
+    return {
+        "scope": "synthetic_w1_contract_suite",
+        "seeds": list(seeds),
+        "all_passed": all_passed,
+        "all_datasets_distinct": all_distinct,
+        "mean_brier_score": round(sum(i["brier_score"] for i in per_seed) / len(per_seed), 4),
+        "per_seed": per_seed,
+        "suite_sha256": suite_sha,
+    }
+
+
+def build_task_evidence_payload(
+    *,
+    task_id: str,
+    project_id: str,
+    verifier_id: str,
+    w1_report: W1BenchmarkReport | None = None,
+    w2_report: W2TrainingReport | None = None,
+    ledger_head_hash: str | None = None,
+) -> dict[str, Any]:
+    """Build a Task Evidence v2-ready verification payload linking W1/W2 digests and ledger head."""
+    checks: list[dict[str, Any]] = []
+    artifacts: dict[str, str] = {}
+    overall_passed = True
+
+    if w1_report is not None:
+        checks.append(
+            {
+                "check_id": f"w1_synthetic_seed_{w1_report.seed}",
+                "passed": w1_report.passed,
+                "domain_scores": w1_report.domain_scores,
+                "brier_score": w1_report.brier_score,
+                "dataset_sha256": w1_report.dataset_sha256,
+                "report_sha256": w1_report.report_sha256,
+            }
+        )
+        artifacts["w1_dataset_sha256"] = w1_report.dataset_sha256
+        artifacts["w1_report_sha256"] = w1_report.report_sha256
+        overall_passed = overall_passed and w1_report.passed
+
+    if w2_report is not None:
+        checks.append(
+            {
+                "check_id": "w2_outcome_ranker_training",
+                "passed": w2_report.leakage_free and w2_report.beats_baseline,
+                "leakage_free": w2_report.leakage_free,
+                "beats_baseline": w2_report.beats_baseline,
+                "trained_pairwise_accuracy": w2_report.trained_pairwise_accuracy,
+                "baseline_pairwise_accuracy": w2_report.baseline_pairwise_accuracy,
+                "trained_brier_score": w2_report.trained_brier_score,
+                "baseline_brier_score": w2_report.baseline_brier_score,
+            }
+        )
+        if w2_report.weights_sha256:
+            artifacts["w2_weights_sha256"] = w2_report.weights_sha256
+        overall_passed = overall_passed and w2_report.leakage_free and w2_report.beats_baseline
+
+    if ledger_head_hash is not None:
+        artifacts["world_ledger_head_sha256"] = ledger_head_hash
+
+    body = {
+        "schema_version": "world-intelligence-task-evidence@v2-compatible",
+        "task_id": task_id,
+        "project_id": project_id,
+        "verifier_id": verifier_id,
+        "scientific_scope_notice": (
+            "Synthetic W1/W2 verification evidence only; does not establish full neural JEPA "
+            "or real-world Gemma multimodal cognition."
+        ),
+        "overall_status": "VERIFIED" if overall_passed and bool(checks) else "FAILED",
+        "checks": checks,
+        "artifacts": artifacts,
+    }
+    return {**body, "evidence_bundle_sha256": _sha256_text(_canonical_json(body))}
