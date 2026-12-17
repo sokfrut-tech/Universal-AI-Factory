@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -968,6 +969,61 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 mgr._publish_promotion_lock_atomically(b'{"owner_token":"intruder"}')
             self.assertEqual(json.loads(mgr.lock_path.read_text(encoding="utf-8"))["owner_token"], "atomic-owner")
             mgr.lock_path.unlink()
+            store.close()
+
+    def test_p0_c_sigkill_during_lock_staging_leaves_no_partial_final_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            registry = root / "staging_registry"
+            marker = root / "staging_ready.flag"
+            script = r"""
+import os
+import sys
+import time
+from pathlib import Path
+from unittest.mock import patch
+from scientific_center import ControlledSelfImprovementGate, ModelPromotionManager, WorldKnowledgeStore
+
+root = Path(sys.argv[1])
+store = WorldKnowledgeStore(db_path=root / "staging_world.sqlite")
+mgr = ModelPromotionManager(
+    registry_dir=root / "staging_registry",
+    store=store,
+    gate=ControlledSelfImprovementGate(store),
+)
+def pause_before_publish(src, dst):
+    (root / "staging_ready.flag").write_text("staged", encoding="utf-8")
+    while True:
+        time.sleep(1)
+with patch("os.link", side_effect=pause_before_publish):
+    mgr._publish_promotion_lock_atomically(b'{"pid":123,"owner_token":"never-published"}')
+"""
+            child = subprocess.Popen([sys.executable, "-c", script, str(root)])
+            try:
+                deadline = time.monotonic() + 10.0
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "child did not reach the pre-publication crash point")
+            finally:
+                child.kill()
+                child.wait(timeout=10.0)
+
+            final_lock = registry / ".promotion.lock"
+            self.assertFalse(final_lock.exists(), "SIGKILL before atomic link must not expose a partial lock")
+            self.assertTrue(list(registry.glob(".promotion.lock.*.tmp")), "staged temp file should be harmlessly orphaned")
+
+            store = WorldKnowledgeStore(db_path=root / "staging_world.sqlite")
+            mgr = ModelPromotionManager(
+                registry_dir=registry,
+                store=store,
+                gate=ControlledSelfImprovementGate(store),
+            )
+            with mgr._promotion_lock(timeout_s=2.0):
+                self.assertTrue(final_lock.exists())
+                payload = json.loads(final_lock.read_text(encoding="utf-8"))
+                self.assertTrue(payload.get("owner_token"))
+                self.assertEqual(payload.get("pid"), os.getpid())
+            self.assertFalse(final_lock.exists())
             store.close()
 
     def test_p0_c_malformed_promotion_lock_recovery_is_ttl_bounded(self) -> None:
