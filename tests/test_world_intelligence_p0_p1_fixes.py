@@ -1178,13 +1178,16 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 "UNVERIFIED",
             )
 
-            with sqlite3.connect(db_path) as conn:
+            conn = sqlite3.connect(db_path)
+            try:
                 applied = conn.execute(
                     "SELECT version FROM schema_migrations ORDER BY version"
                 ).fetchall()
                 self.assertEqual([row[0] for row in applied], expected_versions)
                 self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                conn.close()
             store.close()
 
     def test_p0_b_ed25519_all_backends_reject_small_order_points(self) -> None:
