@@ -34,8 +34,13 @@ import sqlite3
 import time
 from typing import Any, Protocol
 
+from .ed25519_pure import generate_keypair as generate_ed25519_keypair
+from .ed25519_pure import sign_bytes as _ed25519_sign
+from .ed25519_pure import verify_bytes as _ed25519_verify
+
 GENESIS_HASH = "0" * 64
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_ED25519_SIG_HEX_RE = re.compile(r"^[0-9a-fA-F]{128}$")
 
 
 def validate_sha256_hex(digest: str, label: str = "sha256") -> str:
@@ -809,27 +814,55 @@ class WorldKnowledgeStore:
 
 
 # =============================================================================
-# W3: UPKB SQL CORE (PR #60) COMPATIBILITY BRIDGE + VERIFIABLE ATTESTATIONS
+# W3: UPKB SQL CORE (PR #60) COMPATIBILITY BRIDGE + ED25519 ATTESTATIONS
 # =============================================================================
 @dataclass(frozen=True)
 class VerificationAttestation:
-    """Cryptographically checkable attestation issued by a pre-registered independent verifier."""
+    """Asymmetric Ed25519 (RFC 8032) attestation signed by a pre-registered independent verifier.
+
+    The private signing seed is held exclusively by the verifier and never stored in the
+    attestation or exposed to `UPKBSQLBridge`. Verification uses ONLY the pinned 32-byte
+    Ed25519 public key stored in the `agents` registry (and optional external key pin).
+    """
 
     assertion_id: str
     verifier_agent_id: str
     verdict: str  # "VERIFIED" | "REJECTED"
     evidence_sha256: str
     checked_at: str
-    attestation_sha256: str
+    signature_hex: str
+    algorithm: str = "Ed25519"
+
+    @staticmethod
+    def canonical_message_bytes(
+        *,
+        assertion_id: str,
+        verifier_agent_id: str,
+        verdict: str,
+        evidence_sha256: str,
+        checked_at: str,
+        algorithm: str = "Ed25519",
+    ) -> bytes:
+        return _canonical_json(
+            {
+                "algorithm": algorithm,
+                "assertion_id": assertion_id,
+                "verifier_agent_id": verifier_agent_id,
+                "verdict": verdict,
+                "evidence_sha256": evidence_sha256.lower(),
+                "checked_at": checked_at,
+            }
+        ).encode("utf-8")
 
     @classmethod
-    def create(
+    def sign(
         cls,
         *,
         assertion_id: str,
         verifier_agent_id: str,
         verdict: str,
         evidence_sha256: str,
+        private_key_seed_hex: str,
         checked_at: str | None = None,
     ) -> "VerificationAttestation":
         if verdict not in ("VERIFIED", "REJECTED"):
@@ -837,48 +870,56 @@ class VerificationAttestation:
         if not assertion_id.strip() or not verifier_agent_id.strip():
             raise ValueError("assertion_id and verifier_agent_id must be non-empty")
         ev_sha = validate_sha256_hex(evidence_sha256, label="evidence_sha256")
+        seed_hex = validate_sha256_hex(private_key_seed_hex, label="private_key_seed_hex")
         ts = checked_at or _utc_now_iso()
-        digest = _sha256_text(
-            _canonical_json(
-                {
-                    "assertion_id": assertion_id.strip(),
-                    "verifier_agent_id": verifier_agent_id.strip(),
-                    "verdict": verdict,
-                    "evidence_sha256": ev_sha,
-                    "checked_at": ts,
-                }
-            )
+        msg = cls.canonical_message_bytes(
+            assertion_id=assertion_id.strip(),
+            verifier_agent_id=verifier_agent_id.strip(),
+            verdict=verdict,
+            evidence_sha256=ev_sha,
+            checked_at=ts,
+            algorithm="Ed25519",
         )
+        sig = _ed25519_sign(bytes.fromhex(seed_hex), msg).hex()
         return cls(
             assertion_id=assertion_id.strip(),
             verifier_agent_id=verifier_agent_id.strip(),
             verdict=verdict,
             evidence_sha256=ev_sha,
             checked_at=ts,
-            attestation_sha256=digest,
+            signature_hex=sig,
+            algorithm="Ed25519",
         )
 
-    def verify_digest(self) -> bool:
-        expected = _sha256_text(
-            _canonical_json(
-                {
-                    "assertion_id": self.assertion_id,
-                    "verifier_agent_id": self.verifier_agent_id,
-                    "verdict": self.verdict,
-                    "evidence_sha256": self.evidence_sha256.lower(),
-                    "checked_at": self.checked_at,
-                }
-            )
+    def verify_signature(self, pinned_public_key_hex: str) -> bool:
+        """Verify Ed25519 signature strictly against the verifier's pinned public key."""
+        if self.algorithm != "Ed25519":
+            return False
+        if not isinstance(self.signature_hex, str) or not _ED25519_SIG_HEX_RE.fullmatch(self.signature_hex):
+            return False
+        try:
+            pub_hex = validate_sha256_hex(pinned_public_key_hex, label="ed25519_public_key_hex")
+            ev_sha = validate_sha256_hex(self.evidence_sha256, label="evidence_sha256")
+        except ValueError:
+            return False
+        msg = self.canonical_message_bytes(
+            assertion_id=self.assertion_id,
+            verifier_agent_id=self.verifier_agent_id,
+            verdict=self.verdict,
+            evidence_sha256=ev_sha,
+            checked_at=self.checked_at,
+            algorithm=self.algorithm,
         )
-        return self.attestation_sha256.lower() == expected
+        return _ed25519_verify(bytes.fromhex(pub_hex), msg, bytes.fromhex(self.signature_hex))
 
 
 class UPKBSQLBridge:
     """Allowlisted bridge synchronizing WorldKnowledgeStore assertions with UPKB SQL Core (PR #60).
 
     Compatible with PR #60 `0001_initial_core.sql` tables (`projects`, `research`, `sources`,
-    `claims`, `evidence`, `entity_links`). Enforces `allowed_projects` fail-closed isolation
-    and preserves source/evidence SHA-256 provenance without creating a second authority.
+    `claims`, `evidence`, `entity_links`). Enforces `allowed_projects` fail-closed isolation,
+    verifies asymmetric Ed25519 attestations against pinned verifier public keys, and preserves
+    source/evidence SHA-256 provenance without creating a second authority.
     """
 
     _STATUS_TO_UPKB_CLAIM = {
@@ -892,11 +933,21 @@ class UPKBSQLBridge:
         "retracted": "refuted",
     }
 
-    def __init__(self, upkb_db_path: Path | str, *, allowed_projects: frozenset[str]) -> None:
+    def __init__(
+        self,
+        upkb_db_path: Path | str,
+        *,
+        allowed_projects: frozenset[str],
+        pinned_verifier_pubkeys: dict[str, str] | None = None,
+    ) -> None:
         if not allowed_projects:
             raise PermissionError("access_denied: allowed_projects must be non-empty")
         self.db_path = Path(upkb_db_path)
         self.allowed_projects = frozenset(allowed_projects)
+        self.pinned_verifier_pubkeys: dict[str, str] = {
+            k.strip(): validate_sha256_hex(v, label=f"pinned_pubkey[{k}]")
+            for k, v in (pinned_verifier_pubkeys or {}).items()
+        }
 
     def _check_project(self, project_id: str) -> None:
         if project_id not in self.allowed_projects:
@@ -1002,8 +1053,6 @@ class UPKBSQLBridge:
 
         attest_by_id: dict[str, VerificationAttestation] = {}
         for att in attestations:
-            if not att.verify_digest():
-                raise ValueError(f"tampered VerificationAttestation digest for {att.assertion_id}")
             attest_by_id[att.assertion_id] = att
 
         conn = sqlite3.connect(str(self.db_path), timeout=15)
@@ -1011,7 +1060,8 @@ class UPKBSQLBridge:
         try:
             conn.execute("PRAGMA foreign_keys = ON;")
 
-            # Fail-closed check: every verifier referenced in attestations MUST be pre-registered & trusted
+            # Fail-closed check: every verifier referenced in attestations MUST be pre-registered,
+            # trusted, have a pinned Ed25519 public key, and pass asymmetric signature verification
             if attest_by_id:
                 has_agents = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents'"
@@ -1020,7 +1070,7 @@ class UPKBSQLBridge:
                     raise PermissionError("access_denied: agents registry table is required for VERIFIED attestations")
                 for att in attest_by_id.values():
                     row_ag = conn.execute(
-                        "SELECT agent_kind, trust_level FROM agents WHERE agent_id = ?",
+                        "SELECT agent_kind, trust_level, metadata_json FROM agents WHERE agent_id = ?",
                         (att.verifier_agent_id,),
                     ).fetchone()
                     if row_ag is None:
@@ -1031,6 +1081,31 @@ class UPKBSQLBridge:
                         raise PermissionError(
                             f"untrusted_verifier: agent {att.verifier_agent_id!r} must have "
                             f"agent_kind='verifier' and trust_level='verified'"
+                        )
+                    try:
+                        meta = json.loads(str(row_ag["metadata_json"] or "{}"))
+                    except Exception as exc:
+                        raise PermissionError("invalid_verifier_metadata_json") from exc
+                    db_pub = meta.get("ed25519_public_key_hex")
+                    if not isinstance(db_pub, str):
+                        raise PermissionError(
+                            f"missing_pinned_pubkey: verifier {att.verifier_agent_id!r} has no ed25519_public_key_hex"
+                        )
+                    try:
+                        db_pub_norm = validate_sha256_hex(db_pub, label="ed25519_public_key_hex")
+                    except ValueError as exc:
+                        raise PermissionError("invalid_pinned_pubkey_format") from exc
+
+                    # If caller also supplied an external trust-anchor key pin, require exact match (blocks DB key swap)
+                    if att.verifier_agent_id in self.pinned_verifier_pubkeys:
+                        if self.pinned_verifier_pubkeys[att.verifier_agent_id] != db_pub_norm:
+                            raise PermissionError(
+                                f"pinned_pubkey_mismatch: DB key for {att.verifier_agent_id!r} does not match external pin"
+                            )
+
+                    if not att.verify_signature(db_pub_norm):
+                        raise PermissionError(
+                            f"invalid_ed25519_signature: attestation for {att.assertion_id!r} failed signature check"
                         )
 
             with conn:

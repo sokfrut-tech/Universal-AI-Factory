@@ -23,8 +23,10 @@ from scientific_center import (
     UPKBSQLBridge,
     VerificationAttestation,
     WorldKnowledgeStore,
+    generate_ed25519_keypair,
     validate_sha256_hex,
 )
+from scientific_center.ed25519_pure import public_key_from_seed, sign_bytes, verify_bytes
 
 
 # Exact core DDL constraints from PR #60 `UPKB/SQL/migrations/0001_initial_core.sql`
@@ -210,7 +212,17 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 raw_evidence="analyst_hypothesis_1",
             )
 
-            bridge = UPKBSQLBridge(upkb_db, allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}))
+            # Generate distinct Ed25519 keypairs: legitimate verifier, rogue attacker, self-author, untrusted agent
+            legit_priv, legit_pub = generate_ed25519_keypair()
+            rogue_priv, _rogue_pub = generate_ed25519_keypair()
+            self_priv, self_pub = generate_ed25519_keypair()
+            untrusted_priv, untrusted_pub = generate_ed25519_keypair()
+
+            bridge = UPKBSQLBridge(
+                upkb_db,
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                pinned_verifier_pubkeys={"INDEPENDENT-VERIFIER-1": legit_pub},
+            )
             # 1. Export WITHOUT attestations -> observed is REPORTED, inferred is UNVERIFIED (never VERIFIED!)
             bridge.export_store_to_upkb(store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60")
             rows = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
@@ -218,45 +230,47 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertEqual(rows[f"UNIVERSAL_AI_FACTORY:{a_inf.assertion_id}"]["verification_status"], "UNVERIFIED")
 
             # 2. Unregistered verifier MUST fail closed (bridge must NOT auto-register agents!)
-            att_unreg = VerificationAttestation.create(
+            att_unreg = VerificationAttestation.sign(
                 assertion_id=a_obs.assertion_id,
                 verifier_agent_id="UNREGISTERED-VERIFIER",
                 verdict="VERIFIED",
                 evidence_sha256=a_obs.evidence_sha256,
+                private_key_seed_hex=rogue_priv,
             )
             with self.assertRaises(PermissionError):
                 bridge.export_store_to_upkb(
-                    store,
-                    project_id="UNIVERSAL_AI_FACTORY",
-                    research_id="RES-PR60",
-                    attestations=(att_unreg,),
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_unreg,)
                 )
 
-            # 3. Pre-register an untrusted agent and a self-author agent, plus one legitimate trusted verifier
+            # 3. Pre-register agents with pinned Ed25519 public keys in metadata_json
             conn = sqlite3.connect(str(upkb_db))
             try:
                 with conn:
                     conn.execute(
                         "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
-                        "VALUES ('UNTRUSTED-V', 'Untrusted', 'factory', 'verifier', 'unverified', '{}')"
+                        "VALUES (?, 'Untrusted', 'factory', 'verifier', 'unverified', ?)",
+                        ("UNTRUSTED-V", json.dumps({"ed25519_public_key_hex": untrusted_pub})),
                     )
                     conn.execute(
                         "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
-                        "VALUES ('SCIENTIFIC-CENTER', 'SelfAuthor', 'factory', 'verifier', 'verified', '{}')"
+                        "VALUES (?, 'SelfAuthor', 'factory', 'verifier', 'verified', ?)",
+                        ("SCIENTIFIC-CENTER", json.dumps({"ed25519_public_key_hex": self_pub})),
                     )
                     conn.execute(
                         "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
-                        "VALUES ('INDEPENDENT-VERIFIER-1', 'IndVerifier', 'factory', 'verifier', 'verified', '{}')"
+                        "VALUES (?, 'IndVerifier', 'factory', 'verifier', 'verified', ?)",
+                        ("INDEPENDENT-VERIFIER-1", json.dumps({"ed25519_public_key_hex": legit_pub})),
                     )
             finally:
                 conn.close()
 
             # 3a. Untrusted verifier fails closed
-            att_untrusted = VerificationAttestation.create(
+            att_untrusted = VerificationAttestation.sign(
                 assertion_id=a_obs.assertion_id,
                 verifier_agent_id="UNTRUSTED-V",
                 verdict="VERIFIED",
                 evidence_sha256=a_obs.evidence_sha256,
+                private_key_seed_hex=untrusted_priv,
             )
             with self.assertRaises(PermissionError):
                 bridge.export_store_to_upkb(
@@ -264,38 +278,64 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 )
 
             # 3b. Self-verification (recording actor_id == verifier_agent_id) fails closed
-            att_self = VerificationAttestation.create(
+            att_self = VerificationAttestation.sign(
                 assertion_id=a_obs.assertion_id,
                 verifier_agent_id="SCIENTIFIC-CENTER",
                 verdict="VERIFIED",
                 evidence_sha256=a_obs.evidence_sha256,
+                private_key_seed_hex=self_priv,
             )
             with self.assertRaises(PermissionError):
                 bridge.export_store_to_upkb(
                     store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_self,)
                 )
 
-            # 3c. Tampered attestation digest fails closed
-            att_valid = VerificationAttestation.create(
+            # 3c. Forged attestation: caller knows legit verifier_agent_id but signs with WRONG private key -> FAIL CLOSED
+            att_forged_key = VerificationAttestation.sign(
                 assertion_id=a_obs.assertion_id,
                 verifier_agent_id="INDEPENDENT-VERIFIER-1",
                 verdict="VERIFIED",
                 evidence_sha256=a_obs.evidence_sha256,
+                private_key_seed_hex=rogue_priv,
             )
-            att_bad_digest = VerificationAttestation(
-                assertion_id=att_valid.assertion_id,
-                verifier_agent_id=att_valid.verifier_agent_id,
-                verdict=att_valid.verdict,
-                evidence_sha256=att_valid.evidence_sha256,
-                checked_at=att_valid.checked_at,
-                attestation_sha256="f" * 64,
-            )
-            with self.assertRaises(ValueError):
+            with self.assertRaises(PermissionError):
                 bridge.export_store_to_upkb(
-                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_bad_digest,)
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_forged_key,)
                 )
 
-            # 4. Legitimate pre-registered independent verifier attestation promotes ONLY attested assertion
+            # 3d. Tampered verdict after valid Ed25519 signing -> FAIL CLOSED
+            att_valid = VerificationAttestation.sign(
+                assertion_id=a_obs.assertion_id,
+                verifier_agent_id="INDEPENDENT-VERIFIER-1",
+                verdict="VERIFIED",
+                evidence_sha256=a_obs.evidence_sha256,
+                private_key_seed_hex=legit_priv,
+            )
+            att_tampered_verdict = VerificationAttestation(
+                assertion_id=att_valid.assertion_id,
+                verifier_agent_id=att_valid.verifier_agent_id,
+                verdict="REJECTED",
+                evidence_sha256=att_valid.evidence_sha256,
+                checked_at=att_valid.checked_at,
+                signature_hex=att_valid.signature_hex,
+            )
+            with self.assertRaises(PermissionError):
+                bridge.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_tampered_verdict,)
+                )
+
+            # 3e. Key-swap attack in SQLite `agents` table blocked by external pinned_verifier_pubkeys
+            bridge_pin_check = UPKBSQLBridge(
+                upkb_db,
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                pinned_verifier_pubkeys={"INDEPENDENT-VERIFIER-1": _rogue_pub},
+            )
+            with self.assertRaises(PermissionError):
+                bridge_pin_check.export_store_to_upkb(
+                    store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60", attestations=(att_valid,)
+                )
+
+            # 4. Authentic Ed25519-signed attestation from pre-registered independent verifier succeeds
             bridge.export_store_to_upkb(
                 store,
                 project_id="UNIVERSAL_AI_FACTORY",
@@ -551,7 +591,46 @@ class PR61P0P1FixesTests(unittest.TestCase):
             )
             self.assertEqual(res.final_status, "PROMOTED")
             self.assertFalse(mgr.lock_path.exists())
+
+            # Crash during post-switch verification -> champion restored & lock cleanly released
+            cand2 = DJEPACandidateScorer(weights={"grounded": 0.99}, bias=-0.2)
+            cand2_src = root / "c2.json"
+            cand2.save_weights(cand2_src)
+            champ_sha_before = mgr._file_sha256(mgr.active_weights_path)
+
+            def _crashing_verifier(_path: Path) -> bool:
+                raise RuntimeError("simulated crash during post-switch check")
+
+            res_crash = mgr.execute_promotion(
+                candidate_id="cand_crash",
+                candidate_weights_path=cand2_src,
+                champion_domains={"physical": 0.9},
+                candidate_domains={"physical": 0.95},
+                champion_brier=0.15,
+                candidate_brier=0.10,
+                retester_approved=True,
+                post_switch_verifier=_crashing_verifier,
+            )
+            self.assertEqual(res_crash.final_status, "ROLLED_BACK")
+            self.assertEqual(res_crash.active_weights_sha256, champ_sha_before)
+            self.assertEqual(mgr._file_sha256(mgr.active_weights_path), champ_sha_before)
+            self.assertFalse(mgr.lock_path.exists())
             store.close()
+
+    def test_p0_b_ed25519_rfc8032_official_test_vector(self) -> None:
+        # RFC 8032 Section 7.1 TEST 1 (empty message)
+        seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        expected_pub = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        expected_sig = (
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )
+        pub = public_key_from_seed(seed)
+        self.assertEqual(pub.hex(), expected_pub)
+        sig = sign_bytes(seed, b"")
+        self.assertEqual(sig.hex(), expected_sig)
+        self.assertTrue(verify_bytes(pub, b"", sig))
+        self.assertFalse(verify_bytes(pub, b"tampered", sig))
 
 
 if __name__ == "__main__":
