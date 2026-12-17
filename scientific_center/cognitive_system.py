@@ -973,7 +973,9 @@ class ModelPromotionManager:
                     cur_owner = str(json.loads(self.lock_path.read_text(encoding="utf-8")).get("owner_token", ""))
                 if cur_owner == owner_token:
                     self.lock_path.unlink(missing_ok=True)
-            except OSError:
+            except (OSError, ValueError, TypeError, AttributeError):
+                # If the record is malformed or unreadable, do not assume ownership
+                # and do not mask the caller's result with a cleanup parse failure.
                 pass
 
     @staticmethod
