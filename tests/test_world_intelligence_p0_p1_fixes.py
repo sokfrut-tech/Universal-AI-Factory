@@ -1170,13 +1170,14 @@ with patch("os.link", side_effect=pause_before_publish):
                 gate=ControlledSelfImprovementGate(store),
             )
             live_pid = os.getpid()
+            token_prefix = "win-filetime:" if os.name == "nt" else "proc-starttime:"
 
             # A PID can still be live while belonging to a different process generation.
             mgr.lock_path.write_text(
                 json.dumps(
                     {
                         "pid": live_pid,
-                        "process_start_token": "old-process-generation",
+                        "process_start_token": f"{token_prefix}111",
                         "owner_token": "stale-owner",
                     }
                 ),
@@ -1185,7 +1186,7 @@ with patch("os.link", side_effect=pause_before_publish):
             with patch.object(ModelPromotionManager, "_is_pid_alive", return_value=True), patch.object(
                 ModelPromotionManager,
                 "_process_start_token",
-                return_value="new-process-generation",
+                return_value=f"{token_prefix}222",
             ):
                 self.assertTrue(mgr._try_recover_stale_lock(300.0))
             self.assertFalse(mgr.lock_path.exists())
@@ -1195,7 +1196,7 @@ with patch("os.link", side_effect=pause_before_publish):
                 json.dumps(
                     {
                         "pid": live_pid,
-                        "process_start_token": "same-process-generation",
+                        "process_start_token": f"{token_prefix}111",
                         "owner_token": "current-owner",
                     }
                 ),
@@ -1204,7 +1205,7 @@ with patch("os.link", side_effect=pause_before_publish):
             with patch.object(ModelPromotionManager, "_is_pid_alive", return_value=True), patch.object(
                 ModelPromotionManager,
                 "_process_start_token",
-                return_value="same-process-generation",
+                return_value=f"{token_prefix}111",
             ):
                 self.assertFalse(mgr._try_recover_stale_lock(300.0))
             self.assertTrue(mgr.lock_path.exists())
