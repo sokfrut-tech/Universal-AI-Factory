@@ -666,9 +666,9 @@ class PR61P0P1FixesTests(unittest.TestCase):
             self.assertEqual(mgr._file_sha256(mgr.active_weights_path), champ_sha_before)
             self.assertFalse(mgr.lock_path.exists())
 
-            # Stale lock recovery (expired lock left by dead/crashed process) + locked explicit rollback
+            # Stale lock recovery (valid lock metadata left by dead/crashed process) + locked explicit rollback
             mgr.lock_path.write_text(
-                json.dumps({"pid": 99999999, "created_at_epoch": 1.0}),
+                json.dumps({"pid": 99999999, "owner_token": "stale_dead_owner_tok", "created_at_epoch": 1.0}),
                 encoding="utf-8",
             )
             res_recovered = mgr.execute_promotion(
