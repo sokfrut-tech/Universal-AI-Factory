@@ -88,3 +88,12 @@ The first prototype should be a standard-library-only Python trace validator and
 A later Rust/Zig implementation may be compared against the same corpus after its semantics stabilize. Cross-language parity requires identical accept/reject outcomes and canonical report digests.
 
 No platform adapter or production executor is included.
+
+## 9. Fencing-token and reservation binding (prototype hardening)
+
+- Every admitted attempt must carry a positive integer fencing token and a non-empty reservation ID.
+- Every subsequent event for the current attempt must carry the exact current fencing token. Missing, stale or mismatched tokens are rejected as E_STALE_FENCING_TOKEN; stale events cannot mutate current-attempt state.
+- An attempt cannot rebind its fencing token or reservation ID after admission (E_ATTEMPT_TOKEN_REBIND, E_ATTEMPT_RESERVATION_REBIND).
+- Reservation release must name the exact reservation ID bound at admission (E_RESERVATION_ID_MISMATCH) and still requires quiescence plus side-effect reconciliation.
+- A new attempt may use a new fencing token/reservation ID only after the previous dispatched attempt is reconciled and quiescent.
+- This remains trace-level validation. The prototype does not prove that tokens are globally monotonic, cryptographically authentic, issued by a trusted coordinator, or atomically enforced by the real resource store. Those require integration tests against the authoritative ledger/store.
