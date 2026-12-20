@@ -29,8 +29,8 @@
     budget_block   = "{" budget_item { "," budget_item } "}" ;
     budget_item    = ("cpu_ms" | "wall_ms" | "memory_bytes" | "input_bytes"
                      | "output_bytes" | "fuel") ":" unsigned_integer ;
-    retry_block    = "{" "max_attempts" ":" integer "," "backoff_ms" ":" integer "}" ;
-    cancel_block   = "{" "mode" ":" cancel_mode "," "grace_ms" ":" integer "}" ;
+    retry_block    = "{" "max_attempts" ":" unsigned_integer "," "backoff_ms" ":" unsigned_integer "}" ;
+    cancel_block   = "{" "mode" ":" cancel_mode "," "grace_ms" ":" unsigned_integer "}" ;
     cancel_mode    = "cooperative" | "terminate_after_grace" | "manual_only" ;
     block          = "{" { local_let_decl } expression ";" "}" ;
     local_let_decl = "let" identifier ":" type "=" expression ";" ;
@@ -53,6 +53,7 @@
     bound          = "bounded" unsigned_integer ;
     literal        = integer_literal | boolean | string_literal | "none" ;
     integer_literal= [ "-" ] unsigned_integer ;
+    # Retry, cancellation and budget counters are unsigned_integer.
     unsigned_integer = "0" | nonzero_digit { digit } ;
     nonzero_digit  = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
     boolean        = "true" | "false" ;
@@ -82,7 +83,7 @@ Comments are lexical trivia and cannot appear inside string literals. Duplicate 
 - Every task must declare finite budgets and a trusted capability name.
 - Task IDs and dependencies must resolve uniquely; graph must be acyclic.
 - The task effect row must be compatible with the host profile and operation descriptor.
-- A task may reference only plan inputs and outputs of transitive predecessors.
+- A task may reference only declared plan inputs and typed outputs of transitive predecessors. The first FEX 0.1 lowerer rejects task-output bindings because the target format has no typed binding representation.
 - All List<T> values have explicit maximum element counts. A bound on String or Bytes is measured in UTF-8 bytes and must be stated in a capability/input contract; it is not inferred from character count.
 - Match expressions must be exhaustive over a closed type constructor set. In the first slice, only compiler-known Option<T> (none, Some(T)) and Result<T,E> (Ok(T), Err(E)) constructors are supported; user-defined variants are deferred.
 - A Pure function cannot call an effectful function.
