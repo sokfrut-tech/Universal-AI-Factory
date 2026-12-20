@@ -75,7 +75,7 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             quiescent = False
             side_effect_reconciled = idempotency in {"read_only", "idempotent"}
         elif kind == "retry_dispatched":
-            if dispatched and idempotency in {"non_idempotent", "unknown"} and not side_effect_reconciled:
+            if dispatched and idempotency in {"non_idempotent", "unknown"} and not (side_effect_reconciled and quiescent):
                 violations.append("E_UNSAFE_RETRY")
         elif kind == "cancel_requested" or kind == "user_takeover":
             cancel_requested = True
