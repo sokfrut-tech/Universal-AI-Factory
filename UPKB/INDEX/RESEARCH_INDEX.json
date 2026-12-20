@@ -403,7 +403,7 @@
         {
           "source_id": "DRR-IEEE-1996",
           "uri": "https://web.stanford.edu/class/ee384x/EE384X/papers/DRR.pdf",
-          "source_type": "technical_documentation",
+          "source_type": "paper",
           "accessed_at": "2026-12-20T10:24:00Z",
           "published_at": null,
           "version_ref": null
@@ -411,7 +411,7 @@
         {
           "source_id": "DRR-WUCS-94-17",
           "uri": "https://repository.library.washu.edu/cse_research/339",
-          "source_type": "technical_documentation",
+          "source_type": "paper",
           "accessed_at": "2026-12-20T10:24:00Z",
           "published_at": null,
           "version_ref": null
@@ -419,7 +419,7 @@
         {
           "source_id": "AIRFLOW-POOL-BACKPRESSURE",
           "uri": "https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/pools.html",
-          "source_type": "technical_documentation",
+          "source_type": "official_documentation",
           "accessed_at": "2026-12-20T10:24:00Z",
           "published_at": null,
           "version_ref": null
@@ -427,7 +427,7 @@
         {
           "source_id": "KUBERNETES-PRIORITY-PREEMPTION",
           "uri": "https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/",
-          "source_type": "technical_documentation",
+          "source_type": "official_documentation",
           "accessed_at": "2026-12-20T10:24:00Z",
           "published_at": null,
           "version_ref": null
