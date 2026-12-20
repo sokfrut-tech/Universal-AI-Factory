@@ -28,11 +28,12 @@
     evidence_clause= "requires" "evidence" "(" string_literal ")" ;
     budget_block   = "{" budget_item { "," budget_item } "}" ;
     budget_item    = ("cpu_ms" | "wall_ms" | "memory_bytes" | "input_bytes"
-                     | "output_bytes" | "fuel") ":" integer ;
+                     | "output_bytes" | "fuel") ":" unsigned_integer ;
     retry_block    = "{" "max_attempts" ":" integer "," "backoff_ms" ":" integer "}" ;
     cancel_block   = "{" "mode" ":" cancel_mode "," "grace_ms" ":" integer "}" ;
-    cancel_mode    = "cooperative" | "terminate_after_grace" ;
-    block          = "{" { let_decl | expression ";" } "}" ;
+    cancel_mode    = "cooperative" | "terminate_after_grace" | "manual_only" ;
+    block          = "{" { local_let_decl } expression ";" "}" ;
+    local_let_decl = "let" identifier ":" type "=" expression ";" ;
     expression     = literal | identifier | record | list | call | field_access
                    | match_expr | let_expr | "(" expression ")" ;
     let_expr       = "let" identifier ":" type "=" expression "in" expression ;
@@ -49,10 +50,12 @@
     generic_type   = type_name "<" type { "," type } ">" ;
     record_type    = "{" [ type_field { "," type_field } ] "}" ;
     type_field     = identifier ":" type ;
-    bound          = "bounded" integer ;
-    literal        = integer | boolean | string_literal | "none" ;
+    bound          = "bounded" unsigned_integer ;
+    literal        = integer_literal | boolean | string_literal | "none" ;
+    integer_literal= [ "-" ] unsigned_integer ;
+    unsigned_integer = "0" | nonzero_digit { digit } ;
+    nonzero_digit  = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
     boolean        = "true" | "false" ;
-    integer        = digit { digit } ;
     identifier     = (letter | "_") { letter | digit | "_" } ;
     type_name      = identifier ;
     identifiers    = identifier { "," identifier } ;
@@ -70,7 +73,7 @@
 
 The 0.1 grammar intentionally omits infix arithmetic, implicit conversions, lambdas, interpolation, macros, imports, recursion and general loops. Arithmetic is expressed through typed pure functions with checked semantics. This avoids an underspecified operator precedence table in the first parser.
 
-Identifiers are case-sensitive ASCII in 0.1. String literals use JSON string escaping. Integer tokens are decimal, have no leading plus, and must fit the declared target type. Leading zeros are rejected except for the literal zero.
+Identifiers are case-sensitive ASCII in 0.1. String literals use JSON string escaping. Integer tokens are decimal and have no leading plus. Expression literals may have one leading minus; this is a signed literal, not a general unary operator. Resource budgets and bounds use unsigned_integer only. Leading zeros are rejected except for the literal zero, and negative zero is rejected. Signed expression values must fit the declared I32/I64 type; parsing must correctly accept the minimum signed value without overflowing an intermediate host integer. The lexer emits '-' as a SYMBOL and the parser combines it only with an immediately following integer token.
 
 Comments are lexical trivia and cannot appear inside string literals. Duplicate declarations and duplicate record fields are semantic errors.
 
@@ -80,8 +83,8 @@ Comments are lexical trivia and cannot appear inside string literals. Duplicate 
 - Task IDs and dependencies must resolve uniquely; graph must be acyclic.
 - The task effect row must be compatible with the host profile and operation descriptor.
 - A task may reference only plan inputs and outputs of transitive predecessors.
-- All list values have explicit maximum lengths.
-- Match expressions must be exhaustive.
+- All List<T> values have explicit maximum element counts. A bound on String or Bytes is measured in UTF-8 bytes and must be stated in a capability/input contract; it is not inferred from character count.
+- Match expressions must be exhaustive over a closed type constructor set. In the first slice, only compiler-known Option<T> (none, Some(T)) and Result<T,E> (Ok(T), Err(E)) constructors are supported; user-defined variants are deferred.
 - A Pure function cannot call an effectful function.
 - A task declaration cannot be hidden inside a pure expression.
 - Unknown syntax, fields and language versions fail closed.
@@ -89,4 +92,4 @@ Comments are lexical trivia and cannot appear inside string literals. Duplicate 
 
 ## Grammar status
 
-This is a deliberately small candidate grammar. It has not been parsed by a generated parser, fuzzed, or accepted as stable. The next step is a parser-independent positive/negative fixture set and an AST contract before selecting a parser generator or hand-written parser.
+This is a deliberately small candidate grammar. It has not been parsed by a generated parser, fuzzed, or accepted as stable. This revision aligns the candidate block shape, signed-literal syntax and cancellation vocabulary with the compiler-slice profile; it does not freeze unresolved AST/diagnostic and FEX-lowering interfaces. The next step is a parser-independent positive/negative fixture set and an AST contract before selecting a parser generator or hand-written parser.
