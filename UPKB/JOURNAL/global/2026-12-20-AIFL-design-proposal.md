@@ -60,3 +60,22 @@ E. Only then test adaptive scheduling/optimization in shadow mode.
 
 ## Validation status
 The commit was created on the existing research branch and a PR comment records scope. fetch_commit_workflow_runs returned no workflow runs for this commit for either pull_request or push; therefore no CI result is claimed for this new AIFL document. Existing prior PR #62 UPKB success does not validate this new commit. No grammar/parser/compiler tests exist yet.
+
+
+## Implementation checkpoint — bounded lexer prototype (2026-12-20)
+
+Added research-only implementation files:
+- `research/AIFL/prototype/python/aifl_lexer.py`
+- `research/AIFL/prototype/python/test_aifl_lexer.py`
+- `research/AIFL/AIFL_LEXER_CONTRACT_0.1.md`
+- `research/AIFL/AIFL_IMPLEMENTATION_ROADMAP_0.1.md`
+
+Lexer contract: strict UTF-8; reject lone surrogates; 1 MiB default source limit; 100,000 token limit; ASCII identifiers; JSON-compatible string escapes; ASCII whitespace and // line comments; half-open UTF-8 byte spans; 1-based line and scalar column; stable lexical error codes. Keywords remain identifier tokens. The module has no I/O, capability resolution, FEX lowering or execution.
+
+Commits:
+- Roadmap: `952e662706e29666c12f25f16cf93f310df70c56`
+- Lexer prototype: `a795725fb9c721c9dcb40c8f538df136f3a1bffa`
+- Lexer tests: `7d2b6508b3d066dce561b1cbea92507c94dfb178`
+- Lexer contract: `f53b6eaa44a80deb35d4c25ae813c543d85b7a2c`
+
+Validation status: source files were written to the research branch. The unit test file has not yet been executed in this checkpoint; CI must be checked against the latest commit before claiming verification. Rust/Zig lexer parity, parser, AST, semantic analysis, FEX lowering, fuzzing and benchmarks remain outstanding. No production code or main branch was changed.
