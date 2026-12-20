@@ -29,6 +29,32 @@ class TraceConformanceTests(unittest.TestCase):
         ]
         self.assertEqual(evaluate_trace(trace), ["E_UNSAFE_RESERVATION_RELEASE"])
 
+    def test_action_dispatch_requires_explicit_target_scope_and_approval(self):
+        base = {"kind": "action_dispatched", "attempt_id": "a1", "request_id": "r1",
+                "idempotency_class": "read_only"}
+        for field, code in (("target_unique", "E_AMBIGUOUS_TARGET"),
+                            ("in_scope", "E_OUT_OF_SCOPE_ACTION"),
+                            ("approval_valid", "E_INVALID_APPROVAL")):
+            event = dict(base, target_unique=True, in_scope=True, approval_valid=True)
+            event.pop(field)
+            self.assertEqual(evaluate_trace([{"kind": "admitted", "attempt_id": "a1"}, event]), [code])
+
+    def test_success_requires_dispatch_before_verifier(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1"},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1"},
+            {"kind": "task_succeeded", "attempt_id": "a1"},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
+
+    def test_success_requires_an_action_dispatch(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1"},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1"},
+            {"kind": "task_succeeded", "attempt_id": "a1"},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
+
     def test_success_needs_verifier(self):
         trace = [{"kind": "admitted", "attempt_id": "a1"}, {"kind": "task_succeeded", "attempt_id": "a1"}]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
