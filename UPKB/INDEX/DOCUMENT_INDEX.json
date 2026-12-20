@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20",
+  "updated_at": "2026-12-20T13:40:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -641,7 +641,10 @@
         "worker-recovery",
         "coordinator-simulation",
         "worker-recovery-tests",
-        "backpressure-tests"
+        "backpressure-tests",
+        "weighted-service-share",
+        "drr-visit-cap",
+        "starvation-metrics"
       ],
       "description": "Source-pinned UnhobbleX audit covering workload-specific scheduling, adaptive per-cell/per-object cost estimates, serial learning, minimum-work gates, bounded chunk plans, per-phase helper-count probes and EMA/hysteresis (Cloth model opt-in by default), dependency-aware side-effect replay, verified cache, diagnostics, and release/privacy controls. Maps candidate shadow-parallelism experiment to Factory PR #61. Static source review; no runtime benchmark reproduced. Includes separate analysis of system-level serial fallback, EMA comparison, sample freshness/reset rules, limitations as a general drift detector, and a falsifiable regime-shift/mode-flapping test matrix. Adds shared worker-pool analysis across concurrent ClothSystems: 31-helper cap, eight static job slots, atomic admission, caller-thread fallback, worker job scanning/draining, and absence of an explicit cross-project fairness/quota policy in inspected code. Maps the distinction between Factory's isolated patch executor, storage-only Task Ledger, and a future resource coordinator. Adds a DRR literature-based project-fairness proposal, explicitly separating throughput fairness from latency guarantees; includes resource-specific admission, bounded count/byte queues, hysteretic backpressure, bounded deadline promotion, worker leases/fencing tokens, late-completion rejection and crash/retry test cases. DRR is not implemented by UnhobbleX's inspected dispatcher; no Factory runtime code added. Adds an executable deterministic Python coordinator simulator and 11 local unittest scenarios for DRR service credit, resource-specific admission, bounded per-project queues, lease expiry, fencing, stale completion, idempotent retry and uncertain side-effect outcomes. Limitations are explicit; this is a research model, not a production executor.",
       "created_at": "2026-12-20T11:50:00Z",
@@ -651,7 +654,7 @@
       "task_id": "RESEARCH-UNHOBBLEX-ADAPTIVE-EXECUTION-2026-12-20",
       "status": "draft",
       "checkpoint_id": null,
-      "continuation_point": "Next: extend the simulator with weighted service-share and maximum-starvation metrics, bounded multi-task service per DRR visit, global high/low watermarks, cancellation and crash/restart modeling. Then independently test asymmetric costs and late-worker/resource-release races. Do not integrate into production executor yet.",
+      "continuation_point": "Next: sweep bounded DRR visit caps with heterogeneous task costs; measure max no-service streak, waiting rounds and residual deficits. Then test global high/low watermarks, cancellation/restart and attempt-scoped resource-release races. Do not integrate into production executor yet.",
       "dependencies": [
         "DOC-FACTORY-INTELLIGENCE-CORE-ROADMAP",
         "DOC-SCIENTIFIC-CENTER-MVP"
@@ -683,6 +686,50 @@
         "profiling",
         "benchmarking",
         "determinism"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-DRR-WEIGHTED-FAIRNESS-EXPERIMENT-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "DRR Weighted Service Fairness Experiment",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DRR_WEIGHTED_FAIRNESS_EXPERIMENT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "2f1c4e33113de3cb97e74fc247f93750ef1dad0a",
+      "affected_area": [
+        "multi-tenant-fairness",
+        "deficit-round-robin",
+        "weighted-service-share",
+        "scheduler-simulation",
+        "research-testing"
+      ],
+      "description": "Isolated deterministic counterexample: one-task-per-visit dispatch yields equal 1/3 service shares despite DRR quanta 1:2:4 for unit-cost continuously backlogged tasks; a bounded eight-task visit yields 1:2:4. Five local unittest cases pass. Abstract model only; no worker runtime, elapsed time or latency guarantee is claimed, and tests are not yet in CI.",
+      "created_at": "2026-12-20T13:40:00+03:00",
+      "updated_at": "2026-12-20T13:40:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-DRR-WEIGHTED-FAIRNESS-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Sweep visit caps and heterogeneous costs; measure max no-service streak and waiting rounds, then test global watermarks and attempt-scoped resource-release races.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-ADAPTIVE-EXECUTION-AUDIT-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1cb9956ae6ded2d4a4528fb6e5d7b478c356300a",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/e0799eeb65250572c81375e2a6d3ef970e458097",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/2f1c4e33113de3cb97e74fc247f93750ef1dad0a",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/7a6ab7683e1f490ba43116692a4bd0c30a"
+      ],
+      "tags": [
+        "research-only",
+        "drr",
+        "weighted-fairness",
+        "service-share",
+        "deterministic-simulation",
+        "unit-tests"
       ]
     }
   ],
