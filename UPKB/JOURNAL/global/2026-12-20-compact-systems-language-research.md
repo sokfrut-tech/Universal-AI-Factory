@@ -196,3 +196,12 @@ At commit `154f82a8f9263989e3de3d34113985f155495ae5`:
 - This verifies the parser spike compiles and runs on GitHub's Ubuntu runner. It does not prove Windows/Android portability, full FEX semantic parity, fuzz resistance or release footprint.
 - A Rustfmt-only failure on an earlier run was corrected; the next run passed.
 - The Rust workflow now emits the generated Cargo.lock for review so it can be committed and CI can switch to `--locked`. Until then, transitive dependency resolution is not pinned in the repository.
+
+
+## Shared Rust/Python parser corpus and reproducible dependency lock
+
+Added a common raw-parser fixture set at `research/FEX/rust-parser-conformance/parser-cases.json` and wired both Rust and Python test suites to it. Cases cover valid Unicode, signed-64-bit integer boundaries, simple and escaped duplicate keys, nested duplicates, trailing tokens, wrong root type, lone surrogate escapes, non-finite constants, BOM, malformed UTF-8 and excessive nesting.
+
+Pinned the Rust parser's full transitive dependency graph in Cargo.lock and changed CI to `cargo test --locked`. The previous Rust CI run had passed the 11 original unit tests; the new shared fixture test is pending CI.
+
+The common fixtures exposed a real parser parity gap: Python's JSON decoder accepted an unpaired surrogate escape and did not impose the Rust parser's 64-level JSON nesting ceiling. Added recursive scalar-string validation and explicit parser nesting enforcement to the Python reference parser, plus focused tests. Updated corpus limits and semantic-validation documentation. No production code is affected.
