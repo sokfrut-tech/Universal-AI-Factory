@@ -16,3 +16,12 @@ Evidence:
 - `research/UNHOBBLEX/simulator/test_dispatch_crash_recovery.py`
 
 Next: assess whether real host supervisors provide idempotent launch keys and authoritative lookup; then add cancellation/termination races and crash-injection boundaries around each persisted transition.
+
+
+## Factory architecture mapping
+
+Read-only review of PR #61 branch `feat/world-intelligence-w0-w1-and-artex-audit-2026-12-17`:
+- `factory_runner/isolated_executor.py` currently invokes verification synchronously via `subprocess.run` with a timeout in a disposable workspace. No durable launch key, worker identity ledger or supervisor reconciliation protocol was observed in the inspected file. Its own boundary note says OS/container network namespace enforcement is separate.
+- `factory_runner/task_ledger.py` explicitly remains storage-only append-only journal with one-writer lock; it does not own process lifecycle.
+
+Implication: do not merge process orchestration into the Task Ledger or call process isolation a security sandbox. The new protocol is relevant only if Factory moves to asynchronous workers that must survive coordinator restart. This was a PR #61 branch snapshot, not main; no PR #61 code changed.
