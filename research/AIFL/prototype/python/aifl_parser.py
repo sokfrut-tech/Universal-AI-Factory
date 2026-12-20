@@ -531,7 +531,10 @@ class Parser:
             return self.make("Pattern", token, token, pattern_kind="Wildcard",
                              payload=None)
         if self.at("-") or self.current.kind == "INTEGER":
-            return self.integer_literal()
+            literal = self.integer_literal()
+            return self.make("Pattern", _TokenStart(literal.span),
+                             _TokenEnd(literal.span), pattern_kind="Integer",
+                             payload=literal.get("value"))
         if self.current.kind == "STRING":
             token = self.take()
             return self.make("Pattern", token, token, pattern_kind="String",
@@ -568,12 +571,6 @@ def _TokenStart(span):
 
 def _TokenEnd(span):
     return _TokenView("SYNTHETIC", "", span)
-
-
-def _SyntheticToken(token, start_byte):
-    return _TokenView(token.kind, token.value,
-                      Span(start_byte, token.span.end_byte,
-                           token.span.line, max(1, token.span.column - 1)))
 
 
 def parse(source: Any, max_source_bytes=1_048_576,
