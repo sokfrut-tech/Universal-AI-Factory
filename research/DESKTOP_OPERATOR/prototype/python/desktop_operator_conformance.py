@@ -1,0 +1,116 @@
+"""Deterministic trace conformance checker for Desktop Operator contract 0.1.
+
+Research-only observer: it never controls a desktop or executes adapter actions.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+ALLOWED_EVENTS = {
+    "admitted", "action_dispatched", "action_acknowledged", "action_rejected",
+    "cancel_requested", "adapter_cancel_acknowledged", "adapter_quiescent",
+    "lease_expired", "verifier_side_effect_absent", "verifier_side_effect_present",
+    "verifier_postcondition_passed", "verifier_postcondition_failed",
+    "retry_dispatched", "response_received", "reservation_released",
+    "task_succeeded", "reconcile_required", "user_takeover",
+    "capability_expanded_by_observation", "ambiguous_target_dispatched",
+    "out_of_scope_action_dispatched", "expired_approval_dispatched",
+}
+
+def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
+    """Return stable violation codes in trace order; an empty list means pass."""
+    violations: list[str] = []
+    current_attempt: object = None
+    dispatched = False
+    idempotency = "unknown"
+    side_effect_reconciled = False
+    quiescent = False
+    cancel_requested = False
+    verifier_passed = False
+    request_ids: set[object] = set()
+
+    for index, event in enumerate(events):
+        if not isinstance(event, Mapping):
+            violations.append("E_EVENT_NOT_OBJECT")
+            continue
+        kind = event.get("kind")
+        if kind not in ALLOWED_EVENTS:
+            violations.append("E_UNKNOWN_EVENT")
+            continue
+        attempt = event.get("attempt_id")
+        if kind == "admitted":
+            if current_attempt is not None and attempt != current_attempt:
+                current_attempt = attempt
+                dispatched = False
+                side_effect_reconciled = False
+                quiescent = False
+                cancel_requested = False
+                verifier_passed = False
+            elif current_attempt is None:
+                current_attempt = attempt
+            if attempt is None:
+                violations.append("E_MISSING_ATTEMPT")
+        elif current_attempt is not None and attempt is not None and attempt != current_attempt:
+            if kind in {"response_received", "reservation_released", "task_succeeded"}:
+                violations.append("E_STALE_ATTEMPT")
+        if kind == "action_dispatched":
+            request_id = event.get("request_id")
+            if request_id is not None and request_id in request_ids:
+                violations.append("E_DUPLICATE_REQUEST")
+            if request_id is not None:
+                request_ids.add(request_id)
+            if cancel_requested:
+                violations.append("E_ACTION_AFTER_CANCEL")
+            if event.get("target_unique") is False:
+                violations.append("E_AMBIGUOUS_TARGET")
+            if event.get("in_scope") is False:
+                violations.append("E_OUT_OF_SCOPE_ACTION")
+            if event.get("approval_valid") is False:
+                violations.append("E_INVALID_APPROVAL")
+            dispatched = True
+            idempotency = str(event.get("idempotency_class", "unknown"))
+            quiescent = False
+            side_effect_reconciled = idempotency in {"read_only", "idempotent"}
+        elif kind == "retry_dispatched":
+            if dispatched and idempotency in {"non_idempotent", "unknown"} and not side_effect_reconciled:
+                violations.append("E_UNSAFE_RETRY")
+        elif kind == "cancel_requested" or kind == "user_takeover":
+            cancel_requested = True
+        elif kind == "lease_expired":
+            # Expiry never establishes quiescence or side-effect reconciliation.
+            pass
+        elif kind == "adapter_quiescent":
+            quiescent = event.get("confirmed") is True
+        elif kind == "verifier_side_effect_absent":
+            side_effect_reconciled = True
+        elif kind == "verifier_side_effect_present":
+            side_effect_reconciled = True
+        elif kind == "verifier_postcondition_passed":
+            verifier_passed = True
+        elif kind == "verifier_postcondition_failed":
+            verifier_passed = False
+        elif kind == "reservation_released":
+            if not quiescent or not side_effect_reconciled:
+                violations.append("E_UNSAFE_RESERVATION_RELEASE")
+        elif kind == "task_succeeded":
+            if not verifier_passed:
+                violations.append("E_SUCCESS_WITHOUT_VERIFIER")
+        elif kind == "capability_expanded_by_observation":
+            violations.append("E_OBSERVATION_CHANGED_CAPABILITY")
+        elif kind == "ambiguous_target_dispatched":
+            violations.append("E_AMBIGUOUS_TARGET")
+        elif kind == "out_of_scope_action_dispatched":
+            violations.append("E_OUT_OF_SCOPE_ACTION")
+        elif kind == "expired_approval_dispatched":
+            violations.append("E_INVALID_APPROVAL")
+        elif kind == "response_received" and current_attempt is not None and attempt != current_attempt:
+            violations.append("E_STALE_ATTEMPT")
+    return violations
+
+def validate_case(case: Mapping[str, object]) -> tuple[bool, list[str]]:
+    events = case.get("events")
+    expected = case.get("expected_violations")
+    if not isinstance(events, list) or not isinstance(expected, list):
+        return False, ["E_INVALID_CASE"]
+    observed = evaluate_trace(events)
+    return observed == expected, observed
