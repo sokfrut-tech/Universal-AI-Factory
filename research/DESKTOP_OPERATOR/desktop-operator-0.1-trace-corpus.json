@@ -449,6 +449,27 @@
         "E_STALE_ATTEMPT",
         "E_SUCCESS_WITHOUT_VERIFIER"
       ]
+    },
+    {
+      "id": "DO-022",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "admitted",
+          "attempt_id": "a2"
+        }
+      ],
+      "expected_violations": [
+        "E_NEW_ATTEMPT_BEFORE_RECONCILIATION"
+      ]
     }
   ]
 }
