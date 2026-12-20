@@ -263,6 +263,36 @@ This is stronger than a conventional performance cache because correctness is co
 
 **Factory transfer:** use only for deterministic, read-only derived results with explicit versioned inputs and an authoritative fallback. Prefer content/version keys over raw pointers. Add sampled shadow verification, a global circuit breaker, and counters for hit/miss/bypass/mismatch. Never cache evidence decisions, ACL outcomes, task state transitions, or other security-sensitive mutable decisions.
 
+### 3.16 Worker-pool memory publication and exception boundary
+
+Primary source: [playground/independent/parallel.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h).
+
+The independent playground pool publishes a new generation under a mutex and uses release/acquire atomic operations to make the job fields visible to workers. The owner initializes `call`, `context`, `total`, `grain`, `next` and `active` before publishing. Workers briefly spin, then wait on a condition variable with a generation predicate. Each range is claimed by atomic `fetch_add`; the caller also participates. Worker completion decrements `active`, and the caller waits until it reaches zero before returning from `run()`. Resizing stops and joins the old team before creating the new one.
+
+This is a compact example of a fixed-team, generation-based barrier protocol. It depends on strict usage: one owner calls `run/resize`, no concurrent calls mutate the pool, and the callback must not throw across a worker thread. The source does not contain an exception transport / cancellation protocol; a throwing callback in a worker would escape the thread entry and can terminate the process. That is a static API limitation, not a reported runtime test failure.
+
+**Factory transfer:** define the executor contract explicitly: owner thread, job lifetime, publication barrier, cancellation semantics, callback exception capture, join guarantees and shutdown behavior. For Python CPU-bound work, benchmark processes rather than assuming a C++ thread pool's scaling; for I/O/model calls, use bounded async concurrency instead of this CPU worker design.
+
+### 3.17 Different workloads require different scheduling and ordering contracts
+
+The source uses distinct implementations rather than a single universal pool:
+
+- PhysX 2.8.3 fluid packets: split packets into bounded tasks, estimate cost, sort heavy-first and let workers claim indices.
+- PhysX 2.8.0 / 2.8.1 / 2.7.3: queue packets while the native stage is running, then dispatch a separate collision-stage job; piece size is time-based.
+- Cloth: shared pool across multiple concurrently open scene jobs, per-phase barriers, adaptive helper count and a serial participation path.
+- Independent playground fluid: fixed worker team and per-index writes, with a stated deterministic contract for its own solver.
+
+The Cloth source documents an actual ordering failure: several cloth tasks appended operations concurrently to a recorder that used an unprotected vector. Entries were lost or torn, followed by a later access violation. The repair collects operations per task, orders them by original cloth/task sequence and replays them on the scene thread after the parallel phase. If the bounded buffer overflows, extra operations are forwarded under a critical section in arrival order and an overflow counter is raised; the normal deterministic replay guarantee is therefore not silently claimed for the overflow tail.
+
+**Factory transfer:** concurrency must be attached to a workload-specific contract, not simply to a function name. Distinguish:
+1. pure independent calculations (parallel by item);
+2. read-only I/O fan-out (bounded async);
+3. ordered side effects (collect then commit/replay serially);
+4. shared-state transactions (single-writer or explicit transaction protocol);
+5. model-provider calls (rate-limited, cancellation-aware and cost-aware).
+
+Do not parallelize a pipeline stage until its reads, writes, side effects and ordering requirements are enumerated.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -275,7 +305,9 @@ The following are source-level concerns to test, not reproduced runtime defects:
 6. The cloth scheduler also uses infinite waits while draining active job references. Its safety depends on workers reaching the decrement/signal path; cancellation and hard worker-fault handling are not demonstrated by the public code.
 7. The optional cloth sampling profiler suspends threads and has a process-lifetime sampling loop. It is explicitly diagnostic-only; a sampling run is not valid for representative latency benchmarks.
 8. The release builder's shared `run()` helper invokes build and check subprocesses without a timeout. This is a static reliability caveat: a stuck tool can stall packaging indefinitely. The public source tests shown do not demonstrate a hang, so this is not a reproduced defect.
-9. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+9. The independent playground WorkerPool has no callback exception transport/cancellation contract; callbacks must be non-throwing or exceptions need a wrapper at the call site. This is a static API limitation, not a reproduced crash.
+10. The Cloth recorder's bounded overflow tail is forwarded under a critical section in arrival order, not the normal deterministic task order; overflow is counted and logged. Treat overflow as a degraded mode and test it explicitly before adopting the pattern.
+11. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
 
 These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
 
