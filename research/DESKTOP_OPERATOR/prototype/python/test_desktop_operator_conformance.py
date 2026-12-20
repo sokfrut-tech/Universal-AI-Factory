@@ -15,7 +15,7 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         for case in corpus["cases"]:
             with self.subTest(case=case["id"]):
-                self.assertEqual(evaluate_trace(case["events"], trusted_verifier_ids={"verifier-test"}, trusted_supervisor_ids={"supervisor-test"}), case["expected_violations"])
+                self.assertEqual(evaluate_trace(case["events"], trusted_verifier_ids={"verifier-test"}, trusted_supervisor_ids={"supervisor-test", "supervisor-other"}), case["expected_violations"])
 
     def test_unknown_event_is_rejected(self):
         self.assertEqual(evaluate_trace([{"kind": "execute_arbitrary_code"}]), ["E_UNKNOWN_EVENT"])
@@ -157,6 +157,14 @@ class TraceConformanceTests(unittest.TestCase):
         ]
         self.assertEqual(evaluate_trace(trace, trusted_supervisor_ids={"supervisor-test"}),
                          ["E_SUPERVISOR_WORKER_MISMATCH"])
+
+    def test_mixed_legacy_and_versioned_envelopes_are_rejected(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 804, "reservation_id": "res-a1",
+             "event_id": "e1", "sequence": 1},
+            {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 804},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_INVALID_EVENT_ENVELOPE"])
 
     def test_success_needs_verifier(self):
         trace = [{"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"}, {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301}]
