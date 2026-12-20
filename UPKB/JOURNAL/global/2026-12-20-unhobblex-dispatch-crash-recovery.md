@@ -30,3 +30,14 @@ Implication: do not merge process orchestration into the Task Ledger or call pro
 ## Additional recovery edge case
 
 Independent review found a dangerous case: a worker had been acknowledged as running, but the supervisor later reports it absent. The coordinator must not reuse the pre-spawn ABSENT path because the old worker may have performed side effects before disappearing. Updated recovery to set `reconcile_required` and return `worker_missing_hold`; it does not blindly relaunch. Added a ninth scenario for this case. Nine scenario-equivalent local Python harness cases passed; the committed unittest module itself was not run directly and remains outside CI.
+
+
+## Native process-supervisor documentation review
+
+Compared official host primitives:
+- Windows Job Objects can group processes and terminate associated descendants; `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` is available. Must control breakaway and nested-job behavior and reliably assign children.
+- Linux pidfd provides a stable handle to one process and avoids PID-reuse races for signalling; it does not contain descendants.
+- Linux cgroup v2 provides process-tree grouping/resource controls; `cgroup.kill` kills the subtree on supported kernels. systemd transient units can own and stop a process group. Both require host support and appropriate delegation/privileges.
+- Do not assume cgroup.kill or pidfd on old Android/Linux kernels; do not assume systemd exists in constrained environments.
+
+Sources in the report: Microsoft Learn Job Objects; Linux man-pages pidfd_open/pidfd_send_signal; Linux kernel cgroup v2 docs; systemd transient unit docs. Documentation review only; no runtime adapter tested. If the host cannot provide authoritative lookup and process-tree containment, keep attempts in `reconcile_required`.
