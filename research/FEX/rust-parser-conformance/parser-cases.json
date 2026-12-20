@@ -1,0 +1,70 @@
+{
+  "version": "0.1",
+  "cases": [
+    {
+      "id": "valid-empty-object",
+      "accept": true,
+      "raw": "{}"
+    },
+    {
+      "id": "valid-unicode-string",
+      "accept": true,
+      "raw": "{\"text\":\"Grüße 東京\"}"
+    },
+    {
+      "id": "valid-int64-boundaries",
+      "accept": true,
+      "raw": "{\"min\":-9223372036854775808,\"max\":9223372036854775807}"
+    },
+    {
+      "id": "duplicate-simple",
+      "accept": false,
+      "raw": "{\"a\":1,\"a\":2}"
+    },
+    {
+      "id": "duplicate-escaped-alias",
+      "accept": false,
+      "raw": "{\"fex_version\":\"0.1\",\"\\u0066ex_version\":\"0.1\"}"
+    },
+    {
+      "id": "duplicate-nested",
+      "accept": false,
+      "raw": "{\"outer\":{\"x\":1,\"x\":2}}"
+    },
+    {
+      "id": "trailing-token",
+      "accept": false,
+      "raw": "{} {}"
+    },
+    {
+      "id": "non-object-root",
+      "accept": false,
+      "raw": "[]"
+    },
+    {
+      "id": "lone-surrogate",
+      "accept": false,
+      "raw": "{\"x\":\"\\uD800\"}"
+    },
+    {
+      "id": "non-finite-number",
+      "accept": false,
+      "raw": "{\"x\":NaN}"
+    },
+    {
+      "id": "leading-bom",
+      "accept": false,
+      "raw": "﻿{}"
+    },
+    {
+      "id": "malformed-utf8",
+      "accept": false,
+      "hex": "7b2278223a22ff227d"
+    },
+    {
+      "id": "too-deep",
+      "accept": false,
+      "raw": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    }
+  ]
+}
