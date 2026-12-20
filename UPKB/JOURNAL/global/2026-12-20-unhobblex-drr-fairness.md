@@ -29,3 +29,8 @@ No real workers, elapsed execution time, CPU slot contention, dynamic arrivals, 
 ## Next step
 
 Sweep bounded visit caps against heterogeneous task costs and measure service shares, maximum no-service streak, waiting rounds, and residual deficits. Then test global queue high/low watermarks and attempt-scoped reservation release races separately.
+
+
+## CI validation update
+
+UPKB validation workflow run [50614066083](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50614066083) completed successfully for head `9292e6b0a83c2857553bc6c69d2e268dd4a09e27`. Index/schema validation, all checkpoint context-packet builds, positive/negative schema and context contract tests, and local Ollama mock-transport contracts passed. This workflow does **not** execute `test_drr_fairness_experiment.py`; the five DRR harness tests remain local-only evidence.
