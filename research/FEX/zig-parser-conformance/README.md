@@ -1,0 +1,13 @@
+# Zig parser conformance spike
+
+Pinned compiler: Zig 0.15.1.
+
+This research-only harness uses the standard library dynamic JSON Value parser with duplicate-field rejection, explicit total-document byte limit, BOM rejection and a bounded string-aware nesting preflight. It consumes the exact shared fixture file used by Rust and Python.
+
+Run:
+
+```sh
+zig test research/FEX/zig-parser-conformance/main.zig
+```
+
+This is parser acceptance/rejection parity only. It is not a FEX semantic validator, canonicalizer, signature verifier or executor. No size/RSS/performance claim is made.
