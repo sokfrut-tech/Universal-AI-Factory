@@ -13,6 +13,7 @@ from typing import Any
 
 LIMITS = {
     "max_document_bytes": 2_097_152,
+    "max_json_depth": 64,
     "max_tasks": 4096,
     "max_task_id_bytes": 128,
     "max_op_bytes": 128,
@@ -60,6 +61,20 @@ def _reject_constant(value: str) -> None:
     _fail("E_JSON_NUMBER", f"non-finite number {value}")
 
 
+
+def _validate_json_tree(value: Any, depth: int = 0) -> None:
+    if depth > LIMITS["max_json_depth"]:
+        _fail("E_JSON_DEPTH", "maximum JSON nesting depth exceeded")
+    if isinstance(value, str):
+        _utf8_len(value, "JSON string")
+    elif isinstance(value, list):
+        for item in value:
+            _validate_json_tree(item, depth + 1)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _utf8_len(key, "JSON object key")
+            _validate_json_tree(item, depth + 1)
+
 def parse_document(raw: bytes | str) -> dict[str, Any]:
     if isinstance(raw, str):
         try:
@@ -90,6 +105,7 @@ def parse_document(raw: bytes | str) -> dict[str, Any]:
         _fail("E_JSON_PARSE", str(exc))
     if not isinstance(value, dict):
         _fail("E_SCHEMA_INVALID", "document root must be an object")
+    _validate_json_tree(value)
     return value
 
 
