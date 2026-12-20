@@ -86,3 +86,12 @@ Sources:
 - One CI run exposed a test expectation mismatch for a missing implementation_version (actual stable code E_SCHEMA_INVALID vs test expecting E_SCHEMA_TYPE_OR_RANGE). Corrected the test expectation. This was an assertion mismatch, not a validator failure. Fresh CI pending.
 - FEX research workflow was changed to run on pull_request only to avoid duplicate runs from both push and pull_request events while PR #62 is open.
 - Canonical encoding note added; no JCS/CBOR implementation yet.
+
+
+## FEX policy consistency gap closed
+
+Added explicit rules and tests:
+- `terminate_after_grace` requires positive grace_ms; cooperative/manual_only require zero grace_ms in v0.1.
+- Idempotency keys are forbidden on read_only, non_idempotent and unknown effects. A caller key cannot reclassify an operation.
+- Added three corpus cases: non-idempotent with key, terminate-after-grace with zero grace, cooperative with positive grace.
+- Corpus total is now 27 cases: 2 accept, 25 reject. Reference validator and focused tests updated. CI pending.
