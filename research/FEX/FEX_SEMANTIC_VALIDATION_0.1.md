@@ -90,7 +90,7 @@ Fuzz JSON parsing, duplicate keys, deeply nested inputs, integer boundaries, Uni
 
 ## Status
 
-Research-only contract. The corpus currently specifies cases and embeds one valid example; mutation fixtures for negative cases and executable validators are still to be implemented. No FEX document is executable.
+Research-only contract. The corpus contains materialized positive/negative fixture recipes and a dependency-free Python reference validator. CI runs the corpus against that validator. This validator is a test oracle only: it never resolves or executes capabilities, opens artifact references, starts processes, or writes to the Factory ledger. Rust/Zig differential implementations, fuzzing and runtime benchmark remain outstanding. No FEX document is executable.
 
 
 ## Trusted capability profile descriptor (test/reference shape)
@@ -116,3 +116,17 @@ The corpus is test data. Its generate mutations are materialized by the test har
 The 2 MiB document ceiling is intentional: it must be large enough for a near-limit 4096-task document with compact minimal task records. The test corpus generates 4097 minimal records so task-count rejection is reached before the document-size guard. Input aggregate-size fixtures use multiple individually permitted strings to exercise the aggregate limit rather than the per-string limit.
 
 The trusted profile descriptor used by the reference corpus now includes an explicit profile_version and an implementation_version for each operation. These versions are host-owned metadata and are not supplied by the plan. The reference validator rejects malformed profile metadata rather than silently accepting missing ceilings or ambiguous operation descriptors.
+
+
+## Reference-validator profile checks (2026-12-20)
+
+The reference validator requires:
+- a non-empty host-owned profile_version;
+- exact equality between the operation allowlist and operation descriptor keys;
+- a non-empty implementation_version for every operation;
+- valid resource ceilings and closed descriptor fields;
+- unique required-input names that are all declared in input_types;
+- explicit additional_input_type whenever additional inputs are permitted;
+- authoritative effect_class and capability-specific input types.
+
+Malformed trusted profile data is rejected as E_PROFILE_INVALID (or a stable structural metadata error) rather than causing uncaught Python TypeError. The validator rejects lone UTF-16 surrogate code points as E_UTF8 before UTF-8 byte counting/canonical input serialization. These are conformance-oracle checks, not a production security boundary.
