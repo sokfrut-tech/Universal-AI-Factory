@@ -27,6 +27,7 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
     quiescent = False
     cancel_requested = False
     verifier_passed = False
+    verifier_after_dispatch = False
     request_ids: set[object] = set()
 
     for index, event in enumerate(events):
@@ -48,6 +49,7 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
                 quiescent = False
                 cancel_requested = False
                 verifier_passed = False
+                verifier_after_dispatch = False
             elif current_attempt is None:
                 current_attempt = attempt
             if attempt is None:
@@ -64,16 +66,17 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
                 request_ids.add(request_id)
             if cancel_requested:
                 violations.append("E_ACTION_AFTER_CANCEL")
-            if event.get("target_unique") is False:
+            if event.get("target_unique") is not True:
                 violations.append("E_AMBIGUOUS_TARGET")
-            if event.get("in_scope") is False:
+            if event.get("in_scope") is not True:
                 violations.append("E_OUT_OF_SCOPE_ACTION")
-            if event.get("approval_valid") is False:
+            if event.get("approval_valid") is not True:
                 violations.append("E_INVALID_APPROVAL")
             dispatched = True
             idempotency = str(event.get("idempotency_class", "unknown"))
             quiescent = False
             side_effect_reconciled = idempotency in {"read_only", "idempotent"}
+            verifier_after_dispatch = False
         elif kind == "retry_dispatched":
             if dispatched and idempotency in {"non_idempotent", "unknown"} and not (side_effect_reconciled and quiescent):
                 violations.append("E_UNSAFE_RETRY")
@@ -90,13 +93,15 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             side_effect_reconciled = True
         elif kind == "verifier_postcondition_passed":
             verifier_passed = True
+            verifier_after_dispatch = dispatched
         elif kind == "verifier_postcondition_failed":
             verifier_passed = False
+            verifier_after_dispatch = dispatched
         elif kind == "reservation_released":
             if not quiescent or not side_effect_reconciled:
                 violations.append("E_UNSAFE_RESERVATION_RELEASE")
         elif kind == "task_succeeded":
-            if not verifier_passed:
+            if not dispatched or not verifier_passed or not verifier_after_dispatch:
                 violations.append("E_SUCCESS_WITHOUT_VERIFIER")
         elif kind == "capability_expanded_by_observation":
             violations.append("E_OBSERVATION_CHANGED_CAPABILITY")
