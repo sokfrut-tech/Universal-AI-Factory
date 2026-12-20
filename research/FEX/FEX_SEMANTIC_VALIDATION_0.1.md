@@ -169,3 +169,14 @@ The reference validator validates both the trusted schema definition and each ta
 The published JSON Schema now recursively constrains `inputs` to null, boolean, signed-64-bit integer, string, bounded array or bounded object values. Floating-point values are excluded structurally, and the semantic validator independently rejects them. The schema limits object properties, array items and string code points; the semantic validator additionally enforces UTF-8 byte lengths and nesting depth, because JSON Schema's string length counts Unicode code points rather than UTF-8 bytes.
 
 The CI suite validates the schema itself (Draft 2020-12), confirms every accepted corpus fixture passes, and checks representative structural rejects: unknown fields, floating-point inputs, signed-64-bit overflow and task-count overflow. Structural schema validation and semantic capability-profile validation remain separate required gates.
+
+
+## Trusted profile size bounds
+
+The reference contract now bounds trusted profile metadata independently of FEX task input:
+- at most 1024 operation descriptors per profile;
+- at most 128 properties and 128 required names per object input schema;
+- property names are valid UTF-8 scalar strings no longer than 128 bytes;
+- operation names must match the same versioned operation identifier grammar as task op values and be at most 128 UTF-8 bytes.
+
+This prevents a malformed or accidentally oversized host profile from causing unbounded schema traversal or inconsistent cross-language behavior. Host profiles remain trusted configuration, but trust does not remove the need for deterministic structural limits.
