@@ -518,7 +518,9 @@ class Parser:
                 pattern = self.pattern()
                 self.expect("=>")
                 expr = self.expression()
-                arms.append((pattern, expr))
+                arms.append(self.make("MatchArm", _TokenStart(pattern.span),
+                                      _TokenEnd(expr.span), pattern=pattern,
+                                      expression=expr))
                 if not self.accept(","):
                     break
             end = self.expect("}")
