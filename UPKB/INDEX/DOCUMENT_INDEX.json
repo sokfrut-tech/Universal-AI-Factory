@@ -1062,7 +1062,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/COMPACT_SYSTEMS_LANGUAGE_EVALUATION_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "7387adfe0dab90d5ec6dc0f76edf3b5a08d79421",
+      "commit_hash": "7260b6d58204d8b28916aab4f3c002fef7732247",
       "affected_area": [
         "runtime-footprint",
         "memory-footprint",
@@ -1071,7 +1071,7 @@
         "task-ir",
         "cross-platform"
       ],
-      "description": "Qualitative primary-documentation comparison of Rust, Zig, Nim, C3, Hare, Odin, V and Go. No binary/RSS measurements. Recommends no big-bang rewrite: keep Python optional and prototype a native core with stable ABI. Proposes FEX, a constrained declarative task IR rather than a new general-purpose language. Next: same-workload Rust/Zig/Python baseline with deploy bundle, binary, RSS/PSS, startup, p95, build cache and parity metrics.",
+      "description": "Qualitative primary-documentation comparison of Rust, Zig, Nim, C3, Hare, Odin, V and Go. No binary/RSS measurements. Recommends no big-bang rewrite: keep Python optional and prototype a native core with stable ABI. Proposes FEX, a constrained declarative task IR rather than a new general-purpose language. Next: same-workload Rust/Zig/Python baseline with deploy bundle, binary, RSS/PSS, startup, p95, build cache and parity metrics. Added FEX v0.1 spec and JSON Schema as a research prototype: declarative DAG and allowlisted capability names, no embedded arbitrary code. Structural schema only; semantic validation and fuzzing remain pending.",
       "created_at": "2026-12-20T15:40:00+03:00",
       "updated_at": "2026-12-20T15:40:00+03:00",
       "created_by_agent": "GPT-6",
@@ -1086,7 +1086,10 @@
       "verification_status": "RESEARCH_ONLY",
       "evidence": [
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/7387adfe0dab90d5ec6dc0f76edf3b5a08d79421",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/099f65602e09b10668cbd057e5d859550eb06a82"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/099f65602e09b10668cbd057e5d859550eb06a82",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ed639cfadbbf905b9c1e75893950b2523902963",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/7260b6d58204d8b28916aab4f3c002fef7732247",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/64b41e052b2857c4ab5776cbbdeea56dd1455c80"
       ],
       "tags": [
         "research-only",
