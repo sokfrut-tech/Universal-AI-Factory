@@ -7,6 +7,9 @@ use serde::Deserializer;
 use serde_json::{Map, Number, Value};
 use std::fmt;
 
+mod semantic;
+pub use semantic::{validate, ValidationError};
+
 pub const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_JSON_DEPTH: usize = 64;
 
