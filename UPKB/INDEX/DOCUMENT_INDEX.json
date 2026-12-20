@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "96bbb550e7c16b13bad3f4c8fcabfcd417b8d080",
+      "commit_hash": "8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,7 +637,7 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Expanded UnhobbleX source audit and pinned Factory PR #61 architecture map. Includes read-only federated adapter shadow-parallelism candidate, Task Ledger single-writer and evidence-gate boundaries, isolated executor limitations, and WorldKnowledgeStore SQLite file/in-memory concurrency distinction. Static-source analysis only; no runtime build or benchmark reproduction.",
+      "description": "Expanded UnhobbleX source audit, pinned Factory PR #61 architecture map, WorldKnowledgeStore SQLite concurrency boundary, and a falsifiable benchmark protocol for potential federated-adapter shadow-parallelism. Explicitly accounts for Python GIL, process serialization overhead, ordered RRF merge, exact response parity and injected failures. No code adopted.",
       "created_at": "2026-12-20T11:50:00Z",
       "updated_at": "2026-12-20T11:50:00Z",
       "created_by_agent": "GPT-6",
@@ -652,8 +652,8 @@
       ],
       "verification_status": "REPORTED",
       "evidence": [
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/96bbb550e7c16b13bad3f4c8fcabfcd417b8d080",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/9777fba618eb2e9378a07870c69644e173a8f15d",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/b12d8196ad083d7d55c0fa5d982bf2352a2f6ac6",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/61"
       ],
       "tags": [
