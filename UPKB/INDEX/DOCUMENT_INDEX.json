@@ -1001,7 +1001,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DISPATCH_CRASH_RECOVERY_EXPERIMENT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "fb13c810606ee4c0d81ded6b9c3937a83bbc7a0c",
+      "commit_hash": "00a41b436ea55dc30d80f381cb00cf8e919673eb",
       "affected_area": [
         "dispatch-intent",
         "worker-supervisor",
@@ -1010,7 +1010,7 @@
         "process-identity",
         "fencing"
       ],
-      "description": "SQLite dispatch-intent ledger plus deterministic fake supervisor. Eight scenario-equivalent cases passed in a separate local Python harness; the committed unittest module was authored but not executed directly. Cases cover crash after prepare, crash after spawn before ack, supervisor UNKNOWN hold, authoritative ABSENT relaunch, worker identity mismatch, stale fencing token, wrong process identity and terminal redispatch rejection. Fake supervisor is not an OS supervisor; no exactly-once/multi-host proof or CI integration. Added a read-only Factory mapping: PR #61 branch isolated_executor is synchronous subprocess.run with timeout; Task Ledger is storage-only. This protocol applies only if async workers need restart recovery; no production files changed.",
+      "description": "SQLite dispatch-intent ledger plus deterministic fake supervisor. Eight scenario-equivalent cases passed in a separate local Python harness; the committed unittest module was authored but not executed directly. Cases cover crash after prepare, crash after spawn before ack, supervisor UNKNOWN hold, authoritative ABSENT relaunch, worker identity mismatch, stale fencing token, wrong process identity and terminal redispatch rejection. Fake supervisor is not an OS supervisor; no exactly-once/multi-host proof or CI integration. Added a read-only Factory mapping: PR #61 branch isolated_executor is synchronous subprocess.run with timeout; Task Ledger is storage-only. This protocol applies only if async workers need restart recovery; no production files changed. Added worker_missing_hold: if an acknowledged worker later disappears, recovery does not relaunch because side-effect outcome may be unknown. Nine scenario-equivalent local harness cases pass; committed test file was not executed directly and is not part of CI.",
       "created_at": "2026-12-20T15:15:00+03:00",
       "updated_at": "2026-12-20T15:15:00+03:00",
       "created_by_agent": "GPT-6",
@@ -1031,7 +1031,10 @@
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1490bbe18bba0d55f6cda12e122610a5f70d30d2",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/f595da08a903d38cb06de9db8b3d808d000cf48b",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/fb13c810606ee4c0d81ded6b9c3937a83bbc7a0c",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/75ba802ee14655023e9f803ab356c00c16c0053f"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/75ba802ee14655023e9f803ab356c00c16c0053f",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/7a27236706cc9960f98d960b099ed1aa62e8bf9f",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/a7c295d0d93e5da3e602a82bb51ef2c4d013f4eb",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d22c55b660d18c05694a6aa3e3334ee072551177"
       ],
       "tags": [
         "research-only",
