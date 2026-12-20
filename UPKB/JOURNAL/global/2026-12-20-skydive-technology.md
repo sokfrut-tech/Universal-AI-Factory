@@ -85,3 +85,20 @@ Sources:
 - Job 156233911543 has `steps=null`; runner identity is not present in the returned job summary. Previous runs showed runner_id=0 and empty runner name. This run therefore provides no source-level test result.
 - Treat as an infrastructure/startup failure unless job logs later show actual workflow steps and a validation error. Do not claim CI success or source-test failure.
 - PR #63 remains Draft/Open, unmerged. New Desktop Operator contract is on the same research branch; latest head after this checkpoint must be fetched before reporting final SHA.
+
+
+## Backend comparison — 2026-12-20
+
+- Added `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_BACKEND_COMPARISON_0.1.md`.
+- Reviewed official documentation for Playwright, Android UI Automator 2.4, Android accessibility testing, Microsoft UI Automation, Apple AXUIElement and GNOME AT-SPI2.
+- Preliminary selection by surface:
+  - Web: Playwright semantic locators and actionability checks; still requires independent business postcondition.
+  - Android: UI Automator/instrumentation for UI tests; ADB for device management, logs and hashes under narrow typed allowlists. UI Automator 2.4 docs mark the modern API as under development.
+  - Windows: UI Automation for native controls; provider coverage and cross-user/elevated boundaries need testing.
+  - macOS: AXUIElement accessibility hierarchy/actions; app support and OS permissions are constraints.
+  - Linux: AT-SPI2 accessibility bus; session and toolkit exposure are constraints.
+- Rejected a universal driver abstraction that erases backend-specific semantics. Common contract exposes only bounded operations and preserves backend capability differences.
+- Explicitly no generic shell/script/command action. ADB must be narrow typed operations, not user text converted into arbitrary shell commands.
+- Project mapping: UFB and Jarvis benefit more from Android UI Automator + ADB/device evidence than Skydive; GitHub/Cloudflare APIs remain authoritative; Playwright is a candidate for controlled web UI tests.
+- No backend installed, built, benchmarked or tested on a real device/desktop. No implementation or production changes.
+- Sources: Playwright official docs; Android Developers UI Automator/accessibility docs; Microsoft UI Automation; Apple AXUIElement; GNOME AT-SPI2. Exact URLs are listed in the backend comparison document.
