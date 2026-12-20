@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T13:50:00+03:00",
+  "updated_at": "2026-12-20T14:00:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -770,6 +770,50 @@
         "drr",
         "heterogeneous-costs",
         "visit-cap-sweep",
+        "deterministic-simulation"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-DRR-HEAD-OF-LINE-EXPERIMENT-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "DRR Head-of-Line Blocking and Bounded Bypass Experiment",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DRR_HEAD_OF_LINE_BLOCKING_EXPERIMENT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "0158906b6e4577449639e3691e6ba05cfca0f51e",
+      "affected_area": [
+        "multi-tenant-scheduling",
+        "resource-admission",
+        "head-of-line-blocking",
+        "dependency-ordering",
+        "starvation-telemetry"
+      ],
+      "description": "Deterministic 100-tick model: strict FIFO leaves project A's independent work blocked behind an unavailable-provider head (A completes 0, B 100); bounded scan depths 2/4/8 allow 99 independent A tasks while the blocked head remains aged 99 ticks. Bypass is prohibited within a shared ordering lane; then A still completes 0. Five local tests pass; no CI, real-worker or elapsed-time claim.",
+      "created_at": "2026-12-20T14:00:00+03:00",
+      "updated_at": "2026-12-20T14:00:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-DRR-HOL-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Test dynamic arrivals, aging and bounded starvation under mixed costs; then global high/low watermarks and attempt-scoped reservation release races.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-DRR-HETEROGENEOUS-COST-SWEEP-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d02dccbb599237b6f5f1e3af11ee0683f50d1b6b",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/150d507925cbebe117d5ba099f075c0e318fcfe4",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0158906b6e4577449639e3691e6ba05cfca0f51e",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/063852b4e124bd4c617cc60c3288426803751d0b"
+      ],
+      "tags": [
+        "research-only",
+        "drr",
+        "head-of-line-blocking",
+        "bounded-bypass",
+        "dependency-lanes",
         "deterministic-simulation"
       ]
     }
