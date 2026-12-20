@@ -26,6 +26,4 @@ jobs:
       - name: Check formatting
         run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
       - name: Run strict JSON parser conformance tests
-        run: cargo test --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
-      - name: Emit generated Cargo.lock for review
-        run: cat research/FEX/rust-parser-conformance/Cargo.lock
+        run: cargo test --locked --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
