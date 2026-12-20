@@ -211,7 +211,7 @@
         {
           "source_id": "UAF-PR61-TASK-LEDGER",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/factory_runner/task_ledger.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
@@ -219,7 +219,7 @@
         {
           "source_id": "UAF-PR61-ISOLATED-EXECUTOR",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/factory_runner/isolated_executor.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
@@ -227,7 +227,7 @@
         {
           "source_id": "UAF-PR61-SCIENTIFIC-CENTER-PIPELINE",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/scientific_center/pipeline.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
@@ -235,7 +235,7 @@
         {
           "source_id": "UAF-PR61-FEDERATED-QUERY",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/scientific_center/federated_query.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
@@ -243,7 +243,7 @@
         {
           "source_id": "UAF-PR61-E0-GENERATOR",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/generator.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
@@ -251,7 +251,7 @@
         {
           "source_id": "UAF-PR61-E0-EVALUATOR",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/evaluator.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
@@ -259,7 +259,7 @@
         {
           "source_id": "UAF-PR61-WORLD-KNOWLEDGE-STORE",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/scientific_center/world_intelligence.py",
-          "source_type": "project_repository_snapshot",
+          "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
