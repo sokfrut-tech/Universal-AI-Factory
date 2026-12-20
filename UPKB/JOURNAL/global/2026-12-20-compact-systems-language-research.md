@@ -341,3 +341,17 @@ Source review and local execution found/fixed:
 An independent local execution of the fetched lexer/test source in this session passed all 14 tests. This is local prototype evidence, not GitHub CI. AIFL Actions runs 50621057322, 50621121191, 50621186564 and 50621223693 failed with no recorded steps and no retrievable logs; no source-level CI result is available.
 
 Remaining AIFL interface gaps are lexical-to-AST diagnostic code mapping and the mismatch between EBNF block production and AST's exactly-one-final-expression rule, plus earlier negative literal/manual_only/idempotency/output-binding/resource/effect-fixture issues.
+
+
+## AIFL compiler-slice and corpus audits integrated
+
+The parallel AIFL stream added:
+- `research/AIFL/AIFL_COMPILER_SLICE_PROFILE_0.1.md`: D1–D10 decisions for a small first compiler slice (single-result function blocks, signed integer literals, manual_only, closed builtin registry, reject FEX 0.1 task-output bindings, preserve/reject unrepresentable budgets, defer map/fold/filter, closed variants, contextual braces, stable diagnostic registry).
+- `research/AIFL/AIFL_GRAMMAR_GAP_AUDIT_0.1.md`: static grammar/AST gaps including block shape, signed values, record ambiguity, task bindings, variants, bounds, and illustrative syntax drift.
+- `research/AIFL/AIFL_CONFORMANCE_CORPUS_GAP_AUDIT_0.1.md`: static review of 20 proposed cases; identifies unreachable effect diagnostic without a builtin registry, wrong phase/code for non-ASCII identifiers, ambiguous accepted resource budgets, Option exhaustiveness assumptions, missing FEX 0.1 output-binding rejection, signed/cancellation/brace gaps and missing span/AST oracles.
+
+These documents converge with the independent AIFL↔FEX audit. They remain proposed decisions; no grammar freeze or parser implementation is claimed.
+
+The AIFL lexer now has 14 tests and passed 14/14 in an independent local execution of the fetched source/test content after fixes. AIFL GitHub Actions runs still fail with no steps/logs; do not treat these as source-level test failures or CI passes.
+
+The FEX Rust semantic validator remains unverified. Its workflow was consolidated into one runner job (Rust parser + semantic corpus + Zig parser) to reduce parallel runner demand, but no new run for the consolidated workflow had appeared at the last check. Python FEX reference and UPKB were green on earlier head; semantic Rust code has no pass claim.
