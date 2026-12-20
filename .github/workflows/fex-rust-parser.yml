@@ -19,8 +19,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Verify runner Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - name: Check formatting
         run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
       - name: Run strict JSON parser conformance tests
