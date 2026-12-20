@@ -75,7 +75,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "cancel_requested",
@@ -100,7 +103,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "lease_expired",
@@ -125,7 +131,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "retry_dispatched",
@@ -146,7 +155,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "verifier_side_effect_absent",
@@ -191,13 +203,19 @@
           "kind": "action_dispatched",
           "attempt_id": "a1",
           "request_id": "r1",
-          "idempotency_class": "read_only"
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
           "request_id": "r1",
-          "idempotency_class": "read_only"
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         }
       ],
       "expected_violations": [
@@ -214,7 +232,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "user_takeover",
@@ -223,7 +244,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         }
       ],
       "expected_violations": [
@@ -257,7 +281,9 @@
           "kind": "action_dispatched",
           "attempt_id": "a1",
           "idempotency_class": "read_only",
-          "target_unique": false
+          "target_unique": false,
+          "in_scope": true,
+          "approval_valid": true
         }
       ],
       "expected_violations": [
@@ -308,7 +334,9 @@
           "attempt_id": "a1",
           "request_id": "r1",
           "idempotency_class": "read_only",
-          "approval_valid": false
+          "approval_valid": false,
+          "target_unique": true,
+          "in_scope": true
         }
       ],
       "expected_violations": [
@@ -325,7 +353,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "adapter_quiescent",
@@ -377,7 +408,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "unknown"
+          "idempotency_class": "unknown",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "retry_dispatched",
@@ -398,7 +432,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "adapter_quiescent",
@@ -465,7 +502,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "admitted",
@@ -486,7 +526,10 @@
         {
           "kind": "action_dispatched",
           "attempt_id": "a1",
-          "idempotency_class": "non_idempotent"
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
         },
         {
           "kind": "verifier_side_effect_absent",
