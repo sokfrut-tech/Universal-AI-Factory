@@ -1,0 +1,31 @@
+name: FEX Zig parser conformance
+
+on:
+  pull_request:
+    paths:
+      - "research/FEX/zig-parser-conformance/**"
+      - "research/FEX/rust-parser-conformance/parser-cases.json"
+      - ".github/workflows/fex-zig-parser.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fex-zig-parser-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zig-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Zig 0.15.1
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.15.1
+          use-cache: false
+      - name: Verify compiler version
+        run: zig version | grep -Fx 0.15.1
+      - name: Run shared parser conformance
+        run: zig test research/FEX/zig-parser-conformance/main.zig
