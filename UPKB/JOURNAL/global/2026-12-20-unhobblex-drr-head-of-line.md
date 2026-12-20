@@ -20,3 +20,8 @@ Evidence:
 - `research/UNHOBBLEX/simulator/test_drr_head_of_line_experiment.py`
 
 Next: test dynamic arrivals, aging and bounded starvation under mixed costs; then global high/low watermarks and attempt-scoped reservation release races.
+
+
+## Prior UPKB CI update
+
+Workflow run [50614206689](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50614206689) for the preceding head `2af2a6477c6b4be8bc433e9223f5d3864cc55e02` completed successfully. It validates UPKB indexes, context packets and contract tests; it does not execute this new head-of-line experiment's five tests.
