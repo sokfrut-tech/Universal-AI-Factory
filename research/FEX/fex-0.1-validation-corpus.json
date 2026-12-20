@@ -1,0 +1,202 @@
+{
+  "corpus_version": "0.1",
+  "fex_version": "0.1",
+  "limits": {
+    "max_document_bytes": 1048576,
+    "max_tasks": 4096,
+    "max_task_id_bytes": 128,
+    "max_op_bytes": 128,
+    "max_input_depth": 16,
+    "max_input_object_properties": 128,
+    "max_input_array_items": 4096,
+    "max_string_utf8_bytes": 65536,
+    "max_total_input_bytes": 524288
+  },
+  "capability_profiles": {
+    "factory-readonly-v1": {
+      "allowed_ops": [
+        "artifact.hash.v1",
+        "evidence.validate.v1"
+      ],
+      "max_cpu_millis": 1000,
+      "max_memory_bytes": 67108864,
+      "max_timeout_ms": 30000
+    }
+  },
+  "cases": [
+    {
+      "id": "valid-two-node-dag",
+      "expect": "accept",
+      "reason": "Valid deterministic DAG, allowlisted read-only capabilities and bounded resources.",
+      "document": {
+        "fex_version": "0.1",
+        "plan_id": "test-valid-001",
+        "capability_profile": "factory-readonly-v1",
+        "tasks": [
+          {
+            "id": "hash",
+            "op": "artifact.hash.v1",
+            "depends_on": [],
+            "inputs": {
+              "artifact_ref": "artifact://local/report.md"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 100
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.sha256"
+            }
+          },
+          {
+            "id": "validate",
+            "op": "evidence.validate.v1",
+            "depends_on": [
+              "hash"
+            ],
+            "inputs": {
+              "hash_task": "hash"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 100
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-task-id",
+      "expect": "reject",
+      "error": "E_DUPLICATE_TASK_ID",
+      "reason": "Task IDs must be unique within a plan."
+    },
+    {
+      "id": "missing-dependency",
+      "expect": "reject",
+      "error": "E_DEPENDENCY_NOT_FOUND",
+      "reason": "Every dependency must refer to an existing task."
+    },
+    {
+      "id": "self-dependency",
+      "expect": "reject",
+      "error": "E_GRAPH_CYCLE",
+      "reason": "A task cannot depend on itself."
+    },
+    {
+      "id": "multi-node-cycle",
+      "expect": "reject",
+      "error": "E_GRAPH_CYCLE",
+      "reason": "Cycle detection must reject A→B→C→A."
+    },
+    {
+      "id": "unknown-capability",
+      "expect": "reject",
+      "error": "E_CAPABILITY_DENIED",
+      "reason": "Operation must exist in the selected host-trusted capability profile."
+    },
+    {
+      "id": "profile-not-installed",
+      "expect": "reject",
+      "error": "E_PROFILE_UNAVAILABLE",
+      "reason": "Document cannot create or broaden a capability profile."
+    },
+    {
+      "id": "non-idempotent-retry",
+      "expect": "reject",
+      "error": "E_RETRY_UNSAFE",
+      "reason": "non_idempotent and unknown effects must have max_attempts=1 in v0.1."
+    },
+    {
+      "id": "read-only-with-key",
+      "expect": "reject",
+      "error": "E_EFFECT_KEY_INVALID",
+      "reason": "read_only effects must not carry an idempotency key."
+    },
+    {
+      "id": "resource-above-profile",
+      "expect": "reject",
+      "error": "E_RESOURCE_LIMIT",
+      "reason": "Per-task CPU, memory and timeout must fit the host-trusted profile ceilings."
+    },
+    {
+      "id": "input-depth-overflow",
+      "expect": "reject",
+      "error": "E_INPUT_LIMIT",
+      "reason": "Nested inputs deeper than 16 levels are rejected before execution."
+    },
+    {
+      "id": "input-byte-overflow",
+      "expect": "reject",
+      "error": "E_INPUT_LIMIT",
+      "reason": "Aggregate input data above 512 KiB is rejected."
+    },
+    {
+      "id": "unknown-field",
+      "expect": "reject",
+      "error": "E_UNKNOWN_FIELD",
+      "reason": "Unknown fields are rejected at every schema level."
+    },
+    {
+      "id": "operation-string-is-not-command",
+      "expect": "reject",
+      "error": "E_CAPABILITY_DENIED",
+      "reason": "Shell, URL, path, import, eval or arbitrary command strings are not capabilities."
+    },
+    {
+      "id": "integer-overflow",
+      "expect": "reject",
+      "error": "E_SCHEMA_TYPE_OR_RANGE",
+      "reason": "Numeric values must be bounded integers; floating-point, negative and out-of-range values are rejected."
+    },
+    {
+      "id": "duplicate-dependency",
+      "expect": "reject",
+      "error": "E_DUPLICATE_DEPENDENCY",
+      "reason": "A task dependency list must not contain duplicate IDs."
+    },
+    {
+      "id": "oversized-task-count",
+      "expect": "reject",
+      "error": "E_TASK_LIMIT",
+      "reason": "More than 4096 tasks are rejected."
+    },
+    {
+      "id": "noncanonical-encoding",
+      "expect": "reject",
+      "error": "E_CANONICAL_ENCODING",
+      "reason": "Hash/signature operations require the selected canonical encoding; semantically equivalent encodings must not yield ambiguous identities."
+    }
+  ]
+}
