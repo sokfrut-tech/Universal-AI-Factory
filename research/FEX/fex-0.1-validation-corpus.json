@@ -2,7 +2,7 @@
   "corpus_version": "0.1",
   "fex_version": "0.1",
   "limits": {
-    "max_document_bytes": 1048576,
+    "max_document_bytes": 2097152,
     "max_tasks": 4096,
     "max_task_id_bytes": 128,
     "max_op_bytes": 128,
@@ -301,8 +301,9 @@
           "op": "generate",
           "path": "/tasks/0/inputs",
           "generator": {
-            "kind": "utf8_string",
-            "utf8_bytes": 524289
+            "kind": "aggregate_strings",
+            "count": 9,
+            "utf8_bytes_each": 65536
           }
         }
       ]
@@ -372,9 +373,8 @@
           "op": "generate",
           "path": "/tasks",
           "generator": {
-            "kind": "clone_array_item",
-            "source_index": 0,
-            "total_count": 4097
+            "kind": "task_array",
+            "count": 4097
           }
         }
       ]
@@ -461,7 +461,7 @@
       "mutations": [
         {
           "op": "raw_input",
-          "value": "{\"fex_version\":\"0.1\",\"fex_version\":\"0.1\"}"
+          "value": "{\"outer\":{\"x\":1,\"x\":2}}"
         }
       ]
     }
