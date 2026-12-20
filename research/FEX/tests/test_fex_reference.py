@@ -3,12 +3,12 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+import sys
 from pathlib import Path
 
-from fex_reference import FEXError, parse_document, validate
-
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "reference"))
+from fex_reference import FEXError, parse_document, validate
 CORPUS = json.loads((ROOT / "fex-0.1-validation-corpus.json").read_text(encoding="utf-8"))
 
 
