@@ -64,3 +64,24 @@ Sources:
 - Another run 50632350975 was queued at the time of this checkpoint.
 - Do not interpret these as document/content test failures. Do not claim CI success. Wait for runner infrastructure to produce a job with actual steps.
 - PR #63 remains Draft/Open, unmerged; latest head 604e935d62985b8dfc64dbe6fb0fea7adda4898a.
+
+
+## Vendor-neutral Desktop Operator contract — 2026-12-20
+
+- Added `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_CONTRACT_0.1.md`.
+- This is a technology-agnostic research contract, not an implementation and not a Skydive API specification.
+- Separates AIFL intent, FEX request, host-installed capability registry, approval, coordinator/ledger, UI adapter and independent verifier.
+- Defines bounded request/response envelopes, stable app/window targeting, closed operation set, attempt/fencing correlation, approval binding, lifecycle and retry rules.
+- Explicitly distinguishes `cancel_requested`, `cancelled_verified` and `reconcile_required`. Lease expiry, timeout, focus loss or UI disappearance do not prove an in-flight action stopped. Non-idempotent/unknown actions are not automatically retried while uncertain.
+- Adds threat matrix for prompt injection, app/window spoofing, coordinate drift, stale approval, duplicate dispatch, cancellation races, adapter crash, stale responses, misleading UI, resource exhaustion, secret leakage, unsupported platforms, takeover and irreversible actions.
+- Defines independent verification and privacy defaults: raw screen/audio/clipboard/secrets excluded from persistent logs; success committed only by verifier/ledger.
+- Backend selection prefers API/connector, CLI/native protocol, platform test API (e.g. Playwright/ADB), native accessibility and only then supervised visual UI.
+- Project mapping keeps GitHub API, ADB/device logs, Cloudflare/API and Android-native tests authoritative. No direct Jarvis runtime integration.
+- This is a design artifact only. No adapter, executor, dependency, DB schema, FEX schema, AIFL syntax or production code changed.
+
+## Latest CI observation — 2026-12-20
+
+- UPKB validation run 50632381502 for PR #63 head 0027fe40ae9b330704d2805be4f8a109442f8522 completed with failure.
+- Job 156233911543 has `steps=null`; runner identity is not present in the returned job summary. Previous runs showed runner_id=0 and empty runner name. This run therefore provides no source-level test result.
+- Treat as an infrastructure/startup failure unless job logs later show actual workflow steps and a validation error. Do not claim CI success or source-test failure.
+- PR #63 remains Draft/Open, unmerged. New Desktop Operator contract is on the same research branch; latest head after this checkpoint must be fetched before reporting final SHA.
