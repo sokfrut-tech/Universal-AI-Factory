@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T14:50:00+03:00",
+  "updated_at": "2026-12-20T15:15:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -991,6 +991,52 @@
         "restart-recovery",
         "fencing",
         "concurrent-termination"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-DISPATCH-CRASH-RECOVERY-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "Durable Dispatch Crash-Window and Worker Reconciliation Experiment",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DISPATCH_CRASH_RECOVERY_EXPERIMENT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "08cc215f662f3da509bf3df4f764532116e51be1",
+      "affected_area": [
+        "dispatch-intent",
+        "worker-supervisor",
+        "crash-recovery",
+        "idempotent-launch",
+        "process-identity",
+        "fencing"
+      ],
+      "description": "SQLite dispatch-intent ledger plus deterministic fake supervisor. Eight local tests cover crash after prepare, crash after spawn before ack, supervisor UNKNOWN hold, authoritative ABSENT relaunch, worker identity mismatch, stale fencing token, wrong process identity and terminal redispatch rejection. Fake supervisor is not an OS supervisor; no exactly-once/multi-host proof or CI integration.",
+      "created_at": "2026-12-20T15:15:00+03:00",
+      "updated_at": "2026-12-20T15:15:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-DISPATCH-CRASH-RECOVERY-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Compare real host supervisor contracts for stable idempotency keys and authoritative process lookup; then test cancellation/termination races and crash injection at every durable transition.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-DURABLE-RESERVATION-RECOVERY-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/a0613f1a565fe76a310fd70a5558f026a38c9aac",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0dd51ae06c26d60bf69b4174db2999f3241d72f2",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/08cc215f662f3da509bf3df4f764532116e51be1",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/250bad5bef26d170bf4f230117b4631f9786d90c"
+      ],
+      "tags": [
+        "research-only",
+        "dispatch-intent",
+        "crash-recovery",
+        "idempotent-launch",
+        "worker-reconciliation",
+        "process-identity",
+        "fencing"
       ]
     }
   ],
