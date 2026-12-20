@@ -130,3 +130,16 @@ Reference validator validates schema metadata and every input value recursively.
 The public FEX JSON Schema now recursively constrains input values to null/boolean/int64/string/array/object and rejects floating-point values structurally. CI installs a pinned jsonschema test-only dependency, validates Draft 2020-12 schema correctness, checks accepted fixtures and representative structural rejects. This dependency is CI-only and not part of any runtime bundle.
 
 The schema's string maxLength is Unicode code points, while the semantic validator measures UTF-8 bytes; semantic validation is stricter for multibyte strings and nesting depth. Both gates are required.
+
+
+## Exact signed-64-bit JSON Schema correction
+
+CI run 50617741662 failed one structural-schema boundary test. Root cause: the schema maximum had been serialized as `9223372036854776000` rather than exact signed-64-bit maximum `9223372036854775807`, a 193-unit overrun caused by lossy numeric handling during schema authoring. Corrected the literal as exact decimal JSON integer and added explicit lower/upper boundary acceptance tests. This was a real schema-boundary defect, not merely a test expectation mismatch.
+
+The same CI run showed:
+- recursive capability-schema/reference tests passed;
+- corpus semantic cases passed;
+- only the signed-64-bit structural upper-bound test failed;
+- UPKB validation on the same head passed.
+
+Additional profile policy tests now cover retry backoff ceilings, idempotent/keyed consistency and non-idempotent one-attempt descriptor requirements. Fresh CI pending.
