@@ -108,3 +108,12 @@
   "scope_safety": "No existing implementation PR, main-branch file or external project was modified. Research changes are isolated on a documentation-only branch.",
   "next_action": "Audit remaining PhysX core variants and worker shutdown/failure paths; then map only safe CPU-local scheduling and shadow-verification contracts onto the actual Factory executor after the current SQL and World Intelligence PR chain stabilizes."
 }
+
+
+## Checkpoint 2026-12-20 — drift, stale learning, and fallback
+
+Inspected `loader/par_cloth.c` system-level dispatch and adaptive model paths. Recorded two distinct mechanisms: (a) SysLoad compares smoothed parallel wall time against a refreshed serial baseline and selects the original serial path when the parallel estimate is worse than 80% of the remembered serial time; the check is skipped every 64th step; (b) optional SceneCost learning resets on scene/owner/cloth-count/range/thread-count changes, uses per-cloth samples with a 40-step freshness window, and periodically probes helper counts. `g_model_mode` remains default 0 (legacy).
+
+Interpretation: this is a workload-specific no-scale fallback, not a general concept-drift detector. Factory research now specifies stationary and regime-shift tests, gradual drift, alternating workloads, noise/contention, stale history, cold-start bias, transition count, time-to-detect, false switches, p50/p95, CPU, peak memory, and exact result/ACL/error parity. Proposed guardrails: short/long windows, minimum sample count, deadband, minimum dwell time, stale-sample invalidation/down-weighting, transition reason logging, and authoritative sequential fallback.
+
+Report commit: `e09eff6b94601e832859f2753dbaee83fc360874`. Research remains documentation-only; no Factory execution code or dependency adopted.
