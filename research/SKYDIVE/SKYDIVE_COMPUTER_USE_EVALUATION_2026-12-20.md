@@ -7,47 +7,57 @@ This review concerns **OpenAI Skydive**, announced 2026-12-14 and updated 2026-1
 Primary sources:
 - OpenAI product announcement: https://openai.com/index/meet-skydive/
 - OpenAI Help Center, Mac and Windows: https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows
-- GPT-6.1 Terra deployment safety addendum, Skydive section: https://deploymentsafety.openai.com/gpt-6-1-terra/skydive
+- ChatGPT Learn Skydive guide: https://learn.chatgpt.com/docs/features/skydive
+- GPT-6.1 Terra deployment safety addendum: https://deploymentsafety.openai.com/gpt-6-1-terra/skydive
+- ChatGPT Work announcement: https://openai.com/index/chatgpt-for-your-most-ambitious-work/
+- Agentic tools Help Center: https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt
 
 ## Confirmed product behavior
 
-- Skydive is a desktop computer-use interface built into ChatGPT desktop app for macOS and Windows.
-- User gives voice or text instructions; with permission, Skydive observes the desktop and can click, type and navigate applications.
+- Skydive is a desktop computer-use interface built into ChatGPT desktop for macOS and Windows.
+- User gives voice or text instructions; with permission, Skydive observes the desktop and can click, type, scroll and navigate applications.
 - Its key interaction change is a continuous live desktop video stream to the model rather than a repeated screenshot/request/action cycle. Voice is streamed as audio tokens.
-- The user can watch, redirect, take over, and stop the session. OpenAI says user input takes priority, but the current Help Center adds an important nuance: moving the mouse or typing may pause Skydive while some actions may continue. Treat stop/interrupt as a request that needs termination reconciliation, not as proof that all in-flight side effects have ceased.
-- OpenAI says it pauses for review before certain consequential actions, such as sending a message or permanently deleting files. This is a product safeguard, not a substitute for Factory-side approval and independent verification.
-- OpenAI reports roughly 2 minutes per OSWorld 2.1 task versus 11 minutes for its earlier computer-use implementation, with similar accuracy in that evaluation. This is a vendor-reported benchmark result, not an independent replication or a guarantee for Factory workloads.
-- OpenAI reports 17x response speed on Default and 26x on Fastest for a particular action-response comparison. Do not equate this with end-to-end task speed or assume those ratios generalize.
+- The user can watch, redirect, take over and stop the session. Current Help Center says moving the mouse or typing in another app lets the user take over; Skydive pauses and may resume when the user pauses. The Stop control cancels the current action. Do not overstate this as a verified process-tree kill guarantee: the docs describe product-level action cancellation, not a public OS process-supervision contract.
+- Skydive may begin working before the user finishes speaking. This reduces latency but creates a need to keep initial instructions narrow and interrupt promptly if scope is wrong.
+- It can show text, draw and annotate the screen as feedback. An overlay or cursor movement is not authoritative evidence that a task succeeded.
+- OpenAI reports roughly 2 minutes per OSWorld 2.1 task versus 11 minutes for its earlier computer-use implementation, with similar accuracy in that evaluation. This is vendor-reported, not independently replicated or guaranteed for Factory workloads.
+- OpenAI reports 17x Default and 26x Fastest response speed for a particular action-response comparison. Do not equate this with end-to-end task speed or assume those ratios generalize.
 
 ## Privacy and safety boundaries
 
 - OpenAI states that desktop images/video and microphone audio are not saved or retained during normal Skydive use.
 - OpenAI says it may retain prompt/transcript text, a text summary of screen contents and an action record if safety checks flag a concern.
-- The system-card addendum describes synchronous, lower-latency monitoring and two-tier safeguards. It also explicitly limits the scope of its red-team/evaluation results; they do not prove robustness against all attacks or harm categories.
-- Screen content is untrusted input. Malicious instructions embedded in documents, webpages, terminals, notifications or chat messages can attempt to redirect an agent. The user must supervise, and the system must not treat observed content as authorization.
+- The system-card addendum describes low-latency, real-time monitoring and safeguards. Its evaluations do not prove robustness against all attacks or harm categories.
+- Screen content is untrusted input. Malicious instructions embedded in documents, webpages, terminals, notifications or chat messages can attempt to redirect an agent. Observed content must not be treated as authorization.
 - Fast execution increases the importance of narrow task scope, reversible actions, checkpoints, stop controls and explicit approval for external side effects.
 
-## Availability snapshot (must be rechecked before use)
+## Availability snapshot (rechecked 2026-12-20)
 
-The current Help Center article says:
+Current Help Center:
 - ChatGPT desktop app for Mac or Windows is required.
 - Mac requires macOS 26 or later.
-- Pro plans include Skydive except in the EEA, UK and Switzerland.
-- A Premium seat in ChatGPT Business can use it in the EEA, UK and Switzerland.
-- A temporary holiday promotion may offer up to 60 minutes per week at Default speed: Plus outside the EEA/UK/Switzerland, or a Standard Business seat in supported regions. The article says this promotion ends 2027-01-02 at 10 a.m. PT.
-- Access and rollout can change; confirm the current Help Center and the actual desktop app UI. A Free plan is not listed as eligible in this availability description.
+- Pro 100/200/500 include Skydive except in the EEA, UK and Switzerland.
+- A ChatGPT Business Premium seat can use Skydive wherever ChatGPT Business is available, including the EEA, UK and Switzerland. Standard Business seats can request Premium.
+- Temporary holiday promotion: eligible Plus users outside the EEA/UK/Switzerland and Standard Business seats in supported regions may try Skydive for up to 60 minutes per week at Default speed. Rollout is gradual; promotion ends 2027-01-02 at 10 a.m. PT.
+- Free is not listed as eligible in the current Help Center availability rules.
+- Access and rollout can change; confirm current eligibility in the Help Center and desktop app UI.
+
+Implication for this project: the user's currently known Free plan and Germany/EEA location do not match any listed access route. Do not promise that Skydive is available to this account. A separate Business Premium seat is an exception, but must not be assumed.
+
+## Skydive vs ChatGPT Work / Computer Use
+
+These capabilities are related but serve different roles:
+
+| Capability | Primary role | Best-fit use |
+|---|---|---|
+| Skydive | Live, low-latency desktop interaction using continuous screen video and optional streamed voice | User-supervised control of visible desktop applications, guidance, rapid UI steps |
+| ChatGPT Work | Long-running task orchestration across connected apps, cloud browser and files; can create finished artifacts and continue multi-step work | Research, analysis, document/spreadsheet/site creation, multi-step workflows |
+| Desktop Computer Use | Work's ability to interact with local desktop apps/files where granted | Local file and application workflows |
+| Codex | Software engineering agent and repository/code workflows | Implement, inspect, test and review code |
+
+The product surfaces may evolve and merge; this is a functional distinction, not a promise that every account has every control. Prefer Work/Codex/API/CLI for durable multi-step work and structured artifacts; use Skydive when the task specifically benefits from live visual interaction and a person can supervise it.
 
 ## Relevance to Universal AI Factory and related projects
-
-### High potential: supervised desktop operations
-
-Skydive could be useful as a human-supervised operator for workflows that have no stable API/CLI:
-- inspect unfamiliar desktop tools and guide the user through UI-only steps;
-- reproduce visual bugs and verify the visible state of a local app;
-- operate a desktop IDE, emulator or vendor utility when a direct integration is unavailable;
-- assist with release-console and configuration workflows, while keeping approvals and evidence capture explicit.
-
-This is an optional operator interface, not a replacement for the Factory control plane.
 
 ### Factory orchestration / UPKB / FEX / AIFL
 
@@ -60,7 +70,7 @@ This is an optional operator interface, not a replacement for the Factory contro
 
 ### Universal AI Factory / GitHub research workflows
 
-Potentially useful for manual visual review of Actions pages, PR diffs, deployment dashboards and IDE output. It should not replace API-backed status retrieval, source diffs, test logs or cryptographically verifiable artifacts. For CI, use the authoritative workflow/job status and logs; screenshots are supplementary evidence only.
+Potentially useful for manual visual review of Actions pages, PR diffs, deployment dashboards and IDE output. It should not replace API-backed status retrieval, source diffs, test logs or cryptographically verifiable artifacts. For CI, use authoritative workflow/job status and logs; screenshots are supplementary evidence only.
 
 ### Jarvis / OPPO Android
 
@@ -84,18 +94,11 @@ Potentially useful for supervised visual testing in Android Studio/emulators, we
 
 ## Decision
 
-**Useful as an optional supervised desktop interaction layer; not a core Factory technology and not currently an integration target.**
+**Useful as an optional supervised desktop interaction layer; not a core Factory technology and not currently an integration target.** The most transferable ideas are continuous multimodal state observation, low-latency action/observation loops, interruption priority, real-time safety monitoring and approval gates. Factory should implement these ideas through its own typed, auditable adapter contracts only when an actual need and supported integration surface exist.
 
-The most transferable ideas are continuous multimodal state observation, low-latency action/observation loops, interruption priority, real-time safety monitoring and approval gates. Factory should implement these ideas through its own typed, auditable adapter contracts only when an actual need and supported integration surface exist.
+## Architecture addendum
 
-
-## New architecture addendum
-
-A separate research note now defines the boundary between Skydive and a possible future Factory desktop-operator capability:
-- `research/SKYDIVE/SKYDIVE_FACTORY_ADAPTER_BOUNDARY_0.1.md`
-- It separates AIFL intent, FEX request representation, host capability registry, coordinator/ledger, desktop adapter and independent verifier.
-- It defines `cancel_requested` vs `cancelled_verified` vs `reconcile_required`, a conceptual host capability shape, trust/evidence rules, adoption gates and a ten-part validation matrix.
-- This is conceptual only. It is not a FEX 0.1 schema, public Skydive API, implementation or production integration.
+See `research/SKYDIVE/SKYDIVE_FACTORY_ADAPTER_BOUNDARY_0.1.md` for the conceptual boundary between AIFL intent, FEX request, host capability registry, coordinator/ledger, desktop adapter and independent verifier; it also defines cancellation/reconciliation states, trust rules and ten validation groups. This is not a FEX 0.1 schema, public Skydive API, implementation or production integration.
 
 ## Evidence status and limitations
 
@@ -104,3 +107,7 @@ A separate research note now defines the boundary between Skydive and a possible
 - No Skydive runtime was available in this research environment; no hands-on benchmark or integration test was run.
 - No public SDK/API for programmatic embedding was identified in the reviewed sources. This is a bounded documentation finding, not proof that no private or future interface exists.
 - No production code, runtime, dependency, database schema or existing PR was modified by this evaluation.
+
+## Correction note — 2026-12-20
+
+An earlier draft incorrectly generalized that some Skydive actions may continue after mouse/keyboard takeover. The current Help Center instead says takeover pauses Skydive and Stop cancels the current action. The corrected text above replaces that earlier claim. Factory should still distinguish product-level action cancellation from independently verified process termination, since the public guide does not specify a process-supervision contract.
