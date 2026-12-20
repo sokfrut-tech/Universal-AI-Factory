@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "caffb7220341b0406435e80585af14acca882be5",
-    "research_index": "bff55a410c1d9b0d2f5eed6b73431da6fe25996d",
-    "document_index": "d94cd450e2dd5bd5d1662127dea2d6ee6a17af6c"
+    "audit_document": "de9296245336ebec4c09d04512a96e4b1f622658",
+    "research_index": "e6955611c6c451e0f35188bae78616dd9c197f30",
+    "document_index": "26c4ed8026dfce083c67327ffbb450f874cfe3f9"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -50,6 +50,15 @@
     "cause": "Seven Factory PR #61 source records used source_type=project_repository_snapshot, which is not an allowed enum value in research.schema.json.",
     "fix_commit": "d58bce7861c6bc4e8bd2b9640128eacf1dfa84fc",
     "correction": "Changed only those seven source_type values to the schema-allowed value other; retained exact URIs, source IDs, commit references and provenance description."
+  },
+  "adaptive_budget": {
+    "source": "loader/par_bl2_live.c",
+    "scope": "cosmetic particle emission only, not gameplay physics",
+    "policy": "Exponential frame-time smoothing; fast reduction above 20ms; recover only after 2 seconds below 18ms; slow recovery to 16x; game-specific values not portable."
+  },
+  "release_integrity": {
+    "sources": ["release/source-files.txt", "tools/release.py", "scripts/test_release.py", "scripts/test_release_privacy.py", "release/run_checks.ps1"],
+    "policy": "Explicit file allowlist, frozen hashed source snapshot, build from fresh copy, embedded-resource hash validation, privacy scan on staged output, upload only after all checks pass."
   },
   "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; updated indexes parse as JSON. No Windows build, runtime test, independent benchmark reproduction, schema CI run or private upstream research-harness audit was performed.",
   "adoption": "under-review; no code or dependency adopted",
