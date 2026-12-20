@@ -54,3 +54,12 @@ No Zig parser implementation, binary size, RSS, or runtime comparison is claimed
 A research-only Zig 0.15.1 harness has been added under `research/FEX/zig-parser-conformance/`. It consumes the shared Rust/Python fixture file, explicitly sets duplicate-field rejection, applies total-document and BOM checks, and adds a string/escape-aware nesting preflight. A GitHub Actions workflow pins Zig 0.15.1 using the setup action pinned to commit `d1434d08867e3ee9daa34448df10607b98908d29`.
 
 The first workflow attempt ended with GitHub Actions `startup_failure` and created no job record. This is not a compiler pass or source failure; no Zig code was executed. Local environment also has no Zig compiler. Treat Zig conformance as pending until a runner actually starts and reports test results.
+
+
+## Verified Zig 0.15.1 result
+
+The Zig 0.15.1 harness now runs in the established Rust parser workflow. To avoid a third-party setup action, CI downloads the official archive directly from ziglang.org and verifies SHA-256 `c61c5da6edeea14ca51ecd5e4520c6f4189ef5250383db33d01848293bfafe05` before extraction.
+
+The first compiler run found the Zig package-root restriction on `@embedFile`; CI now stages the authoritative shared fixture file into the Zig package directory before compilation. This generated copy is not committed as a second source of truth.
+
+On commit `e35f8f949532eb8fa4808321f221ee8810b78129`, the Zig parser job passed all 13 shared parser fixtures, including escaped duplicate keys, nested duplicates, lone surrogate, non-finite value, malformed UTF-8, BOM, trailing token, root type, int64 boundaries and excessive nesting. This is parser-only acceptance/rejection parity, not FEX semantic validation or performance evidence.
