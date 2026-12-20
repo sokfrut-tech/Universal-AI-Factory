@@ -234,11 +234,19 @@ class Parser:
         if not self.at("}"):
             while True:
                 name = self.identifier()
+                allowed = {"Pure", "Read", "Write", "Network", "Process",
+                           "Model", "Clock", "Random", "Evidence"}
+                if name.value not in allowed:
+                    self.fail("unknown effect name", name)
                 if self.accept("<"):
+                    if name.value == "Pure":
+                        self.fail("Pure effect cannot have a type argument", name)
                     arg = self.identifier()
-                    end = self.expect(">")
+                    self.expect(">")
                     effects.append((name.value, arg.value))
                 else:
+                    if name.value != "Pure":
+                        self.fail("effect requires a type argument", name)
                     effects.append((name.value, None))
                 if not self.accept(","):
                     break
@@ -323,6 +331,9 @@ class Parser:
         if not self.at("}"):
             while True:
                 key = self.identifier()
+                if key.value not in {"cpu_ms", "wall_ms", "memory_bytes",
+                                     "input_bytes", "output_bytes", "fuel"}:
+                    self.fail("unknown budget field", key)
                 self.expect(":")
                 value = self.unsigned_integer()
                 items.append((key.value, value))
@@ -419,15 +430,15 @@ class Parser:
             self.take()
             value = self.expression()
             self.expect(")")
-            return value
-        name = self.identifier()
-        if self.accept("("):
-            args = self.arguments(")")
-            end = self.expect(")")
-            value = self.make("CallExpr", name, end,
-                              callee_name=name.value, arguments=args)
         else:
-            value = self.make("NameRef", name, name, name=name.value)
+            name = self.identifier()
+            if self.accept("("):
+                args = self.arguments(")")
+                end = self.expect(")")
+                value = self.make("CallExpr", name, end,
+                                  callee_name=name.value, arguments=args)
+            else:
+                value = self.make("NameRef", name, name, name=name.value)
         while self.accept("."):
             field = self.identifier()
             value = self.make("FieldExpr", _TokenStart(value.span),
@@ -435,8 +446,12 @@ class Parser:
         return value
 
     def integer_literal(self):
-        negative = bool(self.accept("-"))
+        minus = self.accept("-")
+        negative = minus is not None
         token = self.expect_kind("INTEGER", "integer literal")
+        if negative and minus.span.end_byte != token.span.start_byte:
+            self.fail("minus must be adjacent to integer literal", token,
+                      "AIFL_PARSE_INTEGER")
         if len(token.value) > 1 and token.value.startswith("0"):
             self.fail("leading zero is not permitted", token, "AIFL_PARSE_INTEGER")
         if negative and token.value == "0":
@@ -444,7 +459,7 @@ class Parser:
         value = int(token.value)
         if negative:
             value = -value
-        start = _SyntheticToken(token, token.span.start_byte - 1) if negative else token
+        start = minus if negative else token
         return self.make("Literal", start, token, literal_kind="Integer",
                          value=value, negative=negative)
 
