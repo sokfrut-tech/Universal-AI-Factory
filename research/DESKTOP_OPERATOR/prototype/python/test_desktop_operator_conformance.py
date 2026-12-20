@@ -130,6 +130,34 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}),
                          ["E_UNTRUSTED_SUPERVISOR", "E_UNSAFE_RETRY"])
 
+    def test_exact_event_replay_is_idempotent(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 801, "reservation_id": "res-a1", "event_id": "e1", "sequence": 1},
+            {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 801, "event_id": "e2", "sequence": 2},
+            {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 801, "event_id": "e2", "sequence": 2},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
+
+    def test_conflicting_event_replay_is_rejected(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 802, "reservation_id": "res-a1", "event_id": "e1", "sequence": 1},
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 802, "reservation_id": "res-a1", "event_id": "e1", "sequence": 1, "tampered": True},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_EVENT_ID_CONFLICT"])
+
+    def test_supervisor_must_match_started_worker_identity(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 803, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 803, "request_id": "r1",
+             "idempotency_class": "non_idempotent", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 803,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-A"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 803, "confirmed": True,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-B", "evidence_ref": "supervisor://wrong-worker"},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_supervisor_ids={"supervisor-test"}),
+                         ["E_SUPERVISOR_WORKER_MISMATCH"])
+
     def test_success_needs_verifier(self):
         trace = [{"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"}, {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301}]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
