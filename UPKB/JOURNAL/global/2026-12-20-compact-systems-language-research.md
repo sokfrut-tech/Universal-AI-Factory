@@ -205,3 +205,11 @@ Added a common raw-parser fixture set at `research/FEX/rust-parser-conformance/p
 Pinned the Rust parser's full transitive dependency graph in Cargo.lock and changed CI to `cargo test --locked`. The previous Rust CI run had passed the 11 original unit tests; the new shared fixture test is pending CI.
 
 The common fixtures exposed a real parser parity gap: Python's JSON decoder accepted an unpaired surrogate escape and did not impose the Rust parser's 64-level JSON nesting ceiling. Added recursive scalar-string validation and explicit parser nesting enforcement to the Python reference parser, plus focused tests. Updated corpus limits and semantic-validation documentation. No production code is affected.
+
+
+## Shared parser fixture CI correction
+
+CI exposed two test-harness issues, not implementation regressions:
+- Rust formatting check failed because the new shared-fixture assert needed rustfmt line wrapping; applied exact rustfmt formatting.
+- Python depth test used a deeply nested array as the document root. The FEX parser correctly rejects a non-object root before the tree-depth check, so the test observed E_SCHEMA_INVALID rather than E_JSON_DEPTH. Changed the test to use a valid object root containing a deeply nested array, which isolates the intended depth guard.
+All earlier semantic tests and the shared parser acceptance/rejection fixture test passed in the Python run except this single test-order issue. Fresh CI pending.
