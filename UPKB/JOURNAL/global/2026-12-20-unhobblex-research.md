@@ -117,3 +117,14 @@ Inspected `loader/par_cloth.c` system-level dispatch and adaptive model paths. R
 Interpretation: this is a workload-specific no-scale fallback, not a general concept-drift detector. Factory research now specifies stationary and regime-shift tests, gradual drift, alternating workloads, noise/contention, stale history, cold-start bias, transition count, time-to-detect, false switches, p50/p95, CPU, peak memory, and exact result/ACL/error parity. Proposed guardrails: short/long windows, minimum sample count, deadband, minimum dwell time, stale-sample invalidation/down-weighting, transition reason logging, and authoritative sequential fallback.
 
 Report commit: `e09eff6b94601e832859f2753dbaee83fc360874`. Research remains documentation-only; no Factory execution code or dependency adopted.
+
+
+## Checkpoint 2026-12-20 — shared worker pool and cross-project fairness
+
+Inspected UnhobbleX `loader/par_cloth.c` worker pool: one process-wide team capped at 31 helpers; eight static job slots; multiple systems can publish concurrent jobs; workers scan open slots, join up to per-job max_helpers and drain tasks via atomic index claims; submitting scene thread participates. Slot exhaustion falls back to caller-thread execution. Workers scan slots in ascending order and drain a job; no explicit priority, weighted fair queue, aging, deadline scheduling or global per-tenant CPU/memory quota was observed. Heavy-first sorting applies within one phase, not across projects. These are source properties, not reproduced starvation incidents.
+
+Factory mapping from current main: `factory_runner/isolated_executor.py` is per-invocation process/workspace isolation; `factory_runner/task_ledger.py` is append-only storage with a single-writer lock. Neither is a global resource scheduler. Keep scheduling outside Task Ledger. Future coordinator candidate: per-project bounded queues, weighted fair/deficit round-robin with aging, resource classes, global/per-project CPU/process/memory/queue limits, deadline/cancellation propagation, backpressure, and explicit outcomes.
+
+Proposed first step is a deterministic scheduler simulator with synthetic read-only tasks, not production executor changes. Test equal-share, CPU-heavy vs latency-sensitive, memory-heavy mix, throttled provider, hung/cancelled worker, saturated queue, worker crash, and tenant churn. Measure per-project throughput, p50/p95/p99 wait/completion latency, starvation interval, CPU, peak RSS, queue depth, cancellation latency and correctness/evidence parity.
+
+Report commit: `ba6510472afc6c20f4b5edfb25f00478ed526af2`. Research only; no Factory runtime implementation or dependency adopted.
