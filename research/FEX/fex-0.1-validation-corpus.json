@@ -31,7 +31,10 @@
             "artifact_ref": "string"
           },
           "additional_inputs": false,
-          "implementation_version": "1.0.0"
+          "implementation_version": "1.0.0",
+          "idempotency_mode": "none",
+          "max_attempts": 3,
+          "max_backoff_ms": 60000
         },
         "evidence.validate.v1": {
           "effect_class": "read_only",
@@ -42,7 +45,10 @@
             "hash_task": "string"
           },
           "additional_inputs": false,
-          "implementation_version": "1.0.0"
+          "implementation_version": "1.0.0",
+          "idempotency_mode": "none",
+          "max_attempts": 3,
+          "max_backoff_ms": 60000
         }
       },
       "profile_version": "1"
@@ -615,6 +621,32 @@
           "op": "replace",
           "path": "/tasks/0/cancel/grace_ms",
           "value": 100
+        }
+      ]
+    },
+    {
+      "id": "retry-attempts-above-capability-policy",
+      "expect": "reject",
+      "error": "E_RETRY_POLICY",
+      "reason": "The task cannot exceed the trusted operation's retry-attempt ceiling.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/max_attempts",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "id": "retry-backoff-above-capability-policy",
+      "expect": "reject",
+      "error": "E_RETRY_POLICY",
+      "reason": "The task cannot exceed the trusted operation's backoff ceiling.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/backoff_ms",
+          "value": 60001
         }
       ]
     }
