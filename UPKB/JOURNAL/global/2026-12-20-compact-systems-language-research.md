@@ -328,3 +328,16 @@ A direct JSON integrity check of `aifl-0.1-conformance-corpus.json` found 20 uni
 Run 50620163538 for head `179351b99b09a15b4a6dc651b418b5292926afbe` completed with failure after three attempts. Both `rust-parser` and `zig-parser` jobs report failure with `steps=null`; GitHub job-log retrieval returns BlobNotFound. This provides no compiler/test output and cannot be attributed to the Rust semantic source. The Python FEX reference and UPKB workflows on the same head passed.
 
 A code review then aligned Rust topological dependency-error precedence with Python by iterating tasks in source order while retaining a sorted ready queue for deterministic output (commit `9d36cc263cb9f713b1322049a62c2b708841406e`). This change has not yet been executed by CI. Rust semantic parity remains UNVERIFIED. Do not mark the Rust semantic module green or merge based on parser-only results.
+
+
+## AIFL lexer prototype recheck — local 14/14
+
+Source review and local execution found/fixed:
+- match-arm `=>` is now emitted as a single token (the EBNF requires it);
+- lone-surrogate Python `str` inputs now report the offending UTF-8 byte offset and line/scalar column rather than always span (0,0);
+- `max_source_bytes` and `max_tokens` reject bool and non-integer values explicitly;
+- the CRLF/Unicode test now quotes `é` as a string literal, consistent with the ASCII-only identifier rule.
+
+An independent local execution of the fetched lexer/test source in this session passed all 14 tests. This is local prototype evidence, not GitHub CI. AIFL Actions runs 50621057322, 50621121191, 50621186564 and 50621223693 failed with no recorded steps and no retrievable logs; no source-level CI result is available.
+
+Remaining AIFL interface gaps are lexical-to-AST diagnostic code mapping and the mismatch between EBNF block production and AST's exactly-one-final-expression rule, plus earlier negative literal/manual_only/idempotency/output-binding/resource/effect-fixture issues.
