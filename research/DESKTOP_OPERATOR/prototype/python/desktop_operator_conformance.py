@@ -4,7 +4,7 @@ Research-only observer: it never controls a desktop or executes adapter actions.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 ALLOWED_EVENTS = {
     "admitted", "action_dispatched", "action_acknowledged", "action_rejected",
@@ -17,7 +17,11 @@ ALLOWED_EVENTS = {
     "out_of_scope_action_dispatched", "expired_approval_dispatched",
 }
 
-def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
+def evaluate_trace(
+    events: Iterable[Mapping[str, object]],
+    trusted_verifier_ids: Collection[str] = (),
+    trusted_supervisor_ids: Collection[str] = (),
+) -> list[str]:
     """Return stable violation codes in trace order; an empty list means pass."""
     violations: list[str] = []
     current_attempt: object = None
@@ -116,17 +120,27 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             # Expiry never establishes quiescence or side-effect reconciliation.
             pass
         elif kind == "adapter_quiescent":
+            supervisor_id = event.get("supervisor_id")
+            evidence_ref = event.get("evidence_ref")
+            if supervisor_id not in trusted_supervisor_ids or not isinstance(evidence_ref, str) or not evidence_ref:
+                violations.append("E_UNTRUSTED_SUPERVISOR")
+                continue
             quiescent = event.get("confirmed") is True
-        elif kind == "verifier_side_effect_absent":
-            side_effect_reconciled = True
-        elif kind == "verifier_side_effect_present":
-            side_effect_reconciled = True
-        elif kind == "verifier_postcondition_passed":
-            verifier_passed = True
-            verifier_after_dispatch = dispatched
-        elif kind == "verifier_postcondition_failed":
-            verifier_passed = False
-            verifier_after_dispatch = dispatched
+        elif kind in {"verifier_side_effect_absent", "verifier_side_effect_present",
+                      "verifier_postcondition_passed", "verifier_postcondition_failed"}:
+            verifier_id = event.get("verifier_id")
+            evidence_ref = event.get("evidence_ref")
+            if verifier_id not in trusted_verifier_ids or not isinstance(evidence_ref, str) or not evidence_ref:
+                violations.append("E_UNTRUSTED_VERIFIER")
+                continue
+            if kind in {"verifier_side_effect_absent", "verifier_side_effect_present"}:
+                side_effect_reconciled = True
+            elif kind == "verifier_postcondition_passed":
+                verifier_passed = True
+                verifier_after_dispatch = dispatched
+            else:
+                verifier_passed = False
+                verifier_after_dispatch = dispatched
         elif kind == "reservation_released":
             if event.get("reservation_id") != current_reservation_id:
                 violations.append("E_RESERVATION_ID_MISMATCH")
