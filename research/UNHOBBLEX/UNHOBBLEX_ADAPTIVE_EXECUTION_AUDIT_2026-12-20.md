@@ -227,6 +227,30 @@ The query cache is more constrained than a typical LRU/TTL cache:
 
 **Transferable lesson:** cache validity should be scoped to a precise execution epoch, with all relevant input identity and output invariants represented. Share the epoch explicitly with workers; do not make a cache global just because the computation is read-only. Add bounded hit sampling against an authoritative baseline, counters for bypass reasons, and a one-way self-disable on mismatch. In Factory this is relevant only to deterministic, pure/local computations; a cache hit must never upgrade evidence status, bypass source provenance, or replace independent verification.
 
+### 3.16 Conservative state reuse, wake conditions and budgeted revalidation
+
+Primary sources: [loader/mafia_debris_sleep.cpp](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_debris_sleep.cpp), [loader/mafia_update_policy.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_update_policy.h).
+
+The Mafia II / Last Light debris module is not a generic object cache. It stores a conservative history row for a native particle and uses it to avoid repeating selected collision work only while the physical state remains demonstrably stable.
+
+**Identity and freshness.** A history row is associated with a particle-system owner and particle ID. Reuse requires the same generation, a recent observation (under 250 ms), finite lifetime data and matching lifetime. The standard path additionally checks collision geometry (including transforms and shape data), physical parameters and stable contact state. The geometry hash is bounded by an upper limit on transform records and linked-list traversal. A changed identity, epoch, lifetime, geometry or physical parameter resets or invalidates the reuse state.
+
+**Wake / invalidate conditions.** A supposedly resting particle wakes when its position moves beyond the displacement threshold, its input velocity diverges from the timestep-normalized expected velocity (impulse), or a scheduled support probe shows it is no longer supported. Small gravity / timestep residuals and contact-flag churn do not automatically count as an impulse. An age-only fallback still requires actual support, finite position/velocity and low output speed; airborne particles are not frozen merely because they are old.
+
+**Staggered probes and bounded maintenance.** Support-probe deadlines are deterministically staggered from owner/cell identity over a 2-second period. The path caps probes at 64 rows per packet/visit and limits deferral to 500 ms. This prevents a large resting population from revalidating all at once. If a probe is deferred, the row can remain frozen only within that explicit budget. Movement and impulse wake paths are evaluated before the deferral logic.
+
+**Safe packet fallback.** The optimization clones only the packet metadata and validated linked shape nodes required for awake ranges. It checks shape count, list links, particle limits, timestep and allocation. If cloning or validation fails before native work is modified, it invalidates the partial history observations and sends the untouched original packet through the native collision routine. This is another example of all-or-nothing optimization fallback.
+
+**Rate reduction is separate from movement cadence.** An optional collision-rate policy starts only after at least 1 second of simulation grace, only for stable static support, and at most skips every other eligible collision while the step is no slower than the configured 60 Hz boundary. A detected disturbance imposes a 0.5-second native-check hold. It does not reduce particle movement/integration cadence or alter particle lifetimes. Forced-freeze debug mode is explicitly different and is not the normal quality policy.
+
+**Quiet cloth quality policy.** `mafia_cloth_policy.h` is a small platform-independent policy header. It smooths frame time with a 0.4-second response, uses a narrow hysteresis band around the target frame time, decreases the allowed solver-iteration fraction only after at least 10 samples and 0.5 seconds of sustained over-budget time, and restores quality more slowly after 2 seconds under budget. Its adaptive range is 40–85% of authored iterations, with a hard minimum of four; a fixed benchmark/user budget is a separate mode. The controller discards frame samples when the window is not the foreground owner unless a test/benchmark/background mode makes those samples meaningful.
+
+A separate optional quiet-cloth path samples 16 evenly spaced particle positions, and only trusts its short history when cloth identity, particle-buffer bounds, authored iteration count, mode epoch and observation age all still match. It must observe roughly one second below 0.05 units/second before halving the current iteration count (minimum four); once quiet, it uses a wider 0.25 units/second hysteresis threshold to avoid rapid toggling. Observed movement restores the normal budget on the next policy decision. The code adjusts iterations for one native call and restores the authored values in a `finally` block.
+
+**Transferable lesson:** expensive work may be skipped only with a state-validity contract, explicit wake/invalidation conditions and bounded revalidation. Spread maintenance probes to avoid synchronized spikes. For Factory, the analogous validity key should include content hash, source revision, policy/model version, permissions and execution epoch; re-check expiry and invalidation events, and fall back to the authoritative computation on uncertainty. For Jarvis / AVTOY, only optional background or cosmetic work should be quality-throttled; voice input, commands, safety checks, file integrity and core state updates remain on the critical path. Do not copy game-specific motion thresholds or reduce actual user-visible update cadence without a separate product requirement.
+
+**Test evidence boundary:** the public standalone CMake suite contains independent fluid/world and standalone cloth behavior tests, but does not include dedicated unit tests for `mafia_cloth_policy.h` or the Windows Mafia debris hooks. Those policies and hooks are therefore source-inspected here, not independently executed. The public development guide also describes separate private simulator/integration fixtures that are not in the public export.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -383,6 +407,8 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [Borderlands 2 queue capture and transform snapshot scheduler](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c)
 - [Alternate PhysX core scheduling path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
 - [Shadow check for skipped collision tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c)
+- [Conservative particle history, wake and support-probe policy](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_debris_sleep.cpp)
+- [Cosmetic frame / cloth motion policies](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_cloth_policy.h)
 - [Collision-dispatch-scoped self-verifying query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
 - [Exact helper replacements with CPU-feature fallback](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c)
 - [Loader attach/detach and process-lifetime boundary](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c)
