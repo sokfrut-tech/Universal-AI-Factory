@@ -1083,7 +1083,7 @@
       "dependencies": [
         "DOC-UNHOBBLEX-DISPATCH-CRASH-RECOVERY-2026-12-20"
       ],
-      "verification_status": "RESEARCH_ONLY",
+      "verification_status": "REPORTED",
       "evidence": [
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/7387adfe0dab90d5ec6dc0f76edf3b5a08d79421",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/099f65602e09b10668cbd057e5d859550eb06a82",
