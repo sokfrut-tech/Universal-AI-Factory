@@ -26,3 +26,5 @@ cargo test --locked --manifest-path research/FEX/rust-parser-conformance/Cargo.t
 ```
 
 This does not implement signed profile envelopes, typed output bindings, process supervision, a ledger, or an executor. Full error-detail parity and production fault testing remain separate gates.
+
+The semantic corpus test uses source-order validation for dependency error precedence, matching the Python reference. Its CI result is pending; a workflow failure without job steps/logs is not counted as a test outcome.
