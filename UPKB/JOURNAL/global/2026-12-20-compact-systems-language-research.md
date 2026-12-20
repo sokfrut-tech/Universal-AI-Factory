@@ -13,3 +13,14 @@ Preliminary outcome:
 - Innovative alternative: prototype FEX (Factory Execution eXchange), a small declarative task intermediate representation rather than a new general-purpose language. It encodes typed task graph, resource budget, idempotency/retry/cancel policy and evidence requirements; validated by a native compiler/runtime. Python may author plans but is not required on the target host.
 - Next: same-workload Rust/Zig/Python baseline spike; compare stripped executable, dependency/install bundle, idle/peak RSS/PSS, cold start, p95, build cache, parity and failure behavior on Linux x86_64, ARM64/Android where feasible and Windows.
 - Research only; no language selection, no production code rewrite, no changes to PR #60/#61/main.
+
+
+## FEX v0.1 draft added
+
+Created:
+- `research/FEX/FEX_SPEC_0.1.md`
+- `research/FEX/fex-0.1.schema.json`
+
+FEX is a declarative, versioned task-graph IR, not a general-purpose language. It contains only typed capability names, dependencies, bounded resource requests, effect/idempotency class, bounded retries, cancellation policy and evidence requirements. Runtime capability allowlists supply actual implementations. No shell/eval/import/dynamic loading or arbitrary filesystem/network authority is implied by a plan. The durable ledger remains authoritative for attempts, fencing and evidence.
+
+The JSON Schema is only the structural layer. A semantic validator is still required for DAG cycle detection, dependency existence, capability-profile allowlisting, effect/retry consistency, host-specific resource ceilings and canonical serialization. The schema/spec have not yet been executed against a validator or fuzzed. FEX is research-only and not adopted by Factory.
