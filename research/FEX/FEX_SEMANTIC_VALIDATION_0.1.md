@@ -27,7 +27,7 @@ No operation is resolved or invoked before all validation succeeds.
 ## Initial v0.1 hard limits
 
 The values are initial conservative protocol limits for the corpus, not claims about optimal Factory limits:
-- document <= 1 MiB UTF-8;
+- document <= 2 MiB UTF-8;
 - <= 4096 tasks;
 - task ID <= 128 UTF-8 bytes;
 - operation name <= 128 UTF-8 bytes;
@@ -112,3 +112,5 @@ The checked-in corpus profile is a reference fixture, not a production permissio
 ## Corpus fixture directives
 
 The corpus is test data. Its generate mutations are materialized by the test harness before the validator sees the document. Directives support nested-object, UTF-8 string, array, and cloned-task generation. The directive objects are not valid FEX input and must never reach an executor.
+
+The 2 MiB document ceiling is intentional: it must be large enough for a near-limit 4096-task document with compact minimal task records. The test corpus generates 4097 minimal records so task-count rejection is reached before the document-size guard. Input aggregate-size fixtures use multiple individually permitted strings to exercise the aggregate limit rather than the per-string limit.
