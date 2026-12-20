@@ -705,6 +705,60 @@
       "expected_violations": [
         "E_RESERVATION_ID_MISMATCH"
       ]
+    },
+    {
+      "id": "DO-026",
+      "events": [
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1",
+          "fencing_token": 1
+        }
+      ],
+      "expected_violations": [
+        "E_EVENT_WITHOUT_ADMISSION"
+      ]
+    },
+    {
+      "id": "DO-027",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 203,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 203,
+          "request_id": "r1",
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "admitted",
+          "attempt_id": "a2",
+          "fencing_token": 204,
+          "reservation_id": "res-a2"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a2",
+          "fencing_token": 204,
+          "request_id": "r2",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        }
+      ],
+      "expected_violations": [
+        "E_NEW_ATTEMPT_BEFORE_RECONCILIATION",
+        "E_STALE_ATTEMPT"
+      ]
     }
   ]
 }
