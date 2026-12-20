@@ -1024,18 +1024,6 @@
           "approval_valid": true,
           "event_id": "DO-028-EV-2",
           "sequence": 2
-        },
-        {
-          "kind": "action_dispatched",
-          "attempt_id": "a1",
-          "fencing_token": 701,
-          "request_id": "r1",
-          "idempotency_class": "read_only",
-          "target_unique": true,
-          "in_scope": true,
-          "approval_valid": true,
-          "event_id": "DO-028-EV-4",
-          "sequence": 4
         }
       ],
       "expected_violations": []
