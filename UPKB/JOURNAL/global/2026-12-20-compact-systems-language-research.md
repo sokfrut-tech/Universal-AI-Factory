@@ -277,3 +277,22 @@ This proves parser acceptance/rejection parity for the current 13 raw fixtures o
 ## Main branch observation
 
 During this work, `main` advanced from `cab57830feacb90ecf2b1cfc48cb7489bab172b1` to `301eb46c6b4f6e6c542847eff4283723727cddcb` with one docs-only commit adding `research/FEX/rust-parser-conformance/README.md`. PR #62 remained Draft/Open and its reported base snapshot was still `cab5783` at the last API check. No rebase or main-branch change was made from this workflow.
+
+
+## Expanded 23-case parser matrix — depth-boundary mismatch resolved
+
+The shared fixture set was expanded from 13 to 23 cases. New coverage includes:
+- exact depth-64 nested-container acceptance and depth-65 rejection;
+- brackets inside strings and escaped quote handling;
+- valid surrogate pair and distinct Unicode normalization forms as distinct keys;
+- integer above i64 and finite float at parser-only level;
+- negative zero, invalid string escape and leading-zero number.
+
+The first expanded CI run exposed a real off-by-one contract mismatch: Python and Rust counted the primitive leaf as an extra nesting level, while Zig's preflight counted only object/array containers. The contract is now explicitly container depth: root container is level zero, up to 64 nested object/array containers below it are accepted, and primitive leaves do not consume a container level. Rust now checks depth in sequence/map visitors; Python checks depth only for containers; Zig preflight already counted containers. The exact boundary pair now passes.
+
+Verified commit `675e78d90367130e3e7d31fdb05bf9f760b8cae2`:
+- FEX Python reference + JSON Schema run 50619830446 — success.
+- Combined Rust + Zig parser run 50619830454 — success (both jobs passed).
+- UPKB validation run 50619830441 — success.
+
+Subsequent documentation-only head `0cc6779946ff09982d19a769a80eefa6d4e942d3` has fresh FEX, Rust/Zig and UPKB runs in progress. Do not claim those newer runs complete until checked.
