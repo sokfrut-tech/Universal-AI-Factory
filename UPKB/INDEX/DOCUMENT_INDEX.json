@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "4133a4b2cc582731bfda9287f19eacf555f2ca7b",
+      "commit_hash": "1953d2e3e1dff3bd134a154351f7094c7818251e",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,7 +637,7 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Source-level audit of the public UnhobbleX export. Records reusable scheduler, worker-pool, profiling, benchmarking, deterministic-test and release-boundary patterns; clearly separates confirmed source findings from non-reproduced runtime claims.",
+      "description": "Expanded source audit covering both PhysX scheduling paths, worker failure caveats, profiling, benchmarking, deterministic tests, shadow-equivalence checks, self-disabling cache validation and release boundaries. Static public-source review only; no runtime benchmark reproduced.",
       "created_at": "2026-12-20T11:50:00Z",
       "updated_at": "2026-12-20T11:50:00Z",
       "created_by_agent": "GPT-6",
@@ -652,8 +652,8 @@
       ],
       "verification_status": "REPORTED",
       "evidence": [
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/4133a4b2cc582731bfda9287f19eacf555f2ca7b",
-        "https://github.com/villevu/UnhobbleX/commit/f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1953d2e3e1dff3bd134a154351f7094c7818251e",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/b216ed87c89364c8c7a5c2858312726deca2939e"
       ],
       "tags": [
         "unhobblex",
