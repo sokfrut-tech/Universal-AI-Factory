@@ -119,6 +119,28 @@ The development guide also describes limitations: the native loader is 32-bit Wi
 
 **Transferable lesson:** the release boundary should be a frozen, explicit, hashed set of reviewed files. Unit/synthetic checks and runtime acceptance must remain separate evidence levels.
 
+### 3.8 Alternate scheduling path for PhysX 2.8.0 / 2.8.1 / 2.7.3
+
+Primary implementation: [loader/par_280.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c).
+
+This path uses a different integration strategy because these PhysX builds do not expose the same packet loop as the 2.8.3 path. The original collision stage runs its serial setup and builds its packet/shape records, while an intercepted per-packet call stores a task descriptor in a thread-local queue. The descriptor copies the arguments and also copies two words from a stack slot that the original stage reuses for subsequent packets. After the stage returns, a flush routine narrows the stored records into independent particle-index ranges and invokes the original packet function on the worker pool.
+
+The work unit is not simply particle count: it is the sum of particle/shape record counts. A small per-fluid cost table estimates microseconds per work unit and updates it with a smoothed measurement (70% previous estimate, 30% newly observed per-unit work). The target piece duration is derived from predicted total work and thread count, with a 100 microsecond floor and a maximum of 64 pieces per packet. Pieces are sorted heaviest first. The main thread also participates, and a global busy guard sends overlapping scene work down the serial path.
+
+**Transferable lesson:** there is no single universal splitting algorithm. Estimate work in the units that actually drive cost for each task family. When an upstream stage builds temporary or stack-backed records, copy the required task state before that storage is reused, then execute only after the serial setup phase has completed.
+
+### 3.9 Shadow verification, exactness checks and self-disabling caches
+
+Primary implementation: [loader/par_283_tri.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c), [loader/mafia_query_cache.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h), [loader/par_273.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c).
+
+Three separate techniques are visible:
+
+1. **Check-before-skip:** the triangle optimization has a check mode that still executes the original native test. It independently evaluates whether the optimized predicate would have skipped that test, then checks both the return value and the relevant output-memory region. A candidate skip that would have had an effect is counted as a mismatch. Only the separate skip mode omits the native calculation. Non-finite inputs and unusable radii stay on the original path, and a code-signature mismatch leaves the original function unchanged.
+2. **Verify cached results:** the Mafia query cache is scoped to a collision-dispatch epoch rather than reused indefinitely. Its key includes the query geometry and relevant model/mesh state. In verification mode every cache hit is re-executed natively; in the regular mode a periodic sample is re-executed. The cached result is compared with the native result and associated state. A mismatch disables the cache for the process. Allocation failures and ineligible queries bypass the cache and call the native function.
+3. **Equivalent helper replacement with fallback:** the Cryostasis path replaces a bitwise CRC helper with a table-based equivalent and a finite-value floor helper with SSE4.1 when the CPU supports it. Disabled mode, unsupported CPU capability and NaN/infinity inputs use the original function. The source comments state that the results were checked bit-for-bit by a private minisim test; that test harness is not part of the public export, so this audit cannot independently inspect its test cases.
+
+**Transferable lesson:** optimizations and caches should have a shadow-validation path, a bounded verification sampling policy, mismatch counters, and an immediate native/original fallback. The baseline must remain callable until the optimized path has sufficient evidence. This applies to Factory caching and computation shortcuts as a design pattern; it does not authorize caching unverified evidence or suppressing independent verification.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -126,7 +148,8 @@ The following are source-level concerns to test, not reproduced runtime defects:
 1. In the inspected PhysX worker startup path, `CreateEventA` results are not checked before the handles are passed to `CreateThread`; the worker's `_aligned_malloc` result is used without a null check.
 2. The main thread waits for worker completion with an infinite wait. A worker that exits abnormally before signalling its completion event could leave the caller waiting indefinitely.
 3. The independent playground's generic `WorkerPool::run` does not validate a zero chunk size and does not catch exceptions thrown by the worker callback. Its current inspected call sites use a non-zero fixed grain; a Factory generalization should strengthen the API contract.
-4. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+4. The alternate `par_280.c` path also uses unchecked `realloc` / `malloc` results for its captured queue and split buffers. This is another resource-exhaustion failure path to test before treating the code as a reference implementation.
+5. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
 
 These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
 
@@ -138,8 +161,9 @@ The Factory's existing roadmap already defines a Task Ledger, Planner, Agent Mes
 |---|---|---|
 | Planner / Execution Adapter | Cost-aware task admission, bounded splitting, heavy-first scheduling | Pure local CPU jobs only |
 | Scientific Center | Stage-level profiler and repeatable benchmark manifest | Read-only instrumentation |
-| Task Ledger / Evidence Gate | Execution lease, attempt identity, output hash and explicit fallback reason | Contract/design review only |
-| Evolution Lab | Isolated benchmark harness and serial reference | Synthetic sandbox |
+| Task Ledger / Evidence Gate | Execution lease, attempt identity, output hash, shadow-check result and explicit fallback reason | Contract/design review only |
+| Scientific Center / retrieval | Cache verification, expiry/epoch scoping and self-disable on mismatch | Read-only or synthetic tests only |
+| Evolution Lab | Isolated benchmark harness, serial reference and shadow-equivalence tests | Synthetic sandbox |
 | UPKB | Source-pinned research and experiment record | Research record only |
 
 **Important distinction:** UnhobbleX schedules homogeneous CPU-bound work in one process. Factory tasks may be network-bound, model-provider-bound, quota-limited, or human-gated. The CPU scheduler must not become an automatic fan-out mechanism for Gemini/Claude/other agents or external APIs.
@@ -164,7 +188,9 @@ Policy invariants:
 6. A task may fall back to serial only when the original intact task remains available and fallback is safe.
 7. Record the admission decision and its reason; do not infer success from a worker acknowledgement.
 8. Keep CPU-local scheduling separate from external agent dispatch, API quotas and user approval gates.
-9. Preserve fail-closed behavior when a task's capabilities, provenance, resource budget or verification contract is unknown.
+9. Any cache or computational shortcut must support shadow comparison against its baseline, bounded sampling, mismatch telemetry and fail-safe disablement.
+10. Keep cached research results scoped to the exact source revision, query/input fingerprint and validity epoch; never allow a cache hit to upgrade evidence status by itself.
+11. Preserve fail-closed behavior when a task's capabilities, provenance, resource budget or verification contract is unknown.
 
 ## 7. Recommended staged evaluation
 
@@ -203,11 +229,15 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [PhysX 2.8.3 adaptive task scheduler](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c)
 - [PhysX worker pool and alternate core path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
 - [Packet clone validation and arena](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_packet_clone.h)
+- [Alternate PhysX core scheduling path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
+- [Shadow check for skipped collision tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c)
+- [Self-verifying, self-disabling query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
+- [Exact helper replacements with CPU-feature fallback](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c)
 - [Profiler integration](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c)
 - [Benchmark collection](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c)
 - [Independent playground worker pool](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h)
 - [Fluid solver](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_solver.h)
 - [Fluid deterministic / safety tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_test.cpp)
 - [Fluid benchmark](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_bench.cpp)
-- [Release tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4dabae4d7a5fee52fd08/scripts/test_release.py)
+- [Release tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release.py)
 - [Privacy tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4dabae4d7a5fee52fd08/scripts/test_release_privacy.py)
