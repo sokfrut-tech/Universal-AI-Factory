@@ -117,7 +117,7 @@ class FEXReferenceCorpusTests(unittest.TestCase):
     def test_json_parser_enforces_maximum_nesting_depth(self):
         from fex_reference import LIMITS
         depth = LIMITS["max_json_depth"] + 1
-        raw = ("[" * depth + "0" + "]" * depth).encode()
+        raw = ('{"x":' + "[" * depth + "0" + "]" * depth + "}").encode()
         with self.assertRaises(FEXError) as caught:
             parse_document(raw)
         self.assertEqual(caught.exception.code, "E_JSON_DEPTH")
