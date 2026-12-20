@@ -12,7 +12,7 @@ from typing import Any
 
 
 LIMITS = {
-    "max_document_bytes": 1_048_576,
+    "max_document_bytes": 2_097_152,
     "max_tasks": 4096,
     "max_task_id_bytes": 128,
     "max_op_bytes": 128,
