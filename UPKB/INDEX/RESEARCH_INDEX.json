@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Source-level audit of the public UnhobbleX export. Reusable patterns include recent-cost prediction, bounded task splitting, heavy-first scheduling, reusable workers, isolated per-worker state, explicit serial fallback, profiling at safe boundaries, separated work/wait/wall metrics, serial-vs-parallel tests and frozen release snapshots. No code or dependency adopted; dynamic build/benchmark reproduction not performed.",
+      "summary": "Expanded public-source audit covers multiple specialized schedulers, cost prediction, worker pool and per-worker isolation, phase-specific multi-job sharing, deterministic tests/hashes, shadow equivalence and self-disabling cache verification, profiling, benchmarking and release boundaries. No code or dependency adopted.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark.",
       "adoption_status": "under-review",
@@ -82,7 +82,10 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c",
-        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c"
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/42b80ce633d0cfb25891769f1bf87c861b68de0b"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -167,6 +170,22 @@
         {
           "source_id": "UNHOBBLEX-LOADER-LIFETIME",
           "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-CLOTH-MULTI-JOB-SCHEDULER",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-BL2-QUEUE-SCHEDULER",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c",
           "source_type": "upstream_repository",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
