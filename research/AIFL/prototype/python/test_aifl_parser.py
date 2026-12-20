@@ -1,5 +1,8 @@
+import json
+from pathlib import Path
 import unittest
 
+from aifl_lexer import LexError
 from aifl_parser import ParseError, parse
 
 
@@ -99,6 +102,25 @@ class ParserTests(unittest.TestCase):
             parse("aifl 0.1 P {}", max_depth=65)
         with self.assertRaises(ValueError):
             parse("aifl 0.1 P {}", max_nodes=100001)
+
+
+    def test_all_concrete_language_corpus_sources_are_syntactically_classified(self):
+        corpus_path = Path(__file__).resolve().parents[1] / "aifl-0.1-conformance-corpus.json"
+        corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
+        expected_lexical = {"non-ascii-identifier"}
+        expected_parse = {"integer-leading-zero", "negative-zero"}
+        for case in corpus["cases"]:
+            if "source" not in case:
+                continue
+            with self.subTest(case=case["id"]):
+                if case["id"] in expected_lexical:
+                    with self.assertRaises(LexError):
+                        parse(case["source"])
+                elif case["id"] in expected_parse:
+                    with self.assertRaises(ParseError):
+                        parse(case["source"])
+                else:
+                    parse(case["source"])
 
     def test_ast_spans_are_utf8_byte_ranges(self):
         result = parse('aifl 0.1 P { let x: String = "é"; }')
