@@ -149,7 +149,8 @@ The following are source-level concerns to test, not reproduced runtime defects:
 2. The main thread waits for worker completion with an infinite wait. A worker that exits abnormally before signalling its completion event could leave the caller waiting indefinitely.
 3. The independent playground's generic `WorkerPool::run` does not validate a zero chunk size and does not catch exceptions thrown by the worker callback. Its current inspected call sites use a non-zero fixed grain; a Factory generalization should strengthen the API contract.
 4. The alternate `par_280.c` path also uses unchecked `realloc` / `malloc` results for its captured queue and split buffers. This is another resource-exhaustion failure path to test before treating the code as a reference implementation.
-5. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+5. Both inspected native worker implementations appear to use process-lifetime pools: `g_quit` is read by each worker but has no write in either source file, and the worker handle/event pairs are not closed by a shutdown routine. `DllMain(DLL_PROCESS_DETACH)` in `physx_loader.c` calls the report function but does not stop or join the pools. This may be intentional for a loader that lives until process termination, but it is not a reusable-library lifecycle contract.
+6. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
 
 These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
 
@@ -233,6 +234,7 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [Shadow check for skipped collision tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c)
 - [Self-verifying, self-disabling query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
 - [Exact helper replacements with CPU-feature fallback](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c)
+- [Loader attach/detach and process-lifetime boundary](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c)
 - [Profiler integration](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c)
 - [Benchmark collection](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c)
 - [Independent playground worker pool](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h)
