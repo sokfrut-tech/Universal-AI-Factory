@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "0901a8b1170070613839ebfd6c38d91dc9166687",
-    "research_index": "37906c8aa5110a1f1481e79c1be32239a8c27684",
-    "document_index": "1e61094e2a415f1cde9f8abb54efcaf1bd2bd0e1"
+    "audit_document": "6725dde64b3a94e41129565c5f9af17a4157a76f",
+    "research_index": "93a1741a91a3f5f73c87075e208cdd6b2ac8f0d3",
+    "document_index": "80f6c00cbd482d15ad82281d2dc05b5e7a47fd34"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -70,7 +70,15 @@
   "cache_epoch_model": {
     "source": "loader/par.c + loader/mafia_query_cache.h",
     "scope": "one collision dispatch; epoch propagated into each worker task through thread-local state and restored in finally",
-    "verification": "Normal mode samples 1 in 64 cache hits per worker thread; check mode validates every hit against the original function, output pointer/count/list and related state; mismatch disables cache for the process.",
+    "state_aware_reuse": {
+    "sources": ["loader/mafia_debris_sleep.cpp", "loader/mafia_update_policy.h", "loader/mafia_cloth_policy.h"],
+    "validity": "Owner + particle ID + generation + <250ms freshness + lifetime; additional geometry / material parameter / support / finite-state checks before reuse.",
+    "wake": "Position displacement, timestep-normalized velocity impulse, changed geometry/parameters or failed periodic support probe restore native collision work.",
+    "probe_budget": "Deterministically staggered ~2-second deadlines; maximum 64 rows per packet/visit; maximum 500ms deferral.",
+    "quality_policy": "Cosmetic cloth iterations are changed under a hysteretic frame budget and authored values are restored in finally; separate optional 16-point motion sampling can halve iterations only after sustained quiet.",
+    "test_gap": "Public standalone CMake suite exercises independent Jolt cloth behavior but does not include dedicated unit tests for the Mafia policy headers or Windows hooks."
+  },
+  "verification": "Normal mode samples 1 in 64 cache hits per worker thread; check mode validates every hit against the original function, output pointer/count/list and related state; mismatch disables cache for the process.",
     "policy": "Use epoch-scoped caches only for pure/local computations, keep native/original fallback available, and never promote evidence from a cache hit."
   },
   "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; indexes parse as JSON. Factory UPKB CI run 50611770253 passed index/schema validation, all checkpoint context packet builds, negative/positive schema and context contract tests, and local Ollama mock-transport contracts. No Windows build, UnhobbleX runtime test, independent performance benchmark reproduction, or private upstream research-harness audit was performed.",
