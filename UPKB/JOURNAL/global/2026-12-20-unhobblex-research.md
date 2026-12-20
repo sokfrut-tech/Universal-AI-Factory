@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "47133e4144b195bd9bbafc25dd5f687d57bc9cca",
-    "research_index": "65b7c0b1a10686068253f39c6f0195e450c00732",
-    "document_index": "7ba48b6776d6b0f4aba548131e3cb97e8dd94693"
+    "audit_document": "96bbb550e7c16b13bad3f4c8fcabfcd417b8d080",
+    "research_index": "9777fba618eb2e9378a07870c69644e173a8f15d",
+    "document_index": "447d56b10459c6cddfc5e2382b7434c3ff3622a5"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -31,6 +31,12 @@
     "base_sha": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
     "candidate_first_experiment": "Shadow-parallel execution of read-only federated query adapters with deterministic ordered merge and serial-baseline comparison.",
     "protected_boundaries": ["Task Ledger remains storage-only and single-writer", "Critic/Verifier evidence gate unchanged", "No external agent/provider fan-out", "No current implementation PR changed"]
+  },
+  "world_knowledge_store": {
+    "inspected_pr61_head": "2658bc965148998d0b387e1b92e2a2f7a1905dda",
+    "file_database": "Per-operation SQLite connections; WAL; BEGIN IMMEDIATE serialized writes with busy timeout/retry.",
+    "memory_database": "One shared in-memory sqlite3.Connection retained by store instance; do not share across worker threads without an explicit thread/connection design.",
+    "policy": "Keep writes serialized and preserve same-transaction/hash-chain semantics."
   },
   "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; updated indexes parse as JSON. No Windows build, runtime test, independent benchmark reproduction, schema CI run or private upstream research-harness audit was performed.",
   "adoption": "under-review; no code or dependency adopted",
