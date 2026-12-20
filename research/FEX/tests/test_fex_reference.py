@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import copy
+import json
+import unittest
+from pathlib import Path
+
+from fex_reference import FEXError, parse_document, validate
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = json.loads((ROOT / "fex-0.1-validation-corpus.json").read_text(encoding="utf-8"))
+
+
+def _pointer_parent(root, pointer):
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.strip("/").split("/")]
+    current = root
+    for part in parts[:-1]:
+        current = current[int(part)] if isinstance(current, list) else current[part]
+    return current, parts[-1]
+
+
+def _generate(spec):
+    kind = spec["kind"]
+    if kind == "nested_object":
+        value = {"leaf": "x"}
+        for _ in range(spec["depth"] - 1):
+            value = {"n": value}
+        return value
+    if kind == "utf8_string":
+        return "x" * spec["utf8_bytes"]
+    if kind == "array":
+        return [None] * spec["count"]
+    raise AssertionError(f"unknown generator: {kind}")
+
+
+def _materialize(case, base):
+    doc = copy.deepcopy(base)
+    for mutation in case.get("mutations", []):
+        if mutation["op"] == "raw_input":
+            return mutation["value"].encode("utf-8")
+        parent, leaf = _pointer_parent(doc, mutation["path"])
+        if mutation["op"] == "replace":
+            value = mutation["value"]
+            if isinstance(parent, list):
+                parent[int(leaf)] = value
+            else:
+                parent[leaf] = value
+        elif mutation["op"] == "add":
+            if isinstance(parent, list):
+                parent.insert(int(leaf), mutation["value"])
+            else:
+                parent[leaf] = mutation["value"]
+        elif mutation["op"] == "generate":
+            generator = mutation["generator"]
+            if generator["kind"] == "clone_array_item":
+                source = parent[int(leaf)] if isinstance(parent, list) else parent[leaf]
+                value = [copy.deepcopy(source) for _ in range(generator["total_count"])]
+            else:
+                value = _generate(generator)
+            if isinstance(parent, list):
+                parent[int(leaf)] = value
+            else:
+                parent[leaf] = value
+        else:
+            raise AssertionError(f"unknown mutation: {mutation['op']}")
+    return json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+class FEXReferenceCorpusTests(unittest.TestCase):
+    def setUp(self):
+        valid = next(c for c in CORPUS["cases"] if c["expect"] == "accept")
+        self.base = valid["document"]
+        self.profiles = CORPUS["capability_profiles"]
+
+    def test_all_corpus_cases(self):
+        for case in CORPUS["cases"]:
+            with self.subTest(case=case["id"]):
+                raw = _materialize(case, self.base)
+                if case["expect"] == "accept":
+                    self.assertEqual(validate(raw, self.profiles), ["finalize", "hash", "validate"])
+                else:
+                    with self.assertRaises(FEXError) as caught:
+                        validate(raw, self.profiles)
+                    self.assertEqual(caught.exception.code, case["error"])
+
+    def test_duplicate_keys_are_rejected_before_document_validation(self):
+        with self.assertRaises(FEXError) as caught:
+            parse_document(b'{"x":1,"x":2}')
+        self.assertEqual(caught.exception.code, "E_DUPLICATE_JSON_KEY")
+
+    def test_invalid_utf8_is_rejected(self):
+        with self.assertRaises(FEXError) as caught:
+            parse_document(b'{"x":"\xff"}')
+        self.assertEqual(caught.exception.code, "E_UTF8")
+
+    def test_document_size_limit(self):
+        with self.assertRaises(FEXError) as caught:
+            parse_document(b" " * (CORPUS["limits"]["max_document_bytes"] + 1))
+        self.assertEqual(caught.exception.code, "E_DOCUMENT_LIMIT")
+
+    def test_topological_order_is_lexicographically_stable(self):
+        raw = json.dumps(self.base, separators=(",", ":"))
+        self.assertEqual(validate(raw, self.profiles), ["finalize", "hash", "validate"])
+
+
+if __name__ == "__main__":
+    unittest.main()
