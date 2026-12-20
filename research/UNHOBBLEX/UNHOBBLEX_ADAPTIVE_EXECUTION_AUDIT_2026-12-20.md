@@ -251,6 +251,18 @@ A separate optional quiet-cloth path samples 16 evenly spaced particle positions
 
 **Test evidence boundary:** the public standalone CMake suite contains independent fluid/world and standalone cloth behavior tests, but does not include dedicated unit tests for `mafia_cloth_policy.h` or the Windows Mafia debris hooks. Those policies and hooks are therefore source-inspected here, not independently executed. The public development guide also describes separate private simulator/integration fixtures that are not in the public export.
 
+### 3.15 Exact-scope cache: useful safeguards and review questions
+
+Primary source: [loader/mafia_query_cache.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h).
+
+The Mafia collision-query cache is deliberately narrow: one verified game build, one call site, one Mode 3 path, and one joined collision dispatch. Its key includes the oriented-box bytes, model and mesh addresses, model flags, triangle count and backing pointers, plus query flags. It uses a fixed 256-set / 2-way table and stores at most 512 triangle indices per entry. Small meshes, unsupported call shapes, busy slots, allocation failures and oversized results bypass to the native function. A thread-local dispatch epoch prevents reuse across dispatches. A cache hit is re-verified against the native result every 64th hit (or on every hit in verification mode); any mismatch globally disables the cache for the process.
+
+This is stronger than a conventional performance cache because correctness is continuously checked against the authoritative implementation and failure returns to native execution. It also makes the cache's scope explicit instead of assuming pointer identity is globally stable.
+
+**Review questions before borrowing this pattern:** (1) Are all key fields sufficient to capture mutable inputs, not merely object addresses? (2) Is the epoch advanced at every lifecycle boundary where reuse becomes invalid? (3) Are cache publication and slot ownership correct under the target memory model? (4) Does a verification mismatch disable all future shortcuts before another stale hit can occur? (5) Can the original path be called safely after a failed cache write or verification? The source is Windows/MSVC-specific and this audit did not reproduce its runtime behavior; these are design-review questions, not reported defects.
+
+**Factory transfer:** use only for deterministic, read-only derived results with explicit versioned inputs and an authoritative fallback. Prefer content/version keys over raw pointers. Add sampled shadow verification, a global circuit breaker, and counters for hit/miss/bypass/mismatch. Never cache evidence decisions, ACL outcomes, task state transitions, or other security-sensitive mutable decisions.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -414,6 +426,7 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [Loader attach/detach and process-lifetime boundary](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c)
 - [Live cosmetic frame-budget controller and bridge ownership](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c)
 - [Optional cloth sampling profiler and stage attribution](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c)
+- [Exact-scope collision query cache with native shadow verification](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
 - [Explicit release source allowlist](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/source-files.txt)
 - [Release builder](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py)
 - [Profiler integration](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c)
