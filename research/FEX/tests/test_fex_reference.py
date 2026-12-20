@@ -78,7 +78,7 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             with self.subTest(case=case["id"]):
                 raw = _materialize(case, self.base)
                 if case["expect"] == "accept":
-                    self.assertEqual(validate(raw, self.profiles), ["finalize", "hash", "validate"])
+                    self.assertEqual(validate(raw, self.profiles), ["hash", "validate", "finalize"])
                 else:
                     with self.assertRaises(FEXError) as caught:
                         validate(raw, self.profiles)
