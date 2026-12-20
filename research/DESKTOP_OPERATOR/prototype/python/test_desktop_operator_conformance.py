@@ -22,11 +22,11 @@ class TraceConformanceTests(unittest.TestCase):
 
     def test_lease_expiry_does_not_allow_release(self):
         trace = [
-            {"kind": "admitted", "attempt_id": "a1"},
-            {"kind": "action_dispatched", "attempt_id": "a1", "idempotency_class": "non_idempotent",
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 301, "idempotency_class": "non_idempotent",
              "target_unique": True, "in_scope": True, "approval_valid": True},
-            {"kind": "lease_expired", "attempt_id": "a1"},
-            {"kind": "reservation_released", "attempt_id": "a1"},
+            {"kind": "lease_expired", "attempt_id": "a1", "fencing_token": 301},
+            {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"},
         ]
         self.assertEqual(evaluate_trace(trace), ["E_UNSAFE_RESERVATION_RELEASE"])
 
@@ -43,21 +43,41 @@ class TraceConformanceTests(unittest.TestCase):
     def test_success_requires_dispatch_before_verifier(self):
         trace = [
             {"kind": "admitted", "attempt_id": "a1"},
-            {"kind": "verifier_postcondition_passed", "attempt_id": "a1"},
-            {"kind": "task_succeeded", "attempt_id": "a1"},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301},
+            {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
 
     def test_valid_dispatch_then_verifier_can_succeed(self):
         trace = [
             {"kind": "admitted", "attempt_id": "a1"},
-            {"kind": "action_dispatched", "attempt_id": "a1", "request_id": "r1",
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 301, "request_id": "r1",
              "idempotency_class": "read_only", "target_unique": True,
              "in_scope": True, "approval_valid": True},
             {"kind": "verifier_postcondition_passed", "attempt_id": "a1"},
             {"kind": "task_succeeded", "attempt_id": "a1"},
         ]
         self.assertEqual(evaluate_trace(trace), [])
+
+    def test_stale_fencing_token_cannot_dispatch(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 401, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 400,
+             "request_id": "stale", "idempotency_class": "read_only",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_STALE_FENCING_TOKEN"])
+
+    def test_reservation_release_must_match_exact_reservation(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 402, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 402,
+             "request_id": "r1", "idempotency_class": "read_only",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 402, "confirmed": True},
+            {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 402, "reservation_id": "res-other"},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_RESERVATION_ID_MISMATCH"])
 
     def test_success_needs_verifier(self):
         trace = [{"kind": "admitted", "attempt_id": "a1"}, {"kind": "task_succeeded", "attempt_id": "a1"}]
