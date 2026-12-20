@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T13:45:00+03:00",
+  "updated_at": "2026-12-20T13:50:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -730,6 +730,47 @@
         "service-share",
         "deterministic-simulation",
         "unit-tests"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-DRR-HETEROGENEOUS-COST-SWEEP-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "DRR Heterogeneous Task-Cost Sweep",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DRR_HETEROGENEOUS_COST_SWEEP_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "c6bf4e2d2dba26cbde589132c9470652f603906c",
+      "affected_area": [
+        "deficit-round-robin",
+        "weighted-service-share",
+        "task-cost-model",
+        "scheduler-simulation",
+        "starvation-metrics"
+      ],
+      "description": "Deterministic abstract sweep for quanta 1:2:4 and heterogeneous repeating task costs. One task/visit yields service 1000:1998:2999; caps 2/4/8/16 yield 1000:1998:3996, close to the ideal weighted share. Cap 2 suffices only for this tested pattern. Maximum no-service streaks 0/1/1 rounds are not a general latency bound; no real workers or elapsed-time benchmark.",
+      "created_at": "2026-12-20T13:50:00+03:00",
+      "updated_at": "2026-12-20T13:50:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-DRR-HETEROGENEOUS-COST-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Test adversarial packet-cost distributions, queue arrivals and resource-blocked heads; quantify starvation tails and visit monopolization before selecting a cap.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-DRR-WEIGHTED-FAIRNESS-EXPERIMENT-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/c6bf4e2d2dba26cbde589132c9470652f603906c",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/323cdcccaa2678635a4a9dab5e27fbd8de418064"
+      ],
+      "tags": [
+        "research-only",
+        "drr",
+        "heterogeneous-costs",
+        "visit-cap-sweep",
+        "deterministic-simulation"
       ]
     }
   ],
