@@ -143,3 +143,18 @@ Research Index update commit: `cac4ccfc4f410976488f9cd1afd724fca7b8c1ca`.
 Document Index update commit: `8ed8d9cac5b784d67f64368ebe5a9d81ea890984`.
 
 Sources: [DRR paper](https://web.stanford.edu/class/ee384x/EE384X/papers/DRR.pdf); [Airflow pools](https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/pools.html); [Kubernetes priority/preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/).
+
+
+## Checkpoint 2026-12-20 — first deterministic coordinator simulator
+
+Added a research-only standard-library Python model at:
+- `research/UNHOBBLEX/simulator/coordinator_simulator.py`
+- `research/UNHOBBLEX/simulator/test_coordinator_simulator.py`
+
+The model covers project DRR service credit, separate CPU-slot/memory/provider admission, per-project queue count/byte limits and high/low watermark pause/resume, explicit integer time, attempt leases and fencing tokens, stale-completion rejection, resource retention until worker termination is confirmed, idempotent retry, and explicit uncertain outcome for non-idempotent work.
+
+Local test command: `python -m unittest -v test_coordinator_simulator.py` from the simulator directory. Result: 11 tests passed. This is local authoring-environment evidence, not a GitHub Actions run and not a production reliability claim.
+
+Explicit limitations: one task per project per scheduler tick (possible underutilization for a single active project); abstract CPU service units; hard memory reservation rather than RSS measurement; global queue hard limit without global watermarks; no GPU/disk/network model; no real process supervision, heartbeat transport, durable lease storage, coordinator restart, cancellation protocol, distributed concurrency or deadline/aging policy. Expired attempts retain resource reservations until termination is confirmed. No application executor code or dependencies were changed.
+
+Report section 3.22 and UPKB indexes were updated. The next research slice is weighted service-share and maximum-starvation measurement, bounded multi-task DRR visits, global watermarks, cancellation/crash-restart, and resource-release/late-worker races.
