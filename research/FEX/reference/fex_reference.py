@@ -21,6 +21,7 @@ LIMITS = {
     "max_input_array_items": 4096,
     "max_string_utf8_bytes": 65_536,
     "max_total_input_bytes": 524_288,
+    "max_profile_operations": 1024,
 }
 _ID = re.compile(r"^[A-Za-z0-9._:-]+$")
 _OP = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+\.v[1-9][0-9]*$")
@@ -261,8 +262,13 @@ def _validate_input_schema(schema: Any, depth: int = 0) -> None:
             _fail("E_PROFILE_INVALID", "object schema properties/required")
         if schema.get("additionalProperties", False) is not False:
             _fail("E_PROFILE_INVALID", "additionalProperties must be false in FEX 0.1")
+        if len(props) > LIMITS["max_input_object_properties"] or len(required) > LIMITS["max_input_object_properties"]:
+            _fail("E_PROFILE_INVALID", "object schema property count")
         if any(not isinstance(k, str) for k in props) or any(not isinstance(k, str) for k in required):
             _fail("E_PROFILE_INVALID", "object schema property names")
+        for key in list(props) + required:
+            if _utf8_len(key, "input schema property name") > LIMITS["max_task_id_bytes"]:
+                _fail("E_PROFILE_INVALID", "input schema property name too long")
         if len(set(required)) != len(required) or not set(required).issubset(props):
             _fail("E_PROFILE_INVALID", "object schema required names")
         for child in props.values():
@@ -379,6 +385,8 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
     operations = profile.get("operations")
     if not isinstance(allowed_ops, list) or not isinstance(operations, dict):
         _fail("E_PROFILE_INVALID", profile_id)
+    if len(allowed_ops) > LIMITS["max_profile_operations"] or len(operations) > LIMITS["max_profile_operations"]:
+        _fail("E_PROFILE_INVALID", f"{profile_id}: too many operations")
     _string(profile.get("profile_version"), f"{profile_id}.profile_version", 64)
     if any(not isinstance(op, str) for op in allowed_ops):
         _fail("E_PROFILE_INVALID", f"{profile_id}.allowed_ops")
@@ -389,7 +397,7 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
         if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
             _fail("E_PROFILE_INVALID", f"{profile_id}.{field}")
     for op_name, descriptor in operations.items():
-        if not isinstance(op_name, str) or not isinstance(descriptor, dict):
+        if not isinstance(op_name, str) or not _OP.fullmatch(op_name) or _utf8_len(op_name, "operation name") > LIMITS["max_op_bytes"] or not isinstance(descriptor, dict):
             _fail("E_PROFILE_INVALID", f"{profile_id}.operations")
         allowed_descriptor_fields = {
             "effect_class", "input_schema", "implementation_version", "idempotency_mode",
