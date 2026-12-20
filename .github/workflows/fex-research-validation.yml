@@ -31,3 +31,15 @@ jobs:
           python -m json.tool research/FEX/fex-0.1-validation-corpus.json > /dev/null
       - name: Run FEX reference and JSON Schema tests
         run: python -m unittest discover -s research/FEX/tests -v
+
+  rust-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check formatting
+        run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
+      - name: Run strict JSON parser conformance tests
+        run: cargo test --manifest-path research/FEX/rust-parser-conformance/Cargo.toml --locked
