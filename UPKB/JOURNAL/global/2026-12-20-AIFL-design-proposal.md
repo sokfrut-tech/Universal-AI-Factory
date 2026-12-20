@@ -170,3 +170,19 @@ Validation status: source files were written to the research branch. The unit te
 - Added a node-limit regression test. Corrected the oversized-source corpus diagnostic to `AIFL_LEX_SOURCE_LIMIT`, matching the lexer phase.
 - Both the dedicated AIFL workflow and the UPKB validation workflow now include py_compile + unittest discovery for lexer and parser. No successful run is yet recorded for these newly added parser tests.
 - Important implementation caveat: parser is a syntax-only reference prototype; it does not yet enforce signed I32/I64 ranges, symbol uniqueness, name resolution, type correctness, effect compatibility, exhaustive matches, task DAG validity, capability profile trust, resource ceilings or FEX lowerability. Those are separate compiler phases and must not be inferred from parse success.
+
+
+## AIFL bounded parser implementation and audit — 2026-12-20
+
+- Added research-only recursive-descent parser `research/AIFL/prototype/python/aifl_parser.py` over the existing lexer. It supports program/version header, inputs, top-level lets, functions, tasks, generic/record types, effect rows, local lets plus one final function result, literals, names, named calls, field access, records, lists, let-expressions, match expressions/patterns, finite budgets, retries, cancellation and evidence clauses.
+- Parser output is immutable `Program` plus closed `Node(kind, ordered_fields, span)`; `ParseSuccess` includes SHA-256 of exact source bytes and parser version. This is a provisional Python representation, not yet the cross-language AST wire format.
+- Default ceilings: 64 parser nesting levels, 100,000 AST nodes, and existing lexer limits (1 MiB source / 100,000 tokens). Callers may tighten but cannot raise protocol ceilings. Decimal integer magnitude is capped at 19 digits before host conversion; exact I32/I64 range checks remain semantic-analysis responsibilities.
+- Added parser tests, including a syntax pass over every concrete source in the AIFL corpus, task syntax, local lets, record/list/call/field expressions, match constructors, boolean/none patterns, negative integer minima, negative zero, leading zero, minus adjacency, invalid effects/budget fields, parser limits and UTF-8 spans.
+- Follow-up parser correction preserves boolean pattern payloads as actual booleans rather than null; regression test added.
+- Corrected AST/diagnostic contract to acknowledge the prototype, document the provisional generic Node representation and add `AIFL_PARSE_NODE_LIMIT` ownership. Syntax success is explicitly not semantic compile or FEX lowering.
+- CI workflow `.github/workflows/upkb-validation.yml` now runs exact lexer and parser py_compile + unittest discovery in the same job as UPKB validation. The workflow path filter includes `UPKB/**`, and this journal update is intended to trigger a PR run.
+- GitHub Actions status remains unverified at this checkpoint. The dedicated AIFL workflow has repeatedly failed before job steps were recorded (steps=null / runner_id 0 / log retrieval 404); this is runner-startup evidence, not a parser test failure. No successful UPKB run for the latest parser head has yet been confirmed.
+- Static review found and fixed parser/contract drift: duplicate diagnostic listing, unsigned retry/cancellation counters, parser node-limit code, and boolean match payload. More semantic and corpus alignment work remains.
+- Known parser boundaries: no symbol/type/effect/bound/graph semantic analysis; no duplicate-name/record-field enforcement; no exhaustive-match proof; no FEX lowering; no capability loading or execution. Task-output binding and non-FEX-0.1 budget representation must remain rejected by the future lowerer.
+- No Rust/Zig parser port, no language decision, no size/performance benchmark. Do not treat AIFL as ready for Factory authoring or execution.
+- Research branch only; main and PR #60/#61 unchanged.
