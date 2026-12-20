@@ -1,6 +1,6 @@
 # AIFL AST and Diagnostic Contract 0.1
 
-**Status:** proposed compiler interface; no parser implementation exists.
+**Status:** proposed compiler interface; a bounded Python syntax-parser prototype exists, but this contract and the AST wire format are not frozen.
 **Purpose:** freeze the seam between parser, semantic analysis, lowering and independent verification.
 
 ## 1. Source coordinates
@@ -149,7 +149,7 @@ Canonical initial lexical codes are:
 - raw newline/control/malformed escape/unterminated string: the matching `AIFL_LEX_STRING_*` code;
 - invalid character or unsupported punctuation: `AIFL_LEX_CHAR`.
 
-The parser owns `AIFL_PARSE_UNEXPECTED_TOKEN`, `AIFL_PARSE_INVALID_ESCAPE` only if escape validation is intentionally deferred (the current lexer does not defer it), `AIFL_PARSE_INTEGER`, and `AIFL_PARSE_DEPTH_LIMIT`. Do not duplicate one malformed string into both lexical and parse diagnostics.
+The parser owns `AIFL_PARSE_UNEXPECTED_TOKEN`, `AIFL_PARSE_INTEGER`, `AIFL_PARSE_DEPTH_LIMIT`, and `AIFL_PARSE_NODE_LIMIT`. `AIFL_PARSE_INVALID_ESCAPE` is reserved only if escape validation is intentionally deferred (the current lexer does not defer it). Do not duplicate one malformed string into both lexical and parse diagnostics.
 
 Stable diagnostic codes are compared byte-for-byte across implementations. A phase adapter may add display text but cannot rewrite the code or primary byte span.
 
@@ -161,3 +161,12 @@ The first Python reference prototype exposes an immutable `Program` and a closed
 `ParseSuccess` includes the AST, SHA-256 digest of the exact source bytes and parser version. Lexical errors propagate with their original `AIFL_LEX_*` code. Syntax errors raise `ParseError` with `AIFL_PARSE_*` code and the primary UTF-8 byte span. A future stable compiler API may wrap these in explicit success/failure result records, but must preserve diagnostic codes/spans.
 
 The parser enforces both nesting and AST-node ceilings. `AIFL_PARSE_DEPTH_LIMIT` is used only for nesting; `AIFL_PARSE_NODE_LIMIT` is used for node-count exhaustion.
+
+
+## 10. Python syntax prototype scope (research-only)
+
+The current reference parser is `research/AIFL/prototype/python/aifl_parser.py`. It implements recursive descent over the exact lexer token stream and returns immutable `Program` and `Node(kind, ordered_fields, span)` records. It covers the candidate program header, input/top-level let/function/task declarations, generic and record types, effect rows, local lets plus one final function expression, literals, names, named calls, field access, records, lists, let-expressions, match arms/patterns, budgets, retry/cancellation and evidence clauses.
+
+The parser enforces a maximum nesting depth of 64 and AST node count of 100,000 by default; callers may tighten but not raise these limits. Decimal integer magnitude is bounded to 19 digits before conversion. Signed I32/I64 range checks, symbol resolution, duplicate declarations/fields, closed-variant exhaustiveness, effect consistency, capability-profile authorization, resource ceilings and DAG validation belong to semantic analysis, not syntax parsing.
+
+Parser tests live in `research/AIFL/prototype/python/test_aifl_parser.py`. The current suite includes corpus-source syntax classification and parser boundary tests. A successful parse is not a successful compile: no FEX lowering or execution is implied. The generic Node representation is provisional and must be mapped to an agreed language-neutral AST representation before Rust/Zig ports are treated as parity implementations.
