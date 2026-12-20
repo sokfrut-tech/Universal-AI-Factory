@@ -10,6 +10,7 @@ class ParserTests(unittest.TestCase):
     def test_minimal_program_and_pure_function(self):
         result = parse("aifl 0.1 Digest { input source: String bounded 2048; fn identity(x: String) -> String ! {Pure} { x; } }")
         self.assertEqual(result.ast.version, (0, 1))
+        self.assertEqual(len(result.source_digest), 64)
         self.assertEqual(result.ast.name, "Digest")
         self.assertEqual([x.kind for x in result.ast.declarations],
                          ["InputDecl", "FunctionDecl"])
