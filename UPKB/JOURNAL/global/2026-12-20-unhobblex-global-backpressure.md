@@ -16,3 +16,8 @@ Evidence:
 - `research/UNHOBBLEX/simulator/test_global_backpressure_experiment.py`
 
 Next: attempt-scoped reservation IDs and release-race tests across worker retry, cancellation and coordinator restart.
+
+
+## Prior UPKB CI result
+
+Run [50614555332](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50614555332) for the preceding branch head `23d84718424badc0227c516235207a863a381414` completed successfully. It validates UPKB indexes, context packets and schema/context/Ollama mock contracts; it does not run the standalone simulator tests in this checkpoint.
