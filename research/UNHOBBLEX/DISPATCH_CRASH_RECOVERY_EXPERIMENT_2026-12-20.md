@@ -19,14 +19,14 @@ Added a SQLite dispatch-intent ledger and an abstract supervisor:
 - The coordinator records `launch_requested` before calling the supervisor.
 - The supervisor's launch operation is idempotent by launch key; recovery first looks up that key and adopts an already-running worker instead of starting another.
 - A supervisor result of `UNKNOWN` moves the attempt to `reconcile_required`; the coordinator does not launch a duplicate while process state is uncertain.
-- Relaunch is allowed only after the supervisor authoritatively reports `ABSENT`.
+- Relaunch before a worker has been acknowledged is allowed only after the supervisor authoritatively reports `ABSENT`. If an acknowledged worker later becomes absent, the attempt is held for outcome reconciliation rather than blindly relaunched.
 - Worker identity is the tuple (boot ID, PID, process start ticks), not PID alone.
 - Terminal attempts cannot be redispatched or recovered as active.
 - Completion checks both fencing token and exact recorded worker identity.
 
 ## Tests
 
-Eight scenario-equivalent cases passed in a separate local Python harness implementing the same transition rules. The committed unittest module was authored but not executed directly from the repository runtime:
+Nine scenario-equivalent cases passed in a separate local Python harness implementing the same transition rules, including a new acknowledged-worker-disappeared case. The committed unittest module was authored but not executed directly from the repository runtime:
 1. Crash after durable prepare, before spawn.
 2. Crash after spawn, before coordinator acknowledgement; recovery adopts the same worker.
 3. Supervisor unavailable; intent remains held for reconciliation.
@@ -34,7 +34,7 @@ Eight scenario-equivalent cases passed in a separate local Python harness implem
 5. Process identity mismatch causes a hold, not an unsafe retry.
 6. Old fencing token cannot complete a newer attempt.
 7. Wrong process identity cannot complete.
-8. Completed attempt cannot be redispatched.
+8. Completed attempt cannot be redispatched.\n9. A previously acknowledged worker that is now absent is held for outcome reconciliation and is not blindly relaunched.
 
 ## Interpretation and limits
 
