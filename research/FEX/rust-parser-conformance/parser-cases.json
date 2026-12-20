@@ -64,7 +64,57 @@
     {
       "id": "too-deep",
       "accept": false,
-      "raw": "{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      "raw": "{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+    },
+    {
+      "id": "depth-boundary-64",
+      "accept": true,
+      "raw": "{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+    },
+    {
+      "id": "brackets-inside-string",
+      "accept": true,
+      "raw": "{\"text\":\"[[[[{{}}]]]]\"}"
+    },
+    {
+      "id": "escaped-quote-and-bracket",
+      "accept": true,
+      "raw": "{\"text\":\"quote: \\\\\" and bracket: ]\"}"
+    },
+    {
+      "id": "valid-surrogate-pair",
+      "accept": true,
+      "raw": "{\"text\":\"\\\\uD83D\\\\uDE00\"}"
+    },
+    {
+      "id": "unicode-normalization-distinct-keys",
+      "accept": true,
+      "raw": "{\"é\":1,\"e\\\\u0301\":2}"
+    },
+    {
+      "id": "integer-above-i64-parser-level",
+      "accept": true,
+      "raw": "{\"n\":9223372036854775808}"
+    },
+    {
+      "id": "finite-float-parser-level",
+      "accept": true,
+      "raw": "{\"n\":1.5}"
+    },
+    {
+      "id": "negative-zero-parser-level",
+      "accept": true,
+      "raw": "{\"n\":-0}"
+    },
+    {
+      "id": "invalid-string-escape",
+      "accept": false,
+      "raw": "{\"text\":\"\\\\x\"}"
+    },
+    {
+      "id": "leading-zero-number",
+      "accept": false,
+      "raw": "{\"n\":01}"
     }
   ]
 }
