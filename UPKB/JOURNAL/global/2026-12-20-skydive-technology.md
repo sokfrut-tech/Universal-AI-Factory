@@ -124,3 +124,15 @@ Sources:
 - Updated DO-007 to include confirmed quiescence and added DO-023 to reject retry when side effect is absent but quiescence is not confirmed.
 - Rechecked the complete 23-case corpus using an independent JavaScript implementation-equivalent evaluator: 23/23 expected violation lists matched. This remains a corpus consistency check, not execution of Python unittest or a real adapter.
 - The Python checker still needs execution in an actual Python runtime; GitHub Actions runner-startup reliability remains unresolved.
+
+
+## Desktop Operator adversarial review — follow-up checkpoint
+
+- Re-fetched PR #63 and exact branch head before changes. PR remains Draft/Open, unmerged; branch head advanced through this follow-up.
+- Static review found three concrete trace-checker gaps: (1) action dispatch treated missing target uniqueness, scope and approval fields as acceptable; it now requires explicit boolean true for all three and fails closed; (2) verifier success could appear before any action dispatch and still authorize task_succeeded; the checker now requires a dispatched action and a post-dispatch verifier result; (3) the lease-expiry unit fixture omitted the now-required dispatch preconditions; the fixture was corrected.
+- Updated corpus fixtures to explicitly set target/scope/approval success for ordinary dispatches. Existing intentionally unsafe cases remain negative.
+- Added adversarial tests for missing target/scope/approval fields and a valid dispatch→verifier→success sequence.
+- Independent JavaScript implementation-equivalent evaluator matched all 23 corpus cases (23/23). This is not execution of Python unittest or py_compile.
+- Important remaining trust gaps explicitly documented in the harness: prototype does not authenticate verifier identity/evidence, supervisor identity/evidence, fencing tokens, or reservation ID/token ownership. Current prototype checks attempt IDs only. These remain blockers to adapter certification and must not be mistaken for production-grade trust.
+- Latest checked UPKB validation run 50668993887 failed before steps ran; job 156348476001 has steps=null and logs_url=null. This matches the runner-startup failure pattern and supplies no source-level test result. Do not claim Python tests passed or failed.
+- No production code, runtime dependency, database schema, main branch or unrelated PR changed.
