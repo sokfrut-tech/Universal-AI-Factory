@@ -84,6 +84,16 @@
     "safeguards": "Versioned dispatch epoch, bounded fixed-size table, native bypass for unsupported cases, sampled or forced shadow verification, process-wide disable on mismatch.",
     "Factory_transfer": "Only deterministic read-only derived results; prefer content/version keys, authoritative fallback and circuit breaker. Never cache ACL/evidence/security decisions."
   },
+  "worker_pool_contract": {
+    "source": "playground/independent/parallel.h",
+    "publication": "Job fields are initialized before generation publish; workers acquire generation; caller joins via active counter.",
+    "limitation": "No callback exception transport/cancellation contract; callback must not throw across worker thread."
+  },
+  "workload_ordering": {
+    "source": "loader/par_cloth.c",
+    "finding": "Cloth recorder calls are buffered per task and replayed in serial task order after join; bounded overflow is forwarded under lock in arrival order and explicitly counted.",
+    "factory_policy": "Use separate contracts for pure CPU, read-only I/O, ordered side effects, shared-state transactions and provider calls."
+  },
   "verification": "Normal mode samples 1 in 64 cache hits per worker thread; check mode validates every hit against the original function, output pointer/count/list and related state; mismatch disables cache for the process.",
     "policy": "Use epoch-scoped caches only for pure/local computations, keep native/original fallback available, and never promote evidence from a cache hit."
   },
