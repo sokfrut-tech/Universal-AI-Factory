@@ -25,3 +25,8 @@ Read-only review of PR #61 branch `feat/world-intelligence-w0-w1-and-artex-audit
 - `factory_runner/task_ledger.py` explicitly remains storage-only append-only journal with one-writer lock; it does not own process lifecycle.
 
 Implication: do not merge process orchestration into the Task Ledger or call process isolation a security sandbox. The new protocol is relevant only if Factory moves to asynchronous workers that must survive coordinator restart. This was a PR #61 branch snapshot, not main; no PR #61 code changed.
+
+
+## Additional recovery edge case
+
+Independent review found a dangerous case: a worker had been acknowledged as running, but the supervisor later reports it absent. The coordinator must not reuse the pre-spawn ABSENT path because the old worker may have performed side effects before disappearing. Updated recovery to set `reconcile_required` and return `worker_missing_hold`; it does not blindly relaunch. Added a ninth scenario for this case. Nine scenario-equivalent local Python harness cases passed; the committed unittest module itself was not run directly and remains outside CI.
