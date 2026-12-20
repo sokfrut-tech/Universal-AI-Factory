@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T14:00:00+03:00",
+  "updated_at": "2026-12-20T14:10:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -814,6 +814,50 @@
         "head-of-line-blocking",
         "bounded-bypass",
         "dependency-lanes",
+        "deterministic-simulation"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-DRR-DYNAMIC-ARRIVALS-EXPERIMENT-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "DRR Dynamic Arrivals and Waiting-Time Experiment",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DRR_DYNAMIC_ARRIVALS_EXPERIMENT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "1eacb6bf985ff934ac2c805ef85951c3409cb6ad",
+      "affected_area": [
+        "drr",
+        "dynamic-arrivals",
+        "queue-wait-time",
+        "overload-control",
+        "global-capacity-fairness"
+      ],
+      "description": "Synthetic 500-tick overload experiment, quanta 1:2:4 and global 4 task slots/tick. B p95 wait is 317 ticks at visit cap 1, 161 at cap 2, and 166 at caps 4/8; B completions 500/992/974/974. Larger per-visit caps are not monotonically better because bursty C can consume more global slots. Five local tests pass; no CI or real-worker/elapsed-time claim.",
+      "created_at": "2026-12-20T14:10:00+03:00",
+      "updated_at": "2026-12-20T14:10:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-DRR-DYNAMIC-ARRIVALS-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Test global high/low watermarks, queue age under sustained overload, and attempt-scoped reservation release races.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-DRR-HEAD-OF-LINE-EXPERIMENT-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/92dcef86c6fd7678c154e11204447658e8d51b92",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0d4b949e9d0dde6b1e3a82c088b8cbdb1a975660",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1eacb6bf985ff934ac2c805ef85951c3409cb6ad",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/47d2be040c100defdb4658f76e974823a042db55"
+      ],
+      "tags": [
+        "research-only",
+        "drr",
+        "dynamic-arrivals",
+        "overload",
+        "queue-wait-tail",
         "deterministic-simulation"
       ]
     }
