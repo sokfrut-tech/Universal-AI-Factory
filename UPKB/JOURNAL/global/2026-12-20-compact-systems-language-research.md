@@ -213,3 +213,28 @@ CI exposed two test-harness issues, not implementation regressions:
 - Rust formatting check failed because the new shared-fixture assert needed rustfmt line wrapping; applied exact rustfmt formatting.
 - Python depth test used a deeply nested array as the document root. The FEX parser correctly rejects a non-object root before the tree-depth check, so the test observed E_SCHEMA_INVALID rather than E_JSON_DEPTH. Changed the test to use a valid object root containing a deeply nested array, which isolates the intended depth guard.
 All earlier semantic tests and the shared parser acceptance/rejection fixture test passed in the Python run except this single test-order issue. Fresh CI pending.
+
+
+## FEX shared parser parity — verified checkpoint
+
+Commit `39961a465d6c783cf610ca2d45b769680ece3183` passed all three gates:
+- Rust strict parser conformance: run 50618950783 — success.
+- Python FEX reference + JSON Schema validation: run 50618950776 — success.
+- UPKB validation: run 50618950839 — success.
+
+The shared raw parser fixture corpus is now exercised by both Rust and Python. Rust Cargo.lock is committed and CI uses `cargo test --locked`. The final depth fixture uses an object root so it tests nesting rather than failing earlier on root type. The preceding failure at `44686aa` was explained by rustfmt formatting and a Python test that used a non-object root; both harness issues were corrected. The new head passed.
+
+## FEX v0.2 design-only gap closure
+
+Added `research/FEX/FEX_V02_PROFILE_TRUST_TYPED_DATAFLOW_RESUME_DESIGN.md`. It specifies candidate signed immutable capability profile envelopes, domain-separated JCS/SHA-256 and Ed25519 verification, host-installed trust roots, profile anti-rollback and revocation freshness, typed task-output bindings, verifier-aware materialization and partial-DAG resume identity. It explicitly does not change FEX 0.1, add a v0.2 schema, crypto implementation or executor.
+
+Important qualification: a local anti-rollback watermark cannot defend against restoration of a whole-device snapshot unless it is anchored outside that rollback domain (e.g. hardware-backed monotonic state where available or a fresh server-signed checkpoint). The design now states this limitation explicitly.
+
+## Zig 0.15.1 JSON parser source review
+
+Added `research/FEX/ZIG_JSON_PARSER_CONFORMANCE_RESEARCH_0.1.md`. Exact 0.15.1 standard-library source confirms:
+- `ParseOptions.duplicate_field_behavior` defaults to error and offers explicit error/first/last behavior;
+- dynamic `std.json.Value.jsonParse` uses `ObjectMap.getOrPut` and applies this duplicate policy;
+- dynamic Value represents signed-64-bit integers as i64 and out-of-range integer tokens as `number_string`, rather than silently forcing them into i64;
+- total document bytes and FEX nesting still require explicit host checks; max_value_len is not a total-document limit.
+This is source review only. No Zig compiler run or fixture conformance test has been executed. Next: pin Zig 0.15.1 and build a minimal parser harness against the same shared fixtures.
