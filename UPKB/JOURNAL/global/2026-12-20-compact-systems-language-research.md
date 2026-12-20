@@ -258,3 +258,22 @@ Latest commit `f78a2c8ef6ffdff94ec7504eb2b5bfed18d60e50`:
 - Zig compiler tests remain unverified. The Zig job was moved into the established Rust parser workflow to avoid maintaining a separate workflow; the latest combined workflow startup failed before any job record was created.
 
 Conformance limitation: current shared fixtures compare only accept/reject. They do not yet guarantee identical error codes/precedence. Rust/Zig are parser spikes, not semantic validators. Python remains semantic reference.
+
+
+## Three-language parser checkpoint — all parser gates green
+
+Latest branch head at this checkpoint: `e35f8f949532eb8fa4808321f221ee8810b78129`.
+
+- FEX Python reference + JSON Schema: run 50619503836 — success.
+- Combined Rust + Zig parser conformance: run 50619503840 — success.
+  - Rust parser job passed.
+  - Zig 0.15.1 parser job passed all 13 shared fixtures.
+- UPKB validation: run 50619503911 — success.
+
+Zig CI now downloads the official Zig 0.15.1 archive directly from ziglang.org and verifies SHA-256 `c61c5da6edeea14ca51ecd5e4520c6f4189ef5250383db33d01848293bfafe05`. This avoids a third-party setup action. The Zig package-root restriction on `@embedFile` was fixed by staging the single authoritative shared fixture file into the package directory during CI; no second committed fixture copy exists.
+
+This proves parser acceptance/rejection parity for the current 13 raw fixtures only. It does not prove normalized parser error codes, full semantic validator parity, FEX executor correctness or performance.
+
+## Main branch observation
+
+During this work, `main` advanced from `cab57830feacb90ecf2b1cfc48cb7489bab172b1` to `301eb46c6b4f6e6c542847eff4283723727cddcb` with one docs-only commit adding `research/FEX/rust-parser-conformance/README.md`. PR #62 remained Draft/Open and its reported base snapshot was still `cab5783` at the last API check. No rebase or main-branch change was made from this workflow.
