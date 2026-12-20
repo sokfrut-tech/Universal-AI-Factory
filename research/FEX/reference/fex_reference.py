@@ -63,14 +63,16 @@ def _reject_constant(value: str) -> None:
 
 
 def _validate_json_tree(value: Any, depth: int = 0) -> None:
-    if depth > LIMITS["max_json_depth"]:
-        _fail("E_JSON_DEPTH", "maximum JSON nesting depth exceeded")
     if isinstance(value, str):
         _utf8_len(value, "JSON string")
     elif isinstance(value, list):
+        if depth > LIMITS["max_json_depth"]:
+            _fail("E_JSON_DEPTH", "maximum JSON container nesting depth exceeded")
         for item in value:
             _validate_json_tree(item, depth + 1)
     elif isinstance(value, dict):
+        if depth > LIMITS["max_json_depth"]:
+            _fail("E_JSON_DEPTH", "maximum JSON container nesting depth exceeded")
         for key, item in value.items():
             _utf8_len(key, "JSON object key")
             _validate_json_tree(item, depth + 1)
