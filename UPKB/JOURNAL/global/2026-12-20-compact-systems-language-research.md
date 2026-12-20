@@ -245,3 +245,16 @@ This is source review only. No Zig compiler run or fixture conformance test has 
 Added `research/FEX/zig-parser-conformance/main.zig`, README and pinned version metadata for Zig 0.15.1, plus `.github/workflows/fex-zig-parser.yml`. The harness reads the same raw fixture file as Rust/Python, enables explicit duplicate-field rejection, enforces total bytes/BOM and uses a string/escape-aware depth preflight. Setup action is pinned to commit `d1434d08867e3ee9daa34448df10607b98908d29`.
 
 First Actions run 50619097504 ended `startup_failure` with no job record. This is not evidence that Zig compiled or failed. Local container has no Zig compiler. Zig implementation status remains UNVERIFIED pending a runner that actually starts. No size/RSS/performance claim.
+
+
+## Cross-language conformance matrix and latest CI status
+
+Added `research/FEX/FEX_CROSS_LANGUAGE_CONFORMANCE_MATRIX_0.1.md`. It distinguishes parser-only acceptance/rejection parity from semantic-validator parity and lists what is implemented vs pending for Python, Rust and Zig.
+
+Latest commit `f78a2c8ef6ffdff94ec7504eb2b5bfed18d60e50`:
+- FEX Python reference/JSON Schema run 50619241437 — success.
+- UPKB validation run 50619241472 — success.
+- Combined Rust parser workflow run 50619242583 — startup_failure, zero jobs. This is not a test result. Earlier standalone Rust parser run 50619192180 passed on parent commit `cd4aeddeb027d81f967b8daa622d20f0097de47e`; earlier fully verified three-gate checkpoint `39961a4` also passed Rust, Python and UPKB.
+- Zig compiler tests remain unverified. The Zig job was moved into the established Rust parser workflow to avoid maintaining a separate workflow; the latest combined workflow startup failed before any job record was created.
+
+Conformance limitation: current shared fixtures compare only accept/reject. They do not yet guarantee identical error codes/precedence. Rust/Zig are parser spikes, not semantic validators. Python remains semantic reference.
