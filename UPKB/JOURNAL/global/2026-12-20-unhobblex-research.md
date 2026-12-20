@@ -11,7 +11,7 @@
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
     "audit_document": "8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
-    "research_index": "b12d8196ad083d7d55c0fa5d982bf2352a2f6ac6",
+    "research_index": "d58bce7861c6bc4e8bd2b9640128eacf1dfa84fc",
     "document_index": "ac193bf8ebe55e30d43b7ec6be355723cfa4b549"
   },
   "upstream": {
@@ -43,6 +43,12 @@
     "baseline": "current sequential implementation remains authoritative",
     "requirements": ["exact QueryResponse equivalence", "deterministic ordered RRF aggregation", "project ACL parity", "injected per-adapter failure parity", "paired repeated latency/CPU/memory measurement", "serial fallback when overhead exceeds benefit"],
     "caveat": "Most adapter work is Python CPU code; thread speedup may be GIL-limited. Process execution includes corpus serialization/duplication cost. No speedup is assumed."
+  },
+  "ci_issue_and_fix": {
+    "failed_validator": "UPKB/tools/validate_upkb.py",
+    "cause": "Seven Factory PR #61 source records used source_type=project_repository_snapshot, which is not an allowed enum value in research.schema.json.",
+    "fix_commit": "d58bce7861c6bc4e8bd2b9640128eacf1dfa84fc",
+    "correction": "Changed only those seven source_type values to the schema-allowed value other; retained exact URIs, source IDs, commit references and provenance description."
   },
   "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; updated indexes parse as JSON. No Windows build, runtime test, independent benchmark reproduction, schema CI run or private upstream research-harness audit was performed.",
   "adoption": "under-review; no code or dependency adopted",
