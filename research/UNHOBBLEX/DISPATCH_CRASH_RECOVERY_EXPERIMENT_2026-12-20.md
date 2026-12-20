@@ -49,3 +49,14 @@ No production executor changes or new dependencies are proposed. Tests are stand
 ```bash
 python -m unittest -v test_dispatch_crash_recovery.py
 ```
+
+
+## Mapping to the current Factory architecture
+
+A read-only inspection of PR #61's branch `feat/world-intelligence-w0-w1-and-artex-audit-2026-12-17` found:
+- `factory_runner/isolated_executor.py` invokes the verification command synchronously with `subprocess.run(..., timeout=...)` inside a disposable workspace. It documents that OS/container network namespace enforcement is a separate review boundary. In the inspected implementation there is no durable launch key, worker identity record or supervisor reconciliation protocol.
+- `factory_runner/task_ledger.py` is explicitly a storage-only append-only task journal with one-writer lock semantics. It does not own process spawning or worker lifecycle.
+
+This separation is appropriate: the research coordinator must not be silently inserted into the Task Ledger or treated as a security sandbox. If Factory later adopts asynchronous durable workers, the dispatch/supervisor contract should be a separate component with explicit ownership and tests. The present synchronous executor may not need this machinery unless execution is moved across a restart boundary.
+
+These observations are from the PR #61 branch snapshot, not a fresh main-branch integration audit. No PR #61 files were changed.
