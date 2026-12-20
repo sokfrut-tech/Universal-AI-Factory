@@ -50,7 +50,7 @@ class LexerTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "AIFL_LEX_BOM")
 
     def test_crlf_tabs_and_unicode_scalar_columns(self):
-        got = tokenize("a\tb\r\né x")
+        got = tokenize('a\tb\r\n"é" x')
         self.assertEqual(got[0].span.column, 1)
         self.assertEqual(got[1].span.column, 3)
         self.assertEqual(got[2].span.line, 2)
