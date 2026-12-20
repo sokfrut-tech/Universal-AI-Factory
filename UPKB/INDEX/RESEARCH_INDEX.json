@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Expanded UnhobbleX source audit and Factory PR #61 mapping. Covers adaptive multi-path CPU scheduling, shadow equivalence and self-disabling cache, shared cloth jobs and hidden-state repair, optional stage sampling, hysteretic load shedding for cosmetic work, and explicit release / privacy boundaries. Factory's first candidate remains shadow-parallelism for read-only federated adapters with exact serial comparison and measured overhead. Task Ledger and evidence gates stay protected; WorldKnowledgeStore concurrency is connection-per-worker for file DBs. No code/dependency adopted.",
+      "summary": "Expanded UnhobbleX source audit and Factory PR #61 mapping. Covers adaptive multi-path CPU scheduling, epoch-scoped differential cache verification and self-disable, shared cloth jobs and hidden-state repair, optional stage sampling, hysteretic load shedding for cosmetic work, and explicit release/privacy boundaries. Factory's first candidate remains shadow-parallelism for read-only federated adapters with exact serial comparison and measured overhead. Task Ledger and evidence gates stay protected; WorldKnowledgeStore concurrency is connection-per-worker for file DBs. No code/dependency adopted.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark. Factory architecture mapping inspected PR #61 head 2658bc965148998d0b387e1b92e2a2f7a1905dda against base cab57830feacb90ecf2b1cfc48cb7489bab172b1; this was a branch snapshot, not main, and remains read-only.",
       "adoption_status": "under-review",
@@ -107,7 +107,8 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release_privacy.py",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/run_checks.ps1",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/de9296245336ebec4c09d04512a96e4b1f622658",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0c63cf112c326a3b501073f00655aaae5bd4d4e6"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0c63cf112c326a3b501073f00655aaae5bd4d4e6",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0901a8b1170070613839ebfd6c38d91dc9166687"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -127,7 +128,10 @@
         "release-integrity",
         "privacy-boundary",
         "stage-sampling-profiler",
-        "release-timeout-review"
+        "release-timeout-review",
+        "epoch-scoped-cache",
+        "differential-verification",
+        "self-disabling-cache"
       ],
       "lifecycle_status": "RESEARCHING",
       "record_version": "1.0.0",
@@ -311,7 +315,8 @@
           "published_at": null,
           "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
         }
-      ]
+      ],
+      "updated_at": "2026-12-20"
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
