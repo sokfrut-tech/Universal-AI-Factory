@@ -143,3 +143,8 @@ The same CI run showed:
 - UPKB validation on the same head passed.
 
 Additional profile policy tests now cover retry backoff ceilings, idempotent/keyed consistency and non-idempotent one-attempt descriptor requirements. Fresh CI pending.
+
+
+## Signed-64-bit minimum follow-up
+
+The first correction fixed the positive maximum but mechanically changed the negative minimum to `-9223372036854775807`; the signed-64-bit minimum is one lower: `-9223372036854775808`. CI run 50617856344 caught this in the lower-bound acceptance test. Corrected the exact minimum and added a negative overflow rejection assertion. The previous run passed all 29 other tests; only the minimum-boundary test failed. Fresh CI pending.
