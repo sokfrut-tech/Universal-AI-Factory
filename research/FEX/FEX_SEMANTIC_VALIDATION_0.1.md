@@ -180,3 +180,15 @@ The reference contract now bounds trusted profile metadata independently of FEX 
 - operation names must match the same versioned operation identifier grammar as task op values and be at most 128 UTF-8 bytes.
 
 This prevents a malformed or accidentally oversized host profile from causing unbounded schema traversal or inconsistent cross-language behavior. Host profiles remain trusted configuration, but trust does not remove the need for deterministic structural limits.
+
+
+## Parser-level Unicode and nesting contract
+
+The strict parser rejects:
+- invalid UTF-8 bytes and UTF-8 BOM;
+- unpaired UTF-16 surrogate escapes after JSON decoding (invalid Unicode scalar values);
+- duplicate object keys after escape decoding;
+- JSON nesting deeper than 64 levels;
+- trailing tokens, non-finite numeric constants and non-object roots.
+
+The parser-level depth ceiling is separate from the FEX input-value depth ceiling. Both are enforced before semantic execution. Rust and Python share `parser-cases.json`; this corpus is an acceptance/rejection parity layer, not a substitute for semantic FEX validation.
