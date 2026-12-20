@@ -9,7 +9,7 @@
 - Integer tokens are unsigned decimal digit sequences. Leading-zero, signedness and target-range rules belong to parsing/semantic analysis.
 - Strings use JSON escaping and decode to Unicode scalar strings. Newlines, raw control characters, malformed escapes and lone surrogates are rejected.
 - Whitespace is ASCII space, tab, CR and LF. Line comments begin with // and end before LF.
-- Punctuation is emitted as SYMBOL; -> is a single SYMBOL.
+- Punctuation is emitted as SYMBOL; -> and => are each a single SYMBOL.
 - Tokens carry half-open UTF-8 byte spans and 1-based line/Unicode-scalar column. EOF has an empty span.
 - Lexing is deterministic and has no filesystem, network, clock, random, process or capability effects.
 
