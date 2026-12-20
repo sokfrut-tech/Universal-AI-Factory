@@ -128,12 +128,24 @@ No compiler, parser, type checker or runtime is implemented by this audit.
 
 The Python lexer prototype adds useful O(n) UTF-8 byte-offset tracking and a bounded token count, but several interface details need reconciliation before the AST/diagnostic contract is frozen:
 
-- The EBNF uses `=>` for match arms, while the lexer only combines `->`; it currently emits `=` and `>` separately. Either recognize `=>` as one symbol or define the parser contract to consume the two-token sequence.
+- **Resolved:** the lexer now emits `=>` as one symbol as required by the EBNF, alongside `->`.
 - Lexer errors use `AIFL_LEX_*` codes while the AST diagnostic registry lists `AIFL_PARSE_*` codes for UTF-8, BOM, invalid escapes and size limits. Define one stable code registry or a lossless lexical-to-diagnostic mapping; do not let Python/Rust/Zig expose different public codes.
-- When the caller passes a Python `str` containing a lone surrogate, `tokenize` currently reports span (0,0) at line 1, column 1 regardless of where the surrogate occurs. Use the valid UTF-8 prefix to calculate the byte offset and line/scalar column.
+- **Resolved:** when the caller passes a Python `str` containing a lone surrogate, the lexer now derives the byte offset and line/scalar column from the valid UTF-8 prefix and reports an empty span at the offending scalar position.
 - A lone surrogate produced by a textual `\\uXXXX` escape is reported against the whole string-token span. The lexer contract should decide whether the precise escape span is required and make all implementations match.
 - The lexer emits `STRING_NEWLINE`, `STRING_CONTROL`, `STRING_UNTERMINATED`, `TOKEN_LIMIT` and generic `CHAR` errors that are not in the AST diagnostic code list. Add them or map them explicitly.
 - AST contract says a function block is zero or more lets followed by exactly one final expression, while the EBNF block currently permits a sequence of lets or expressions. The grammar and AST contract must be made identical before parser implementation.
-- Lexer limit arguments should reject bool/non-integer values explicitly; Python bool is an int subclass and currently can pass the numeric range checks.
+- **Resolved:** lexer limit arguments now reject bool/non-integer values explicitly; Python bool is an int subclass and must not pass the numeric range checks.
 
 The prototype also has strengths worth preserving: linear-time byte-offset indexing, explicit EOF token accounting, ASCII identifiers, Unicode-scalar string decoding, CRLF handling, and no ambient I/O. These are source-review findings; no local lexer test run was performed here.
+
+
+## Recheck after targeted lexer fixes
+
+The Python prototype now includes the three targeted fixes above. The CRLF/Unicode test was corrected to quote `é` as a string literal, consistent with the separate ASCII-identifier rule. An independent local execution of the fetched lexer/test source in this session passed all 14 tests.
+
+AIFL GitHub Actions runs 50621057322, 50621121191, 50621186564 and 50621223693 still failed with no recorded steps and no retrievable logs. These are not treated as source-level test failures or CI passes. The local 14/14 result is the available evidence for the Python lexer only.
+
+Remaining interface gaps:
+- lexical error codes and AST diagnostic code registry need one stable mapping;
+- AST block contract (lets followed by exactly one result expression) still differs from the EBNF block production;
+- grammar/core semantics gaps from sections 2.1–2.8 remain open.
