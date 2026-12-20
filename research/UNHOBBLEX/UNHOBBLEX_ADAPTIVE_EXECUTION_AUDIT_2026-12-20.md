@@ -1,0 +1,213 @@
+# UnhobbleX Source Audit: Adaptive CPU Execution Patterns
+
+**Date:** 2026-12-20  
+**Project:** Universal AI Factory  
+**Status:** RESEARCH / REPORTED / NOT INTEGRATED  
+**Upstream:** [villevu/UnhobbleX](https://github.com/villevu/UnhobbleX)  
+**Public source snapshot:** `f2f243af942ccedb8e16d4abae4d7a5fee52fd08` (2026-12-12)  
+**Upstream license metadata:** MIT  
+**Factory baseline for this research branch:** `main@cab57830feacb90ecf2b1cfc48cb7489bab172b1`
+
+## 1. Executive conclusion
+
+UnhobbleX is not an AI model or a general-purpose execution framework. It is a Windows/x86 performance project that parallelizes selected CPU PhysX work in specific, recognized versions of older games. Its public repository also contains a standalone Jolt-based physics playground with custom CPU fluid and cloth code.
+
+The transferable value for Universal AI Factory is in the engineering patterns, not in copying its binary hooks or game-specific code:
+
+1. Predict task cost from recent observations and avoid parallel dispatch when overhead exceeds expected benefit.
+2. Split only sufficiently large work, bound the number and size of pieces, and schedule expensive pieces first.
+3. Reuse a bounded worker team and let the caller participate in the queue.
+4. Isolate mutable per-worker state and use immutable inputs / per-index outputs where possible.
+5. Measure wall time, total work, wait time, slowest task and per-stage costs separately.
+6. Compare serial and parallel outputs under a deterministic test protocol.
+7. Keep experiments isolated from the production integration path and fail closed when compatibility cannot be established.
+
+**Recommendation:** retain this as a source-backed design reference for a future, opt-in Adaptive Execution Policy inside the Factory's existing execution adapter. Do not introduce a second orchestrator, do not modify current execution or evidence-gate behavior, and do not transplant UnhobbleX's Windows hooks.
+
+## 2. Scope and evidence boundary
+
+This review inspected the public GitHub export at the source snapshot above, including:
+
+- `loader/par.c`, `loader/par_280.c`, `loader/par_273.c`, `loader/par_ctl.c`, `loader/par_prof.c`, `loader/par_bench.c`, `loader/par_bench.h`, `loader/par_packet_clone.h`;
+- `playground/independent/parallel.h`, `fluid_solver.h`, `fluid_test.cpp`, `fluid_bench.cpp`, `world_test.cpp`;
+- `scripts/test_release.py`, `scripts/test_release_privacy.py`, `release/run_checks.ps1`, `DEVELOPMENT.md`, `README.md`.
+
+This was a static source audit through the public repository. No Windows build, game runtime, CPU benchmark or independent reproduction of the README's performance figures was performed here. The public development guide states that SDK-based simulator and game-integration harnesses used during research are not part of the minimal public export. Therefore, this report verifies the presence and structure of the inspected public source, not full runtime correctness or the advertised speedups.
+
+The public export describes itself as a deliberately minimal release snapshot. It says historical notes, raw measurements and work-in-progress research remain in a private working repository. The upstream export commit message identifies private source commit `bed07de77da199d22533dc672cd8aab19d8a40c4`, but that private commit was not accessible for this review.
+
+## 3. Findings
+
+### 3.1 Adaptive cost prediction and task splitting
+
+Primary implementation: [loader/par.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c).
+
+The PhysX 2.8.3 path estimates a packet's cost using the previous measured cost for the same fluid/cell key when that observation is no more than 40 calls old. It scales that cost by the current-to-previous particle-count ratio, clamped to 0.5x–2.0x. When no recent observation exists, it uses a global smoothed per-particle estimate.
+
+The inspected default tuning values include:
+
+- approximately 150 microseconds as the minimum predicted workload worth waking the pool for;
+- approximately 80 microseconds as the task-size floor;
+- a split threshold of 600 particles;
+- a 300-particle chunk heuristic for large packets;
+- at most 64 pieces per packet in the normal path;
+- a bounded clone count.
+
+These are project-specific tuning values, not recommended Factory defaults. The scheduler computes a target task duration from predicted total work and available threads, then splits large packets to approach that target. It sorts tasks by descending predicted cost before dispatch, reducing the chance that one expensive tail task holds up the entire batch.
+
+The code also learns from serial calls, so small jobs initially left serial can update the predictor for later calls. If the pool is already occupied by another scene, the hook uses the original serial path instead of starting a competing job.
+
+**Transferable lesson:** make dispatch a measured admission decision. Cost prediction, batching, bounded splitting, heavy-first ordering and serial fallback should be explicit policy decisions, each with a recorded reason.
+
+### 3.2 Worker pool and isolated execution state
+
+Primary implementation: [loader/par.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c), [playground/independent/parallel.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h).
+
+The PhysX path creates a bounded helper pool and reuses it. The game/physics caller is also a participant; workers and the caller claim work through an atomic incrementing task index. Each PhysX helper has a private shadow context, initialized with the core's constructor and refreshed from the live context before executing a batch.
+
+The independent playground uses a separate C++ worker pool. It publishes a generation number, distributes index ranges in fixed-size chunks through an atomic counter, lets the caller process work too, spins briefly for short jobs, then waits on a condition variable. The fluid solver uses per-particle writes and staged reads so task ownership can vary without changing which output element is written by a given input index.
+
+These are two different implementations for two different domains. The playground pool is not a drop-in replacement for the PhysX worker pool.
+
+**Transferable lesson:** use bounded reusable workers, immutable task inputs, explicit output ownership, a join/barrier before aggregation and a serial path for small jobs.
+
+### 3.3 Defensive splitting and safe degradation
+
+Primary implementation: [loader/par_packet_clone.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_packet_clone.h), [loader/par.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c).
+
+Packet cloning checks the source cell range, integer bounds, linked-list consistency, shape-count limits and allocation capacity. Its arena has a fixed upper bound. If a split plan cannot be built, the caller discards the partial split plan and reverts that packet to one original unsplit task. This is an important safe-degradation pattern: optimization failure does not silently become data loss or a partial result.
+
+**Transferable lesson:** task decomposition must be transactional. Build and validate the full split plan before exposing it to workers; otherwise revert to the intact task or mark it blocked.
+
+### 3.4 Profiling and timing boundaries
+
+Primary implementation: [loader/par_prof.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c).
+
+The optional profiler is enabled explicitly. It reads the engine's profiler data through a documented scene boundary, after the fetch-results call, rather than reading arbitrary mutable simulation state from an unrelated thread. It has a warm-up window, resets counters between reporting windows, sorts zones by self time and reports both self and hierarchical time. If the profiling hook detects an exception, it restores the original vtable function and disables itself.
+
+Support is restricted to recognized PhysX core families and verified vtable layouts. The implementation disables itself for unsupported core identities.
+
+**Transferable lesson:** instrument only through safe observation points; separate optional diagnostics from functional execution; record warm-up and reset boundaries; disable instrumentation when its assumptions are not met.
+
+### 3.5 Benchmark data model
+
+Primary implementation: [loader/par_bench.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.h), [loader/par_bench.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c), [playground/independent/fluid_bench.cpp](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_bench.cpp).
+
+The native benchmark separates wall time, summed worker time, waiting time, slowest task, number of tasks, number of helpers and serial-fallback reasons. Reset/read are documented to occur only when scene threads have joined and no physics work is in flight. Benchmark aggregation is protected by a critical section.
+
+The fluid benchmark runs a fixed-step workload, discards the initial 60 steps from its timing sample, and reports mean, p95 and worst observed step time against a 60 Hz frame budget. It also reports stage timings, finite-state count, a state checksum and simple quality summaries.
+
+**Transferable lesson:** benchmark the work and the scheduler overhead separately. Record warm-up, sample count, tail latency, failed/serial jobs, environment and output fingerprint. A single average or a headline speedup is insufficient.
+
+### 3.6 Deterministic and safety tests
+
+Primary implementation: [playground/independent/fluid_test.cpp](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_test.cpp), [playground/independent/world_test.cpp](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/world_test.cpp).
+
+The fluid tests compare state vectors from fixed-step runs with 1, 2, 4 and 12 fluid worker threads. They also exercise particle caps, finite values, floor and wall collisions, coincident particles, dense-particle stress and bounded impulses on rigid bodies. World tests check authored transforms, collision surfaces, map gaps and openings.
+
+The bitwise comparison is evidence for the tested solver, workload and build environment only. It does not prove cross-platform, cross-compiler or whole-engine determinism.
+
+**Transferable lesson:** create a serial reference, compare parallel results under identical inputs, and test safety constraints as well as output equality. Use bitwise equality only where the numerical contract justifies it; otherwise define explicit tolerances and invariants.
+
+### 3.7 Release and privacy boundary
+
+Primary implementation: [DEVELOPMENT.md](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md), [scripts/test_release.py](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release.py), [scripts/test_release_privacy.py](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release_privacy.py), [release/run_checks.ps1](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/run_checks.ps1).
+
+The release process uses an explicit source allowlist, freezes and hashes source bytes, builds from a fresh copy, scans the actual export and archives, and avoids exposing the final upload directory until required steps pass. The tests use synthetic fixtures for path traversal, missing files, private metadata, tokens and archive contents. The Windows public checks exercise selected synthetic behavior and explicitly state they do not modify real game files.
+
+The development guide also describes limitations: the native loader is 32-bit Windows code; the panel targets .NET Framework 4.x; builds are documented for Visual Studio 2022; and public checks do not certify every physics path because some private simulator/integration harnesses are absent.
+
+**Transferable lesson:** the release boundary should be a frozen, explicit, hashed set of reviewed files. Unit/synthetic checks and runtime acceptance must remain separate evidence levels.
+
+## 4. Static-review caveats in the inspected source
+
+The following are source-level concerns to test, not reproduced runtime defects:
+
+1. In the inspected PhysX worker startup path, `CreateEventA` results are not checked before the handles are passed to `CreateThread`; the worker's `_aligned_malloc` result is used without a null check.
+2. The main thread waits for worker completion with an infinite wait. A worker that exits abnormally before signalling its completion event could leave the caller waiting indefinitely.
+3. The independent playground's generic `WorkerPool::run` does not validate a zero chunk size and does not catch exceptions thrown by the worker callback. Its current inspected call sites use a non-zero fixed grain; a Factory generalization should strengthen the API contract.
+4. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+
+These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
+
+## 5. Factory applicability
+
+The Factory's existing roadmap already defines a Task Ledger, Planner, Agent Mesh, Research Engine, Execution Engine, Verification Engine and Evolution Lab. The Scientific Center MVP already has a staged pipeline and an isolated synthetic execution boundary. UnhobbleX should therefore be treated as an input to those existing components, not as justification for a parallel orchestrator or a second ledger.
+
+| Existing Factory area | Candidate pattern | Safe initial scope |
+|---|---|---|
+| Planner / Execution Adapter | Cost-aware task admission, bounded splitting, heavy-first scheduling | Pure local CPU jobs only |
+| Scientific Center | Stage-level profiler and repeatable benchmark manifest | Read-only instrumentation |
+| Task Ledger / Evidence Gate | Execution lease, attempt identity, output hash and explicit fallback reason | Contract/design review only |
+| Evolution Lab | Isolated benchmark harness and serial reference | Synthetic sandbox |
+| UPKB | Source-pinned research and experiment record | Research record only |
+
+**Important distinction:** UnhobbleX schedules homogeneous CPU-bound work in one process. Factory tasks may be network-bound, model-provider-bound, quota-limited, or human-gated. The CPU scheduler must not become an automatic fan-out mechanism for Gemini/Claude/other agents or external APIs.
+
+## 6. Proposed Factory design contract (not implemented)
+
+A future policy layer may expose the following concepts without replacing the existing Task Ledger or executor:
+
+- `TaskEnvelope`: stable task ID, project ID, task kind, input hash, declared output paths, resource class, retry class, deadline and allowed capabilities.
+- `CostEstimate`: estimate, measurement count, recentness, uncertainty and predictor version.
+- `AdmissionDecision`: `SERIAL`, `PARALLEL`, `DEFER` or `BLOCKED`, with a machine-readable reason.
+- `ExecutionLease`: attempt ID, worker ID, claim time, deadline/heartbeat and immutable input fingerprint.
+- `TaskMeasurement`: queue wait, wall time, worker time, peak/mean resource use, retry count, outcome and output hash.
+
+Policy invariants:
+
+1. Default to serial execution until a task family has a benchmark and a deterministic output contract.
+2. Keep the worker count and queued work bounded by an explicit resource budget.
+3. Never split a task unless its subranges are independent and the join operation is defined.
+4. Make task outputs immutable and worker-owned; aggregate and persist them through one authoritative writer.
+5. Use idempotency keys and lease reconciliation before retrying tasks with ambiguous outcomes.
+6. A task may fall back to serial only when the original intact task remains available and fallback is safe.
+7. Record the admission decision and its reason; do not infer success from a worker acknowledgement.
+8. Keep CPU-local scheduling separate from external agent dispatch, API quotas and user approval gates.
+9. Preserve fail-closed behavior when a task's capabilities, provenance, resource budget or verification contract is unknown.
+
+## 7. Recommended staged evaluation
+
+**Stage 0 — no code changes:** retain this audit as a research record and map it against the current PR stack.  
+**Stage 1 — contract only:** define task envelope, cost estimate, admission decision and measurement schema by reusing existing Factory contracts where possible.  
+**Stage 2 — shadow mode:** compute scheduler decisions and log predicted cost without changing execution order. Compare predictions to measured durations.  
+**Stage 3 — synthetic CPU-only prototype:** test bounded worker count, zero-size inputs, cancellation, worker failure, timeout, idempotent retry, deterministic outputs and serial fallback.  
+**Stage 4 — opt-in execution:** enable only for a proven family of independent local tasks behind a feature flag and separate CI evidence.  
+**Stage 5 — adoption review:** compare repeated paired runs against serial baseline; record mean, p95/p99, variance, throughput, memory, CPU and failure rate. Require independent verification before wider rollout.
+
+Do not apply these stages to live provider calls, production workflows, Jarvis device runtime, UFB file transfer, or other repositories without separate project-specific review and authorization.
+
+## 8. Decision and next research actions
+
+- **Research status:** `RESEARCHING`
+- **Evidence status:** `REPORTED` — public source inspection; no dynamic reproduction.
+- **Adoption status:** `under-review`
+- **Code adoption:** none.
+- **Dependencies added:** none.
+- **Production / project changes:** none.
+- **Current PRs:** no existing implementation PR was modified by this research branch.
+
+Next source-audit actions:
+1. Inspect adaptive scheduling variants in `loader/par_280.c` and the specialized fluid/cloth paths without assuming they share one scheduler contract.
+2. Trace the full worker failure and shutdown lifecycle and determine which concerns above are reachable in normal runtime.
+3. Compare the public release checks to the exact release allowlist and identify what evidence is intentionally unavailable in the public export.
+4. After the current SQL / World Intelligence PR chain stabilizes, map the proposed policy onto the actual Task Ledger and Scientific Center executor interfaces before proposing code.
+
+## 9. Source references
+
+All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae4d7a5fee52fd08`.
+
+- [UnhobbleX repository](https://github.com/villevu/UnhobbleX)
+- [README](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/README.md)
+- [Development and release guide](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md)
+- [PhysX 2.8.3 adaptive task scheduler](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c)
+- [PhysX worker pool and alternate core path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
+- [Packet clone validation and arena](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_packet_clone.h)
+- [Profiler integration](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c)
+- [Benchmark collection](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c)
+- [Independent playground worker pool](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h)
+- [Fluid solver](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_solver.h)
+- [Fluid deterministic / safety tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_test.cpp)
+- [Fluid benchmark](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_bench.cpp)
+- [Release tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4dabae4d7a5fee52fd08/scripts/test_release.py)
+- [Privacy tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4dabae4d7a5fee52fd08/scripts/test_release_privacy.py)
