@@ -91,3 +91,24 @@ Fuzz JSON parsing, duplicate keys, deeply nested inputs, integer boundaries, Uni
 ## Status
 
 Research-only contract. The corpus currently specifies cases and embeds one valid example; mutation fixtures for negative cases and executable validators are still to be implemented. No FEX document is executable.
+
+
+## Trusted capability profile descriptor (test/reference shape)
+
+A plan contains only a profile selector. The trusted host profile is supplied out-of-band and has:
+- allowed_ops: explicit operation IDs;
+- global max_cpu_millis, max_memory_bytes, max_timeout_ms;
+- operations: per-operation descriptor with authoritative effect_class, required_inputs, input_types, additional_inputs, optional per-operation resource ceilings and a pinned implementation version.
+
+The checked-in corpus profile is a reference fixture, not a production permission manifest. The host must authenticate and version its actual profile. The operation descriptor's effect class is authoritative; a plan cannot relabel a non-idempotent operation as read-only. Inputs are validated against that operation's descriptor before execution.
+
+## Numeric and nesting rules
+
+- In v0.1, JSON numeric values inside inputs are integers only. Decimal values must be encoded as strings and interpreted by a capability-specific parser with explicit range/precision rules.
+- Input nesting depth counts the inputs root object as depth 1; children increase depth by one.
+- Input aggregate byte size is the UTF-8 byte length of each task's inputs serialized as compact JSON with object keys sorted lexicographically, summed across tasks. This is a size limit only, not the canonical FEX document encoding.
+- Task IDs, operation IDs, and input object keys/strings are measured in UTF-8 bytes.
+
+## Corpus fixture directives
+
+The corpus is test data. Its generate mutations are materialized by the test harness before the validator sees the document. Directives support nested-object, UTF-8 string, array, and cloned-task generation. The directive objects are not valid FEX input and must never reach an executor.
