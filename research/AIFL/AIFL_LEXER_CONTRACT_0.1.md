@@ -6,10 +6,10 @@
 - Input is UTF-8 bytes or a Unicode string encodable as strict UTF-8. Invalid byte sequences and lone surrogate code points are rejected.
 - Default source limit is 1 MiB and default token limit is 100,000. The host may impose stricter limits.
 - Identifiers are ASCII letters/underscore followed by ASCII letters/digits/underscore. Keywords remain IDENT tokens; the parser assigns keyword meaning.
-- Integer tokens are unsigned decimal digit sequences. Leading-zero, signedness and target-range rules belong to parsing/semantic analysis.
+- Integer tokens are unsigned decimal digit sequences. A leading minus is a separate SYMBOL. Leading-zero, signedness and target-range rules belong to parsing/semantic analysis; resource/bound fields accept unsigned integers only.
 - Strings use JSON escaping and decode to Unicode scalar strings. Newlines, raw control characters, malformed escapes and lone surrogates are rejected.
 - Whitespace is ASCII space, tab, CR and LF. Line comments begin with // and end before LF.
-- Punctuation is emitted as SYMBOL; -> and => are each a single SYMBOL.
+- Punctuation is emitted as SYMBOL; ->, => and - are each a single SYMBOL. The parser may combine a minus token only with an immediately following integer token to form a negative integer literal; the lexer does not produce signed-number tokens.
 - Tokens carry half-open UTF-8 byte spans and 1-based line/Unicode-scalar column. EOF has an empty span.
 - Lexing is deterministic and has no filesystem, network, clock, random, process or capability effects.
 
