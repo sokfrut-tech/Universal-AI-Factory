@@ -98,6 +98,13 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(ParseError):
             parse("aifl 0.1 P {} extra")
 
+
+    def test_ast_node_limit(self):
+        source = "aifl 0.1 P { let a: I64 = 1; let b: I64 = 2; }"
+        with self.assertRaises(ParseError) as ctx:
+            parse(source, max_nodes=1)
+        self.assertEqual(ctx.exception.code, "AIFL_PARSE_NODE_LIMIT")
+
     def test_parser_limits_cannot_be_raised(self):
         with self.assertRaises(ValueError):
             parse("aifl 0.1 P {}", max_depth=65)
