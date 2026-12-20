@@ -94,6 +94,12 @@
     "finding": "Cloth recorder calls are buffered per task and replayed in serial task order after join; bounded overflow is forwarded under lock in arrival order and explicitly counted.",
     "factory_policy": "Use separate contracts for pure CPU, read-only I/O, ordered side effects, shared-state transactions and provider calls."
   },
+  "adaptive_cost_model": {
+    "fluid_283": "Per-fluid/per-cell cost history with 40-call freshness, bounded scaling, serial-path learning, minimum predicted-work gate, bounded split plan and clone cap.",
+    "fluid_280": "Per-object cost EMA; time-sized pieces, minimum 100us target and per-definition split cap.",
+    "cloth": "Per-phase helper efficiency, bounded candidate sweep, periodic re-sweep, best +/-1 probes, 85/15 EMA and >3% improvement threshold. g_model_mode defaults to 0 (legacy); experimental learning remains opt-in.",
+    "factory_transfer": "Estimate -> minimum-work gate -> bounded chunking -> measured outcome -> controlled probe/hysteresis; workload-specific models and authoritative fallback. Do not copy upstream thresholds."
+  },
   "verification": "Normal mode samples 1 in 64 cache hits per worker thread; check mode validates every hit against the original function, output pointer/count/list and related state; mismatch disables cache for the process.",
     "policy": "Use epoch-scoped caches only for pure/local computations, keep native/original fallback available, and never promote evidence from a cache hit."
   },
