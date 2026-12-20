@@ -136,3 +136,14 @@ Sources:
 - Important remaining trust gaps explicitly documented in the harness: prototype does not authenticate verifier identity/evidence, supervisor identity/evidence, fencing tokens, or reservation ID/token ownership. Current prototype checks attempt IDs only. These remain blockers to adapter certification and must not be mistaken for production-grade trust.
 - Latest checked UPKB validation run 50668993887 failed before steps ran; job 156348476001 has steps=null and logs_url=null. This matches the runner-startup failure pattern and supplies no source-level test result. Do not claim Python tests passed or failed.
 - No production code, runtime dependency, database schema, main branch or unrelated PR changed.
+
+
+## Fencing-token and reservation ownership hardening — follow-up
+
+- Extended the trace prototype so admission binds each attempt to a positive integer fencing token and a non-empty reservation ID.
+- Every subsequent event for the active attempt must carry the exact token; stale/missing tokens are rejected before state mutation.
+- Attempt token/reservation rebinding is rejected. Reservation release must identify the exact reservation bound at admission and still requires quiescence plus side-effect reconciliation.
+- Updated existing corpus events with explicit attempt tokens/reservation IDs; added DO-024 (stale fencing token) and DO-025 (wrong reservation ID).
+- Added dedicated unit tests for stale-token dispatch and reservation-ID mismatch.
+- Scope remains trace-level: no claim of global token monotonicity, trusted issuance, cryptographic authenticity, or atomic enforcement by a real resource store.
+- This change is research-only; no production coordinator/ledger/store or database schema modified.
