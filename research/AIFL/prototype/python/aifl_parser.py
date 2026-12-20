@@ -4,6 +4,7 @@ This module parses syntax only. It does not resolve names, authorize effects,
 validate trusted profiles, lower FEX, or execute tasks.
 """
 from dataclasses import dataclass
+import hashlib
 from typing import Any
 
 from aifl_lexer import LexError, Span, Token, tokenize
@@ -37,6 +38,7 @@ class Program:
 @dataclass(frozen=True)
 class ParseSuccess:
     ast: Program
+    source_digest: str
     parser_version: str = "aifl-parser-python-0.1.0"
 
 
@@ -328,8 +330,9 @@ class Parser:
         self.expect("budget")
         self.expect("{")
         items = []
-        if not self.at("}"):
-            while True:
+        if self.at("}"):
+            self.fail("budget requires at least one field")
+        while True:
                 key = self.identifier()
                 if key.value not in {"cpu_ms", "wall_ms", "memory_bytes",
                                      "input_bytes", "output_bytes", "fuel"}:
@@ -416,7 +419,10 @@ class Parser:
         if self.at("["):
             return self.list_expr()
         if self.at("-") or self.current.kind == "INTEGER":
-            return self.integer_literal()
+            literal = self.integer_literal()
+            return self.make("Pattern", _TokenStart(literal.span),
+                             _TokenEnd(literal.span), pattern_kind="Integer",
+                             payload=literal.get("value"))
         if self.current.kind == "STRING":
             token = self.take()
             return self.make("Literal", token, token, literal_kind="String",
@@ -575,5 +581,7 @@ def parse(source: Any, max_source_bytes=1_048_576,
           max_nodes=DEFAULT_MAX_NODES):
     tokens = tokenize(source, max_source_bytes=max_source_bytes,
                       max_tokens=max_tokens)
-    return ParseSuccess(Parser(tokens, max_depth=max_depth,
-                               max_nodes=max_nodes).parse())
+    raw = source if isinstance(source, bytes) else source.encode("utf-8", "strict")
+    ast = Parser(tokens, max_depth=max_depth,
+                 max_nodes=max_nodes).parse()
+    return ParseSuccess(ast, hashlib.sha256(raw).hexdigest())
