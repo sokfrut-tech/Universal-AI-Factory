@@ -171,6 +171,22 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             validate(raw, self.profiles)
         self.assertEqual(caught.exception.code, "E_UTF8")
 
+    def test_cancel_policy_requires_consistent_grace(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["cancel"]["mode"] = "terminate_after_grace"
+        bad["tasks"][0]["cancel"]["grace_ms"] = 0
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), self.profiles)
+        self.assertEqual(caught.exception.code, "E_CANCEL_POLICY")
+
+    def test_non_idempotent_effect_rejects_caller_key(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["effects"]["class"] = "non_idempotent"
+        bad["tasks"][0]["effects"]["idempotency_key"] = "caller-key"
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), self.profiles)
+        self.assertEqual(caught.exception.code, "E_EFFECT_KEY_INVALID")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
