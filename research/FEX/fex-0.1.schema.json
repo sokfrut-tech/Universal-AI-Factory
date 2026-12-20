@@ -74,7 +74,10 @@
         },
         "inputs": {
           "type": "object",
-          "maxProperties": 128
+          "maxProperties": 128,
+          "additionalProperties": {
+            "$ref": "#/$defs/inputValue"
+          }
         },
         "resources": {
           "type": "object",
@@ -188,6 +191,39 @@
           }
         }
       }
+    },
+    "inputValue": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        {
+          "type": "string",
+          "maxLength": 65536
+        },
+        {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/inputValue"
+          }
+        },
+        {
+          "type": "object",
+          "maxProperties": 128,
+          "additionalProperties": {
+            "$ref": "#/$defs/inputValue"
+          }
+        }
+      ]
     }
   }
 }
