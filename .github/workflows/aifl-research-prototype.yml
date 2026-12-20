@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile lexer and tests
-        run: python -m py_compile research/AIFL/prototype/python/aifl_lexer.py research/AIFL/prototype/python/test_aifl_lexer.py
+        run: python -m py_compile research/AIFL/prototype/python/aifl_lexer.py research/AIFL/prototype/python/test_aifl_lexer.py research/AIFL/prototype/python/aifl_parser.py research/AIFL/prototype/python/test_aifl_parser.py
       - name: Run exact checked-in lexer tests
         env:
           PYTHONPATH: research/AIFL/prototype/python
