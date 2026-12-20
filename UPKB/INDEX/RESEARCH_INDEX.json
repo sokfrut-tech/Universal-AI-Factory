@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Expanded UnhobbleX source audit and Factory PR #61 mapping. Covers adaptive multi-path CPU scheduling, epoch-scoped differential cache verification and self-disable, shared cloth jobs and hidden-state repair, optional stage sampling, hysteretic load shedding for cosmetic work, and explicit release/privacy boundaries. Factory's first candidate remains shadow-parallelism for read-only federated adapters with exact serial comparison and measured overhead. Task Ledger and evidence gates stay protected; WorldKnowledgeStore concurrency is connection-per-worker for file DBs. No code/dependency adopted.",
+      "summary": "Expanded UnhobbleX source audit and Factory PR #61 mapping. Covers adaptive multi-path scheduling, dispatch-epoch differential cache verification, conservative state-aware particle reuse with wake conditions and staggered bounded probes, shared cloth jobs and hidden-state repair, optional stage profiling, hysteretic non-critical quality budgets, and reproducible release/privacy boundaries. Factory's first candidate remains shadow-parallelism for read-only federated adapters with exact serial comparison and measured overhead. Task Ledger and evidence gates stay protected; WorldKnowledgeStore concurrency is connection-per-worker for file DBs. No code/dependency adopted.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark. Factory architecture mapping inspected PR #61 head 2658bc965148998d0b387e1b92e2a2f7a1905dda against base cab57830feacb90ecf2b1cfc48cb7489bab172b1; this was a branch snapshot, not main, and remains read-only.",
       "adoption_status": "under-review",
@@ -108,7 +108,13 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/run_checks.ps1",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/de9296245336ebec4c09d04512a96e4b1f622658",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0c63cf112c326a3b501073f00655aaae5bd4d4e6",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0901a8b1170070613839ebfd6c38d91dc9166687"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0901a8b1170070613839ebfd6c38d91dc9166687",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_debris_sleep.cpp",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_cloth_policy.h",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_update_policy.h",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/standalone/cloth_test.cpp",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/CMakeLists.txt",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/6725dde64b3a94e41129565c5f9af17a4157a76f"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -131,7 +137,11 @@
         "release-timeout-review",
         "epoch-scoped-cache",
         "differential-verification",
-        "self-disabling-cache"
+        "self-disabling-cache",
+        "state-aware-reuse",
+        "wake-invalidation",
+        "staggered-revalidation",
+        "quality-budget-hysteresis"
       ],
       "lifecycle_status": "RESEARCHING",
       "record_version": "1.0.0",
@@ -312,6 +322,46 @@
           "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py",
           "source_type": "upstream_repository",
           "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-DEBRIS-STATE-REUSE",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_debris_sleep.cpp",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T12:15:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-MAFIA-CLOTH-POLICY",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_cloth_policy.h",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T12:15:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-MAFIA-UPDATE-POLICY",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_update_policy.h",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T12:15:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-STANDALONE-CLOTH-TEST",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/standalone/cloth_test.cpp",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T12:15:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-INDEPENDENT-CMAKE",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/CMakeLists.txt",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T12:15:00Z",
           "published_at": null,
           "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
         }
