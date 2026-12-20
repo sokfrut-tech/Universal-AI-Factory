@@ -290,7 +290,8 @@ fn topological_order(tasks: &[Value]) -> VResult<Vec<String>> {
     let mut indegree: BTreeMap<String, usize> = by_id.keys().map(|id| (id.clone(), 0)).collect();
     let mut dependents: BTreeMap<String, Vec<String>> = by_id.keys().map(|id| (id.clone(), Vec::new())).collect();
 
-    for (task_id, task) in &by_id {
+    for task in tasks {
+        let task_id = task["id"].as_str().unwrap();
         let mut seen = BTreeSet::new();
         for dep_value in task["depends_on"].as_array().unwrap() {
             let dep = dep_value.as_str().unwrap();
