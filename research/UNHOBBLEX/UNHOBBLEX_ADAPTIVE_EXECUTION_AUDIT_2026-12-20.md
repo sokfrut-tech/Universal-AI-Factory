@@ -402,6 +402,27 @@ Metrics: per-project granted versus consumed service units, deficit balance, que
 
 **Decision:** DRR is a strong candidate for project-level throughput fairness, but not a complete Factory scheduler. Combine it with resource-specific admission, bounded queues/backpressure, separate deadline handling and lease/fencing-based recovery. This section is a literature-based design proposal; it is not evidence that UnhobbleX implements DRR (it does not in the inspected Cloth dispatcher), and no Factory scheduler code or benchmark was added.
 
+### 3.22 Deterministic coordinator simulator — first executable model
+
+Added a research-only standard-library Python simulator:
+- research/UNHOBBLEX/simulator/coordinator_simulator.py
+- research/UNHOBBLEX/simulator/test_coordinator_simulator.py
+
+The model exercises project-level DRR service credit, separate CPU-slot / memory / provider admission, per-project queue count and byte caps, high/low watermark pause/resume, attempt leases, fencing tokens, stale-completion rejection, confirmed worker termination, idempotent retry and explicit uncertain outcome for non-idempotent work. The caller advances a deterministic integer clock; no real subprocess, thread, provider, or external side effect is started.
+
+**Important modelling simplifications / limits:**
+1. One task per project per scheduler tick. This deliberately makes the first fairness model easy to inspect, but it can underutilize spare CPU slots when only one project is active. A later model should compare this policy with bounded multi-task service per DRR visit.
+2. CPU cost is an abstract positive service unit, not measured CPU milliseconds. It must be calibrated per workload before interpreting throughput.
+3. CPU, memory and provider slots are independent admission dimensions, but memory is a hard reservation, not a measured RSS controller. There is no GPU, disk, network bandwidth or tenant-level I/O model yet.
+4. Per-project high/low watermarks are modelled; the global queue has a hard count/byte rejection limit but no global pause/resume watermark yet.
+5. The clock is discrete and completions are explicit. There is no OS process supervision, heartbeat transport, durable lease store, distributed coordinator, persistence/restart recovery, cancellation protocol, or proof against concurrent races.
+6. Deadline priority, bounded aging, weighted project quantum calibration, dynamic project registration and task splitting are not implemented.
+7. A lease expiry fences completion immediately, but the reservation remains held until termination is explicitly confirmed. This is intentionally conservative: timeout alone does not prove that the worker stopped.
+
+**Local verification:** 11 deterministic unittest cases passed in the authoring environment. Covered equal-share dispatch, large-task deficit accumulation without a busy loop, memory admission isolation, active-work-aware backpressure, late completion and fencing, confirmed termination before resource release, idempotent retry, non-idempotent uncertain state, lease expiry without an intermediate scheduler tick, provider-slot isolation, global queue limit and duplicate task IDs. This is a local model check, not a CI run or production reliability claim.
+
+**Next experiments:** compare one-task-per-visit against bounded multi-task DRR visits; add weighted service-share and maximum-starvation measurements; add global high/low watermarks; model cancellation and crash/restart; test queue byte pressure, fairness under asymmetric task costs, resource-release races and a late stale worker after a newer attempt has completed. Keep all work research-only until the current implementation PR chain is stable.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
