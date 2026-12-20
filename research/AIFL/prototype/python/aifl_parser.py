@@ -384,6 +384,9 @@ class Parser:
         token = self.expect_kind("INTEGER", "unsigned integer")
         if len(token.value) > 1 and token.value.startswith("0"):
             self.fail("leading zero is not permitted", token, "AIFL_PARSE_INTEGER")
+        if len(token.value) > 19:
+            self.fail("integer magnitude exceeds the 0.1 parser ceiling", token,
+                      "AIFL_PARSE_INTEGER")
         return int(token.value)
 
     def expression(self):
@@ -454,6 +457,9 @@ class Parser:
                       "AIFL_PARSE_INTEGER")
         if len(token.value) > 1 and token.value.startswith("0"):
             self.fail("leading zero is not permitted", token, "AIFL_PARSE_INTEGER")
+        if len(token.value) > 19:
+            self.fail("integer magnitude exceeds the 0.1 parser ceiling", token,
+                      "AIFL_PARSE_INTEGER")
         if negative and token.value == "0":
             self.fail("negative zero is not permitted", token, "AIFL_PARSE_INTEGER")
         value = int(token.value)
