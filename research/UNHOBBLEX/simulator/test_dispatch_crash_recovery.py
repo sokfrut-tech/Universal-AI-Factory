@@ -47,6 +47,13 @@ class DispatchCrashRecoveryTests(unittest.TestCase):
         self.assertEqual(self.coordinator.recover("task", "token-1"), "identity_mismatch_hold")
         self.assertEqual(self.ledger.get("task")["state"], "reconcile_required")
 
+    def test_missing_acknowledged_worker_is_not_blindly_relaunched(self):
+        self.coordinator.dispatch("task", "token-1")
+        self.supervisor.terminate("launch-1")
+        self.assertEqual(self.coordinator.recover("task", "token-1"), "worker_missing_hold")
+        self.assertEqual(self.ledger.get("task")["state"], "reconcile_required")
+        self.assertEqual(len(self.supervisor.workers), 1)
+
     def test_old_fencing_token_cannot_complete_new_attempt(self):
         self.coordinator.dispatch("task", "token-1")
         old = self.ledger.get("task")
