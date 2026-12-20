@@ -1,0 +1,39 @@
+name: AIFL Research Prototype
+
+on:
+  push:
+    branches:
+      - research/unhobblex-adaptive-execution-2026-12-20
+    paths:
+      - "research/AIFL/**"
+      - ".github/workflows/aifl-research-prototype.yml"
+  pull_request:
+    paths:
+      - "research/AIFL/**"
+      - ".github/workflows/aifl-research-prototype.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aifl-research-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-lexer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile lexer and tests
+        run: python -m py_compile research/AIFL/prototype/python/aifl_lexer.py research/AIFL/prototype/python/test_aifl_lexer.py
+      - name: Run exact checked-in lexer tests
+        env:
+          PYTHONPATH: research/AIFL/prototype/python
+        run: python -m unittest discover -s research/AIFL/prototype/python -p 'test_*.py' -v
