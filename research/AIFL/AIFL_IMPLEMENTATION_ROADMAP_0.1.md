@@ -37,3 +37,17 @@ Do not select a production implementation language based on hello-world binary s
 ## Current limitations
 
 AIFL grammar, semantics and corpus are proposals. No complete parser/compiler, Rust/Zig parity, fuzzing, production runtime, or language benchmark is claimed. Existing FEX remains the task IR candidate; AIFL must demonstrate a measurable benefit over authoring FEX directly before it expands.
+
+## Prototype progress — 2026-12-20
+
+- **Lexer:** Python reference prototype and unit tests exist. Exact CI execution remains unverified because current GitHub Actions jobs fail before exposing steps/logs.
+- **Parser:** first bounded Python recursive-descent prototype and tests now exist under `prototype/python/`. It parses the current surface subset and concrete corpus sources; it is syntax-only.
+- **Name/type/effect/graph analysis:** not implemented.
+- **FEX lowering and independent validation:** not implemented.
+- **Rust/Zig parity:** not started; wait until grammar/AST and parser corpus are stable.
+- **Fuzzing and benchmark harness:** not started.
+- **Production language selection:** explicitly undecided.
+
+The parser prototype uses an immutable tagged `Node(kind, fields, span)` representation plus immutable `Program`, exact-source SHA-256 and parser version. This is a compact Python reference shape, not yet a frozen cross-language serialization contract. It rejects malformed syntax, excessive nesting/node counts, unsupported effect names, malformed task budget fields, leading zeros and negative zero. Semantic obligations remain outside this parser.
+
+Stop condition: do not port to Rust/Zig until the exact Python tests execute successfully and a separate AST/diagnostic golden corpus is approved.
