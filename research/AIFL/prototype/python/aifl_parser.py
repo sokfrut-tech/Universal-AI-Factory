@@ -136,6 +136,9 @@ class Parser:
                 self.fail("parser made no progress")
         end = self.expect("}")
         self.expect_kind("EOF", "end of source")
+        # The Program root is part of the AST node budget, just like every Node.
+        if self.node_count + 1 > self.max_nodes:
+            self.fail("AST node limit exceeded", start, "AIFL_PARSE_NODE_LIMIT")
         return Program((major, minor), name.value, tuple(declarations),
                        Span(start.span.start_byte, end.span.end_byte,
                             start.span.line, start.span.column))
