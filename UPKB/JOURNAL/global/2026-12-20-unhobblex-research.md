@@ -6,13 +6,13 @@
   "project_id": "UNIVERSAL_AI_FACTORY",
   "agent": "GPT-6",
   "event_type": "research_checkpoint",
-  "summary": "Inspected the public UnhobbleX source export and recorded both specialized CPU scheduling paths, worker-pool and process-lifetime behavior, cost prediction, profiling, benchmarking, deterministic tests, shadow-equivalence checks, self-disabling cache verification, fallback and release-boundary patterns. No upstream code or dependency was adopted.",
+  "summary": "Inspected the public UnhobbleX source export and recorded multiple specialized CPU scheduling paths, cloth multi-job sharing and phase-specific helper tuning, worker-pool lifetime, cost prediction, profiling, benchmarking, deterministic tests, shadow-equivalence checks, self-disabling cache verification, fallback and release-boundary patterns. No upstream code or dependency was adopted.",
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "5d52b6097d82084e6c42f5c3787c4deecefb6858",
-    "research_index": "fbf76ad7f96e2428fcf7c83c3f35d1ccad319579",
-    "document_index": "cb56d67007312acd06f3bad8efdca264892e67ba"
+    "audit_document": "42b80ce633d0cfb25891769f1bf87c861b68de0b",
+    "research_index": "4c2be606249c759f0b3b8b553c44e29733cdc491",
+    "document_index": "a2219824bfff7094e63bcec930b35d22a6c3a071"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
