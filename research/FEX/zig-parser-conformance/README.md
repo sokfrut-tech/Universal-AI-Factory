@@ -11,3 +11,5 @@ zig test research/FEX/zig-parser-conformance/main.zig
 ```
 
 This is parser acceptance/rejection parity only. It is not a FEX semantic validator, canonicalizer, signature verifier or executor. No size/RSS/performance claim is made.
+
+The CI result is authoritative only when the workflow creates a job and reports the compiler/test outcome; workflow startup failure is treated as infrastructure-pending.
