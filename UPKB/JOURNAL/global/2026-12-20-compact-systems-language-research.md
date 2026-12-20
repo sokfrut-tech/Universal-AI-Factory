@@ -238,3 +238,10 @@ Added `research/FEX/ZIG_JSON_PARSER_CONFORMANCE_RESEARCH_0.1.md`. Exact 0.15.1 s
 - dynamic Value represents signed-64-bit integers as i64 and out-of-range integer tokens as `number_string`, rather than silently forcing them into i64;
 - total document bytes and FEX nesting still require explicit host checks; max_value_len is not a total-document limit.
 This is source review only. No Zig compiler run or fixture conformance test has been executed. Next: pin Zig 0.15.1 and build a minimal parser harness against the same shared fixtures.
+
+
+## Zig parser conformance harness checkpoint
+
+Added `research/FEX/zig-parser-conformance/main.zig`, README and pinned version metadata for Zig 0.15.1, plus `.github/workflows/fex-zig-parser.yml`. The harness reads the same raw fixture file as Rust/Python, enables explicit duplicate-field rejection, enforces total bytes/BOM and uses a string/escape-aware depth preflight. Setup action is pinned to commit `d1434d08867e3ee9daa34448df10607b98908d29`.
+
+First Actions run 50619097504 ended `startup_failure` with no job record. This is not evidence that Zig compiled or failed. Local container has no Zig compiler. Zig implementation status remains UNVERIFIED pending a runner that actually starts. No size/RSS/performance claim.
