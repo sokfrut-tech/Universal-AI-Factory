@@ -321,3 +321,10 @@ No AIFL parser/compiler/runtime is claimed. The audit recommends a deliberately 
 AIFL parallel stream added `research/AIFL/AIFL_IMPLEMENTATION_ROADMAP_0.1.md`. Its sequence (lexer → parser/AST → name/type → effect → graph → FEX lowering → independent FEX validation) aligns with the interop audit and preserves the FEX validator as the authority boundary. The roadmap explicitly requires differential acceptance/error/span/AST/output parity and equivalent workload benchmarks before language selection.
 
 A direct JSON integrity check of `aifl-0.1-conformance-corpus.json` found 20 unique case IDs, 2 proposed accept cases, 18 proposed reject cases, and 2 harness generators. This confirms JSON integrity only; none of the AIFL cases has been executed by a parser or compiler.
+
+
+## Rust semantic CI attempt — unresolved infrastructure failure
+
+Run 50620163538 for head `179351b99b09a15b4a6dc651b418b5292926afbe` completed with failure after three attempts. Both `rust-parser` and `zig-parser` jobs report failure with `steps=null`; GitHub job-log retrieval returns BlobNotFound. This provides no compiler/test output and cannot be attributed to the Rust semantic source. The Python FEX reference and UPKB workflows on the same head passed.
+
+A code review then aligned Rust topological dependency-error precedence with Python by iterating tasks in source order while retaining a sorted ready queue for deterministic output (commit `9d36cc263cb9f713b1322049a62c2b708841406e`). This change has not yet been executed by CI. Rust semantic parity remains UNVERIFIED. Do not mark the Rust semantic module green or merge based on parser-only results.
