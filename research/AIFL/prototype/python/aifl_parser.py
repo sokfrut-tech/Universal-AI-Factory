@@ -105,7 +105,7 @@ class Parser:
     def make(self, kind, start, end=None, **fields):
         self.node_count += 1
         if self.node_count > self.max_nodes:
-            self.fail("AST node limit exceeded", start, "AIFL_PARSE_DEPTH_LIMIT")
+            self.fail("AST node limit exceeded", start, "AIFL_PARSE_NODE_LIMIT")
         end = end or start
         return Node(kind, tuple(fields.items()),
                     Span(start.span.start_byte, end.span.end_byte,
@@ -333,15 +333,15 @@ class Parser:
         if self.at("}"):
             self.fail("budget requires at least one field")
         while True:
-                key = self.identifier()
-                if key.value not in {"cpu_ms", "wall_ms", "memory_bytes",
-                                     "input_bytes", "output_bytes", "fuel"}:
-                    self.fail("unknown budget field", key)
-                self.expect(":")
-                value = self.unsigned_integer()
-                items.append((key.value, value))
-                if not self.accept(","):
-                    break
+            key = self.identifier()
+            if key.value not in {"cpu_ms", "wall_ms", "memory_bytes",
+                                 "input_bytes", "output_bytes", "fuel"}:
+                self.fail("unknown budget field", key)
+            self.expect(":")
+            value = self.unsigned_integer()
+            items.append((key.value, value))
+            if not self.accept(","):
+                break
         self.expect("}")
         return tuple(items)
 
