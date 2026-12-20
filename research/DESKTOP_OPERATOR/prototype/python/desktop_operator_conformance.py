@@ -51,8 +51,9 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             if attempt is None:
                 violations.append("E_MISSING_ATTEMPT")
         elif current_attempt is not None and attempt is not None and attempt != current_attempt:
-            if kind in {"response_received", "reservation_released", "task_succeeded"}:
-                violations.append("E_STALE_ATTEMPT")
+            violations.append("E_STALE_ATTEMPT")
+            # A stale event must not mutate current-attempt state.
+            continue
         if kind == "action_dispatched":
             request_id = event.get("request_id")
             if request_id is not None and request_id in request_ids:
