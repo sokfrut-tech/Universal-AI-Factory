@@ -222,7 +222,9 @@ The following are source-level concerns to test, not reproduced runtime defects:
 4. The alternate `par_280.c` path also uses unchecked `realloc` / `malloc` results for its captured queue and split buffers. This is another resource-exhaustion failure path to test before treating the code as a reference implementation.
 5. Both inspected native worker implementations appear to use process-lifetime pools: `g_quit` is read by each worker but has no write in either source file, and the worker handle/event pairs are not closed by a shutdown routine. `DllMain(DLL_PROCESS_DETACH)` in `physx_loader.c` calls the report function but does not stop or join the pools. This may be intentional for a loader that lives until process termination, but it is not a reusable-library lifecycle contract.
 6. The cloth scheduler also uses infinite waits while draining active job references. Its safety depends on workers reaching the decrement/signal path; cancellation and hard worker-fault handling are not demonstrated by the public code.
-7. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+7. The optional cloth sampling profiler suspends threads and has a process-lifetime sampling loop. It is explicitly diagnostic-only; a sampling run is not valid for representative latency benchmarks.
+8. The release builder's shared `run()` helper invokes build and check subprocesses without a timeout. This is a static reliability caveat: a stuck tool can stall packaging indefinitely. The public source tests shown do not demonstrate a hang, so this is not a reproduced defect.
+9. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
 
 These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
 
