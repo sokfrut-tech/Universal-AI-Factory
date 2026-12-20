@@ -367,6 +367,41 @@ Factory architecture mapping:
 
 No Factory coordinator code is proposed in this research PR. First prototype should use synthetic read-only tasks and a deterministic scheduler simulator; only later consider a small isolated runtime experiment.
 
+### 3.21 Deficit Round Robin, bounded backpressure, and worker recovery contract
+
+Primary scheduling reference:
+- [Shreedhar & Varghese, Efficient Fair Queuing Using Deficit Round-Robin (IEEE/ACM Transactions on Networking, 1996)](https://web.stanford.edu/class/ee384x/EE384X/papers/DRR.pdf)
+- [Washington University technical report WUCS-94-17](https://repository.library.washu.edu/cse_research/339)
+
+**DRR mechanics and limits.** Each continuously backlogged project queue receives a configured quantum at its service opportunity. Its deficit counter carries unused service credit forward; a task is dispatched only when its estimated cost fits the available deficit, then that cost is subtracted. When a queue becomes empty, its deficit is reset. This avoids ordinary round-robin's bias toward small tasks and offers near-fair throughput with constant-time scheduling work per serviced unit in the original packet setting. The original paper explicitly distinguishes throughput fairness from latency guarantees: basic DRR does not bound queueing delay. A large non-preemptible task can therefore wait through several rounds, and a high-priority deadline task needs a separate, bounded urgency policy rather than an unbounded priority bypass.
+
+**Factory adaptation (proposal, not implementation).**
+- Use a hierarchical scheduler: global project-level DRR first, then an optional per-project task-class scheduler. This prevents one project from multiplying its share by creating many task queues.
+- Estimate service cost in a workload-specific unit. CPU-bound tasks can use measured CPU milliseconds; I/O/provider waits must use separate concurrency/rate-limit pools and must not consume CPU deficit as if wall-clock wait were CPU work.
+- Keep resource dimensions separate: CPU/process slots, memory reservations, provider concurrency and exclusive resources each need independent admission constraints. A single scalar cost can hide memory exhaustion or provider quota violations.
+- Apply weighted quantum only from explicit project policy. Add bounded aging/deadline promotion with a reserved service budget and anti-starvation limits; do not let arbitrary task-supplied priority values bypass project fairness.
+- Define a maximum task quantum/estimated cost or split only when the task has a proven independent decomposition and deterministic join. Do not silently cap deficit below the largest accepted task cost, which could make that task permanently undispatchable.
+- Keep both per-project and global queue bounds, including estimated queued bytes/resource demand. At a high-water mark, stop accepting or defer work with an explicit reason; resume only below a lower water mark (hysteresis). Never create an unbounded process/thread as an overflow response.
+- Do not hold an execution worker while waiting for admission, provider quota, memory or another resource. Reserve the complete required resource bundle before dispatch, or acquire resources in one documented global order with rollback.
+
+**Worker failure and retry semantics.** A timeout/heartbeat expiry is evidence that a worker stopped reporting, not proof that the task stopped or that its side effects did not occur. Each dispatch should carry a task ID, attempt ID, lease expiry, worker identity and monotonically increasing fencing token. On expiry, the coordinator must revoke the old token before another attempt can publish. Accept output only from the current token and only after validating the input fingerprint and output manifest. Retry automatically only for declared idempotent work; otherwise reconcile the prior attempt's output/side effects or leave the task in an explicit uncertain state for review. Cancellation should be cooperative first, then use a bounded hard-stop only for an isolated process; cleanup must release reservations after confirmed termination, not merely after a timeout event. A late worker must not be able to overwrite a newer attempt's output.
+
+**Backpressure and failure tests required before a runtime prototype:**
+1. One tenant floods tiny tasks while another submits a few large tasks; verify weighted service shares and bounded maximum starvation.
+2. A task cost exceeds one quantum; verify deficit accumulation and eventual dispatch without integer overflow or permanent starvation.
+3. One tenant reaches its queue count/byte limit; verify only that tenant is throttled unless the global limit is reached.
+4. CPU is available but memory reservation fails; verify admission blocks before worker launch and does not leak CPU slots.
+5. Provider concurrency is saturated; verify tasks wait outside CPU workers and provider limits remain respected.
+6. A worker crashes before output, after writing a temporary output, and after external side effect but before acknowledgement; verify recovery is idempotent or marked uncertain.
+7. An expired worker returns late after a retry has started; verify fencing rejects its stale completion.
+8. Cancellation races with completion and with resource release; verify exactly one terminal state and no double-release.
+9. Queue pressure oscillates around limits; verify high/low watermarks avoid rapid admission flapping.
+10. A deadline task arrives during saturation; verify bounded promotion does not permanently starve ordinary project queues.
+
+Metrics: per-project granted versus consumed service units, deficit balance, queue count/bytes, admission wait, p50/p95/p99 wait and completion latency, maximum starvation interval, reserved versus actual CPU/RSS, worker lease expiries, late/stale completions rejected, retry/uncertain outcomes, cancellation latency and resource-release lag.
+
+**Decision:** DRR is a strong candidate for project-level throughput fairness, but not a complete Factory scheduler. Combine it with resource-specific admission, bounded queues/backpressure, separate deadline handling and lease/fencing-based recovery. This section is a literature-based design proposal; it is not evidence that UnhobbleX implements DRR (it does not in the inspected Cloth dispatcher), and no Factory scheduler code or benchmark was added.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
