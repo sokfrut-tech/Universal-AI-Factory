@@ -149,3 +149,16 @@ Each operation descriptor must carry:
 - `idempotency_mode` (`none` or `keyed`).
 
 The descriptor's effect class and idempotency mode must agree. Only idempotent operations may use keyed idempotency; non-idempotent/unknown operations must cap attempts at one. Task-level retry requests may be stricter than, but never exceed, the trusted descriptor. Malformed enum types and missing ceilings are rejected as profile errors.
+
+
+## Capability-specific input schema subset
+
+The earlier primitive `input_types` map was too weak for nested objects/arrays: declaring an object type alone did not constrain its fields. FEX v0.1 trusted operation descriptors now use a deliberately small recursive schema subset:
+- types: object, array, string, integer, boolean, null;
+- object: properties, required, and `additionalProperties=false` only;
+- array: items plus bounded minItems/maxItems;
+- string: UTF-8 byte minLength/maxLength;
+- integer: signed-64-bit minimum/maximum;
+- no references, regex, format callbacks, remote schema fetch, unions, dynamic evaluation or custom keywords.
+
+The reference validator validates both the trusted schema definition and each task input against it. Unsupported schema features fail closed as E_PROFILE_INVALID. This is intentionally not full JSON Schema; Rust/Zig implementations must reproduce this exact subset and error precedence. Nested schemas remain bounded by the FEX input depth limit.
