@@ -166,3 +166,16 @@ Sources:
 - https://docs.rs/serde_json/latest/serde_json/
 - https://docs.rs/serde_with/latest/serde_with/rust/maps_duplicate_key_is_error/index.html
 - https://ziglang.org/documentation/0.15.1/
+
+
+## Rust parser implementation spike
+
+Created `research/FEX/rust-parser-conformance/` as an isolated research crate:
+- exact direct versions: serde 1.0.228, serde_json 1.0.157;
+- custom recursive Serde Visitor checks duplicate object keys before insertion into serde_json::Map;
+- escaped duplicate keys are detected after JSON escape decoding;
+- checks invalid UTF-8, BOM, trailing tokens, document size, parser depth and exact i64 boundaries;
+- deliberately leaves floats parsed so the later semantic layer can reject them;
+- no FEX semantic validation, capability resolution, execution or ledger access.
+
+Added a separate Rust CI job with formatting and cargo tests. The crate has no Cargo.lock yet, so dependency graph reproducibility is not claimed; commit a generated lockfile before any non-research adoption. No local Rust compiler was available in the working environment, so compilation is pending CI.
