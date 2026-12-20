@@ -44,6 +44,8 @@ class ParserTests(unittest.TestCase):
         expr = parse(source).ast.declarations[1].get("expression")
         self.assertEqual(expr.kind, "MatchExpr")
         self.assertEqual(len(expr.get("arms")), 2)
+        self.assertEqual(expr.get("arms")[0].kind, "MatchArm")
+        self.assertEqual(expr.get("arms")[0].get("expression").kind, "NameRef")
 
 
     def test_integer_expressions_are_literals_not_patterns(self):
@@ -63,11 +65,11 @@ class ParserTests(unittest.TestCase):
         decls = parse(source).ast.declarations
         bool_arms = decls[1].get("expression").get("arms")
         none_arms = decls[2].get("expression").get("arms")
-        self.assertEqual(bool_arms[0][0].get("pattern_kind"), "Bool")
-        self.assertIs(bool_arms[0][0].get("payload"), True)
-        self.assertIs(bool_arms[1][0].get("payload"), False)
-        self.assertEqual(none_arms[0][0].get("pattern_kind"), "None")
-        self.assertIsNone(none_arms[0][0].get("payload"))
+        self.assertEqual(bool_arms[0].get("pattern").get("pattern_kind"), "Bool")
+        self.assertIs(bool_arms[0].get("pattern").get("payload"), True)
+        self.assertIs(bool_arms[1].get("pattern").get("payload"), False)
+        self.assertEqual(none_arms[0].get("pattern").get("pattern_kind"), "None")
+        self.assertIsNone(none_arms[0].get("pattern").get("payload"))
 
     def test_negative_i32_and_i64_min_literals(self):
         result = parse("aifl 0.1 P { let a: I32 = -2147483648; let b: I64 = -9223372036854775808; }")
