@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T14:35:00+03:00",
+  "updated_at": "2026-12-20T14:50:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -947,6 +947,50 @@
         "idempotent-release",
         "threaded-race-test",
         "worker-lease"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-DURABLE-RESERVATION-RECOVERY-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "Durable Reservation Recovery Across Coordinator Restart",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/DURABLE_RESERVATION_RECOVERY_EXPERIMENT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "6b9c73384b9bf3dab2de897d583313bf2aecb191",
+      "affected_area": [
+        "durable-reservations",
+        "coordinator-recovery",
+        "sqlite-transactions",
+        "worker-fencing",
+        "resource-reconciliation"
+      ],
+      "description": "SQLite BEGIN IMMEDIATE reservation ledger; held rows reconstruct CPU/memory/provider usage across new store instances. Six local tests pass, including 12 concurrent termination confirmations via separate connections (one release, eleven no-ops), expiry retention and stale retry fencing. Simulated restart is a second instance reopening the same SQLite file, not an OS process-kill test; SQLite is not distributed consensus. No CI or production executor changes.",
+      "created_at": "2026-12-20T14:50:00+03:00",
+      "updated_at": "2026-12-20T14:50:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-DURABLE-RESERVATION-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Test crash windows between worker spawn, durable reservation commit, heartbeat and termination confirmation; define reconciliation of unknown workers after restart.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-ATTEMPT-RESERVATION-RACE-EXPERIMENT-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/62822a85191e2ed90788c3cb6a69e64bca676ccf",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/45edbd740c3cd202ae723150096ce1ffc7fc137b",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/6b9c73384b9bf3dab2de897d583313bf2aecb191",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/dbbe9fc6608870a53ce600008156ec195de72a43"
+      ],
+      "tags": [
+        "research-only",
+        "durable-reservation",
+        "sqlite",
+        "restart-recovery",
+        "fencing",
+        "concurrent-termination"
       ]
     }
   ],
