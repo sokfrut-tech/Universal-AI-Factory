@@ -1,0 +1,15 @@
+# 2026-12-20 — Compact systems-language research for Universal AI Factory
+
+User requirement: Python can be bulky and consume too much disk/RAM; investigate Rust and other innovative systems languages, and consider whether a purpose-built language/format could be better.
+
+Research report: `research/UNHOBBLEX/COMPACT_SYSTEMS_LANGUAGE_EVALUATION_2026-12-20.md`.
+
+Preliminary outcome:
+- Rust is the strongest default candidate for a safety-critical native core, with `no_std`/core and size-focused codegen available, but a normal hosted process still needs OS integration and dependencies.
+- Zig is the strongest challenger for small native utilities/platform adapters and cross-compilation; explicit control and C interoperability, but a smaller/evolving ecosystem and less compiler-enforced memory safety.
+- Nim, C3, Hare, Odin, V and Go were also reviewed. Their strengths and maturity/GC/manual-memory caveats are documented in the report.
+- No binary size or RSS figures are claimed; none were benchmarked.
+- Recommendation: don't rewrite all Python. Keep Python optional for research/model ecosystem; isolate a native core behind a versioned C ABI or binary protocol, preserving SQLite schema and rollback.
+- Innovative alternative: prototype FEX (Factory Execution eXchange), a small declarative task intermediate representation rather than a new general-purpose language. It encodes typed task graph, resource budget, idempotency/retry/cancel policy and evidence requirements; validated by a native compiler/runtime. Python may author plans but is not required on the target host.
+- Next: same-workload Rust/Zig/Python baseline spike; compare stripped executable, dependency/install bundle, idle/peak RSS/PSS, cold start, p95, build cache, parity and failure behavior on Linux x86_64, ARM64/Android where feasible and Windows.
+- Research only; no language selection, no production code rewrite, no changes to PR #60/#61/main.
