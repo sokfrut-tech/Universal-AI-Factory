@@ -24,31 +24,45 @@
       "operations": {
         "artifact.hash.v1": {
           "effect_class": "read_only",
-          "required_inputs": [
-            "artifact_ref"
-          ],
-          "input_types": {
-            "artifact_ref": "string"
-          },
-          "additional_inputs": false,
           "implementation_version": "1.0.0",
           "idempotency_mode": "none",
           "max_attempts": 3,
-          "max_backoff_ms": 60000
+          "max_backoff_ms": 60000,
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "artifact_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "artifact_ref"
+            ],
+            "additionalProperties": false
+          }
         },
         "evidence.validate.v1": {
           "effect_class": "read_only",
-          "required_inputs": [
-            "hash_task"
-          ],
-          "input_types": {
-            "hash_task": "string"
-          },
-          "additional_inputs": false,
           "implementation_version": "1.0.0",
           "idempotency_mode": "none",
           "max_attempts": 3,
-          "max_backoff_ms": 60000
+          "max_backoff_ms": 60000,
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "hash_task": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "hash_task"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "profile_version": "1"
