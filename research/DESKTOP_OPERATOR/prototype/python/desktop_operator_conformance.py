@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping
 
 ALLOWED_EVENTS = {
-    "admitted", "action_dispatched", "action_acknowledged", "action_rejected",
+    "admitted", "worker_started", "action_dispatched", "action_acknowledged", "action_rejected",
     "cancel_requested", "adapter_cancel_acknowledged", "adapter_quiescent",
     "lease_expired", "verifier_side_effect_absent", "verifier_side_effect_present",
     "verifier_postcondition_passed", "verifier_postcondition_failed",
@@ -35,11 +35,44 @@ def evaluate_trace(
     verifier_passed = False
     verifier_after_dispatch = False
     request_ids: set[object] = set()
+    event_ids: dict[str, dict[str, object]] = {}
+    event_sequences: dict[int, str] = {}
+    last_sequence = 0
+    bound_supervisor_id: str | None = None
+    bound_worker_identity: str | None = None
 
     for index, event in enumerate(events):
         if not isinstance(event, Mapping):
             violations.append("E_EVENT_NOT_OBJECT")
             continue
+        event_id = event.get("event_id")
+        sequence = event.get("sequence")
+        has_event_id = event_id is not None
+        has_sequence = sequence is not None
+        if has_event_id != has_sequence:
+            violations.append("E_INVALID_EVENT_ENVELOPE")
+            continue
+        if has_event_id:
+            if not isinstance(event_id, str) or not event_id or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence <= 0:
+                violations.append("E_INVALID_EVENT_ENVELOPE")
+                continue
+            prior = event_ids.get(event_id)
+            if prior is not None:
+                if prior == dict(event):
+                    # At-least-once redelivery of the exact immutable event is a no-op.
+                    continue
+                violations.append("E_EVENT_ID_CONFLICT")
+                continue
+            prior_id = event_sequences.get(sequence)
+            if prior_id is not None:
+                violations.append("E_EVENT_SEQUENCE_CONFLICT")
+                continue
+            if sequence <= last_sequence:
+                violations.append("E_EVENT_SEQUENCE_ORDER")
+                continue
+            event_ids[event_id] = dict(event)
+            event_sequences[sequence] = event_id
+            last_sequence = sequence
         kind = event.get("kind")
         if kind not in ALLOWED_EVENTS:
             violations.append("E_UNKNOWN_EVENT")
@@ -70,10 +103,14 @@ def evaluate_trace(
                 cancel_requested = False
                 verifier_passed = False
                 verifier_after_dispatch = False
+                bound_supervisor_id = None
+                bound_worker_identity = None
             elif current_attempt is None:
                 current_attempt = attempt
                 current_fencing_token = token
                 current_reservation_id = reservation_id
+                bound_supervisor_id = None
+                bound_worker_identity = None
             elif token != current_fencing_token:
                 violations.append("E_ATTEMPT_TOKEN_REBIND")
                 continue
@@ -92,7 +129,24 @@ def evaluate_trace(
                 violations.append("E_STALE_FENCING_TOKEN")
                 # A stale fence must not mutate current-attempt state.
                 continue
-        if kind == "action_dispatched":
+        if kind == "worker_started":
+            supervisor_id = event.get("supervisor_id")
+            worker_identity = event.get("worker_identity")
+            if not isinstance(supervisor_id, str) or supervisor_id not in trusted_supervisor_ids:
+                violations.append("E_UNTRUSTED_SUPERVISOR")
+                continue
+            if not isinstance(worker_identity, str) or not worker_identity:
+                violations.append("E_INVALID_WORKER_IDENTITY")
+                continue
+            if not dispatched:
+                violations.append("E_WORKER_WITHOUT_DISPATCH")
+                continue
+            if bound_supervisor_id is not None and (supervisor_id != bound_supervisor_id or worker_identity != bound_worker_identity):
+                violations.append("E_WORKER_IDENTITY_REBIND")
+                continue
+            bound_supervisor_id = supervisor_id
+            bound_worker_identity = worker_identity
+        elif kind == "action_dispatched":
             request_id = event.get("request_id")
             if request_id is not None and request_id in request_ids:
                 violations.append("E_DUPLICATE_REQUEST")
@@ -111,6 +165,8 @@ def evaluate_trace(
             quiescent = False
             side_effect_reconciled = idempotency in {"read_only", "idempotent"}
             verifier_after_dispatch = False
+            bound_supervisor_id = None
+            bound_worker_identity = None
         elif kind == "retry_dispatched":
             if dispatched and idempotency in {"non_idempotent", "unknown"} and not (side_effect_reconciled and quiescent):
                 violations.append("E_UNSAFE_RETRY")
@@ -124,6 +180,13 @@ def evaluate_trace(
             evidence_ref = event.get("evidence_ref")
             if not isinstance(supervisor_id, str) or supervisor_id not in trusted_supervisor_ids or not isinstance(evidence_ref, str) or not evidence_ref:
                 violations.append("E_UNTRUSTED_SUPERVISOR")
+                continue
+            worker_identity = event.get("worker_identity")
+            if bound_supervisor_id is None or bound_worker_identity is None:
+                violations.append("E_WORKER_IDENTITY_UNBOUND")
+                continue
+            if supervisor_id != bound_supervisor_id or worker_identity != bound_worker_identity:
+                violations.append("E_SUPERVISOR_WORKER_MISMATCH")
                 continue
             quiescent = event.get("confirmed") is True
         elif kind in {"verifier_side_effect_absent", "verifier_side_effect_present",
