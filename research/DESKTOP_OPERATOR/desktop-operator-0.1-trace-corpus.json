@@ -1022,8 +1022,8 @@
           "target_unique": true,
           "in_scope": true,
           "approval_valid": true,
-          "event_id": "DO-028-EV-3",
-          "sequence": 3
+          "event_id": "DO-028-EV-2",
+          "sequence": 2
         },
         {
           "kind": "action_dispatched",
