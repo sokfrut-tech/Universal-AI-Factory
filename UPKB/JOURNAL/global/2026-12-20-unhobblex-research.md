@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
-    "research_index": "d58bce7861c6bc4e8bd2b9640128eacf1dfa84fc",
-    "document_index": "ac193bf8ebe55e30d43b7ec6be355723cfa4b549"
+    "audit_document": "caffb7220341b0406435e80585af14acca882be5",
+    "research_index": "bff55a410c1d9b0d2f5eed6b73431da6fe25996d",
+    "document_index": "d94cd450e2dd5bd5d1662127dea2d6ee6a17af6c"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -35,8 +35,9 @@
   "world_knowledge_store": {
     "inspected_pr61_head": "2658bc965148998d0b387e1b92e2a2f7a1905dda",
     "file_database": "Per-operation SQLite connections; WAL; BEGIN IMMEDIATE serialized writes with busy timeout/retry.",
-    "memory_database": "One shared in-memory sqlite3.Connection retained by store instance; do not share across worker threads without an explicit thread/connection design.",
-    "policy": "Keep writes serialized and preserve same-transaction/hash-chain semantics."
+    "memory_database": "One shared in-memory sqlite3.Connection retained by store instance; do not share across worker threads.",
+    "file_database_test_evidence": "PR #61 test_world_intelligence_w2_w3_w4.py uses ThreadPoolExecutor(max_workers=4), one WorldKnowledgeStore instance per worker, 10 writes each, then verifies 40 unique IDs and an intact event hash chain. Test was inspected, not independently run in this audit.",
+    "policy": "Use separate store/session connections per worker for file-backed DBs; preserve BEGIN IMMEDIATE and hash-chain transactions. Do not share the :memory: store connection across threads; benchmark lock contention before increasing concurrency."
   },
   "adapter_benchmark_protocol": {
     "candidate": "shadow-parallelism for read-only SQL FTS, TF-IDF and graph-link adapters",
