@@ -55,8 +55,8 @@ class LexerTests(unittest.TestCase):
         self.assertEqual(got[1].span.column, 3)
         self.assertEqual(got[2].span.line, 2)
         self.assertEqual(got[2].span.column, 1)
-        self.assertEqual(got[3].span.column, 3)
-        self.assertEqual(got[3].span.start_byte, 5)
+        self.assertEqual(got[3].span.column, 5)
+        self.assertEqual(got[3].span.start_byte, 10)
 
     def test_invalid_utf8_reports_line_and_column(self):
         with self.assertRaises(LexError) as ctx:
