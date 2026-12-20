@@ -115,3 +115,12 @@ Sources:
 - Executed an independent JavaScript implementation-equivalent trace check against all 22 JSON cases: 22/22 expected violation lists matched. This is a corpus consistency check only; it is NOT execution of the Python checker or its unittest module.
 - Python prototype and unittest have not yet been run in a real Python runtime or successful GitHub Actions job. No real Playwright/ADB/native UI adapter or platform integration was tested.
 - This remains research-only. No production executor, runtime dependency, database change or main-branch change.
+
+
+### Conformance harness hardening follow-up
+
+- A further adversarial review found that proving "no side effect occurred" alone is insufficient to permit retry if the original action may still be running.
+- Tightened the Python trace checker: a non-idempotent/unknown retry now requires BOTH independent side-effect reconciliation and confirmed adapter quiescence.
+- Updated DO-007 to include confirmed quiescence and added DO-023 to reject retry when side effect is absent but quiescence is not confirmed.
+- Rechecked the complete 23-case corpus using an independent JavaScript implementation-equivalent evaluator: 23/23 expected violation lists matched. This remains a corpus consistency check, not execution of Python unittest or a real adapter.
+- The Python checker still needs execution in an actual Python runtime; GitHub Actions runner-startup reliability remains unresolved.
