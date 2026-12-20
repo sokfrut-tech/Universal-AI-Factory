@@ -148,3 +148,21 @@ Additional profile policy tests now cover retry backoff ceilings, idempotent/key
 ## Signed-64-bit minimum follow-up
 
 The first correction fixed the positive maximum but mechanically changed the negative minimum to `-9223372036854775807`; the signed-64-bit minimum is one lower: `-9223372036854775808`. CI run 50617856344 caught this in the lower-bound acceptance test. Corrected the exact minimum and added a negative overflow rejection assertion. The previous run passed all 29 other tests; only the minimum-boundary test failed. Fresh CI pending.
+
+
+## Trusted profile bounds and parser differential checkpoint
+
+Added hard bounds for trusted profile metadata: max 1024 operations, max 128 properties/required fields per object schema, property names <=128 UTF-8 bytes, and operation names must satisfy the versioned operation grammar. Added tests for oversized profile schemas and operation sets.
+
+Added a duplicate-key alias test where `"fex_version"` and `"\\u0066ex_version"` decode to the same key. The Python object-pairs hook must reject this before schema validation.
+
+Cross-language parser research:
+- Rust `serde_json` is widely used and supports typed/untyped JSON, but ordinary map deserialization can use last-value-wins behavior for duplicate keys. The Rust implementation must use a custom map visitor that rejects duplicate keys, or a parser that exposes raw pairs; do not deserialize to `serde_json::Value` and assume duplicate preservation.
+- A `serde_with` helper explicitly offers duplicate-key rejection for map deserialization; it is an optional dependency and should be weighed against a tiny custom visitor.
+- Zig standard library API is evolving between releases. Current official reference documents general language and standard library but the search did not establish a stable duplicate-key guarantee for the selected JSON parser. Treat Zig duplicate handling as unresolved until pinned compiler version and direct tests prove it.
+- Both Rust and Zig must pass the same corpus including escaped duplicate aliases, malformed UTF-8, lone surrogate escapes, non-finite numbers, trailing tokens and deep nesting.
+
+Sources:
+- https://docs.rs/serde_json/latest/serde_json/
+- https://docs.rs/serde_with/latest/serde_with/rust/maps_duplicate_key_is_error/index.html
+- https://ziglang.org/documentation/0.15.1/
