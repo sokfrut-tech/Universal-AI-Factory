@@ -314,3 +314,10 @@ A parallel AIFL research stream was inspected. Added independent `research/AIFL/
 - AIFL retry syntax lacks the idempotency key required by FEX 0.1 for retryable idempotent operations;
 - string escape grammar must reject lone surrogates and preserve Unicode scalar rules.
 No AIFL parser/compiler/runtime is claimed. The audit recommends a deliberately small first compiler slice and independent FEX validation after lowering.
+
+
+## Parallel AIFL roadmap and corpus integrity checkpoint
+
+AIFL parallel stream added `research/AIFL/AIFL_IMPLEMENTATION_ROADMAP_0.1.md`. Its sequence (lexer → parser/AST → name/type → effect → graph → FEX lowering → independent FEX validation) aligns with the interop audit and preserves the FEX validator as the authority boundary. The roadmap explicitly requires differential acceptance/error/span/AST/output parity and equivalent workload benchmarks before language selection.
+
+A direct JSON integrity check of `aifl-0.1-conformance-corpus.json` found 20 unique case IDs, 2 proposed accept cases, 18 proposed reject cases, and 2 harness generators. This confirms JSON integrity only; none of the AIFL cases has been executed by a parser or compiler.
