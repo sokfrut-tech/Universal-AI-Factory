@@ -24,7 +24,9 @@
         {
           "kind": "verifier_postcondition_passed",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-001/verifier_postcondition_passed"
         },
         {
           "kind": "task_succeeded",
@@ -194,13 +196,17 @@
         {
           "kind": "verifier_side_effect_absent",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-007/verifier_side_effect_absent"
         },
         {
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
           "confirmed": true,
-          "fencing_token": 101
+          "fencing_token": 101,
+          "supervisor_id": "supervisor-test",
+          "evidence_ref": "supervisor-evidence://DO-007"
         },
         {
           "kind": "retry_dispatched",
@@ -426,12 +432,16 @@
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
           "confirmed": true,
-          "fencing_token": 101
+          "fencing_token": 101,
+          "supervisor_id": "supervisor-test",
+          "evidence_ref": "supervisor-evidence://DO-016"
         },
         {
           "kind": "verifier_side_effect_present",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-016/verifier_side_effect_present"
         },
         {
           "kind": "reservation_released",
@@ -459,7 +469,9 @@
         {
           "kind": "verifier_postcondition_failed",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-017/verifier_postcondition_failed"
         },
         {
           "kind": "task_succeeded",
@@ -521,12 +533,16 @@
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
           "confirmed": false,
-          "fencing_token": 101
+          "fencing_token": 101,
+          "supervisor_id": "supervisor-test",
+          "evidence_ref": "supervisor-evidence://DO-019"
         },
         {
           "kind": "verifier_side_effect_absent",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-019/verifier_side_effect_absent"
         },
         {
           "kind": "reservation_released",
@@ -571,7 +587,9 @@
         {
           "kind": "verifier_postcondition_passed",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-021/verifier_postcondition_passed"
         },
         {
           "kind": "task_succeeded",
@@ -634,7 +652,9 @@
         {
           "kind": "verifier_side_effect_absent",
           "attempt_id": "a1",
-          "fencing_token": 101
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-023/verifier_side_effect_absent"
         },
         {
           "kind": "retry_dispatched",
@@ -693,7 +713,9 @@
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
           "fencing_token": 202,
-          "confirmed": true
+          "confirmed": true,
+          "supervisor_id": "supervisor-test",
+          "evidence_ref": "supervisor-evidence://DO-025"
         },
         {
           "kind": "reservation_released",
