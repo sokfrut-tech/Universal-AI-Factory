@@ -16,3 +16,8 @@ Evidence:
 - `research/UNHOBBLEX/simulator/test_attempt_reservation_ledger.py`
 
 Next: model coordinator restart with an old worker still alive, durable reservation reconstruction and stale completion after a new attempt has completed.
+
+
+## Prior UPKB CI result
+
+Run [50614745076](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50614745076) for the preceding head `c20182898873c66c3e33fa1e0375885346c40e84` completed successfully. It validates indexes, checkpoint context packets and schema/context/Ollama mock contracts; it does not execute this checkpoint's standalone threaded reservation tests.
