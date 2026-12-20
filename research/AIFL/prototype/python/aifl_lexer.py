@@ -40,10 +40,10 @@ def _line_column(prefix):
 
 def tokenize(source, max_source_bytes=DEFAULT_MAX_SOURCE_BYTES,
              max_tokens=DEFAULT_MAX_TOKENS):
-    if not 0 <= max_source_bytes <= DEFAULT_MAX_SOURCE_BYTES:
-        raise ValueError("max_source_bytes may only tighten the protocol limit")
-    if not 1 <= max_tokens <= DEFAULT_MAX_TOKENS:
-        raise ValueError("max_tokens must be within the protocol limit")
+    if isinstance(max_source_bytes, bool) or not isinstance(max_source_bytes, int) or not 0 <= max_source_bytes <= DEFAULT_MAX_SOURCE_BYTES:
+        raise ValueError("max_source_bytes must be an integer within the protocol limit")
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= DEFAULT_MAX_TOKENS:
+        raise ValueError("max_tokens must be an integer within the protocol limit")
 
     if isinstance(source, bytes):
         raw = source
@@ -58,9 +58,12 @@ def tokenize(source, max_source_bytes=DEFAULT_MAX_SOURCE_BYTES,
     elif isinstance(source, str):
         try:
             raw = source.encode("utf-8", "strict")
-        except UnicodeEncodeError:
+        except UnicodeEncodeError as exc:
+            prefix = source[:exc.start].encode("utf-8", "strict")
+            line, column = _line_column(prefix)
+            offset = len(prefix)
             raise LexError("AIFL_LEX_UTF8", "surrogate code point",
-                           Span(0, 0, 1, 1)) from None
+                           Span(offset, offset, line, column)) from None
         if len(raw) > max_source_bytes:
             raise LexError("AIFL_LEX_SOURCE_LIMIT", "source too large", Span(0, 0, 1, 1))
         text = source
@@ -160,10 +163,11 @@ def tokenize(source, max_source_bytes=DEFAULT_MAX_SOURCE_BYTES,
             add("INTEGER", text[a:i], a, i, ln, cl)
             continue
 
-        if text.startswith("->", i):
+        if text.startswith("->", i) or text.startswith("=>", i):
+            symbol = text[i:i + 2]
             i += 2
             col += 2
-            add("SYMBOL", "->", a, i, ln, cl)
+            add("SYMBOL", symbol, a, i, ln, cl)
             continue
         if ch in "{}()[],:;.!<>_=":
             i += 1
