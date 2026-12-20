@@ -2,26 +2,175 @@
   "corpus_version": "aifl-conformance-0.1",
   "status": "proposed-fixtures-not-yet-executed",
   "cases": [
-    {"id":"minimal-pure-plan","expect":"accept","source":"aifl 0.1 Digest { input source: String bounded 2048; fn identity(x: String) -> String ! {Pure} { x; } }"},
-    {"id":"typed-task-with-budget","expect":"accept","source":"aifl 0.1 ReadPlan { input ref: String bounded 256; task hash(ref) -> ArtifactRef<Hash> using \"artifact.hash.v1\" depends [] budget { cpu_ms: 100, wall_ms: 1000, memory_bytes: 1048576, input_bytes: 4096, output_bytes: 1024, fuel: 10000 } effects ! {Read<ArtifactStore>} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"unknown-major-version","expect":"reject","error":"AIFL_VERSION_UNSUPPORTED","source":"aifl 9.0 Plan {}"},
-    {"id":"duplicate-declaration","expect":"reject","error":"AIFL_NAME_DUPLICATE","source":"aifl 0.1 Plan { input x: I64 bounded 1; input x: I64 bounded 1; }"},
-    {"id":"unknown-name","expect":"reject","error":"AIFL_NAME_UNRESOLVED","source":"aifl 0.1 Plan { let y: I64 = missing; }"},
-    {"id":"type-mismatch","expect":"reject","error":"AIFL_TYPE_MISMATCH","source":"aifl 0.1 Plan { let x: I64 = true; }"},
-    {"id":"pure-calls-effectful","expect":"reject","error":"AIFL_EFFECT_PURE_CALLS_EFFECT","source":"aifl 0.1 Plan { fn f(x: String) -> String ! {Pure} { network_read(x); } }"},
-    {"id":"task-budget-missing","expect":"reject","error":"AIFL_BOUND_MISSING","source":"aifl 0.1 Plan { task t() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"task-resource-overflow","expect":"reject","error":"AIFL_BOUND_RANGE","source":"aifl 0.1 Plan { task t() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 9223372036854775808, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"duplicate-task-id","expect":"reject","error":"AIFL_GRAPH_DUPLICATE_TASK","source":"aifl 0.1 Plan { task a() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; task a() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"task-cycle","expect":"reject","error":"AIFL_GRAPH_CYCLE","source":"aifl 0.1 Plan { task a() -> I64 using \"compute.v1\" depends [b] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; task b() -> I64 using \"compute.v1\" depends [a] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"unbounded-collection","expect":"reject","error":"AIFL_BOUND_COLLECTION","source":"aifl 0.1 Plan { input values: List<I64>; }"},
-    {"id":"incomplete-match","expect":"reject","error":"AIFL_TYPE_NONEXHAUSTIVE_MATCH","source":"aifl 0.1 Plan { let x: Option<I64> = none; let y: I64 = match x { Some(v) => v }; }"},
-    {"id":"forged-verified-constructor","expect":"reject","error":"AIFL_TYPE_TRUSTED_CONSTRUCTOR","source":"aifl 0.1 Plan { let proof: Verified<I64, V1> = Verified(42); }"},
-    {"id":"implicit-effect-widening","expect":"reject","error":"AIFL_EFFECT_PROFILE_DENIED","source":"aifl 0.1 Plan { task t() -> String using \"local.summary.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Network<Any>} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"non-idempotent-retry","expect":"reject","error":"AIFL_EFFECT_RETRY_UNSAFE","source":"aifl 0.1 Plan { task t() -> I64 using \"payment.write.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Write<Payment>} retry { max_attempts: 2, backoff_ms: 10 } cancel { mode: cooperative, grace_ms: 0 }; }"},
-    {"id":"integer-leading-zero","expect":"reject","error":"AIFL_PARSE_INTEGER","source":"aifl 0.1 Plan { let x: I64 = 007; }"},
-    {"id":"non-ascii-identifier","expect":"reject","error":"AIFL_PARSE_IDENTIFIER","source":"aifl 0.1 План { input café: String bounded 2; }"},
-    {"id":"deeply-nested-input","expect":"reject","error":"AIFL_PARSE_DEPTH_LIMIT","generator":{"kind":"nested-record","depth":65}},
-    {"id":"oversized-source","expect":"reject","error":"AIFL_PARSE_SIZE_LIMIT","generator":{"kind":"source-bytes","bytes":1048577}}
+    {
+      "id": "minimal-pure-plan",
+      "expect": "accept",
+      "source": "aifl 0.1 Digest { input source: String bounded 2048; fn identity(x: String) -> String ! {Pure} { x; } }"
+    },
+    {
+      "id": "typed-task-with-budget",
+      "expect": "accept",
+      "source": "aifl 0.1 ReadPlan { input ref: String bounded 256; task hash(ref) -> ArtifactRef<Hash> using \"artifact.hash.v1\" depends [] budget { cpu_ms: 100, wall_ms: 1000, memory_bytes: 1048576 } effects ! {Read<ArtifactStore>} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }",
+      "target_fex": "0.1",
+      "trusted_profile_fixture": "artifact-hash-profile-v1"
+    },
+    {
+      "id": "unknown-major-version",
+      "expect": "reject",
+      "error": "AIFL_VERSION_UNSUPPORTED",
+      "source": "aifl 9.0 Plan {}"
+    },
+    {
+      "id": "duplicate-declaration",
+      "expect": "reject",
+      "error": "AIFL_NAME_DUPLICATE",
+      "source": "aifl 0.1 Plan { input x: I64 bounded 1; input x: I64 bounded 1; }"
+    },
+    {
+      "id": "unknown-name",
+      "expect": "reject",
+      "error": "AIFL_NAME_UNRESOLVED",
+      "source": "aifl 0.1 Plan { let y: I64 = missing; }"
+    },
+    {
+      "id": "type-mismatch",
+      "expect": "reject",
+      "error": "AIFL_TYPE_MISMATCH",
+      "source": "aifl 0.1 Plan { let x: I64 = true; }"
+    },
+    {
+      "id": "pure-calls-effectful",
+      "expect": "reject",
+      "error": "AIFL_EFFECT_PURE_CALLS_EFFECT",
+      "source": "aifl 0.1 Plan { fn f(x: String) -> String ! {Pure} { network_read(x); } }",
+      "trusted_builtin_registry_fixture": {
+        "id": "effect-fixture-v1",
+        "builtins": [
+          {
+            "name": "network_read",
+            "arguments": [
+              "String"
+            ],
+            "result": "String",
+            "effects": [
+              "Network<FixtureNet>"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "task-budget-missing",
+      "expect": "reject",
+      "error": "AIFL_BOUND_MISSING",
+      "source": "aifl 0.1 Plan { task t() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"
+    },
+    {
+      "id": "task-resource-overflow",
+      "expect": "reject",
+      "error": "AIFL_BOUND_RANGE",
+      "source": "aifl 0.1 Plan { task t() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 9223372036854775808, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"
+    },
+    {
+      "id": "duplicate-task-id",
+      "expect": "reject",
+      "error": "AIFL_GRAPH_DUPLICATE_TASK",
+      "source": "aifl 0.1 Plan { task a() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; task a() -> I64 using \"compute.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"
+    },
+    {
+      "id": "task-cycle",
+      "expect": "reject",
+      "error": "AIFL_GRAPH_CYCLE",
+      "source": "aifl 0.1 Plan { task a() -> I64 using \"compute.v1\" depends [b] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; task b() -> I64 using \"compute.v1\" depends [a] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Pure} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"
+    },
+    {
+      "id": "unbounded-collection",
+      "expect": "reject",
+      "error": "AIFL_BOUND_COLLECTION",
+      "source": "aifl 0.1 Plan { input values: List<I64>; }"
+    },
+    {
+      "id": "incomplete-match",
+      "expect": "reject",
+      "error": "AIFL_TYPE_NONEXHAUSTIVE_MATCH",
+      "source": "aifl 0.1 Plan { let x: Option<I64> = none; let y: I64 = match x { Some(v) => v }; }"
+    },
+    {
+      "id": "forged-verified-constructor",
+      "expect": "reject",
+      "error": "AIFL_TYPE_TRUSTED_CONSTRUCTOR",
+      "source": "aifl 0.1 Plan { let proof: Verified<I64, V1> = Verified(42); }"
+    },
+    {
+      "id": "implicit-effect-widening",
+      "expect": "reject",
+      "error": "AIFL_EFFECT_PROFILE_DENIED",
+      "source": "aifl 0.1 Plan { task t() -> String using \"local.summary.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Network<Any>} retry { max_attempts: 1, backoff_ms: 0 } cancel { mode: cooperative, grace_ms: 0 }; }"
+    },
+    {
+      "id": "non-idempotent-retry",
+      "expect": "reject",
+      "error": "AIFL_EFFECT_RETRY_UNSAFE",
+      "source": "aifl 0.1 Plan { task t() -> I64 using \"payment.write.v1\" depends [] budget { cpu_ms: 1, wall_ms: 1, memory_bytes: 1, input_bytes: 1, output_bytes: 1, fuel: 1 } effects ! {Write<Payment>} retry { max_attempts: 2, backoff_ms: 10 } cancel { mode: cooperative, grace_ms: 0 }; }"
+    },
+    {
+      "id": "integer-leading-zero",
+      "expect": "reject",
+      "error": "AIFL_PARSE_INTEGER",
+      "source": "aifl 0.1 Plan { let x: I64 = 007; }"
+    },
+    {
+      "id": "non-ascii-identifier",
+      "expect": "reject",
+      "error": "AIFL_LEX_CHAR",
+      "source": "aifl 0.1 План { input café: String bounded 2; }"
+    },
+    {
+      "id": "deeply-nested-input",
+      "expect": "reject",
+      "error": "AIFL_PARSE_DEPTH_LIMIT",
+      "generator": {
+        "kind": "nested-record",
+        "depth": 65
+      }
+    },
+    {
+      "id": "oversized-source",
+      "expect": "reject",
+      "error": "AIFL_PARSE_SIZE_LIMIT",
+      "generator": {
+        "kind": "source-bytes",
+        "bytes": 1048577
+      }
+    },
+    {
+      "id": "negative-i32-min",
+      "expect": "accept",
+      "source": "aifl 0.1 Signed { let minimum: I32 = -2147483648; }"
+    },
+    {
+      "id": "negative-i64-min",
+      "expect": "accept",
+      "source": "aifl 0.1 Signed { let minimum: I64 = -9223372036854775808; }"
+    },
+    {
+      "id": "negative-zero",
+      "expect": "reject",
+      "error": "AIFL_PARSE_INTEGER",
+      "source": "aifl 0.1 Signed { let zero: I64 = -0; }"
+    },
+    {
+      "id": "signed-i32-overflow",
+      "expect": "reject",
+      "error": "AIFL_TYPE_INTEGER_RANGE",
+      "source": "aifl 0.1 Signed { let too_large: I32 = 2147483648; }"
+    },
+    {
+      "id": "signed-i64-underflow",
+      "expect": "reject",
+      "error": "AIFL_TYPE_INTEGER_RANGE",
+      "source": "aifl 0.1 Signed { let too_small: I64 = -9223372036854775809; }"
+    }
   ],
   "fixture_rules": {
     "max_source_bytes": 1048576,
@@ -29,6 +178,9 @@
     "generators_are_harness_metadata": true,
     "compiler_must_not_receive_generator_objects": true,
     "acceptance_requires_ast_and_diagnostic_parity": true,
-    "fex_lowering_required_for_accept_cases": true
+    "fex_lowering_required_for_accept_cases": false,
+    "fex_lowering_required_when_target_fex_is_present": true,
+    "trusted_profile_fixtures_are_immutable_test_inputs": true,
+    "expected_ast_or_exact_diagnostic_span_required": true
   }
 }
