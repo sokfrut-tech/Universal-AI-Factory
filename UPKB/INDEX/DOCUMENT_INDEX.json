@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-12-20",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -618,6 +618,51 @@
         "ocr",
         "bilingual",
         "provenance"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-ADAPTIVE-EXECUTION-AUDIT-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "UnhobbleX Source Audit: Adaptive CPU Execution Patterns",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "4133a4b2cc582731bfda9287f19eacf555f2ca7b",
+      "affected_area": [
+        "adaptive-scheduling",
+        "scientific-center",
+        "execution-engine",
+        "profiling",
+        "benchmarking",
+        "upkb-research"
+      ],
+      "description": "Source-level audit of the public UnhobbleX export. Records reusable scheduler, worker-pool, profiling, benchmarking, deterministic-test and release-boundary patterns; clearly separates confirmed source findings from non-reproduced runtime claims.",
+      "created_at": "2026-12-20T11:50:00Z",
+      "updated_at": "2026-12-20T11:50:00Z",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-ADAPTIVE-EXECUTION-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Continue specialized audit of PhysX 2.8.0/2.7.3 scheduler variants, failure and shutdown lifecycle, then map only safe CPU-local scheduling patterns onto existing Factory executor contracts.",
+      "dependencies": [
+        "DOC-FACTORY-INTELLIGENCE-CORE-ROADMAP",
+        "DOC-SCIENTIFIC-CENTER-MVP"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/4133a4b2cc582731bfda9287f19eacf555f2ca7b",
+        "https://github.com/villevu/UnhobbleX/commit/f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+      ],
+      "tags": [
+        "unhobblex",
+        "research",
+        "adaptive-scheduling",
+        "worker-pool",
+        "profiling",
+        "benchmarking",
+        "determinism"
       ]
     }
   ],
