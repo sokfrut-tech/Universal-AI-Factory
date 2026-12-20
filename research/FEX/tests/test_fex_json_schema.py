@@ -40,6 +40,13 @@ class FEXJsonSchemaTests(unittest.TestCase):
         document["tasks"][0]["inputs"]["sequence"] = 2**63
         self.assertTrue(list(self.validator.iter_errors(document)))
 
+    def test_input_integer_signed_64_bit_boundaries_pass(self):
+        document = copy.deepcopy(next(c["document"] for c in CORPUS["cases"] if c["expect"] == "accept"))
+        document["tasks"][0]["inputs"]["sequence"] = 2**63 - 1
+        self.assertEqual(list(self.validator.iter_errors(document)), [])
+        document["tasks"][0]["inputs"]["sequence"] = -(2**63)
+        self.assertEqual(list(self.validator.iter_errors(document)), [])
+
     def test_task_count_limit_is_enforced_by_schema(self):
         document = copy.deepcopy(next(c["document"] for c in CORPUS["cases"] if c["expect"] == "accept"))
         template = copy.deepcopy(document["tasks"][0])
