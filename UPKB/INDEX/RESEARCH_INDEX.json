@@ -588,7 +588,7 @@
         "python-footprint",
         "task-ir"
       ],
-      "summary": "Primary-documentation comparison of Rust, Zig, Nim, C3, Hare, Odin, V and Go for Factory footprint goals. Preliminary: Rust for safety-critical native core; Zig for compact native adapters/cross-compilation; keep Python optional for research/model ecosystem rather than rewrite all. No binary/RSS benchmarks have run. Proposes FEX (Factory Execution eXchange), a small declarative versioned task IR rather than a new general-purpose language. Next gate is same-workload Rust/Zig/Python baseline measurement.",
+      "summary": "Primary-documentation comparison of Rust, Zig, Nim, C3, Hare, Odin, V and Go for Factory footprint goals. Preliminary: Rust for safety-critical native core; Zig for compact native adapters/cross-compilation; keep Python optional for research/model ecosystem rather than rewrite all. No binary/RSS benchmarks have run. Proposes FEX (Factory Execution eXchange), a small declarative versioned task IR rather than a new general-purpose language. Next gate is same-workload Rust/Zig/Python baseline measurement. Drafted FEX v0.1 specification and JSON Schema: declarative task graph, allowlisted capabilities, bounded resources/retries, effect/idempotency and cancellation semantics, evidence requirements. Schema structural only; semantic DAG/capability/effect validation not implemented or tested.",
       "license": null,
       "provenance": "Primary official language documentation reviewed 2026-12-20. Claims are qualitative and not benchmarked; report separates documentation facts from project hypotheses.",
       "adoption_status": "under-review",
@@ -608,7 +608,12 @@
         "https://c3-lang.org/getting-started/design-goals/",
         "https://odin-lang.org/docs/overview/",
         "https://docs.vlang.io/memory-management.html",
-        "https://go.dev/doc/gc-guide"
+        "https://go.dev/doc/gc-guide",
+        "research/FEX/FEX_SPEC_0.1.md",
+        "research/FEX/fex-0.1.schema.json",
+        "UPKB/JOURNAL/global/2026-12-20-compact-systems-language-research.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ed639cfadbbf905b9c1e75893950b2523902963",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/7260b6d58204d8b28916aab4f3c002fef7732247"
       ],
       "tags": [
         "research-only",
@@ -626,7 +631,11 @@
         "go",
         "python",
         "task-ir",
-        "FEX"
+        "FEX",
+        "FEX-v0.1",
+        "declarative-task-IR",
+        "capability-allowlist",
+        "bounded-resource-contract"
       ]
     }
   ],
