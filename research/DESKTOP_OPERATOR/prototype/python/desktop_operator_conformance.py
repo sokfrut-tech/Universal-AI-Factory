@@ -122,7 +122,7 @@ def evaluate_trace(
         elif kind == "adapter_quiescent":
             supervisor_id = event.get("supervisor_id")
             evidence_ref = event.get("evidence_ref")
-            if supervisor_id not in trusted_supervisor_ids or not isinstance(evidence_ref, str) or not evidence_ref:
+            if not isinstance(supervisor_id, str) or supervisor_id not in trusted_supervisor_ids or not isinstance(evidence_ref, str) or not evidence_ref:
                 violations.append("E_UNTRUSTED_SUPERVISOR")
                 continue
             quiescent = event.get("confirmed") is True
@@ -130,7 +130,7 @@ def evaluate_trace(
                       "verifier_postcondition_passed", "verifier_postcondition_failed"}:
             verifier_id = event.get("verifier_id")
             evidence_ref = event.get("evidence_ref")
-            if verifier_id not in trusted_verifier_ids or not isinstance(evidence_ref, str) or not evidence_ref:
+            if not isinstance(verifier_id, str) or verifier_id not in trusted_verifier_ids or not isinstance(evidence_ref, str) or not evidence_ref:
                 violations.append("E_UNTRUSTED_VERIFIER")
                 continue
             if kind in {"verifier_side_effect_absent", "verifier_side_effect_present"}:
@@ -161,10 +161,14 @@ def evaluate_trace(
             violations.append("E_STALE_ATTEMPT")
     return violations
 
-def validate_case(case: Mapping[str, object]) -> tuple[bool, list[str]]:
+def validate_case(
+    case: Mapping[str, object],
+    trusted_verifier_ids: Collection[str] = (),
+    trusted_supervisor_ids: Collection[str] = (),
+) -> tuple[bool, list[str]]:
     events = case.get("events")
     expected = case.get("expected_violations")
     if not isinstance(events, list) or not isinstance(expected, list):
         return False, ["E_INVALID_CASE"]
-    observed = evaluate_trace(events)
+    observed = evaluate_trace(events, trusted_verifier_ids, trusted_supervisor_ids)
     return observed == expected, observed
