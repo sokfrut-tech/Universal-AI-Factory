@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Source audit of UnhobbleX plus read-only Factory PR #61 architecture map and a falsifiable benchmark protocol. First candidate is shadow-parallelism for three deterministic read-only federated adapters, with serial result authoritative, ordered RRF merge, injected-failure equivalence and paired benchmark including GIL/serialization overhead. Task Ledger and WorldKnowledgeStore remain serialized writers; isolated executor is per-invocation sandbox. No code/dependency adopted.",
+      "summary": "Source audit of UnhobbleX and Factory PR #61. First experiment candidate: shadow-parallelism for deterministic read-only federated adapters, with ordered RRF and serial-equivalence/paired benchmark. Factory boundaries: Task Ledger single-writer, isolated executor per-invocation process sandbox, critic/verifier gate unchanged. WorldKnowledgeStore file-backed DB has an existing four-worker test using separate store instances/connections (40 rows and intact hash chain); :memory: retains one connection and must not be shared across threads. No code/dependency adopted.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark. Factory architecture mapping inspected PR #61 head 2658bc965148998d0b387e1b92e2a2f7a1905dda against base cab57830feacb90ecf2b1cfc48cb7489bab172b1; this was a branch snapshot, not main, and remains read-only.",
       "adoption_status": "under-review",
@@ -97,7 +97,9 @@
         "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence/evaluator.py",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/scientific_center/world_intelligence.py",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/96bbb550e7c16b13bad3f4c8fcabfcd417b8d080",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/8df7722c7289640ce86afdb913b1afe1d4bf0ae0"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/tests/test_world_intelligence_w2_w3_w4.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/caffb7220341b0406435e80585af14acca882be5"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -259,6 +261,14 @@
         {
           "source_id": "UAF-PR61-WORLD-KNOWLEDGE-STORE",
           "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/scientific_center/world_intelligence.py",
+          "source_type": "other",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
+        },
+        {
+          "source_id": "UAF-PR61-WORLD-KNOWLEDGE-CONCURRENCY-TEST",
+          "uri": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/tests/test_world_intelligence_w2_w3_w4.py",
           "source_type": "other",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
