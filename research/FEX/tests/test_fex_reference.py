@@ -142,7 +142,7 @@ class FEXReferenceCorpusTests(unittest.TestCase):
         del profiles["factory-readonly-v1"]["profile_version"]
         with self.assertRaises(FEXError) as caught:
             validate(json.dumps(self.base), profiles)
-        self.assertEqual(caught.exception.code, "E_SCHEMA_TYPE_OR_RANGE")
+        self.assertEqual(caught.exception.code, "E_SCHEMA_INVALID")
 
     def test_trusted_operation_implementation_version_is_mandatory(self):
         profiles = copy.deepcopy(self.profiles)
