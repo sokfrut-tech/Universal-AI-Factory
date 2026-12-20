@@ -421,6 +421,9 @@ The model exercises project-level DRR service credit, separate CPU-slot / memory
 
 **Local verification:** 11 deterministic unittest cases passed in the authoring environment. Covered equal-share dispatch, large-task deficit accumulation without a busy loop, memory admission isolation, active-work-aware backpressure, late completion and fencing, confirmed termination before resource release, idempotent retry, non-idempotent uncertain state, lease expiry without an intermediate scheduler tick, provider-slot isolation, global queue limit and duplicate task IDs. This is a local model check, not a CI run or production reliability claim.
 
+
+**UPKB validation correction:** The first PR validation run for the simulator checkpoint failed before context-packet/contract steps because four newly added source records used unsupported `technical_documentation` enum values. Corrected in the Research Index: the two DRR research papers now use `paper`; Airflow and Kubernetes references use `official_documentation`. This was a metadata schema failure, not a simulator test failure. A new latest-head validation run has not yet been returned; do not mark CI green until it completes.
+
 **Next experiments:** compare one-task-per-visit against bounded multi-task DRR visits; add weighted service-share and maximum-starvation measurements; add global high/low watermarks; model cancellation and crash/restart; test queue byte pressure, fairness under asymmetric task costs, resource-release races and a late stale worker after a newer attempt has completed. Keep all work research-only until the current implementation PR chain is stable.
 
 ## 4. Static-review caveats in the inspected source
