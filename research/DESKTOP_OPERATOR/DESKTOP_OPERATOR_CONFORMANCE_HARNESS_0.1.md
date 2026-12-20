@@ -25,7 +25,7 @@ A passing fake-adapter suite is necessary but not sufficient. Every concrete bac
 
 Each test is an ordered list of events with event sequence number, task ID, attempt ID, optional fencing token, event kind, optional action/idempotency class and optional verifier/quiescence result.
 
-The harness evaluates traces as an observer. It does not execute clicks, shell commands, ADB commands or arbitrary code. Event names and payload fields are closed and schema-validated before evaluation.
+The harness evaluates traces as an observer. It does not execute clicks, shell commands, ADB commands or arbitrary code. Event names and payload fields are closed and schema-validated before evaluation. The prototype currently treats adapter/verifier assertions as fixture inputs; it does not authenticate verifier identity, supervisor identity, evidence references, fencing-token authority or reservation ownership. Those are explicit gaps, not proof of real-world trust.
 
 Recommended event kinds: admitted, action_dispatched, action_acknowledged, action_rejected, cancel_requested, adapter_cancel_acknowledged, adapter_quiescent, lease_expired, verifier_side_effect_absent, verifier_side_effect_present, verifier_postcondition_passed, verifier_postcondition_failed, retry_dispatched, response_received, reservation_released, task_succeeded, reconcile_required.
 
@@ -33,13 +33,13 @@ Unknown event kinds must be rejected, not ignored.
 
 ## 4. Mandatory invariants
 
-- task_succeeded requires a prior independent verifier_postcondition_passed for the same task and current attempt.
+- task_succeeded requires a dispatched action followed by an independent verifier_postcondition_passed for the same task and current attempt. The trace checker requires explicit `true` values for target uniqueness, in-scope status and approval validity; missing values fail closed.
 - An adapter acknowledgement, screenshot, toast or narration cannot satisfy the verifier requirement.
 - cancel_requested alone cannot justify cancelled_verified or reservation release.
 - Lease expiry alone cannot establish quiescence or release a reservation.
 - If a dispatched non-idempotent/unknown action has uncertain outcome, retry is forbidden until a verifier proves no side effect occurred or a human-approved reconciliation authorizes a new attempt.
-- A response with stale attempt ID or fencing token cannot mutate current task state.
-- A reservation release requires current attempt identity and verified quiescence/reconciliation.
+- A response with stale attempt ID or fencing token cannot mutate current task state. The current prototype checks attempt IDs only; fencing-token validation remains unimplemented and is a blocker for adapter certification.
+- A reservation release requires current attempt identity and verified quiescence/reconciliation. Reservation ID/token binding is not yet implemented in the prototype.
 - A new action after cancellation request is forbidden unless the coordinator explicitly starts a separately approved attempt after reconciliation.
 - Out-of-scope capability, target or action must be denied before dispatch.
 - No successful outcome may be inferred from UI-only evidence.
