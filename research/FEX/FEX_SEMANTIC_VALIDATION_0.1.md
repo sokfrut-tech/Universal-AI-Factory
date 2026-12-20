@@ -188,7 +188,7 @@ The strict parser rejects:
 - invalid UTF-8 bytes and UTF-8 BOM;
 - unpaired UTF-16 surrogate escapes after JSON decoding (invalid Unicode scalar values);
 - duplicate object keys after escape decoding;
-- JSON nesting deeper than 64 levels;
+- more than 64 nested object/array containers below the root; primitive leaf values do not add a container level;
 - trailing tokens, non-finite numeric constants and non-object roots.
 
 The parser-level depth ceiling is separate from the FEX input-value depth ceiling. Both are enforced before semantic execution. Rust and Python share `parser-cases.json`; this corpus is an acceptance/rejection parity layer, not a substitute for semantic FEX validation.
