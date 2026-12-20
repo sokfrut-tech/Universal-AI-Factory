@@ -312,6 +312,21 @@ The Cloth model is more advanced and importantly opt-in: `g_model_mode` defaults
 
 **Factory experiment proposal:** for three read-only federated adapters, compare sequential execution with bounded fan-out at concurrency 1/2/3 and, only if justified, a process-based CPU path. Measure p50/p95 wall latency, total CPU time, memory, queue/wait overhead, exact ordered result parity, ACL parity and error parity. Use paired repeated runs on the same query corpus. Select a higher concurrency only if it beats the lower setting by a predeclared practical margin and does not regress correctness or resource limits. Keep sequential output authoritative until the experiment is independently verified.
 
+### 3.19 Drift detection, stale learning, and serial fallback
+
+The Cloth system has two distinct learning layers; they should not be conflated.
+
+1. `SysLoad` tracks recent system-level work, serial wall time, and parallel wall time. The parallel wall estimate is smoothed with an 80/20 EMA. When a recent parallel estimate is worse than 80% of the remembered serial wall time, the dispatcher selects reason 5 ("does not scale") and executes the original serial path. On that serial path, both `work_us` and `ser_us` are refreshed from the measured wall time. This gives the next dispatch a fresh serial comparison point. The check is skipped on every 64th step by the `steps & 63` condition.
+2. The optional `SceneCost` model learns per-phase/per-helper efficiency. It resets when scene owner, cloth count, cloth identity/range, or requested thread count changes. Per-cloth samples are considered fresh for 40 steps. Periodic sweeps and local +/-1 probes continue to test whether a different helper count is better.
+
+The system-level no-scale fallback is separate from the optional helper-count optimizer. It is not proof of a universal concept-drift detector: it compares aggregate timings against a recent serial baseline, and its 80% threshold is a project-specific policy. The public source does not establish that the optional model is enabled by default; `g_model_mode` defaults to 0.
+
+**Factory risks to test:** abrupt workload regime changes, gradual drift, alternating small/large requests, cold-start and warm-up bias, noisy CPU contention, and oscillation around the serial/parallel boundary. A single EMA can lag after a regime change; a single threshold can cause mode flapping if measurements hover near its boundary. These are engineering risks inferred from the policy shape, not reported UnhobbleX failures.
+
+**Factory policy proposal:** maintain separate short- and long-window estimates per workload class; require a minimum sample count; use a deadband and minimum dwell time before changing execution mode; detect drift from normalized prediction error; invalidate or down-weight stale samples after material workload/schema changes; and retain a hard resource/correctness fallback. The sequential baseline remains authoritative in the first shadow experiment. Log every mode transition with the reason, estimates, sample counts, resource pressure, and observed outcome.
+
+**Falsifiable test matrix:** stationary-low, stationary-high, low-to-high step, high-to-low step, gradual ramp, alternating bimodal, injected latency/noise, CPU contention, and missing/stale history. Compare a static policy, one-window EMA, two-window drift detector, and hysteretic policy. Report transition count, time-to-detect, false switches, p50/p95 latency, CPU, peak memory, and exact result/ACL/error parity. No scheduler should be selected from average latency alone.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
