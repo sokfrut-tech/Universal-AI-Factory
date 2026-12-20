@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Source audit of UnhobbleX and Factory PR #61. First experiment candidate: shadow-parallelism for deterministic read-only federated adapters, with ordered RRF and serial-equivalence/paired benchmark. Factory boundaries: Task Ledger single-writer, isolated executor per-invocation process sandbox, critic/verifier gate unchanged. WorldKnowledgeStore file-backed DB has an existing four-worker test using separate store instances/connections (40 rows and intact hash chain); :memory: retains one connection and must not be shared across threads. No code/dependency adopted.",
+      "summary": "Expanded UnhobbleX source audit and Factory PR #61 mapping. New transferable patterns include hysteretic load shedding for non-critical work and explicit reproducible-release/privacy boundaries. First Factory execution candidate remains shadow-parallelism for read-only federated adapters with exact serial comparison and measured overhead. Task Ledger and evidence gates stay protected; WorldKnowledgeStore concurrency evidence is connection-per-worker for file DBs. No code/dependency adopted.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark. Factory architecture mapping inspected PR #61 head 2658bc965148998d0b387e1b92e2a2f7a1905dda against base cab57830feacb90ecf2b1cfc48cb7489bab172b1; this was a branch snapshot, not main, and remains read-only.",
       "adoption_status": "under-review",
@@ -99,7 +99,14 @@
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/96bbb550e7c16b13bad3f4c8fcabfcd417b8d080",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/tests/test_world_intelligence_w2_w3_w4.py",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/caffb7220341b0406435e80585af14acca882be5"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/caffb7220341b0406435e80585af14acca882be5",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/source-files.txt",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release.py",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release_privacy.py",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/run_checks.ps1",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/de9296245336ebec4c09d04512a96e4b1f622658"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -114,7 +121,10 @@
         "federated-query",
         "isolated-executor",
         "task-ledger-boundary",
-        "shadow-parallelism"
+        "shadow-parallelism",
+        "adaptive-load-shedding",
+        "release-integrity",
+        "privacy-boundary"
       ],
       "lifecycle_status": "RESEARCHING",
       "record_version": "1.0.0",
@@ -273,6 +283,30 @@
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
           "version_ref": "2658bc965148998d0b387e1b92e2a2f7a1905dda"
+        },
+        {
+          "source_id": "UNHOBBLEX-LIVE-COSMETIC-BUDGET",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-RELEASE-ALLOWLIST",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/source-files.txt",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-RELEASE-BUILDER",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
         }
       ]
     }
