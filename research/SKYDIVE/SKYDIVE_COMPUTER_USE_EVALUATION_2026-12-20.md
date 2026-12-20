@@ -14,8 +14,8 @@ Primary sources:
 - Skydive is a desktop computer-use interface built into ChatGPT desktop app for macOS and Windows.
 - User gives voice or text instructions; with permission, Skydive observes the desktop and can click, type and navigate applications.
 - Its key interaction change is a continuous live desktop video stream to the model rather than a repeated screenshot/request/action cycle. Voice is streamed as audio tokens.
-- The user can watch, redirect, take over, and stop the session. OpenAI says user input takes priority over agent input.
-- OpenAI says it pauses for review before certain consequential actions, such as sending a message or permanently deleting files.
+- The user can watch, redirect, take over, and stop the session. OpenAI says user input takes priority, but the current Help Center adds an important nuance: moving the mouse or typing may pause Skydive while some actions may continue. Treat stop/interrupt as a request that needs termination reconciliation, not as proof that all in-flight side effects have ceased.
+- OpenAI says it pauses for review before certain consequential actions, such as sending a message or permanently deleting files. This is a product safeguard, not a substitute for Factory-side approval and independent verification.
 - OpenAI reports roughly 2 minutes per OSWorld 2.1 task versus 11 minutes for its earlier computer-use implementation, with similar accuracy in that evaluation. This is a vendor-reported benchmark result, not an independent replication or a guarantee for Factory workloads.
 - OpenAI reports 17x response speed on Default and 26x on Fastest for a particular action-response comparison. Do not equate this with end-to-end task speed or assume those ratios generalize.
 
@@ -87,6 +87,15 @@ Potentially useful for supervised visual testing in Android Studio/emulators, we
 **Useful as an optional supervised desktop interaction layer; not a core Factory technology and not currently an integration target.**
 
 The most transferable ideas are continuous multimodal state observation, low-latency action/observation loops, interruption priority, real-time safety monitoring and approval gates. Factory should implement these ideas through its own typed, auditable adapter contracts only when an actual need and supported integration surface exist.
+
+
+## New architecture addendum
+
+A separate research note now defines the boundary between Skydive and a possible future Factory desktop-operator capability:
+- `research/SKYDIVE/SKYDIVE_FACTORY_ADAPTER_BOUNDARY_0.1.md`
+- It separates AIFL intent, FEX request representation, host capability registry, coordinator/ledger, desktop adapter and independent verifier.
+- It defines `cancel_requested` vs `cancelled_verified` vs `reconcile_required`, a conceptual host capability shape, trust/evidence rules, adoption gates and a ten-part validation matrix.
+- This is conceptual only. It is not a FEX 0.1 schema, public Skydive API, implementation or production integration.
 
 ## Evidence status and limitations
 
