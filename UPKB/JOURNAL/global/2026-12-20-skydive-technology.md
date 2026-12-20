@@ -29,3 +29,12 @@ The requested technology is OpenAI Skydive (announced 2026-12-14; Windows availa
 - No application code, dependencies, DB schema, main branch or existing PR #60/#61/#62 changed.
 - No runtime access or hands-on test; performance numbers remain vendor claims.
 - Decision: research-only; optional supervised interaction layer, not a core Factory dependency.
+
+
+## CI checkpoint — 2026-12-20 16:34 local
+
+- UPKB validation run 50631879832 for head 0df561ab97bbfdc9fc62bf89dd42b0cda7de3a96 completed with failure before any step ran.
+- Job 156232301333: status completed, conclusion failure, runner_id=0, runner_name empty, steps=[].
+- This is consistent with the previously observed GitHub Actions runner-startup/log issue, not a source-level validation failure. No Skydive code is being tested because the research change is documentation-only.
+- Do not claim CI success or source-test failure from this run. Further retries should wait for runner infrastructure to recover.
+- PR #63 remains Draft/Open, unmerged. Latest known head: 0df561ab97bbfdc9fc62bf89dd42b0cda7de3a96.
