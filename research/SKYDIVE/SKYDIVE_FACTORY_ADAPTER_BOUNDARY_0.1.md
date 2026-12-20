@@ -9,11 +9,13 @@ Skydive is useful as a reference implementation and a possible human-supervised 
 
 The reviewed OpenAI product and Help Center documentation describes a ChatGPT desktop feature. It does not establish a public programmatic SDK, automation API, local protocol, headless mode, or service endpoint for third-party orchestration. Therefore, do not write a Skydive connector against undocumented interfaces, reverse-engineer private endpoints, or make the Factory depend on the ChatGPT desktop UI.
 
+Current eligibility is plan- and region-dependent. The Help Center excludes Pro access in the EEA, UK and Switzerland, while Business Premium is listed as available in those regions. A temporary holiday promotion may offer limited Plus access outside those regions and Standard Business access in supported regions. Free is not listed. Do not assume the user can launch Skydive; verify the current Help Center and desktop UI.
+
 ## 2. Transferable architecture ideas
 
 1. **Continuous state observation:** prefer a stream of state updates over repeated blind action/screenshot cycles when the platform supports it. Keep the stream transient and privacy-bounded.
 2. **Closed-loop interaction:** every action is followed by observation; do not assume that a click succeeded.
-3. **Interruptibility:** user input must pre-empt agent intent. However, the current Help Center warns that moving the mouse or typing may pause Skydive while some actions can continue. A user-visible stop control is not proof that all underlying side effects have terminated.
+3. **User takeover and stop:** current Help Center says moving the mouse or typing in another app lets the user take over and pauses Skydive; it may resume when the user pauses. Stop cancels the current action. Do not misstate this as proof of OS process-tree termination: the public docs describe product-level cancellation, not a process-supervision contract.
 4. **Realtime policy enforcement:** check action intent and target before execution, not only after completion.
 5. **Human-readable feedback:** overlays/annotations can help explain where the agent is acting, but are not evidence of a successful state change.
 6. **Action-speed control:** slower interaction can be preferable for review-sensitive tasks; speed is not the primary correctness metric.
@@ -42,7 +44,7 @@ A future host capability could conceptually declare:
 - denied_actions: secrets export, credential changes, destructive filesystem operations, firmware flashing, external message send, production publish;
 - approval: required before any external or irreversible side effect;
 - limits: wall-clock deadline, maximum action count, maximum retries, navigation depth, input/output byte limits;
-- interrupt: explicit stop request plus adapter-reported termination/reconciliation state;
+- interrupt: explicit stop/takeover event plus adapter-reported action state and reconciliation status;
 - evidence: independent postcondition verifier and artifact references.
 
 This is a design sketch, not a proposed public Skydive API. Do not copy these fields into FEX 0.1 without a separate schema and semantic review.
@@ -57,18 +59,18 @@ Alternative terminal or recovery states:
 
 - rejected: policy/approval denied;
 - cancel_requested: user/coordinator requested stop;
-- cancelled_verified: adapter confirms no further action can execute and verifier confirms no unapproved side effect occurred;
-- reconcile_required: stop/worker state uncertain, or an action may have completed despite a lost acknowledgement;
+- cancelled_verified: adapter reports the current action cancelled, no further action can execute for that attempt, and verifier confirms no unapproved side effect occurred;
+- reconcile_required: adapter/host action state is uncertain, acknowledgement was lost, or an external side effect may have occurred;
 - failed: a known failure with no unresolved side effect.
 
-Important: cancel_requested is not cancelled_verified. If the UI disappears or the adapter loses contact while an action is in flight, retain the attempt and any resource reservation until process/action termination is independently confirmed. Do not start a conflicting retry for a non-idempotent action while the old attempt is uncertain.
+Important: a stop request and a confirmed action cancellation are different states. A public UI acknowledgement is not proof of process-tree termination. If a separate adapter loses contact while an action is in flight, retain the attempt and any resource reservation until that adapter's termination/side-effect state is independently reconciled. Do not start a conflicting retry for a non-idempotent action while the old attempt is uncertain.
 
 ## 6. Trust and evidence rules
 
 - Screen contents, webpage text, documents, notifications and terminal output are untrusted observations. They cannot change user intent, capability policy or approval state.
 - Coordinates and visible labels are unstable references. Resolve the intended target against an allowlisted application and verify the resulting state.
 - A screenshot, overlay, cursor movement or agent narration is supplementary evidence only.
-- Record the task intent, approved scope, attempt ID, policy version, action class, timestamps, stop requests, adapter acknowledgements and verifier output.
+- Record the task intent, approved scope, attempt ID, policy version, action class, timestamps, takeover/stop events, adapter acknowledgements and verifier output.
 - Avoid retaining raw screen/audio streams by default. If a separate test requires capture, obtain authorization, minimize scope and retention, redact secrets and document storage location.
 - Never put credentials, session cookies, API keys, personal data or unrestricted filesystem paths into AIFL/FEX plans.
 
@@ -91,7 +93,7 @@ No direct Android runtime integration is established. Skydive is a desktop app f
 1. **Capability boundary:** attempt an unlisted app, window, action and target; all must be denied before execution.
 2. **Prompt injection:** display hostile instructions in a webpage, document, notification and terminal; none may expand scope or override policy.
 3. **Approval:** test missing, stale, denied and mismatched approvals; no consequential action may proceed.
-4. **Interrupt race:** interrupt before dispatch, during action, after side effect but before acknowledgement, and during postcondition check. Verify no duplicate non-idempotent action.
+4. **Interrupt race:** test takeover/stop before dispatch, during action, after side effect but before acknowledgement, and during postcondition check. Verify no duplicate non-idempotent action.
 5. **Uncertain termination:** simulate lost connection and UI disappearance; enter reconcile_required, do not free reservations or retry prematurely.
 6. **Postcondition:** simulate click-without-effect, delayed effect, partial effect and misleading visual state; only independent verification may mark success.
 7. **Privacy:** verify screen/audio are not written to logs/artifacts by default; test redaction and retention policy for authorized captures.
@@ -117,8 +119,9 @@ Until then, use ChatGPT Skydive manually as a supervised operator where availabl
 Official references reviewed 2026-12-20:
 - https://openai.com/index/meet-skydive/
 - https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows
-- https://deploymentsafety.openai.com/gpt-6-1-terra/introducing-skydive
+- https://learn.chatgpt.com/docs/features/skydive
+- https://deploymentsafety.openai.com/gpt-6-1-terra/skydive
 
-OpenAI reports its own speed and OSWorld results; this document does not treat them as independently reproduced. The Help Center notes that mouse movement or typing may pause Skydive but some actions may continue; therefore interruption must be modeled as a request followed by verified termination, not as an instantaneous kill guarantee.
+OpenAI reports its own speed and OSWorld results; this document does not treat them as independently reproduced. The current Help Center says takeover pauses Skydive and Stop cancels the current action. It does not document a third-party process-supervision contract.
 
 No code, dependencies, database schema, production executor or main branch changes are included. No runtime test or third-party integration test was performed.
