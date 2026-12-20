@@ -137,7 +137,7 @@ The lowerer accepts only a fully validated typed IR and an explicit FEX target v
 - Independent FEX validation is mandatory after lowering.
 
 
-## 8A. Phase ownership and lexer-to-diagnostic mapping
+## 9. Phase ownership and lexer-to-diagnostic mapping
 
 Lexical failures retain the exact `AIFL_LEX_*` codes defined by the lexer contract; they must not be renamed to parse errors by a parser wrapper. The parser owns `AIFL_PARSE_*` codes only after a valid token stream exists.
 
@@ -154,7 +154,7 @@ The parser owns `AIFL_PARSE_UNEXPECTED_TOKEN`, `AIFL_PARSE_INTEGER`, `AIFL_PARSE
 Stable diagnostic codes are compared byte-for-byte across implementations. A phase adapter may add display text but cannot rewrite the code or primary byte span.
 
 
-## 9. Python parser prototype representation
+## 10. Python parser prototype representation
 
 The first Python reference prototype exposes an immutable `Program` and a closed `Node(kind, fields, span)` tagged record. This keeps the initial implementation compact while preserving the node-family tags and immutable ordered child tuples. It is not yet the final cross-language AST wire format.
 
@@ -163,7 +163,7 @@ The first Python reference prototype exposes an immutable `Program` and a closed
 The parser enforces both nesting and AST-node ceilings. `AIFL_PARSE_DEPTH_LIMIT` is used only for nesting; `AIFL_PARSE_NODE_LIMIT` is used for node-count exhaustion.
 
 
-## 10. Python syntax prototype scope (research-only)
+## 11. Python syntax prototype scope (research-only)
 
 The current reference parser is `research/AIFL/prototype/python/aifl_parser.py`. It implements recursive descent over the exact lexer token stream and returns immutable `Program` and `Node(kind, ordered_fields, span)` records. It covers the candidate program header, input/top-level let/function/task declarations, generic and record types, effect rows, local lets plus one final function expression, literals, names, named calls, field access, records, lists, let-expressions, match arms/patterns, budgets, retry/cancellation and evidence clauses.
 
