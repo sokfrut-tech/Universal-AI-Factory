@@ -21,6 +21,8 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
     """Return stable violation codes in trace order; an empty list means pass."""
     violations: list[str] = []
     current_attempt: object = None
+    current_fencing_token: object = None
+    current_reservation_id: object = None
     dispatched = False
     idempotency = "unknown"
     side_effect_reconciled = False
@@ -40,10 +42,23 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             continue
         attempt = event.get("attempt_id")
         if kind == "admitted":
+            token = event.get("fencing_token")
+            reservation_id = event.get("reservation_id")
+            if attempt is None:
+                violations.append("E_MISSING_ATTEMPT")
+                continue
+            if isinstance(token, bool) or not isinstance(token, int) or token <= 0:
+                violations.append("E_INVALID_FENCING_TOKEN")
+                continue
+            if not isinstance(reservation_id, str) or not reservation_id:
+                violations.append("E_INVALID_RESERVATION_ID")
+                continue
             if current_attempt is not None and attempt != current_attempt:
                 if dispatched and (not quiescent or not side_effect_reconciled):
                     violations.append("E_NEW_ATTEMPT_BEFORE_RECONCILIATION")
                 current_attempt = attempt
+                current_fencing_token = token
+                current_reservation_id = reservation_id
                 dispatched = False
                 side_effect_reconciled = False
                 quiescent = False
@@ -52,12 +67,23 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
                 verifier_after_dispatch = False
             elif current_attempt is None:
                 current_attempt = attempt
-            if attempt is None:
-                violations.append("E_MISSING_ATTEMPT")
-        elif current_attempt is not None and attempt is not None and attempt != current_attempt:
-            violations.append("E_STALE_ATTEMPT")
-            # A stale event must not mutate current-attempt state.
-            continue
+                current_fencing_token = token
+                current_reservation_id = reservation_id
+            elif token != current_fencing_token:
+                violations.append("E_ATTEMPT_TOKEN_REBIND")
+                continue
+            elif reservation_id != current_reservation_id:
+                violations.append("E_ATTEMPT_RESERVATION_REBIND")
+                continue
+        elif current_attempt is not None:
+            if attempt != current_attempt:
+                violations.append("E_STALE_ATTEMPT")
+                # A stale event must not mutate current-attempt state.
+                continue
+            if event.get("fencing_token") != current_fencing_token:
+                violations.append("E_STALE_FENCING_TOKEN")
+                # A stale fence must not mutate current-attempt state.
+                continue
         if kind == "action_dispatched":
             request_id = event.get("request_id")
             if request_id is not None and request_id in request_ids:
@@ -98,6 +124,8 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             verifier_passed = False
             verifier_after_dispatch = dispatched
         elif kind == "reservation_released":
+            if event.get("reservation_id") != current_reservation_id:
+                violations.append("E_RESERVATION_ID_MISMATCH")
             if not quiescent or not side_effect_reconciled:
                 violations.append("E_UNSAFE_RESERVATION_RELEASE")
         elif kind == "task_succeeded":
