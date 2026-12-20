@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Expanded public-source audit covers multiple specialized schedulers, cost prediction, worker pool and per-worker isolation, phase-specific multi-job sharing, deterministic tests/hashes, shadow equivalence and self-disabling cache verification, profiling, benchmarking and release boundaries. No code or dependency adopted.",
+      "summary": "Public-source audit of specialized UnhobbleX CPU execution paths: adaptive cost estimation, bounded task splitting, serial fallback, reusable workers, shared multi-job cloth scheduling, per-phase helper tuning, worker-local isolation, task capture and snapshots, serial repair of a hidden cloth-state dependency, profiling, benchmarking, deterministic state checks, shadow-equivalence/cache verification and release boundaries. No code or dependency adopted.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark.",
       "adoption_status": "under-review",
@@ -85,7 +85,8 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/42b80ce633d0cfb25891769f1bf87c861b68de0b"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/42b80ce633d0cfb25891769f1bf87c861b68de0b",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/9be0fe129f81b61dd26129192c5bfe0ff4b0569d"
       ],
       "tags": [
         "adaptive-scheduling",
