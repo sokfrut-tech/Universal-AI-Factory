@@ -45,6 +45,18 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expr.kind, "MatchExpr")
         self.assertEqual(len(expr.get("arms")), 2)
 
+
+    def test_integer_expressions_are_literals_not_patterns(self):
+        node = parse("aifl 0.1 P { let x: I64 = 7; }").ast.declarations[0].get("expression")
+        self.assertEqual(node.kind, "Literal")
+        self.assertEqual(node.get("literal_kind"), "Integer")
+        self.assertEqual(node.get("value"), 7)
+
+    def test_field_access_on_record_list_and_string_literals(self):
+        source = 'aifl 0.1 P { let a: I64 = { item: 1 }.item; let b: I64 = [1, 2].count; let c: I64 = "abc".length; }'
+        nodes = [decl.get("expression") for decl in parse(source).ast.declarations]
+        self.assertTrue(all(node.kind == "FieldExpr" for node in nodes))
+
     def test_negative_i32_and_i64_min_literals(self):
         result = parse("aifl 0.1 P { let a: I32 = -2147483648; let b: I64 = -9223372036854775808; }")
         self.assertEqual(result.ast.declarations[0].get("expression").get("value"), -2147483648)
