@@ -24,3 +24,18 @@ Created:
 FEX is a declarative, versioned task-graph IR, not a general-purpose language. It contains only typed capability names, dependencies, bounded resource requests, effect/idempotency class, bounded retries, cancellation policy and evidence requirements. Runtime capability allowlists supply actual implementations. No shell/eval/import/dynamic loading or arbitrary filesystem/network authority is implied by a plan. The durable ledger remains authoritative for attempts, fencing and evidence.
 
 The JSON Schema is only the structural layer. A semantic validator is still required for DAG cycle detection, dependency existence, capability-profile allowlisting, effect/retry consistency, host-specific resource ceilings and canonical serialization. The schema/spec have not yet been executed against a validator or fuzzed. FEX is research-only and not adopted by Factory.
+
+
+## FEX semantic contract and differential corpus
+
+Added:
+- `research/FEX/FEX_SEMANTIC_VALIDATION_0.1.md`
+- `research/FEX/fex-0.1-validation-corpus.json`
+
+The contract defines validation order, trusted capability-profile boundary, deterministic DAG rules, effect/retry consistency, host resource ceilings, UTF-8 byte limits and stable first-error codes. The corpus contains 18 cases: 1 valid and 17 rejection scenarios, with 18 explicit JSON Pointer/raw-input fixture mutations. Both JSON files were fetched and parsed successfully; case IDs are unique and all negative cases have mutation recipes. This validates corpus JSON integrity only; it does not mean a JSON Schema engine or semantic validator has run.
+
+Important clarification: `capability_profile` in the plan is only a selector. The host must supply a trusted installed profile; the plan cannot define or expand permissions. `cpu_millis` is defined as CPU-time budget, not CPU core count. Artifact references are opaque identifiers resolved only by a capability handler.
+
+## Benchmark protocol
+
+Added `research/FEX/NATIVE_CORE_BENCHMARK_PROTOCOL_0.1.md`. It defines one identical Python/Rust/Zig workload, SQLite parity, deployment/runtime/build metrics, packaging profiles and decision gates. No benchmark was run and no footprint numbers are claimed.
