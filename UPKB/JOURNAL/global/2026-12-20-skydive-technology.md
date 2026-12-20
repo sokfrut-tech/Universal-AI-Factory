@@ -163,3 +163,12 @@ Sources:
 - Verifier events now require a trusted verifier ID plus non-empty evidence reference; supervisor quiescence requires a trusted supervisor ID plus non-empty evidence reference. Untrusted events cannot mutate state.
 - Updated corpus and unit fixtures with explicit test identities/evidence refs; added adversarial tests for untrusted verifier and supervisor claims.
 - Trust-set authenticity and cryptographic evidence verification remain outside this trace prototype and are still production integration requirements.
+
+
+## Trusted actor fixture review and latest checkpoint
+
+- Reviewed the updated unit fixtures after adding trusted verifier/supervisor registries. Added explicit trusted verifier/evidence to the pre-dispatch verifier scenario, passed trusted verifier/supervisor sets into positive-path tests, and hardened actor ID checks against non-string values.
+- `validate_case` now accepts host-supplied trusted actor sets and forwards them to `evaluate_trace`; default trust sets remain empty (fail closed).
+- Rechecked corpus IDs: 27 unique cases, no duplicate IDs. Independent JavaScript implementation-equivalent check previously matched all 27 expected violation lists; this does not execute Python tests.
+- Latest checked PR #63 head: `0a00f035afde6b5faa7a9b397c1d9b60fcede8fe`; PR remains Draft/Open, unmerged, nine files, 2032 additions.
+- No workflow run was yet listed for this exact head at the last lookup. Python test execution remains unverified; no claim of CI success.
