@@ -137,7 +137,7 @@
     {
       "id": "oversized-source",
       "expect": "reject",
-      "error": "AIFL_PARSE_SIZE_LIMIT",
+      "error": "AIFL_LEX_SOURCE_LIMIT",
       "generator": {
         "kind": "source-bytes",
         "bytes": 1048577
