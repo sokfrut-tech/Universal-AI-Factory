@@ -182,3 +182,11 @@ Sources:
 - Updated existing quiescence traces to include worker_started and worker_identity; added DO-028 exact replay, DO-029 conflicting event ID, DO-030 sequence collision, DO-031 worker identity mismatch. Added focused unit tests.
 - Scope remains research-only. Trace checks do not prove durable event storage, signed event authenticity, supervisor epoch integrity, OS process-tree termination, or atomic release/admission races. No real process supervisor or platform adapter was exercised.
 - Python execution/CI must be freshly verified; prior GitHub Actions runner-startup failures are not test results.
+
+
+## Event-envelope downgrade and concurrent-supervisor follow-up — 2026-12-20
+
+- Tightened the optional 0.1 envelope compatibility rule: a trace is either fully legacy (no event envelope on any event) or fully enveloped. Mixing envelope and non-envelope events now fails with E_INVALID_EVENT_ENVELOPE, preventing a mid-trace downgrade.
+- Added DO-032 (out-of-order sequence), DO-033 (different trusted supervisor attempts to confirm another supervisor's worker), and DO-034 (mixed-envelope downgrade). Corpus now has 34 unique case IDs.
+- Unit coverage added for mixed-envelope rejection; corpus test trust fixture includes two distinct trusted supervisor IDs so the competing-supervisor scenario tests identity binding rather than merely untrusted actor rejection.
+- Independent JavaScript implementation-equivalent check before these three additions matched 31/31 cases. New cases require a fresh parity pass; Python unittest/CI remains unverified because latest GitHub Actions job failed before steps started (runner_id 0/steps null).
