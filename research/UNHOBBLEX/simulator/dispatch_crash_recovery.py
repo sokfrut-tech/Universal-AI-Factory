@@ -169,8 +169,13 @@ class DispatchCoordinator:
                     return "identity_mismatch_hold"
                 return "worker_confirmed"
             return self.ledger.adopt_worker(task_id, fencing_token, worker)
-        # ABSENT is safe to relaunch only because this supervisor contract says
-        # lookup is authoritative for the launch_key on this host/boot domain.
+        if row["state"] == "running":
+            # A previously acknowledged worker disappeared. Its side-effect
+            # outcome is unknown, so do not silently create a duplicate attempt.
+            self.ledger.set_state(task_id, fencing_token, "reconcile_required")
+            return "worker_missing_hold"
+        # Before any worker was acknowledged, authoritative ABSENT permits
+        # idempotent launch using the same stable launch key.
         return self.dispatch(task_id, fencing_token)
 
     def complete(self, task_id, fencing_token, worker_identity):
