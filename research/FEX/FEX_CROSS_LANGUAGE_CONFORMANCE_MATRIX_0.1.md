@@ -24,8 +24,8 @@ Status: parser-only parity evidence; not full semantic-validator parity.
 - Python reference + JSON Schema CI passed on commit `39961a465d6c783cf610ca2d45b769680ece3183` (run 50618950776).
 - Rust strict parser CI passed on the same commit (run 50618950783).
 - UPKB validation passed on the same commit (run 50618950839).
-- Later combined Rust+Zig workflow attempts returned `startup_failure` with no job record. This is not a Zig compiler result. A previous Rust-only parser run passed; the current combined workflow needs a runner start to verify the Zig job.
-- Zig source review is pinned to 0.15.1; no Zig compile or runtime test has completed.
+- Earlier combined workflow attempts returned `startup_failure` with no job record. After switching to a direct checksum-verified official Zig archive and consolidating the job into the established workflow, the latest combined run started and passed both parser jobs.
+- Zig 0.15.1 parser harness passed all 13 shared fixtures on commit `e35f8f949532eb8fa4808321f221ee8810b78129`; the official archive SHA-256 was verified before execution.
 - The shared fixture corpus currently checks acceptance/rejection only. It does not normalize error codes or error precedence across languages.
 - Rust and Zig currently implement strict JSON parsing only; neither implements full FEX semantic validation. Python remains the semantic reference oracle.
 
