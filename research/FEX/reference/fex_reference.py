@@ -39,6 +39,13 @@ def _fail(code: str, detail: str = "") -> None:
     raise FEXError(code, detail)
 
 
+def _utf8_len(value: str, where: str) -> int:
+    try:
+        return len(value.encode("utf-8", errors="strict"))
+    except UnicodeEncodeError as exc:
+        _fail("E_UTF8", f"{where}: {exc}")
+
+
 def _object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -100,7 +107,7 @@ def _keys(value: Any, required: set[str], allowed: set[str], where: str) -> dict
 def _string(value: Any, where: str, max_bytes: int, pattern: re.Pattern[str] | None = None) -> str:
     if not isinstance(value, str):
         _fail("E_SCHEMA_INVALID", f"{where} must be a string")
-    size = len(value.encode("utf-8"))
+    size = _utf8_len(value, where)
     if not value or size > max_bytes:
         _fail("E_SCHEMA_TYPE_OR_RANGE", where)
     if pattern is not None and pattern.fullmatch(value) is None:
@@ -128,7 +135,7 @@ def _walk_input(value: Any, depth: int, where: str) -> None:
     if isinstance(value, float):
         _fail("E_INPUT_NUMBER", f"{where}: v0.1 does not permit floating-point values")
     if isinstance(value, str):
-        if len(value.encode("utf-8")) > LIMITS["max_string_utf8_bytes"]:
+        if _utf8_len(value, where) > LIMITS["max_string_utf8_bytes"]:
             _fail("E_INPUT_LIMIT", f"{where}: string byte length")
         return
     if isinstance(value, list):
@@ -143,7 +150,7 @@ def _walk_input(value: Any, depth: int, where: str) -> None:
         for key, item in value.items():
             if not isinstance(key, str):
                 _fail("E_INPUT_TYPE", f"{where}: object key")
-            if len(key.encode("utf-8")) > LIMITS["max_string_utf8_bytes"]:
+            if _utf8_len(key, f"{where} key") > LIMITS["max_string_utf8_bytes"]:
                 _fail("E_INPUT_LIMIT", f"{where}: key byte length")
             _walk_input(item, depth + 1, f"{where}.{key}")
         return
@@ -244,7 +251,7 @@ def _validate_capability_inputs(task: dict[str, Any], descriptor: dict[str, Any]
     if unknown and not additional:
         _fail("E_CAPABILITY_INPUT", f"{task['op']} unknown {sorted(unknown)}")
     for name, value in inputs.items():
-        expected = types.get(name)
+        expected = types.get(name, descriptor.get("additional_input_type") if additional else None)
         valid = {
             "string": lambda v: isinstance(v, str),
             "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
@@ -275,10 +282,13 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
     if len(tasks_value) > LIMITS["max_tasks"]:
         _fail("E_TASK_LIMIT")
     tasks = [_validate_task_shape(task, i) for i, task in enumerate(tasks_value)]
-    total_input_bytes = sum(
-        len(json.dumps(t["inputs"], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-        for t in tasks
-    )
+    try:
+        total_input_bytes = sum(
+            len(json.dumps(t["inputs"], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", errors="strict"))
+            for t in tasks
+        )
+    except UnicodeEncodeError as exc:
+        _fail("E_UTF8", f"input contains a non-scalar Unicode value: {exc}")
     if total_input_bytes > LIMITS["max_total_input_bytes"]:
         _fail("E_INPUT_LIMIT", "aggregate inputs byte length")
     order = _topological_order(tasks)
@@ -290,6 +300,46 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
     operations = profile.get("operations")
     if not isinstance(allowed_ops, list) or not isinstance(operations, dict):
         _fail("E_PROFILE_INVALID", profile_id)
+    _string(profile.get("profile_version"), f"{profile_id}.profile_version", 64)
+    if len(set(allowed_ops)) != len(allowed_ops) or set(allowed_ops) != set(operations):
+        _fail("E_PROFILE_INVALID", f"{profile_id}: allowlist and operation descriptors differ")
+    for field in ("max_cpu_millis", "max_memory_bytes", "max_timeout_ms"):
+        ceiling = profile.get(field)
+        if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
+            _fail("E_PROFILE_INVALID", f"{profile_id}.{field}")
+    for op_name, descriptor in operations.items():
+        if not isinstance(op_name, str) or not isinstance(descriptor, dict):
+            _fail("E_PROFILE_INVALID", f"{profile_id}.operations")
+        allowed_descriptor_fields = {
+            "effect_class", "required_inputs", "input_types", "additional_inputs",
+            "additional_input_type", "implementation_version",
+            "max_cpu_millis", "max_memory_bytes", "max_timeout_ms",
+        }
+        if set(descriptor) - allowed_descriptor_fields:
+            _fail("E_PROFILE_INVALID", f"{op_name}: unknown descriptor field")
+        _string(descriptor.get("implementation_version"), f"{op_name}.implementation_version", 64)
+        if descriptor.get("effect_class") not in _EFFECTS:
+            _fail("E_PROFILE_INVALID", f"{op_name}.effect_class")
+        required = descriptor.get("required_inputs")
+        input_types = descriptor.get("input_types")
+        additional = descriptor.get("additional_inputs")
+        if not isinstance(required, list) or not isinstance(input_types, dict) or not isinstance(additional, bool):
+            _fail("E_PROFILE_INVALID", f"{op_name}: input schema")
+        if len(set(required)) != len(required) or not set(required).issubset(input_types):
+            _fail("E_PROFILE_INVALID", f"{op_name}: required input declarations")
+        if any(not isinstance(k, str) or v not in {"string", "integer", "boolean", "object", "array"} for k, v in input_types.items()):
+            _fail("E_PROFILE_INVALID", f"{op_name}: input types")
+        if additional:
+            extra_type = descriptor.get("additional_input_type")
+            if extra_type not in {"string", "integer", "boolean", "object", "array"}:
+                _fail("E_PROFILE_INVALID", f"{op_name}: additional input type")
+        elif "additional_input_type" in descriptor:
+            _fail("E_PROFILE_INVALID", f"{op_name}: unexpected additional_input_type")
+        for field in ("max_cpu_millis", "max_memory_bytes", "max_timeout_ms"):
+            if field in descriptor:
+                ceiling = descriptor[field]
+                if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
+                    _fail("E_PROFILE_INVALID", f"{op_name}.{field}")
     for task in tasks:
         op = task["op"]
         if op not in allowed_ops or op not in operations:
