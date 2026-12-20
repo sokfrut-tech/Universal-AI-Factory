@@ -179,3 +179,8 @@ Created `research/FEX/rust-parser-conformance/` as an isolated research crate:
 - no FEX semantic validation, capability resolution, execution or ledger access.
 
 Added a separate Rust CI job with formatting and cargo tests. The crate has no Cargo.lock yet, so dependency graph reproducibility is not claimed; commit a generated lockfile before any non-research adoption. No local Rust compiler was available in the working environment, so compilation is pending CI.
+
+
+## FEX profile limit corpus alignment
+
+CI run 50618242844 ran 33 tests; 32 passed. The sole failure was a consistency assertion: the reference validator introduced `max_profile_operations=1024`, but the corpus limits object had not yet been updated. Added the same limit to the corpus. No validator behavior failed. Rust parser workflow startup is still not verified; it produced a startup_failure with no job records, so the parser has not yet been compiled by CI.
