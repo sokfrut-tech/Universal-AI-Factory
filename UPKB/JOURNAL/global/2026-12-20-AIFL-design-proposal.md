@@ -186,3 +186,13 @@ Validation status: source files were written to the research branch. The unit te
 - Known parser boundaries: no symbol/type/effect/bound/graph semantic analysis; no duplicate-name/record-field enforcement; no exhaustive-match proof; no FEX lowering; no capability loading or execution. Task-output binding and non-FEX-0.1 budget representation must remain rejected by the future lowerer.
 - No Rust/Zig parser port, no language decision, no size/performance benchmark. Do not treat AIFL as ready for Factory authoring or execution.
 - Research branch only; main and PR #60/#61 unchanged.
+
+
+## AIFL AST shape alignment follow-up — 2026-12-20
+
+- Compared parser output against the AST contract and found match arms were represented as raw (pattern, expression) tuples although the contract requires explicit MatchArm nodes.
+- Changed parser output to immutable Node(kind="MatchArm", fields=(pattern, expression), span=...); updated match tests to assert the explicit node and boolean/none pattern payloads.
+- Boolean match patterns now preserve actual True/False payloads; none patterns retain None.
+- AST contract sections now distinguish parser prototype status, lexical/parse diagnostic ownership and the provisional generic Node representation.
+- UPKB validation workflow now explicitly includes the research branch in its push filter and runs exact lexer + parser tests. Run 50623027068 for the preceding head failed before steps were recorded; job 156204725152 had steps=null, and log download returned BlobNotFound. This is runner-startup/log evidence, not a Python test result.
+- The latest MatchArm changes still require a real test execution. Do not mark the parser verified until UPKB job steps complete successfully or the exact source/tests are executed in a controlled local environment.
