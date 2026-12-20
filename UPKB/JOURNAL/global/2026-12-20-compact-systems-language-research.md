@@ -184,3 +184,15 @@ Added a separate Rust CI job with formatting and cargo tests. The crate has no C
 ## FEX profile limit corpus alignment
 
 CI run 50618242844 ran 33 tests; 32 passed. The sole failure was a consistency assertion: the reference validator introduced `max_profile_operations=1024`, but the corpus limits object had not yet been updated. Added the same limit to the corpus. No validator behavior failed. Rust parser workflow startup is still not verified; it produced a startup_failure with no job records, so the parser has not yet been compiled by CI.
+
+
+## Rust parser CI verification
+
+At commit `154f82a8f9263989e3de3d34113985f155495ae5`:
+- FEX Python reference + JSON Schema workflow passed.
+- UPKB validation passed.
+- Rust parser workflow passed formatting and all 11 parser tests (0 failures).
+- Tests covered exact signed-64-bit boundaries, duplicate keys including escaped aliases and nested duplicate keys, invalid UTF-8, BOM, trailing tokens, non-object root, size limit and nesting limit.
+- This verifies the parser spike compiles and runs on GitHub's Ubuntu runner. It does not prove Windows/Android portability, full FEX semantic parity, fuzz resistance or release footprint.
+- A Rustfmt-only failure on an earlier run was corrected; the next run passed.
+- The Rust workflow now emits the generated Cargo.lock for review so it can be committed and CI can switch to `--locked`. Until then, transitive dependency resolution is not pinned in the repository.
