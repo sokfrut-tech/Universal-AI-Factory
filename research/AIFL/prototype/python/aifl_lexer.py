@@ -1,6 +1,11 @@
 """Bounded AIFL lexer reference prototype; lexer only, no execution."""
+from array import array
 from dataclasses import dataclass
 import json
+
+
+DEFAULT_MAX_SOURCE_BYTES = 1_048_576
+DEFAULT_MAX_TOKENS = 100_000
 
 
 @dataclass(frozen=True)
@@ -24,19 +29,38 @@ class LexError(ValueError):
         self.code, self.message, self.span = code, message, span
 
 
-def tokenize(source, max_source_bytes=1_048_576, max_tokens=100_000):
+def _line_column(prefix):
+    line = prefix.count(b"\n") + 1
+    last_lf = prefix.rfind(b"\n")
+    column_bytes = len(prefix) if last_lf < 0 else len(prefix) - last_lf - 1
+    tail = prefix[last_lf + 1:] if last_lf >= 0 else prefix
+    # The prefix is valid UTF-8 before the reported decoder error.
+    return line, len(tail.decode("utf-8", "strict")) + 1
+
+
+def tokenize(source, max_source_bytes=DEFAULT_MAX_SOURCE_BYTES,
+             max_tokens=DEFAULT_MAX_TOKENS):
+    if not 0 <= max_source_bytes <= DEFAULT_MAX_SOURCE_BYTES:
+        raise ValueError("max_source_bytes may only tighten the protocol limit")
+    if not 1 <= max_tokens <= DEFAULT_MAX_TOKENS:
+        raise ValueError("max_tokens must be within the protocol limit")
+
     if isinstance(source, bytes):
-        if len(source) > max_source_bytes:
+        raw = source
+        if len(raw) > max_source_bytes:
             raise LexError("AIFL_LEX_SOURCE_LIMIT", "source too large", Span(0, 0, 1, 1))
         try:
-            text = source.decode("utf-8", "strict")
+            text = raw.decode("utf-8", "strict")
         except UnicodeDecodeError as exc:
-            raise LexError("AIFL_LEX_UTF8", "invalid UTF-8", Span(exc.start, exc.end, 1, 1))
+            line, column = _line_column(raw[:exc.start])
+            raise LexError("AIFL_LEX_UTF8", "invalid UTF-8",
+                           Span(exc.start, exc.end, line, column)) from None
     elif isinstance(source, str):
         try:
             raw = source.encode("utf-8", "strict")
         except UnicodeEncodeError:
-            raise LexError("AIFL_LEX_UTF8", "surrogate code point", Span(0, 0, 1, 1))
+            raise LexError("AIFL_LEX_UTF8", "surrogate code point",
+                           Span(0, 0, 1, 1)) from None
         if len(raw) > max_source_bytes:
             raise LexError("AIFL_LEX_SOURCE_LIMIT", "source too large", Span(0, 0, 1, 1))
         text = source
@@ -46,14 +70,20 @@ def tokenize(source, max_source_bytes=1_048_576, max_tokens=100_000):
     if text.startswith("\ufeff"):
         raise LexError("AIFL_LEX_BOM", "UTF-8 BOM is not permitted", Span(0, 3, 1, 1))
 
+    # Compact O(n) byte-offset table avoids repeatedly encoding every prefix
+    # (which made the previous implementation quadratic on many-token inputs).
+    byte_offsets = array("I", [0])
+    for char in text:
+        byte_offsets.append(byte_offsets[-1] + len(char.encode("utf-8")))
+
     tokens, i, line, col = [], 0, 1, 1
     n = len(text)
 
     def pos(index):
-        return len(text[:index].encode("utf-8"))
+        return byte_offsets[index]
 
     def add(kind, value, a, b, ln, cl):
-        if len(tokens) >= max_tokens:
+        if len(tokens) >= max_tokens - 1:  # reserve one slot for EOF
             raise LexError("AIFL_LEX_TOKEN_LIMIT", "too many tokens",
                            Span(pos(a), pos(b), ln, cl))
         tokens.append(Token(kind, value, Span(pos(a), pos(b), ln, cl)))
@@ -95,9 +125,9 @@ def tokenize(source, max_source_bytes=1_048_576, max_tokens=100_000):
                     col += 1
                     try:
                         value = json.loads(text[a:i])
-                    except (ValueError, json.JSONDecodeError):
+                    except ValueError:
                         raise LexError("AIFL_LEX_STRING_ESCAPE", "invalid JSON escape",
-                                       Span(pos(a), pos(i), ln, cl))
+                                       Span(pos(a), pos(i), ln, cl)) from None
                     if any(0xD800 <= ord(x) <= 0xDFFF for x in value):
                         raise LexError("AIFL_LEX_UTF8", "lone surrogate",
                                        Span(pos(a), pos(i), ln, cl))
