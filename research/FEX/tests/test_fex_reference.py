@@ -31,8 +31,19 @@ def _generate(spec):
         return {"value": "x" * spec["utf8_bytes"]}
     if kind == "array":
         return {"values": [None] * spec["count"]}
+    if kind == "aggregate_strings":
+        return {f"v{i}": "x" * spec["utf8_bytes_each"] for i in range(spec["count"])}
+    if kind == "task_array":
+        template = {
+            "id": "t", "op": "a.b.v1", "depends_on": [], "inputs": {},
+            "resources": {"cpu_millis": 1, "memory_bytes": 1048576, "timeout_ms": 1},
+            "effects": {"class": "read_only", "idempotency_key": None},
+            "retry": {"max_attempts": 1, "backoff_ms": 0},
+            "cancel": {"mode": "cooperative", "grace_ms": 0},
+            "evidence": {"required": False, "media_type": "x"},
+        }
+        return [dict(template, id=f"t{i}") for i in range(spec["count"])]
     raise AssertionError(f"unknown generator: {kind}")
-
 
 def _materialize(case, base):
     doc = copy.deepcopy(base)
@@ -53,11 +64,7 @@ def _materialize(case, base):
                 parent[leaf] = mutation["value"]
         elif mutation["op"] == "generate":
             generator = mutation["generator"]
-            if generator["kind"] == "clone_array_item":
-                source = parent[int(leaf)] if isinstance(parent, list) else parent[leaf]
-                value = [copy.deepcopy(source) for _ in range(generator["total_count"])]
-            else:
-                value = _generate(generator)
+            value = _generate(generator)
             if isinstance(parent, list):
                 parent[int(leaf)] = value
             else:
