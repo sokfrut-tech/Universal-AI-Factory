@@ -335,10 +335,10 @@
       ]
     },
     {
-      "id": "noncanonical-encoding",
+      "id": "duplicate-json-object-key",
       "expect": "reject",
-      "error": "E_CANONICAL_ENCODING",
-      "reason": "Hash/signature operations require the selected canonical encoding; semantically equivalent encodings must not yield ambiguous identities.",
+      "error": "E_DUPLICATE_JSON_KEY",
+      "reason": "Duplicate JSON object keys are rejected by the parser before canonicalization; the canonical encoding profile remains undecided.",
       "mutations": [
         {
           "op": "raw_input",
@@ -347,5 +347,5 @@
       ]
     }
   ],
-  "fixture_semantics": "Each negative case is derived from the valid case by applying its ordered JSON Pointer mutations. $fixture_generator is a harness directive, not part of FEX; raw_input supplies parser-level bytes. A test harness must materialize generated values before validation and must not pass fixture directives to the validator."
+  "fixture_semantics": "Each negative case is derived from the valid case by applying its ordered JSON Pointer mutations. $fixture_generator is a harness directive, not part of FEX; raw_input supplies parser-level bytes. Canonical encoding is not yet selected; this fixture tests duplicate-key rejection only. A test harness must materialize generated values before validation and must not pass fixture directives to the validator."
 }
