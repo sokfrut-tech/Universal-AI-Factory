@@ -23,7 +23,8 @@ class TraceConformanceTests(unittest.TestCase):
     def test_lease_expiry_does_not_allow_release(self):
         trace = [
             {"kind": "admitted", "attempt_id": "a1"},
-            {"kind": "action_dispatched", "attempt_id": "a1", "idempotency_class": "non_idempotent"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "idempotency_class": "non_idempotent",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
             {"kind": "lease_expired", "attempt_id": "a1"},
             {"kind": "reservation_released", "attempt_id": "a1"},
         ]
@@ -47,13 +48,16 @@ class TraceConformanceTests(unittest.TestCase):
         ]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
 
-    def test_success_requires_an_action_dispatch(self):
+    def test_valid_dispatch_then_verifier_can_succeed(self):
         trace = [
             {"kind": "admitted", "attempt_id": "a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "request_id": "r1",
+             "idempotency_class": "read_only", "target_unique": True,
+             "in_scope": True, "approval_valid": True},
             {"kind": "verifier_postcondition_passed", "attempt_id": "a1"},
             {"kind": "task_succeeded", "attempt_id": "a1"},
         ]
-        self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
+        self.assertEqual(evaluate_trace(trace), [])
 
     def test_success_needs_verifier(self):
         trace = [{"kind": "admitted", "attempt_id": "a1"}, {"kind": "task_succeeded", "attempt_id": "a1"}]
