@@ -108,3 +108,8 @@ Synthesis:
 - WAMR is optional for isolated pure compute extensions with narrow imports and explicit memory/stack/fuel budgets; never owns ledger, reservations or verifier.
 - Python remains research/ML/model adapter environment and optional external helper, not mandatory in every deployment.
 - No production migration or runtime adoption. Sequence is FEX conformance -> Python/Rust parity -> footprint benchmark -> shadow -> optional Wasm spike only if needed.
+
+
+## Cancellation-policy fixture correction
+
+The new semantic rule intentionally makes grace_ms meaningful only for terminate_after_grace. CI exposed that both previously accepted corpus fixtures used cooperative mode with grace_ms=100, so they were no longer valid under the tightened rule. Corrected the accepted fixtures to cooperative + grace_ms=0. Negative fixtures continue to test both inconsistent combinations. This is a corpus-fixture mismatch, not a runtime or validator defect. Fresh CI pending.
