@@ -77,7 +77,11 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_test.cpp",
-        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md"
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -122,6 +126,38 @@
         {
           "source_id": "UNHOBBLEX-PLAYGROUND-POOL",
           "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-ALT-PHYSX-SCHEDULER",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-SHADOW-SKIP-CHECK",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-VERIFYING-QUERY-CACHE",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-EXACT-HELPER-REPLACEMENTS",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c",
           "source_type": "upstream_repository",
           "accessed_at": "2026-12-20T11:50:00Z",
           "published_at": null,
