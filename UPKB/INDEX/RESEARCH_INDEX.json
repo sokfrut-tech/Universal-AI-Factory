@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Source-pinned audit of UnhobbleX adaptive schedulers: short-lived per-cell/per-object cost histories, serial-path learning, minimum-work gate, bounded task planning and clone cap, per-phase helper-count probing with EMA/hysteresis (experimental Cloth model opt-in by default), workload-specific ordering and fallbacks, verified cache, worker lifecycle, profiling and release/privacy controls. Factory recommendation: bounded shadow-parallelism experiment on read-only federated adapters; no implementation/dependency adopted. Added workload-drift audit: system-level serial fallback compares EMA parallel time with a refreshed serial baseline (80% threshold; every-64th-step skip), distinct from optional per-phase helper optimizer. Explicitly notes this is not a general concept-drift detector; Factory tests cover regime shifts, noisy measurements, stale history and mode flapping. Added shared multi-system worker-pool audit: 31-helper cap, 8 static job slots, atomic slot admission, caller-thread fallback on slot exhaustion, workers scan/drain open jobs, and no explicit cross-project fairness/quotas observed. Factory mapping separates isolated subprocess executor and storage-only single-writer Task Ledger from a future resource coordinator. Added DRR literature review: throughput fairness is distinct from latency bounds; Factory proposal uses hierarchical per-project queues, resource-specific admission, bounded count/byte backpressure with hysteresis, bounded deadline promotion, attempt leases and fencing tokens for late-worker rejection. Explicitly states UnhobbleX does not implement DRR and this is a design proposal only.",
+      "summary": "Source-pinned audit of UnhobbleX adaptive schedulers: short-lived per-cell/per-object cost histories, serial-path learning, minimum-work gate, bounded task planning and clone cap, per-phase helper-count probing with EMA/hysteresis (experimental Cloth model opt-in by default), workload-specific ordering and fallbacks, verified cache, worker lifecycle, profiling and release/privacy controls. Factory recommendation: bounded shadow-parallelism experiment on read-only federated adapters; no implementation/dependency adopted. Added workload-drift audit: system-level serial fallback compares EMA parallel time with a refreshed serial baseline (80% threshold; every-64th-step skip), distinct from optional per-phase helper optimizer. Explicitly notes this is not a general concept-drift detector; Factory tests cover regime shifts, noisy measurements, stale history and mode flapping. Added shared multi-system worker-pool audit: 31-helper cap, 8 static job slots, atomic slot admission, caller-thread fallback on slot exhaustion, workers scan/drain open jobs, and no explicit cross-project fairness/quotas observed. Factory mapping separates isolated subprocess executor and storage-only single-writer Task Ledger from a future resource coordinator. Added DRR literature review: throughput fairness is distinct from latency bounds; Factory proposal uses hierarchical per-project queues, resource-specific admission, bounded count/byte backpressure with hysteresis, bounded deadline promotion, attempt leases and fencing tokens for late-worker rejection. Explicitly states UnhobbleX does not implement DRR and this is a design proposal only. Added a deterministic standard-library coordinator simulator for project-level DRR, independent CPU/memory/provider admission, per-project queue backpressure, attempt leases/fencing, stale completion rejection, idempotent retry and uncertain non-idempotent outcomes. 11 local unittest scenarios passed; model limitations are documented (one task/project/tick, abstract CPU service units, no process supervision/persistence/cancellation/distributed races, global hard cap without global watermarks).",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark. Factory architecture mapping inspected PR #61 head 2658bc965148998d0b387e1b92e2a2f7a1905dda against base cab57830feacb90ecf2b1cfc48cb7489bab172b1; this was a branch snapshot, not main, and remains read-only.",
       "adoption_status": "under-review",
@@ -114,7 +114,9 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_update_policy.h",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/standalone/cloth_test.cpp",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/CMakeLists.txt",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/6725dde64b3a94e41129565c5f9af17a4157a76f"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/6725dde64b3a94e41129565c5f9af17a4157a76f",
+        "research/UNHOBBLEX/simulator/coordinator_simulator.py",
+        "research/UNHOBBLEX/simulator/test_coordinator_simulator.py"
       ],
       "tags": [
         "adaptive-scheduling",
@@ -169,7 +171,12 @@
         "resource-reservations",
         "lease-recovery",
         "fencing-tokens",
-        "worker-failure"
+        "worker-failure",
+        "coordinator-simulator",
+        "deterministic-simulation",
+        "worker-leases",
+        "backpressure-tests",
+        "fencing-recovery"
       ],
       "lifecycle_status": "RESEARCHING",
       "record_version": "1.0.0",
