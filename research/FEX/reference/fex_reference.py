@@ -316,7 +316,8 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
             _fail("E_PROFILE_INVALID", f"{profile_id}.operations")
         allowed_descriptor_fields = {
             "effect_class", "required_inputs", "input_types", "additional_inputs",
-            "additional_input_type", "implementation_version",
+            "additional_input_type", "implementation_version", "idempotency_mode",
+            "max_attempts", "max_backoff_ms",
             "max_cpu_millis", "max_memory_bytes", "max_timeout_ms",
         }
         if set(descriptor) - allowed_descriptor_fields:
@@ -346,6 +347,17 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
                 ceiling = descriptor[field]
                 if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
                     _fail("E_PROFILE_INVALID", f"{op_name}.{field}")
+        idempotency_mode = descriptor.get("idempotency_mode")
+        if idempotency_mode not in {"none", "keyed"}:
+            _fail("E_PROFILE_INVALID", f"{op_name}.idempotency_mode")
+        if (descriptor["effect_class"] == "idempotent") != (idempotency_mode == "keyed"):
+            _fail("E_PROFILE_INVALID", f"{op_name}: effect/idempotency mode mismatch")
+        if descriptor["effect_class"] in {"non_idempotent", "unknown"} and descriptor.get("max_attempts") != 1:
+            _fail("E_PROFILE_INVALID", f"{op_name}: non-retryable effect must cap attempts at one")
+        for field, minimum, maximum in (("max_attempts", 1, 5), ("max_backoff_ms", 0, 3_600_000)):
+            value = descriptor.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum or value > maximum:
+                _fail("E_PROFILE_INVALID", f"{op_name}.{field}")
     for task in tasks:
         op = task["op"]
         if op not in allowed_ops or op not in operations:
@@ -365,6 +377,8 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
                 _fail("E_RESOURCE_LIMIT", f"{op}.{field}")
         effects = task["effects"]
         retry = task["retry"]
+        if retry["max_attempts"] > descriptor["max_attempts"] or retry["backoff_ms"] > descriptor["max_backoff_ms"]:
+            _fail("E_RETRY_POLICY", op)
         effect_class = effects["class"]
         key = effects["idempotency_key"]
         if effect_class in {"non_idempotent", "unknown"} and retry["max_attempts"] != 1:
