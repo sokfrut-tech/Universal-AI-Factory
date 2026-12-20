@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "de9296245336ebec4c09d04512a96e4b1f622658",
+      "commit_hash": "0c63cf112c326a3b501073f00655aaae5bd4d4e6",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,7 +637,7 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Source-pinned UnhobbleX audit plus Factory PR #61 architecture map. Covers specialized adaptive CPU schedulers, shadow verification and cache fallback, multi-job cloth, adaptive non-critical frame-budget shedding, reproducible release allowlists / source and artifact hashes / privacy scans, and a measured shadow-parallelism candidate for read-only federated adapters. No implementation code adopted.",
+      "description": "Source-pinned audit of UnhobbleX's adaptive schedulers, shadow verification, worker pool lifecycle, deterministic checks, stage-aware sampling diagnostics, hysteretic non-critical load shedding, and frozen/hashed release and privacy boundary. Includes pinned Factory PR #61 mapping and falsifiable shadow-parallelism benchmark candidate for read-only federated adapters. Static source review; no runtime benchmark reproduced.",
       "created_at": "2026-12-20T11:50:00Z",
       "updated_at": "2026-12-20T11:50:00Z",
       "created_by_agent": "GPT-6",
@@ -652,10 +652,11 @@
       ],
       "verification_status": "REPORTED",
       "evidence": [
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/de9296245336ebec4c09d04512a96e4b1f622658",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/e6955611c6c451e0f35188bae78616dd9c197f30",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0c63cf112c326a3b501073f00655aaae5bd4d4e6",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/5d3b6beac524348160a32144980a07bf155cfd26",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/61",
-        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md"
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py"
       ],
       "tags": [
         "unhobblex",
