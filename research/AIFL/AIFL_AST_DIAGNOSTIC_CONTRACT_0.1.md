@@ -56,7 +56,8 @@ A function body is a non-empty sequence of zero or more local let declarations f
 
 The grammar's block production should therefore be interpreted as:
 
-    block = "{" { let_decl } expression ";" "}" ;
+    block = "{" { local_let_decl } expression ";" "}" ;
+    local_let_decl = "let" identifier ":" type "=" expression ";" ;
 
 A task declaration is not an expression and cannot appear inside a function body.
 
@@ -81,13 +82,20 @@ A fatal decoding or parser-state error may stop later analysis. The compiler mus
 
 ## 6. Stable initial diagnostic codes
 
-- AIFL_PARSE_INVALID_UTF8
-- AIFL_PARSE_BOM
+- AIFL_LEX_UTF8
+- AIFL_LEX_BOM
+- AIFL_LEX_SOURCE_LIMIT
+- AIFL_LEX_TOKEN_LIMIT
+- AIFL_LEX_STRING_NEWLINE
+- AIFL_LEX_STRING_CONTROL
+- AIFL_LEX_STRING_ESCAPE
+- AIFL_LEX_STRING_UNTERMINATED
+- AIFL_LEX_CHAR
 - AIFL_PARSE_UNEXPECTED_TOKEN
 - AIFL_PARSE_INVALID_ESCAPE
 - AIFL_PARSE_INTEGER
 - AIFL_PARSE_DEPTH_LIMIT
-- AIFL_PARSE_SIZE_LIMIT
+- AIFL_PARSE_DEPTH_LIMIT
 - AIFL_NAME_DUPLICATE
 - AIFL_NAME_UNRESOLVED
 - AIFL_TYPE_MISMATCH
@@ -126,3 +134,20 @@ The lowerer accepts only a fully validated typed IR and an explicit FEX target v
 - Diagnostics do not leak secrets or host-specific absolute paths.
 - Compiler output is absent when any error exists.
 - Independent FEX validation is mandatory after lowering.
+
+
+## 8. Phase ownership and lexer-to-diagnostic mapping
+
+Lexical failures retain the exact `AIFL_LEX_*` codes defined by the lexer contract; they must not be renamed to parse errors by a parser wrapper. The parser owns `AIFL_PARSE_*` codes only after a valid token stream exists.
+
+Canonical initial lexical codes are:
+- invalid UTF-8 bytes or unpaired source surrogate: `AIFL_LEX_UTF8`;
+- leading BOM: `AIFL_LEX_BOM`;
+- source byte ceiling: `AIFL_LEX_SOURCE_LIMIT`;
+- token ceiling (including EOF): `AIFL_LEX_TOKEN_LIMIT`;
+- raw newline/control/malformed escape/unterminated string: the matching `AIFL_LEX_STRING_*` code;
+- invalid character or unsupported punctuation: `AIFL_LEX_CHAR`.
+
+The parser owns `AIFL_PARSE_UNEXPECTED_TOKEN`, `AIFL_PARSE_INVALID_ESCAPE` only if escape validation is intentionally deferred (the current lexer does not defer it), `AIFL_PARSE_INTEGER`, and `AIFL_PARSE_DEPTH_LIMIT`. Do not duplicate one malformed string into both lexical and parse diagnostics.
+
+Stable diagnostic codes are compared byte-for-byte across implementations. A phase adapter may add display text but cannot rewrite the code or primary byte span.
