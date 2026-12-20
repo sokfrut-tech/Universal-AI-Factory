@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
+      "commit_hash": "caffb7220341b0406435e80585af14acca882be5",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,7 +637,7 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Expanded UnhobbleX source audit, pinned Factory PR #61 architecture map, WorldKnowledgeStore SQLite concurrency boundary, and a falsifiable benchmark protocol for potential federated-adapter shadow-parallelism. Explicitly accounts for Python GIL, process serialization overhead, ordered RRF merge, exact response parity and injected failures. No code adopted.",
+      "description": "Expanded UnhobbleX audit and pinned Factory PR #61 architecture map. Includes federated-adapter shadow-parallelism candidate and benchmark protocol, Task Ledger / isolated executor boundaries, plus corrected WorldKnowledgeStore concurrency analysis: PR #61 test exercises four independent file-backed store connections and verifies 40 unique assertions and intact hash chain; :memory: shared connection remains thread-bound. Static review only; the listed test was inspected but not run independently.",
       "created_at": "2026-12-20T11:50:00Z",
       "updated_at": "2026-12-20T11:50:00Z",
       "created_by_agent": "GPT-6",
@@ -652,9 +652,10 @@
       ],
       "verification_status": "REPORTED",
       "evidence": [
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/b12d8196ad083d7d55c0fa5d982bf2352a2f6ac6",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/61"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/caffb7220341b0406435e80585af14acca882be5",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/bff55a410c1d9b0d2f5eed6b73431da6fe25996d",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/61",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/2658bc965148998d0b387e1b92e2a2f7a1905dda/tests/test_world_intelligence_w2_w3_w4.py"
       ],
       "tags": [
         "unhobblex",
