@@ -15,7 +15,7 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         for case in corpus["cases"]:
             with self.subTest(case=case["id"]):
-                self.assertEqual(evaluate_trace(case["events"]), case["expected_violations"])
+                self.assertEqual(evaluate_trace(case["events"], trusted_verifier_ids={"verifier-test"}, trusted_supervisor_ids={"supervisor-test"}), case["expected_violations"])
 
     def test_unknown_event_is_rejected(self):
         self.assertEqual(evaluate_trace([{"kind": "execute_arbitrary_code"}]), ["E_UNKNOWN_EVENT"])
@@ -28,7 +28,7 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "lease_expired", "attempt_id": "a1", "fencing_token": 301},
             {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"},
         ]
-        self.assertEqual(evaluate_trace(trace), ["E_UNSAFE_RESERVATION_RELEASE"])
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}, trusted_supervisor_ids={"supervisor-test"}), ["E_UNSAFE_RESERVATION_RELEASE"])
 
     def test_action_dispatch_requires_explicit_target_scope_and_approval(self):
         base = {"kind": "action_dispatched", "attempt_id": "a1", "request_id": "r1",
@@ -93,10 +93,41 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 402,
              "request_id": "r1", "idempotency_class": "read_only",
              "target_unique": True, "in_scope": True, "approval_valid": True},
-            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 402, "confirmed": True},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 402, "confirmed": True,
+             "supervisor_id": "supervisor-test", "evidence_ref": "supervisor-evidence://unit"},
             {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 402, "reservation_id": "res-other"},
         ]
         self.assertEqual(evaluate_trace(trace), ["E_RESERVATION_ID_MISMATCH"])
+
+    def test_untrusted_verifier_cannot_reconcile_side_effect(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 601, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 601,
+             "request_id": "r1", "idempotency_class": "non_idempotent",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 601,
+             "verifier_id": "untrusted", "evidence_ref": "evidence://fake"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 601,
+             "confirmed": True, "supervisor_id": "supervisor-test", "evidence_ref": "supervisor://ok"},
+            {"kind": "retry_dispatched", "attempt_id": "a1", "fencing_token": 601},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_supervisor_ids={"supervisor-test"}),
+                         ["E_UNTRUSTED_VERIFIER", "E_UNSAFE_RETRY"])
+
+    def test_untrusted_supervisor_cannot_confirm_quiescence(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 602, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 602,
+             "request_id": "r1", "idempotency_class": "non_idempotent",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 602,
+             "verifier_id": "verifier-test", "evidence_ref": "evidence://unit/absent"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 602,
+             "confirmed": True, "supervisor_id": "untrusted", "evidence_ref": "supervisor://fake"},
+            {"kind": "retry_dispatched", "attempt_id": "a1", "fencing_token": 602},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}),
+                         ["E_UNTRUSTED_SUPERVISOR", "E_UNSAFE_RETRY"])
 
     def test_success_needs_verifier(self):
         trace = [{"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"}, {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301}]
