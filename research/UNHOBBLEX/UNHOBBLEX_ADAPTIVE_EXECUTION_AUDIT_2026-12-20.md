@@ -141,6 +141,28 @@ Three separate techniques are visible:
 
 **Transferable lesson:** optimizations and caches should have a shadow-validation path, a bounded verification sampling policy, mismatch counters, and an immediate native/original fallback. The baseline must remain callable until the optimized path has sufficient evidence. This applies to Factory caching and computation shortcuts as a design pattern; it does not authorize caching unverified evidence or suppressing independent verification.
 
+### 3.10 Cloth scheduler: shared multi-job execution and per-phase tuning
+
+Primary implementation: [loader/par_cloth.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c).
+
+This is the most sophisticated scheduling path in the public export. Unlike the packet schedulers, it handles several independent cloth systems that may be stepped concurrently by different scene threads.
+
+**Shared multi-job pool.** The implementation has a fixed worker team (up to 31 helpers) and eight static job slots. A scene thread claims a free slot, fills its task list, opens the job and releases helper permits through one semaphore. A worker wakes, scans all open jobs, takes a reference before inspecting a job, and joins only while the job remains open and its per-job helper limit has not been reached. The owner participates in the same atomic task queue, closes the job when its own queue is drained, waits for outstanding references to reach zero, and only then releases the slot for reuse. If no job slot is available, the phase stays on the scene thread. This reference-counted close-before-reuse protocol protects the task list while multiple scene threads share the pool.
+
+**Phase barriers and ordered side effects.** Cloth work is divided into five stages: prepare, pre-step, state/contact generation, solver iterations and finish. Each stage completes before the next stage begins. Some broadphase/recorder operations cannot safely happen in arbitrary worker order, so the Arkham path can defer them and replay them in the original sequence on the owning thread after the parallel phase. The code includes a bounded queue and a logged overflow path; that overflow path passes extra calls through in thread order, so a reusable system should instead make queue-capacity failure an explicit fallback condition if deterministic replay is required.
+
+**Adaptive helpers per phase.** The cost model uses particles multiplied by iteration count (or a one-unit task for phases without iterations), with separate learned microseconds-per-work-unit for each phase. A candidate sweep tries helper counts `1,2,3,4,5,6,7,8,10,12,16,20,31` during initial learning, repeats shorter sweeps periodically, and probes the current best at plus or minus one helper between sweeps. Per-helper efficiency is smoothed with an 85% prior / 15% new sample; a candidate replaces the current best only when its measured wall-time-per-unit is more than 3% better. It can therefore learn that one phase benefits from more helpers while another phase is limited by allocator contention and should use fewer.
+
+The more granular per-scene and per-cloth learning modes are explicitly opt-in: `g_model_mode` defaults to 0; mode 1 learns per scene, and mode 2 learns per scene plus per cloth, using a per-cloth sample only while it is no more than 40 steps old. Do not treat this experimental tuner as an already-on default feature.
+
+**Reasons to stay serial.** The hook records why it retains the original path: disabled, only one cloth (unless a separately enabled supported split can subdivide it), unsupported workload, below the measured work threshold, or a previous parallel run that failed to scale. Systems with work below the configured threshold stay serial. When the measured parallel wall time is above 80% of the serial wall time, the path generally falls back to original execution, with periodic re-evaluation. Unsupported/hardware cloth is not forced through this CPU scheduler.
+
+**Single-cloth split with dependency repair.** Arkham's phase-3 contact generation is a special case. The serial loop has a hidden stack-residue value that can flow from one particle to the next and affect a triangle-mesh comparison. The implementation therefore does not blindly cut a cloth into ranges. It plants a candidate incoming value, records the comparison interval for each particle, executes bounded particle ranges, then walks particles on the scene thread in serial order. A particle whose recorded comparisons could differ under the true incoming value is restored from a snapshot and rerun; the true residue then continues to the next particle. Cloths with unsupported shape arrangements remain unsplit. This is a highly specialized speculative-parallelism/repair technique, not a general pattern to copy without a formal dependency proof.
+
+**State checking.** `PXPAR_CLOTHHASH=1` enables a rolling hash over particle records after each cloth-system step, excluding only documented pointer/padding words. The source comments state that this was used to compare serial and parallel state. That runtime evidence and the simulator fixtures are not part of the public export, so the present audit can verify the hash mechanism but cannot independently reproduce the equality claim.
+
+**Transferable lesson:** a shared executor can support concurrent parent jobs if it has explicit slot ownership, references, a close-and-drain barrier and bounded admission. Tune concurrency per workload phase, not only per project. Preserve order for side effects, and treat hidden cross-item state as a dependency until disproven or safely repaired. Keep the more advanced tuner in shadow/opt-in mode until representative measurement establishes a gain.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -150,7 +172,8 @@ The following are source-level concerns to test, not reproduced runtime defects:
 3. The independent playground's generic `WorkerPool::run` does not validate a zero chunk size and does not catch exceptions thrown by the worker callback. Its current inspected call sites use a non-zero fixed grain; a Factory generalization should strengthen the API contract.
 4. The alternate `par_280.c` path also uses unchecked `realloc` / `malloc` results for its captured queue and split buffers. This is another resource-exhaustion failure path to test before treating the code as a reference implementation.
 5. Both inspected native worker implementations appear to use process-lifetime pools: `g_quit` is read by each worker but has no write in either source file, and the worker handle/event pairs are not closed by a shutdown routine. `DllMain(DLL_PROCESS_DETACH)` in `physx_loader.c` calls the report function but does not stop or join the pools. This may be intentional for a loader that lives until process termination, but it is not a reusable-library lifecycle contract.
-6. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+6. The cloth scheduler also uses infinite waits while draining active job references. Its safety depends on workers reaching the decrement/signal path; cancellation and hard worker-fault handling are not demonstrated by the public code.
+7. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
 
 These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
 
@@ -161,9 +184,11 @@ The Factory's existing roadmap already defines a Task Ledger, Planner, Agent Mes
 | Existing Factory area | Candidate pattern | Safe initial scope |
 |---|---|---|
 | Planner / Execution Adapter | Cost-aware task admission, bounded splitting, heavy-first scheduling | Pure local CPU jobs only |
+| Execution Engine | Shared multi-job pool with job slots, leases/references and close/drain barriers | Synthetic jobs only; keep within existing executor |
 | Scientific Center | Stage-level profiler and repeatable benchmark manifest | Read-only instrumentation |
 | Task Ledger / Evidence Gate | Execution lease, attempt identity, output hash, shadow-check result and explicit fallback reason | Contract/design review only |
 | Scientific Center / retrieval | Cache verification, expiry/epoch scoping and self-disable on mismatch | Read-only or synthetic tests only |
+| Task Ledger / execution telemetry | Per-phase cost curves and measured optimal worker count | Shadow mode only; local CPU tasks |
 | Evolution Lab | Isolated benchmark harness, serial reference and shadow-equivalence tests | Synthetic sandbox |
 | UPKB | Source-pinned research and experiment record | Research record only |
 
@@ -215,7 +240,7 @@ Do not apply these stages to live provider calls, production workflows, Jarvis d
 - **Current PRs:** no existing implementation PR was modified by this research branch.
 
 Next source-audit actions:
-1. Inspect adaptive scheduling variants in `loader/par_280.c` and the specialized fluid/cloth paths without assuming they share one scheduler contract.
+1. Inspect the remaining specialized Borderlands 2 fluid and cloth code paths, including their queue capture, side-effect replay and safe fallback behavior.
 2. Trace the full worker failure and shutdown lifecycle and determine which concerns above are reachable in normal runtime.
 3. Compare the public release checks to the exact release allowlist and identify what evidence is intentionally unavailable in the public export.
 4. After the current SQL / World Intelligence PR chain stabilizes, map the proposed policy onto the actual Task Ledger and Scientific Center executor interfaces before proposing code.
