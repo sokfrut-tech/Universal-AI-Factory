@@ -61,3 +61,28 @@ Added `research/FEX/NATIVE_CORE_BENCHMARK_PROTOCOL_0.1.md`. It defines one ident
 ## CI schema failure and correction
 
 The UPKB validation workflow exposed an enum mismatch in the new index records: `verification_status=RESEARCH_ONLY` is not an allowed value. The canonical enum is `VERIFIED | REPORTED | PLANNED | UNKNOWN`. Corrected both new index records to `REPORTED` because this is documentation-based research without runtime benchmark/implementation verification. The failure was in metadata vocabulary, not the research files or application code. A fresh workflow run is required to confirm the correction.
+
+
+## FEX canonical encoding research checkpoint
+
+Compared official standards:
+- RFC 8785 JCS: canonical JSON for hashes/signatures; invalid Unicode such as lone surrogates must fail. Its ECMAScript number model requires safe-integer-compatible numeric semantics; current FEX input permits signed 64-bit integers, so the input-number range must be narrowed or large values represented as capability-defined decimal strings before JCS can be normative.
+- RFC 8949 deterministic CBOR: provides compact deterministic binary encoding, but FEX must pin one exact profile, tags/data model and JSON-to-CBOR mapping.
+- Protobuf official docs explicitly state deterministic serialization is not canonical and can vary across schemas, builds and versions; not suitable as FEX canonical identity.
+
+Provisional research recommendation: keep JSON for human authoring; prefer RFC 8785 JCS as the first canonical-hash candidate after numeric constraints and independent cross-language vectors; keep deterministic CBOR as optional compact wire candidate. No canonical format selected or normative yet.
+
+Sources:
+- https://www.rfc-editor.org/rfc/rfc8785.html
+- https://www.rfc-editor.org/rfc/rfc8949.html
+- https://protobuf.dev/programming-guides/serialization-not-canonical/
+
+## FEX validator hardening and CI
+
+- Added dependency-free Python reference validator; it is an oracle only and never executes capabilities or writes to Factory ledger.
+- Added checks for host-owned profile_version and per-operation implementation_version, exact allowlist/descriptor parity, resource ceilings, declared input schemas and malformed profile field types.
+- Added Unicode scalar validation so lone surrogates produce E_UTF8 rather than uncaught UnicodeEncodeError.
+- Test suite now covers corpus, deterministic generated DAG, profile metadata, malformed profile types and invalid Unicode.
+- One CI run exposed a test expectation mismatch for a missing implementation_version (actual stable code E_SCHEMA_INVALID vs test expecting E_SCHEMA_TYPE_OR_RANGE). Corrected the test expectation. This was an assertion mismatch, not a validator failure. Fresh CI pending.
+- FEX research workflow was changed to run on pull_request only to avoid duplicate runs from both push and pull_request events while PR #62 is open.
+- Canonical encoding note added; no JCS/CBOR implementation yet.
