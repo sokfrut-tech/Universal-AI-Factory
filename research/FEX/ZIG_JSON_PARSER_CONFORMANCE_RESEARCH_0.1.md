@@ -1,0 +1,49 @@
+# Zig JSON Parser Conformance Research — 0.1
+
+Date: 2026-12-20
+Target inspected: Zig 0.15.1 standard library source tag `0.15.1`.
+Status: source review only. No Zig compiler run or conformance test has been executed.
+
+## Findings from pinned source
+
+### Duplicate object keys
+
+Zig 0.15.1 `std.json.ParseOptions` exposes `duplicate_field_behavior` with `use_first`, `error`, and `use_last`; default is `error`.
+
+The dynamic `std.json.Value.jsonParse` path uses `ObjectMap.getOrPut(key)` and applies this option. With explicit `.{ .duplicate_field_behavior = .@"error" }`, duplicate keys are rejected before map overwrite, including nested objects. This directly addresses the earlier uncertainty about parsing dynamic JSON values.
+
+Pinned source references:
+- `lib/std/json/static.zig`: https://github.com/ziglang/zig/blob/0.15.1/lib/std/json/static.zig
+- `lib/std/json/dynamic.zig`: https://github.com/ziglang/zig/blob/0.15.1/lib/std/json/dynamic.zig
+- Official versioned documentation: https://ziglang.org/documentation/0.15.1/
+
+### Integer representation
+
+The dynamic Value union in this version distinguishes:
+- `integer: i64`;
+- `float: f64`;
+- `number_string: []const u8` for integer values that do not fit i64 (and when number parsing is disabled).
+
+This is useful for FEX: signed-64-bit boundary values can remain exact; larger integer tokens are not silently forced into i64. The semantic validator must reject `number_string` unless a specific schema-defined decimal-string type is being used. Floats remain rejected by FEX v0.1 semantics.
+
+### Important gaps not solved by std.json alone
+
+- `max_value_len` is a per-token bound, not the FEX total-document byte ceiling. Check input byte length before parsing.
+- The parser's dynamic stack does not itself enforce the FEX 64-level nesting contract. Add a bounded lexical preflight or a bounded token traversal; a preflight must correctly ignore brackets inside quoted/escaped strings.
+- Root-object requirement and trailing-token behavior need direct fixture tests.
+- UTF-8 invalid sequences, lone surrogate escapes, BOM, and number edge cases must be tested with the pinned compiler; do not infer exact behavior from the API names.
+- Allocator lifetime must be explicit. Use an arena for one bounded parse, release it on every exit path, and ensure the maximum document and token bounds are enforced before allocation growth.
+- The standard library API is version-sensitive; pin Zig 0.15.1 for the spike and do not claim compatibility with master or future releases.
+
+## Recommended next experiment
+
+Build a tiny Zig 0.15.1 parser harness that:
+1. checks total bytes before allocation;
+2. rejects BOM;
+3. enforces depth <=64 with a string/escape-aware preflight;
+4. calls `std.json.parseFromSlice(std.json.Value, allocator, bytes, .{ .duplicate_field_behavior = .@"error", .max_value_len = MAX_DOCUMENT_BYTES })`;
+5. checks root is object and that the entire input was consumed;
+6. walks values to reject floats, invalid Unicode scalar strings and out-of-range numbers;
+7. runs the same `parser-cases.json` fixtures as Rust and Python.
+
+No Zig parser implementation, binary size, RSS, or runtime comparison is claimed here.
