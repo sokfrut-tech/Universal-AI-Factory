@@ -30,7 +30,8 @@
           "input_types": {
             "artifact_ref": "string"
           },
-          "additional_inputs": false
+          "additional_inputs": false,
+          "implementation_version": "1.0.0"
         },
         "evidence.validate.v1": {
           "effect_class": "read_only",
@@ -40,9 +41,11 @@
           "input_types": {
             "hash_task": "string"
           },
-          "additional_inputs": false
+          "additional_inputs": false,
+          "implementation_version": "1.0.0"
         }
-      }
+      },
+      "profile_version": "1"
     }
   },
   "cases": [
@@ -464,6 +467,112 @@
           "value": "{\"outer\":{\"x\":1,\"x\":2}}"
         }
       ]
+    },
+    {
+      "id": "valid-independent-ready-order",
+      "expect": "accept",
+      "reason": "When several tasks are ready, the validator chooses the lexicographically smallest task ID at each step.",
+      "expected_order": [
+        "alpha",
+        "middle",
+        "zeta"
+      ],
+      "document": {
+        "fex_version": "0.1",
+        "plan_id": "test-order-001",
+        "capability_profile": "factory-readonly-v1",
+        "tasks": [
+          {
+            "id": "zeta",
+            "op": "artifact.hash.v1",
+            "depends_on": [],
+            "inputs": {
+              "artifact_ref": "artifact://zeta"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 100
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          },
+          {
+            "id": "alpha",
+            "op": "artifact.hash.v1",
+            "depends_on": [],
+            "inputs": {
+              "artifact_ref": "artifact://alpha"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 100
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          },
+          {
+            "id": "middle",
+            "op": "evidence.validate.v1",
+            "depends_on": [
+              "alpha"
+            ],
+            "inputs": {
+              "hash_task": "alpha"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 100
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          }
+        ]
+      }
     }
   ],
   "fixture_semantics": "Each negative case starts from the valid document. replace/add mutations use JSON Pointer. generate mutations are harness directives: clone_array_item builds an array with total_count copies of the source item; nested_object builds a nested object at the requested depth; utf8_string builds one UTF-8 string with the requested byte length; array builds an array with the requested count. raw_input supplies parser-level bytes. Fixture directives are never passed to the validator."
