@@ -39,3 +39,20 @@ Important clarification: `capability_profile` in the plan is only a selector. Th
 ## Benchmark protocol
 
 Added `research/FEX/NATIVE_CORE_BENCHMARK_PROTOCOL_0.1.md`. It defines one identical Python/Rust/Zig workload, SQLite parity, deployment/runtime/build metrics, packaging profiles and decision gates. No benchmark was run and no footprint numbers are claimed.
+
+
+## Validation corpus integrity checkpoint
+
+- FEX structural JSON Schema and validation corpus were fetched from the branch and parsed with a JSON parser successfully.
+- Corpus contains 18 unique cases: 1 accept case and 17 rejection cases; every negative case has an explicit mutation recipe (18 mutation operations total).
+- This only checks JSON syntax and corpus completeness. It does NOT run a JSON Schema validator, FEX semantic validator, fuzzing or native implementation.
+- Corrected the parser-level fixture to test duplicate JSON object keys (`E_DUPLICATE_JSON_KEY`). Canonical wire encoding remains an open decision; it is not falsely claimed to be implemented.
+- Clarified that FEX envelope/task/control fields are closed, while task `inputs` are validated against the selected capability's trusted schema.
+
+## Native-core benchmark protocol checkpoint
+
+- Added `research/FEX/NATIVE_CORE_BENCHMARK_PROTOCOL_0.1.md`.
+- Same workload is specified for Python standard-library baseline, Rust and Zig: FEX parse/validate, deterministic DAG, SQLite transaction, resource reservation/fencing and canonical output.
+- Compares actual install bundle, shared dependencies, idle/peak RSS/PSS, cold start, p50/p95, CPU, build time/cache, dependency graph and correctness parity.
+- System-linked and bundled SQLite profiles are separate; Python current and minimal deployments are separate.
+- No implementation or measurements exist yet. No language has been selected.
