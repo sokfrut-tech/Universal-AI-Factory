@@ -368,8 +368,7 @@
           "published_at": null,
           "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
         }
-      ],
-      "updated_at": "2026-12-20"
+      ]
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
