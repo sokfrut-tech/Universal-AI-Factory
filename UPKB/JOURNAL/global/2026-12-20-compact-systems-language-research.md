@@ -113,3 +113,20 @@ Synthesis:
 ## Cancellation-policy fixture correction
 
 The new semantic rule intentionally makes grace_ms meaningful only for terminate_after_grace. CI exposed that both previously accepted corpus fixtures used cooperative mode with grace_ms=100, so they were no longer valid under the tightened rule. Corrected the accepted fixtures to cooperative + grace_ms=0. Negative fixtures continue to test both inconsistent combinations. This is a corpus-fixture mismatch, not a runtime or validator defect. Fresh CI pending.
+
+
+## Recursive capability schemas and structural JSON Schema gate
+
+The primitive per-field input type map was replaced by a deliberately closed recursive capability schema subset:
+- object with explicit properties/required and additionalProperties=false;
+- array with bounded item count and recursive item schema;
+- string with UTF-8 byte bounds;
+- signed-64-bit integer with min/max;
+- boolean and null;
+- no regex, format callbacks, references, unions, dynamic evaluation or custom keywords.
+
+Reference validator validates schema metadata and every input value recursively. Added nested object and array tests, malformed schema type rejection and bounds checks.
+
+The public FEX JSON Schema now recursively constrains input values to null/boolean/int64/string/array/object and rejects floating-point values structurally. CI installs a pinned jsonschema test-only dependency, validates Draft 2020-12 schema correctness, checks accepted fixtures and representative structural rejects. This dependency is CI-only and not part of any runtime bundle.
+
+The schema's string maxLength is Unicode code points, while the semantic validator measures UTF-8 bytes; semantic validation is stricter for multibyte strings and nesting depth. Both gates are required.
