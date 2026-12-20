@@ -55,3 +55,12 @@ Sources:
 - https://learn.chatgpt.com/docs/features/skydive
 - https://openai.com/index/chatgpt-for-your-most-ambitious-work/
 - https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt
+
+
+## Latest CI observation — 2026-12-20
+
+- UPKB validation run 50632355918 for head 604e935d62985b8dfc64dbe6fb0fea7adda4898a completed as failure before any steps ran.
+- Job 156233822013: `steps=[]`, `runner_id=0`, empty runner name. This is the same runner-startup failure pattern; no source validation result is available.
+- Another run 50632350975 was queued at the time of this checkpoint.
+- Do not interpret these as document/content test failures. Do not claim CI success. Wait for runner infrastructure to produce a job with actual steps.
+- PR #63 remains Draft/Open, unmerged; latest head 604e935d62985b8dfc64dbe6fb0fea7adda4898a.
