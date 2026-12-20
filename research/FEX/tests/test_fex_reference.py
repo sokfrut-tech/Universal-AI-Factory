@@ -288,6 +288,35 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             validate(json.dumps(self.base), profiles)
         self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
 
+    def test_duplicate_keys_after_unicode_escape_are_rejected(self):
+        raw = b'{"fex_version":"0.1","\\u0066ex_version":"0.1","plan_id":"p","capability_profile":"factory-readonly-v1","tasks":[]}'
+        with self.assertRaises(FEXError) as caught:
+            validate(raw, self.profiles)
+        self.assertEqual(caught.exception.code, "E_DUPLICATE_JSON_KEY")
+
+    def test_input_schema_property_count_is_bounded(self):
+        profiles = copy.deepcopy(self.profiles)
+        desc = profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]
+        props = {f"k{i}": {"type": "string"} for i in range(129)}
+        desc["input_schema"] = {"type": "object", "properties": props, "required": [], "additionalProperties": False}
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_profile_operation_count_is_bounded(self):
+        profiles = copy.deepcopy(self.profiles)
+        profile = profiles["factory-readonly-v1"]
+        template = copy.deepcopy(profile["operations"]["artifact.hash.v1"])
+        for i in range(1023):
+            name = f"artifact.extra{i}.v1"
+            profile["operations"][name] = copy.deepcopy(template)
+            profile["allowed_ops"].append(name)
+        profile["operations"]["artifact.extra1023.v1"] = copy.deepcopy(template)
+        profile["allowed_ops"].append("artifact.extra1023.v1")
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
