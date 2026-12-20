@@ -130,3 +130,12 @@ The reference validator requires:
 - authoritative effect_class and capability-specific input types.
 
 Malformed trusted profile data is rejected as E_PROFILE_INVALID (or a stable structural metadata error) rather than causing uncaught Python TypeError. The validator rejects lone UTF-16 surrogate code points as E_UTF8 before UTF-8 byte counting/canonical input serialization. These are conformance-oracle checks, not a production security boundary.
+
+
+## Trusted retry policy
+
+Every operation descriptor defines:
+- `max_attempts` and `max_backoff_ms` ceilings; the plan may request less but never more.
+- `idempotency_mode`: `none` or `keyed`. It must agree with the trusted effect class: only `idempotent` operations use `keyed`; read_only, non_idempotent and unknown use `none`.
+- non_idempotent and unknown operations must set the descriptor's max_attempts to one.
+The host descriptor, not the plan, defines whether keyed deduplication is supported. A plan's retry request is further bounded by these per-operation ceilings.
