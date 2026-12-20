@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "research/FEX/rust-parser-conformance/**"
+      - "research/FEX/zig-parser-conformance/**"
       - ".github/workflows/fex-rust-parser.yml"
 
 permissions:
@@ -27,3 +28,18 @@ jobs:
         run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
       - name: Run strict JSON parser conformance tests
         run: cargo test --locked --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
+
+  zig-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Zig 0.15.1
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.15.1
+          use-cache: false
+      - name: Verify compiler version
+        run: zig version | grep -Fx 0.15.1
+      - name: Run shared parser conformance
+        run: zig test research/FEX/zig-parser-conformance/main.zig
