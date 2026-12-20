@@ -95,6 +95,7 @@ A fatal decoding or parser-state error may stop later analysis. The compiler mus
 - AIFL_PARSE_INVALID_ESCAPE
 - AIFL_PARSE_INTEGER
 - AIFL_PARSE_DEPTH_LIMIT
+- AIFL_PARSE_NODE_LIMIT
 - AIFL_NAME_DUPLICATE
 - AIFL_NAME_UNRESOLVED
 - AIFL_TYPE_MISMATCH
@@ -151,3 +152,12 @@ Canonical initial lexical codes are:
 The parser owns `AIFL_PARSE_UNEXPECTED_TOKEN`, `AIFL_PARSE_INVALID_ESCAPE` only if escape validation is intentionally deferred (the current lexer does not defer it), `AIFL_PARSE_INTEGER`, and `AIFL_PARSE_DEPTH_LIMIT`. Do not duplicate one malformed string into both lexical and parse diagnostics.
 
 Stable diagnostic codes are compared byte-for-byte across implementations. A phase adapter may add display text but cannot rewrite the code or primary byte span.
+
+
+## 9. Python parser prototype representation
+
+The first Python reference prototype exposes an immutable `Program` and a closed `Node(kind, fields, span)` tagged record. This keeps the initial implementation compact while preserving the node-family tags and immutable ordered child tuples. It is not yet the final cross-language AST wire format.
+
+`ParseSuccess` includes the AST, SHA-256 digest of the exact source bytes and parser version. Lexical errors propagate with their original `AIFL_LEX_*` code. Syntax errors raise `ParseError` with `AIFL_PARSE_*` code and the primary UTF-8 byte span. A future stable compiler API may wrap these in explicit success/failure result records, but must preserve diagnostic codes/spans.
+
+The parser enforces both nesting and AST-node ceilings. `AIFL_PARSE_DEPTH_LIMIT` is used only for nesting; `AIFL_PARSE_NODE_LIMIT` is used for node-count exhaustion.
