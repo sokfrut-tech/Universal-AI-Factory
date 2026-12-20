@@ -212,6 +212,21 @@ The source explicitly warns that the sampling profiler is diagnostic-only and th
 
 **Transferable lesson:** profiling should be stage-aware and should minimize its own work inside critical sections. Report sampling mode and measurement overhead alongside results. Do not copy the Windows `SuspendThread` implementation into Factory or Android production paths; use platform-native profilers / tracing for live systems and keep invasive sampling confined to controlled debugging sessions.
 
+### 3.15 Collision-dispatch-scoped cache with differential verification
+
+Primary sources: [loader/mafia_query_cache.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h), [loader/par.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c).
+
+The query cache is more constrained than a typical LRU/TTL cache:
+
+- It only activates for a verified 2010 Mafia II core, only in Mode 3, only at the expected native return site, and only while a collision-dispatch epoch is active.
+- `hook_ce60` allocates a new epoch for one dispatch. The dispatch stores that epoch in its task job; each worker installs the job epoch in thread-local state around its native packet task and restores the previous epoch in a `finally` block. This makes cache entries shareable across tasks of one dispatch but not across later simulation dispatches.
+- The key includes the query box, model and mesh identities, model flags, triangle count and backing pointers, query flags and option. Cached output includes triangle results and associated native container/state fields. A busy entry, unrecognized caller, unsupported argument combination, tiny mesh, allocation failure or uncacheable result goes to the native implementation.
+- The table is bounded: 256 sets × 2 ways, with at most 512 cached triangle results per entry. Meshes with fewer than 32 triangles bypass the cache because the native traversal is cheaper than hashing/copying.
+- In normal mode, one of every 64 cache hits **per worker thread** is checked by running the original function and comparing the result, output pointer, count, triangle list and relevant state fields. Check mode verifies every cache hit. A mismatch increments telemetry and disables the cache for the rest of the process.
+- The installer checks the expected function bytes, resize routine and caller signature. An unsupported binary remains on the native path.
+
+**Transferable lesson:** cache validity should be scoped to a precise execution epoch, with all relevant input identity and output invariants represented. Share the epoch explicitly with workers; do not make a cache global just because the computation is read-only. Add bounded hit sampling against an authoritative baseline, counters for bypass reasons, and a one-way self-disable on mismatch. In Factory this is relevant only to deterministic, pure/local computations; a cache hit must never upgrade evidence status, bypass source provenance, or replace independent verification.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -368,7 +383,7 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [Borderlands 2 queue capture and transform snapshot scheduler](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c)
 - [Alternate PhysX core scheduling path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
 - [Shadow check for skipped collision tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c)
-- [Self-verifying, self-disabling query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
+- [Collision-dispatch-scoped self-verifying query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
 - [Exact helper replacements with CPU-feature fallback](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c)
 - [Loader attach/detach and process-lifetime boundary](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c)
 - [Live cosmetic frame-budget controller and bridge ownership](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c)
