@@ -56,3 +56,8 @@ Added `research/FEX/NATIVE_CORE_BENCHMARK_PROTOCOL_0.1.md`. It defines one ident
 - Compares actual install bundle, shared dependencies, idle/peak RSS/PSS, cold start, p50/p95, CPU, build time/cache, dependency graph and correctness parity.
 - System-linked and bundled SQLite profiles are separate; Python current and minimal deployments are separate.
 - No implementation or measurements exist yet. No language has been selected.
+
+
+## CI schema failure and correction
+
+The UPKB validation workflow exposed an enum mismatch in the new index records: `verification_status=RESEARCH_ONLY` is not an allowed value. The canonical enum is `VERIFIED | REPORTED | PLANNED | UNKNOWN`. Corrected both new index records to `REPORTED` because this is documentation-based research without runtime benchmark/implementation verification. The failure was in metadata vocabulary, not the research files or application code. A fresh workflow run is required to confirm the correction.
