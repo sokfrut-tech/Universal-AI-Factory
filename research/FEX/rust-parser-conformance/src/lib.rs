@@ -136,6 +136,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_parser_fixtures_match_expected_acceptance() {
+        let fixtures: Value = serde_json::from_str(include_str!("../parser-cases.json")).unwrap();
+        for case in fixtures["cases"].as_array().unwrap() {
+            let id = case["id"].as_str().unwrap();
+            let input = if let Some(raw) = case["raw"].as_str() {
+                raw.as_bytes().to_vec()
+            } else {
+                let hex = case["hex"].as_str().unwrap();
+                (0..hex.len())
+                    .step_by(2)
+                    .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+                    .collect()
+            };
+            assert_eq!(parse_strict(&input).is_ok(), case["accept"].as_bool().unwrap(), "{id}");
+        }
+    }
+
+    #[test]
     fn rejects_duplicate_keys() {
         assert!(parse_strict(br#"{"a":1,"a":2}"#).is_err());
     }
