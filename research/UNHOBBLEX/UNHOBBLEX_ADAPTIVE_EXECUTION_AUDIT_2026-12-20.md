@@ -202,6 +202,16 @@ The release contract is unusually explicit:
 
 **Transferable lesson:** Factory release and evidence-export workflows should use explicit path allowlists, content-frozen snapshots, source and artifact hashes, archive inspection, privacy scans on the actual staged output, and a final upload gate. Synthetic contract tests, local builds and real runtime acceptance should be reported as different evidence levels. Do not copy UnhobbleX's two-document publication policy; copy the auditable boundary and tailor the allowlist to each Factory product.
 
+### 3.14 Optional sampling profiler for multi-stage workloads
+
+Primary implementation: [loader/par_cloth.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c).
+
+The cloth path also contains an opt-in sampling profiler, activated by `PXPAR_CLOTHSAMPLE=1` or a diagnostic marker file. The diagnostic thread samples approximately every 150 microseconds by default (a marker-file run uses a slower 1,000-microsecond interval). It only targets threads currently marked as executing a cloth task, briefly suspends each, reads the instruction pointer and optionally a caller address, resumes the thread, and then updates a preallocated histogram. Logging and heap work are kept outside the suspended interval. Samples are categorized by pipeline phase (prepare, pre, state, solve, finish, serial) and reported by hot instruction/caller.
+
+The source explicitly warns that the sampling profiler is diagnostic-only and that timings from a sampling run are not representative. It is not enabled in normal runs.
+
+**Transferable lesson:** profiling should be stage-aware and should minimize its own work inside critical sections. Report sampling mode and measurement overhead alongside results. Do not copy the Windows `SuspendThread` implementation into Factory or Android production paths; use platform-native profilers / tracing for live systems and keep invasive sampling confined to controlled debugging sessions.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -360,6 +370,7 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [Exact helper replacements with CPU-feature fallback](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c)
 - [Loader attach/detach and process-lifetime boundary](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c)
 - [Live cosmetic frame-budget controller and bridge ownership](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c)
+- [Optional cloth sampling profiler and stage attribution](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c)
 - [Explicit release source allowlist](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/source-files.txt)
 - [Release builder](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py)
 - [Profiler integration](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c)
