@@ -95,3 +95,16 @@ Added explicit rules and tests:
 - Idempotency keys are forbidden on read_only, non_idempotent and unknown effects. A caller key cannot reclassify an operation.
 - Added three corpus cases: non-idempotent with key, terminate-after-grace with zero grace, cooperative with positive grace.
 - Corpus total is now 27 cases: 2 accept, 25 reject. Reference validator and focused tests updated. CI pending.
+
+
+## Composed runtime architecture checkpoint
+
+Added `research/FEX/FACTORY_COMPOSED_RUNTIME_ARCHITECTURE_0.1.md`.
+
+Synthesis:
+- FEX: declarative intent only; no execution authority.
+- One trusted native host: ledger, fencing, durable reservations, DRR/admission, supervisor, evidence verification and capability authority.
+- Rust is the first native candidate; Zig is a measured alternative, not a second required runtime.
+- WAMR is optional for isolated pure compute extensions with narrow imports and explicit memory/stack/fuel budgets; never owns ledger, reservations or verifier.
+- Python remains research/ML/model adapter environment and optional external helper, not mandatory in every deployment.
+- No production migration or runtime adoption. Sequence is FEX conformance -> Python/Rust parity -> footprint benchmark -> shadow -> optional Wasm spike only if needed.
