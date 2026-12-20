@@ -2,7 +2,7 @@ name: UPKB validation
 
 on:
   push:
-    branches: [main, "feature/upkb-knowledge-base-bootstrap"]
+    branches: [main, "feature/upkb-knowledge-base-bootstrap", "research/unhobblex-adaptive-execution-2026-12-20"]
     paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
     paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
