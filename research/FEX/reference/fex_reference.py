@@ -197,6 +197,8 @@ def _validate_task_shape(task: Any, index: int) -> dict[str, Any]:
     if not isinstance(cancel["mode"], str) or cancel["mode"] not in _CANCEL:
         _fail("E_SCHEMA_INVALID", f"{where}.cancel.mode")
     _integer(cancel["grace_ms"], f"{where}.cancel.grace_ms", 0, 60_000)
+    if (cancel["mode"] == "terminate_after_grace") != (cancel["grace_ms"] > 0):
+        _fail("E_CANCEL_POLICY", where)
     evidence = _keys(task["evidence"], {"required", "media_type"}, {"required", "media_type"}, f"{where}.evidence")
     if not isinstance(evidence["required"], bool):
         _fail("E_SCHEMA_INVALID", f"{where}.evidence.required")
@@ -367,7 +369,7 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
         key = effects["idempotency_key"]
         if effect_class in {"non_idempotent", "unknown"} and retry["max_attempts"] != 1:
             _fail("E_RETRY_UNSAFE", op)
-        if effect_class == "read_only" and key is not None:
+        if effect_class in {"read_only", "non_idempotent", "unknown"} and key is not None:
             _fail("E_EFFECT_KEY_INVALID", op)
         if effect_class == "idempotent" and retry["max_attempts"] > 1 and not key:
             _fail("E_IDEMPOTENCY_KEY_REQUIRED", op)
