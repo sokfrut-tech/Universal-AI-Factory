@@ -263,6 +263,31 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             validate(json.dumps(bad), profiles)
         self.assertEqual(caught.exception.code, "E_CAPABILITY_INPUT")
 
+    def test_retry_backoff_above_capability_ceiling_is_rejected(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["retry"]["backoff_ms"] = 60001
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), self.profiles)
+        self.assertEqual(caught.exception.code, "E_RETRY_POLICY")
+
+    def test_idempotent_capability_requires_keyed_mode(self):
+        profiles = copy.deepcopy(self.profiles)
+        desc = profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]
+        desc["effect_class"] = "idempotent"
+        desc["idempotency_mode"] = "none"
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_non_idempotent_capability_cannot_allow_multiple_attempts(self):
+        profiles = copy.deepcopy(self.profiles)
+        desc = profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]
+        desc["effect_class"] = "non_idempotent"
+        desc["max_attempts"] = 2
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
