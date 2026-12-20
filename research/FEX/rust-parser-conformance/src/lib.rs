@@ -22,9 +22,6 @@ impl<'de> DeserializeSeed<'de> for StrictSeed {
     where
         D: Deserializer<'de>,
     {
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(serde::de::Error::custom("FEX JSON nesting limit exceeded"));
-        }
         deserializer.deserialize_any(StrictVisitor { depth: self.depth })
     }
 }
@@ -81,6 +78,9 @@ impl<'de> Visitor<'de> for StrictVisitor {
     where
         A: SeqAccess<'de>,
     {
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(serde::de::Error::custom("FEX JSON nesting limit exceeded"));
+        }
         let mut values = Vec::new();
         while let Some(value) = seq.next_element_seed(StrictSeed {
             depth: self.depth + 1,
@@ -94,6 +94,9 @@ impl<'de> Visitor<'de> for StrictVisitor {
     where
         A: MapAccess<'de>,
     {
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(serde::de::Error::custom("FEX JSON nesting limit exceeded"));
+        }
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if values.contains_key(&key) {
