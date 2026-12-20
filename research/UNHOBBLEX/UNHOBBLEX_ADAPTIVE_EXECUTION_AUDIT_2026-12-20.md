@@ -163,6 +163,20 @@ The more granular per-scene and per-cloth learning modes are explicitly opt-in: 
 
 **Transferable lesson:** a shared executor can support concurrent parent jobs if it has explicit slot ownership, references, a close-and-drain barrier and bounded admission. Tune concurrency per workload phase, not only per project. Preserve order for side effects, and treat hidden cross-item state as a dependency until disproven or safely repaired. Keep the more advanced tuner in shadow/opt-in mode until representative measurement establishes a gain.
 
+### 3.11 Borderlands 2 queue capture and transform snapshots
+
+Primary implementation: [loader/par_bl2.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c).
+
+Borderlands 2 has a related but distinct PhysX 2.8.4.6 path. The original stage uses one mutable collision slot and one shape-transform vector sequentially for all packets. The hook lets the original stage perform its setup, but redirects the per-packet call into a collection queue. At capture time it snapshots the transform vector into a reusable arena, because the original stage will overwrite that vector for the next packet. After collection, queued packets run against worker-local shadow contexts and collision slots; each task gets a private vector header that points to its captured transform snapshot.
+
+This is a useful example of separating a serial setup/capture phase from parallel execution while preserving short-lived inputs whose owning buffer is reused upstream. The global busy guard prevents a second concurrent stage from mutating the shared collection state; it stays on the native serial path.
+
+The task scheduler reuses the cell-cost predictor approach, splits large packet ranges, sorts expensive work first and lets the caller share the atomic task queue. If packet cloning exceeds the shape-node limit, it discards the partial split plan and runs that packet as one original task. If the number of captured calls differs from the original packet count, it records a mismatch and executes the captured calls serially in order rather than entering parallel execution.
+
+The public code also exposes resource-hardening gaps: the collection queue's `realloc`, arena block `_aligned_malloc`, task-array `malloc` and clone-array allocation are not all checked before later dereference/use. These are static source observations, not reproduced crashes.
+
+**Transferable lesson:** when work depends on mutable upstream scratch data, snapshot the minimum required immutable inputs at the exact handoff boundary. Validate that the capture contract matches the original work count. On mismatch or an incomplete split plan, do not parallelize; retain the intact serial path. Resource acquisition and snapshot construction must fail atomically before a batch is published.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -255,6 +269,7 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [PhysX 2.8.3 adaptive task scheduler](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c)
 - [PhysX worker pool and alternate core path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
 - [Packet clone validation and arena](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_packet_clone.h)
+- [Borderlands 2 queue capture and transform snapshot scheduler](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2.c)
 - [Alternate PhysX core scheduling path](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
 - [Shadow check for skipped collision tests](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_283_tri.c)
 - [Self-verifying, self-disabling query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
