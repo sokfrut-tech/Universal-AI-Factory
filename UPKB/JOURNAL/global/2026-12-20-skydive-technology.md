@@ -38,3 +38,20 @@ The requested technology is OpenAI Skydive (announced 2026-12-14; Windows availa
 - This is consistent with the previously observed GitHub Actions runner-startup/log issue, not a source-level validation failure. No Skydive code is being tested because the research change is documentation-only.
 - Do not claim CI success or source-test failure from this run. Further retries should wait for runner infrastructure to recover.
 - PR #63 remains Draft/Open, unmerged. Latest known head: 0df561ab97bbfdc9fc62bf89dd42b0cda7de3a96.
+
+
+## Expanded comparison and corrected availability — 2026-12-20
+
+Fresh official documentation rechecked:
+- Skydive now documented for ChatGPT desktop on both macOS and Windows. macOS minimum is 26; Windows minimum is documented separately in ChatGPT Learn as Windows 10 version 2004 (build 19041) or later.
+- Current Help Center clarifies takeover semantics: moving the mouse or typing in another app lets the user take over and pauses Skydive; it may resume when the user pauses. Stop cancels the current action. Earlier wording in this research that some actions may continue after takeover was too broad and has been corrected in both research documents.
+- Do not equate product-level Stop cancellation with a documented OS process-tree kill contract. The Help Center does not specify such a contract.
+- Access: Pro excludes EEA/UK/Switzerland; Business Premium is listed as available in those regions. A temporary holiday promotion may offer up to 60 minutes/week to Plus outside EEA/UK/Switzerland and Standard Business in supported regions, ending 2027-01-02 at 10 a.m. PT. Free is not listed. User's known Free plan + Germany/EEA location is not an eligible route in the current documentation; do not promise access. Business Premium is a separate possible exception, not assumed.
+- Compared roles: Skydive = live low-latency visual desktop interaction; ChatGPT Work = longer multi-step orchestration across connected apps, cloud browser and artifacts; desktop Computer Use = Work interacting with local apps/files when granted; Codex = software engineering/repository workflow. Prefer Work/Codex/API/CLI for durable structured work; Skydive for supervised live UI tasks.
+- Updated evaluation report and adapter boundary document with the corrected facts and source links. No product integration or code added.
+
+Sources:
+- https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows
+- https://learn.chatgpt.com/docs/features/skydive
+- https://openai.com/index/chatgpt-for-your-most-ambitious-work/
+- https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt
