@@ -47,3 +47,10 @@ Build a tiny Zig 0.15.1 parser harness that:
 7. runs the same `parser-cases.json` fixtures as Rust and Python.
 
 No Zig parser implementation, binary size, RSS, or runtime comparison is claimed here.
+
+
+## Conformance harness status
+
+A research-only Zig 0.15.1 harness has been added under `research/FEX/zig-parser-conformance/`. It consumes the shared Rust/Python fixture file, explicitly sets duplicate-field rejection, applies total-document and BOM checks, and adds a string/escape-aware nesting preflight. A GitHub Actions workflow pins Zig 0.15.1 using the setup action pinned to commit `d1434d08867e3ee9daa34448df10607b98908d29`.
+
+The first workflow attempt ended with GitHub Actions `startup_failure` and created no job record. This is not a compiler pass or source failure; no Zig code was executed. Local environment also has no Zig compiler. Treat Zig conformance as pending until a runner actually starts and reports test results.
