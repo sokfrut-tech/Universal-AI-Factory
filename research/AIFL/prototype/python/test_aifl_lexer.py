@@ -76,7 +76,7 @@ class LexerTests(unittest.TestCase):
 
     def test_surrogate_source_reports_precise_position(self):
         with self.assertRaises(LexError) as ctx:
-            tokenize("a\\né\\ud800")
+            tokenize("a\né\ud800")
         self.assertEqual(ctx.exception.code, "AIFL_LEX_UTF8")
         self.assertEqual((ctx.exception.span.start_byte, ctx.exception.span.end_byte), (4, 4))
         self.assertEqual((ctx.exception.span.line, ctx.exception.span.column), (2, 2))
