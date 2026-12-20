@@ -56,6 +56,7 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             if current_attempt is not None and attempt != current_attempt:
                 if dispatched and (not quiescent or not side_effect_reconciled):
                     violations.append("E_NEW_ATTEMPT_BEFORE_RECONCILIATION")
+                    continue
                 current_attempt = attempt
                 current_fencing_token = token
                 current_reservation_id = reservation_id
@@ -75,6 +76,9 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
             elif reservation_id != current_reservation_id:
                 violations.append("E_ATTEMPT_RESERVATION_REBIND")
                 continue
+        elif current_attempt is None:
+            violations.append("E_EVENT_WITHOUT_ADMISSION")
+            continue
         elif current_attempt is not None:
             if attempt != current_attempt:
                 violations.append("E_STALE_ATTEMPT")
