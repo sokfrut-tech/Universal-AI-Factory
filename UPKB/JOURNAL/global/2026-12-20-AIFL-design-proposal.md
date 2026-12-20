@@ -79,3 +79,11 @@ Commits:
 - Lexer contract: `f53b6eaa44a80deb35d4c25ae813c543d85b7a2c`
 
 Validation status: source files were written to the research branch. The unit test file has not yet been executed in this checkpoint; CI must be checked against the latest commit before claiming verification. Rust/Zig lexer parity, parser, AST, semantic analysis, FEX lowering, fuzzing and benchmarks remain outstanding. No production code or main branch was changed.
+
+
+## Lexer edge-case correction and spot-check (2026-12-20)
+- Cross-checked the lexer boundary against the existing AIFL AST contract: UTF-8 BOM is forbidden in v0.1. Added an explicit AIFL_LEX_BOM diagnostic and a regression fixture rather than allowing a generic unsupported-character error.
+- Added the BOM code to the lexer contract.
+- Commits: BOM implementation ebe46d103e7ab77e5947aca0c97866cee66c8927; test 74729c376eeba4a557eaa6b0653c3299eeeac045; contract 324ddb95f4b7d8846a3f4d4cdf9f1a7f3e04ea43.
+- A local behavioral spot-check of a mirrored copy of the lexer logic passed 8 groups: comments/arrow/line, UTF-8 byte spans, escaped newline and surrogate-pair decoding, malformed UTF-8, lone surrogate, malformed/unterminated strings, source/token limits and non-ASCII identifier rejection. This was not execution of the checked-in module or its unittest file; treat it as a development sanity check only.
+- Remaining verification: execute the exact checked-in unittest file in CI; test BOM and CRLF/tab/multibyte span boundaries; then Rust/Zig differential lexer parity. No parser/compiler or production code.
