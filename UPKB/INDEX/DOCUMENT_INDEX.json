@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "1953d2e3e1dff3bd134a154351f7094c7818251e",
+      "commit_hash": "5d52b6097d82084e6c42f5c3787c4deecefb6858",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,7 +637,7 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Expanded source audit covering both PhysX scheduling paths, worker failure caveats, profiling, benchmarking, deterministic tests, shadow-equivalence checks, self-disabling cache validation and release boundaries. Static public-source review only; no runtime benchmark reproduced.",
+      "description": "Expanded public-source audit: two PhysX scheduler variants, adaptive cost models, worker state, process-lifetime boundary and failure caveats, safe profiling/benchmarking, deterministic tests, shadow-equivalence and self-disabling cache validation, and release boundaries. Static review only; no runtime benchmark reproduced.",
       "created_at": "2026-12-20T11:50:00Z",
       "updated_at": "2026-12-20T11:50:00Z",
       "created_by_agent": "GPT-6",
@@ -652,8 +652,8 @@
       ],
       "verification_status": "REPORTED",
       "evidence": [
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1953d2e3e1dff3bd134a154351f7094c7818251e",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/b216ed87c89364c8c7a5c2858312726deca2939e"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/5d52b6097d82084e6c42f5c3787c4deecefb6858",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/fbf76ad7f96e2428fcf7c83c3f35d1ccad319579"
       ],
       "tags": [
         "unhobblex",
