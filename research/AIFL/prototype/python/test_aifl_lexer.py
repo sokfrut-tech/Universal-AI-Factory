@@ -46,8 +46,37 @@ class LexerTests(unittest.TestCase):
 
     def test_utf8_bom_rejected(self):
         with self.assertRaises(LexError) as ctx:
-            tokenize("\\ufeffaifl 0.1 Plan {}")
+            tokenize("\ufeffaifl 0.1 Plan {}")
         self.assertEqual(ctx.exception.code, "AIFL_LEX_BOM")
+
+
+    def test_bom_literal_is_rejected(self):
+        with self.assertRaises(LexError) as ctx:
+            tokenize("\ufeffaifl 0.1 Plan {}")
+        self.assertEqual(ctx.exception.code, "AIFL_LEX_BOM")
+
+    def test_crlf_tabs_and_unicode_scalar_columns(self):
+        got = tokenize("a\tb\r\né x")
+        self.assertEqual(got[0].span.column, 1)
+        self.assertEqual(got[1].span.column, 3)
+        self.assertEqual(got[2].span.line, 2)
+        self.assertEqual(got[2].span.column, 1)
+        self.assertEqual(got[3].span.column, 3)
+        self.assertEqual(got[3].span.start_byte, 5)
+
+    def test_invalid_utf8_reports_line_and_column(self):
+        with self.assertRaises(LexError) as ctx:
+            tokenize(b"ok\nx\xff")
+        self.assertEqual(ctx.exception.code, "AIFL_LEX_UTF8")
+        self.assertEqual((ctx.exception.span.line, ctx.exception.span.column), (2, 2))
+        self.assertEqual((ctx.exception.span.start_byte, ctx.exception.span.end_byte), (4, 5))
+
+    def test_eof_counts_toward_token_limit(self):
+        with self.assertRaises(ValueError):
+            tokenize("", max_tokens=0)
+        with self.assertRaises(LexError) as ctx:
+            tokenize("a", max_tokens=1)
+        self.assertEqual(ctx.exception.code, "AIFL_LEX_TOKEN_LIMIT")
 
     def test_non_ascii_identifier_rejected(self):
         with self.assertRaises(LexError) as ctx:
