@@ -162,3 +162,10 @@ The earlier primitive `input_types` map was too weak for nested objects/arrays: 
 - no references, regex, format callbacks, remote schema fetch, unions, dynamic evaluation or custom keywords.
 
 The reference validator validates both the trusted schema definition and each task input against it. Unsupported schema features fail closed as E_PROFILE_INVALID. This is intentionally not full JSON Schema; Rust/Zig implementations must reproduce this exact subset and error precedence. Nested schemas remain bounded by the FEX input depth limit.
+
+
+## Structural JSON Schema alignment
+
+The published JSON Schema now recursively constrains `inputs` to null, boolean, signed-64-bit integer, string, bounded array or bounded object values. Floating-point values are excluded structurally, and the semantic validator independently rejects them. The schema limits object properties, array items and string code points; the semantic validator additionally enforces UTF-8 byte lengths and nesting depth, because JSON Schema's string length counts Unicode code points rather than UTF-8 bytes.
+
+The CI suite validates the schema itself (Draft 2020-12), confirms every accepted corpus fixture passes, and checks representative structural rejects: unknown fields, floating-point inputs, signed-64-bit overflow and task-count overflow. Structural schema validation and semantic capability-profile validation remain separate required gates.
