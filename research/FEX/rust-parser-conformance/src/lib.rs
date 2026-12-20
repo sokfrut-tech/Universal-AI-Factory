@@ -82,7 +82,9 @@ impl<'de> Visitor<'de> for StrictVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) = seq.next_element_seed(StrictSeed { depth: self.depth + 1 })? {
+        while let Some(value) = seq.next_element_seed(StrictSeed {
+            depth: self.depth + 1,
+        })? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -95,9 +97,13 @@ impl<'de> Visitor<'de> for StrictVisitor {
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if values.contains_key(&key) {
-                return Err(serde::de::Error::custom(format!("duplicate JSON object key: {key}")));
+                return Err(serde::de::Error::custom(format!(
+                    "duplicate JSON object key: {key}"
+                )));
             }
-            let value = map.next_value_seed(StrictSeed { depth: self.depth + 1 })?;
+            let value = map.next_value_seed(StrictSeed {
+                depth: self.depth + 1,
+            })?;
             values.insert(key, value);
         }
         Ok(Value::Object(values))
@@ -146,7 +152,8 @@ mod tests {
 
     #[test]
     fn accepts_signed_64_bit_boundaries_without_rounding() {
-        let value = parse_strict(br#"{"min":-9223372036854775808,"max":9223372036854775807}"#).unwrap();
+        let value =
+            parse_strict(br#"{"min":-9223372036854775808,"max":9223372036854775807}"#).unwrap();
         assert_eq!(value["min"].as_i64(), Some(i64::MIN));
         assert_eq!(value["max"].as_i64(), Some(i64::MAX));
     }
@@ -185,7 +192,11 @@ mod tests {
 
     #[test]
     fn enforces_nesting_limit() {
-        let input = format!("{}0{}", "[".repeat(MAX_JSON_DEPTH + 2), "]".repeat(MAX_JSON_DEPTH + 2));
+        let input = format!(
+            "{}0{}",
+            "[".repeat(MAX_JSON_DEPTH + 2),
+            "]".repeat(MAX_JSON_DEPTH + 2)
+        );
         assert!(parse_strict(input.as_bytes()).is_err());
     }
 }
