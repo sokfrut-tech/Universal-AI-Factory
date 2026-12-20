@@ -296,3 +296,21 @@ Verified commit `675e78d90367130e3e7d31fdb05bf9f760b8cae2`:
 - UPKB validation run 50619830441 — success.
 
 Subsequent documentation-only head `0cc6779946ff09982d19a769a80eefa6d4e942d3` has fresh FEX, Rust/Zig and UPKB runs in progress. Do not claim those newer runs complete until checked.
+
+
+## Rust semantic validator spike and AIFL interoperability audit
+
+Added research-only `research/FEX/rust-parser-conformance/src/semantic.rs`. It reuses the strict Rust parser and ports the Python FEX 0.1 semantic path: task shape, bounded inputs, DAG validation and deterministic order, trusted capability profiles, recursive capability input schemas, resource ceilings, effects/idempotency/retry/cancellation. Its test materializes the same 27-case semantic corpus used by Python. The workflow now stages that corpus into the Rust crate root and runs `cargo test --locked`.
+
+Status: semantic Rust tests have not yet produced a final CI result. Run 50620163538 is pending without jobs; run 50620129807 remains in progress with Rust/Zig jobs but no logs available yet. Do not claim Rust semantic parity until a completed run passes.
+
+A parallel AIFL research stream was inspected. Added independent `research/AIFL/AIFL_FEX_INTEROP_GAP_AUDIT_0.1.md` without editing the AIFL grammar/core semantics files. Main findings:
+- grammar does not yet express all proposed core semantics (bounded map/fold/filter, Result propagation);
+- signed I32/I64 values exist in semantics but negative literals are absent in EBNF;
+- AIFL cancel mode omits FEX `manual_only`;
+- `pure-calls-effectful` corpus case calls undeclared `network_read`, so name resolution would preempt the intended effect diagnostic;
+- AIFL task output references cannot lower losslessly to FEX 0.1 because FEX 0.1 has no typed input bindings/output schemas; use explicit lowering rejection or FEX 0.2;
+- AIFL budgets include input/output bytes and fuel, which FEX 0.1 cannot express as per-task resources;
+- AIFL retry syntax lacks the idempotency key required by FEX 0.1 for retryable idempotent operations;
+- string escape grammar must reject lone surrogates and preserve Unicode scalar rules.
+No AIFL parser/compiler/runtime is claimed. The audit recommends a deliberately small first compiler slice and independent FEX validation after lowering.
