@@ -149,7 +149,11 @@ mod tests {
                     .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
                     .collect()
             };
-            assert_eq!(parse_strict(&input).is_ok(), case["accept"].as_bool().unwrap(), "{id}");
+            assert_eq!(
+                parse_strict(&input).is_ok(),
+                case["accept"].as_bool().unwrap(),
+                "{id}"
+            );
         }
     }
 
