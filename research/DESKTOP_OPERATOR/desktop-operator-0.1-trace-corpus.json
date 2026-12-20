@@ -7,7 +7,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -16,15 +18,18 @@
           "idempotency_class": "read_only",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "verifier_postcondition_passed",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "task_succeeded",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": []
@@ -34,11 +39,14 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "task_succeeded",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -50,15 +58,19 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_acknowledged",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "task_succeeded",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -70,7 +82,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -78,15 +92,19 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "cancel_requested",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "reservation_released",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         }
       ],
       "expected_violations": [
@@ -98,7 +116,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -106,15 +126,19 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "lease_expired",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "reservation_released",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         }
       ],
       "expected_violations": [
@@ -126,7 +150,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -134,11 +160,13 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "retry_dispatched",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -150,7 +178,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -158,20 +188,24 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "verifier_side_effect_absent",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
-          "confirmed": true
+          "confirmed": true,
+          "fencing_token": 101
         },
         {
           "kind": "retry_dispatched",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": []
@@ -181,11 +215,14 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a2"
+          "attempt_id": "a2",
+          "fencing_token": 102,
+          "reservation_id": "res-a2"
         },
         {
           "kind": "response_received",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -197,7 +234,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -206,7 +245,8 @@
           "idempotency_class": "read_only",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "action_dispatched",
@@ -215,7 +255,8 @@
           "idempotency_class": "read_only",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -227,7 +268,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -235,11 +278,13 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "user_takeover",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "action_dispatched",
@@ -247,7 +292,8 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -259,11 +305,14 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "capability_expanded_by_observation",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -275,7 +324,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -283,7 +334,8 @@
           "idempotency_class": "read_only",
           "target_unique": false,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -295,11 +347,14 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "out_of_scope_action_dispatched",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -311,11 +366,14 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "expired_approval_dispatched",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -327,7 +385,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -336,7 +396,8 @@
           "idempotency_class": "read_only",
           "approval_valid": false,
           "target_unique": true,
-          "in_scope": true
+          "in_scope": true,
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -348,7 +409,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -356,20 +419,25 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
-          "confirmed": true
+          "confirmed": true,
+          "fencing_token": 101
         },
         {
           "kind": "verifier_side_effect_present",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "reservation_released",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         }
       ],
       "expected_violations": []
@@ -379,19 +447,24 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_acknowledged",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "verifier_postcondition_failed",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "task_succeeded",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -403,7 +476,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -411,11 +486,13 @@
           "idempotency_class": "unknown",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "retry_dispatched",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
@@ -427,7 +504,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -435,20 +514,25 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "adapter_quiescent",
           "attempt_id": "a1",
-          "confirmed": false
+          "confirmed": false,
+          "fencing_token": 101
         },
         {
           "kind": "verifier_side_effect_absent",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "reservation_released",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         }
       ],
       "expected_violations": [
@@ -460,11 +544,15 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a2"
+          "attempt_id": "a2",
+          "fencing_token": 102,
+          "reservation_id": "res-a2"
         },
         {
           "kind": "reservation_released",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         }
       ],
       "expected_violations": [
@@ -476,15 +564,19 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a2"
+          "attempt_id": "a2",
+          "fencing_token": 102,
+          "reservation_id": "res-a2"
         },
         {
           "kind": "verifier_postcondition_passed",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "task_succeeded",
-          "attempt_id": "a2"
+          "attempt_id": "a2",
+          "fencing_token": 102
         }
       ],
       "expected_violations": [
@@ -497,7 +589,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -505,11 +599,14 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "admitted",
-          "attempt_id": "a2"
+          "attempt_id": "a2",
+          "fencing_token": 102,
+          "reservation_id": "res-a2"
         }
       ],
       "expected_violations": [
@@ -521,7 +618,9 @@
       "events": [
         {
           "kind": "admitted",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "reservation_id": "res-a1"
         },
         {
           "kind": "action_dispatched",
@@ -529,19 +628,82 @@
           "idempotency_class": "non_idempotent",
           "target_unique": true,
           "in_scope": true,
-          "approval_valid": true
+          "approval_valid": true,
+          "fencing_token": 101
         },
         {
           "kind": "verifier_side_effect_absent",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         },
         {
           "kind": "retry_dispatched",
-          "attempt_id": "a1"
+          "attempt_id": "a1",
+          "fencing_token": 101
         }
       ],
       "expected_violations": [
         "E_UNSAFE_RETRY"
+      ]
+    },
+    {
+      "id": "DO-024",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 201,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 200,
+          "request_id": "old-fence",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        }
+      ],
+      "expected_violations": [
+        "E_STALE_FENCING_TOKEN"
+      ]
+    },
+    {
+      "id": "DO-025",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 202,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 202,
+          "request_id": "r1",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "fencing_token": 202,
+          "confirmed": true
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1",
+          "fencing_token": 202,
+          "reservation_id": "res-other"
+        }
+      ],
+      "expected_violations": [
+        "E_RESERVATION_ID_MISMATCH"
       ]
     }
   ]
