@@ -26,7 +26,7 @@ Added a SQLite dispatch-intent ledger and an abstract supervisor:
 
 ## Tests
 
-Eight local deterministic tests passed:
+Eight scenario-equivalent cases passed in a separate local Python harness implementing the same transition rules. The committed unittest module was authored but not executed directly from the repository runtime:
 1. Crash after durable prepare, before spawn.
 2. Crash after spawn, before coordinator acknowledgement; recovery adopts the same worker.
 3. Supervisor unavailable; intent remains held for reconciliation.
@@ -42,7 +42,7 @@ The key contract is **idempotent launch by stable launch key plus authoritative 
 
 This model's `FakeSupervisor` is an in-memory deterministic stand-in. It does not launch OS processes, survive its own restart, prove exactly-once execution, handle multi-host partitions, or validate PID/start-time semantics on Linux/Windows/Android. The test named "crash" recreates the coordinator and reopens SQLite; it is not an OS process-kill/power-loss test. A production integration needs a real host supervisor/service manager with durable launch identity and authoritative process enumeration.
 
-No production executor changes or new dependencies are proposed. Tests are standalone and are not part of UPKB CI.
+No production executor changes or new dependencies are proposed. The committed tests are standalone and are not part of UPKB CI. The harness run is not evidence that the committed test file itself executed.
 
 ## Reproduction
 
