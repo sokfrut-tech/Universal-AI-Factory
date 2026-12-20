@@ -327,6 +327,46 @@ The system-level no-scale fallback is separate from the optional helper-count op
 
 **Falsifiable test matrix:** stationary-low, stationary-high, low-to-high step, high-to-low step, gradual ramp, alternating bimodal, injected latency/noise, CPU contention, and missing/stale history. Compare a static policy, one-window EMA, two-window drift detector, and hysteretic policy. Report transition count, time-to-detect, false switches, p50/p95 latency, CPU, peak memory, and exact result/ACL/error parity. No scheduler should be selected from average latency alone.
 
+### 3.20 Shared worker pool across concurrent systems: capacity, admission, and fairness
+
+Primary source:
+- [loader/par_cloth.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c)
+- [playground/independent/parallel.h](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h)
+
+The Cloth implementation has one process-wide worker team (up to 31 helpers) and eight static job slots. Multiple ClothSystem phases can publish jobs concurrently. Workers wake from a semaphore and scan the fixed job-slot array; for each open job they take a reference, attempt to join up to that job's `max_helpers`, and drain its task queue with atomic index claims. The submitting scene thread also calls the same run loop and participates in the work. The owner closes the job and waits until all worker references have left before reusing its task memory.
+
+Admission and fallback:
+- A job slot is claimed atomically. If every slot is occupied, the phase uses a local job and executes on its scene thread rather than allocating unbounded shared jobs.
+- If workers are already occupied by another system, fewer than the requested helpers may join; the measured joined count is used by the adaptive model.
+- The worker team grows on demand under a pool-creation lock and is capped at 31 helpers.
+- The pool is shared across systems, avoiding one dedicated worker team per scene.
+
+Fairness limitation from source inspection:
+- Workers scan job slots in ascending slot order and drain the selected job's task queue before scanning again.
+- The inspected dispatcher does not show explicit per-project priority, weighted fair queuing, aging, deadline scheduling, or a global per-tenant CPU/memory quota.
+- Heavy-first ordering is within a phase's task list; it is not cross-project fairness.
+- The eight-slot admission cap bounds job metadata, but does not by itself bound total task memory or guarantee fairness.
+- A saturated slot table deliberately causes caller-thread fallback; this preserves bounded admission but can increase latency on the submitting scene thread.
+These are static properties of the inspected implementation, not reproduced starvation or latency failures.
+
+Factory architecture mapping:
+- `factory_runner/isolated_executor.py` creates disposable per-invocation workspaces and launches verification subprocesses. This is an execution-isolation boundary, not a global resource scheduler.
+- `factory_runner/task_ledger.py` explicitly provides append-only storage and a single-writer lock; it is not an execution queue or resource coordinator.
+- Therefore, do not overload Task Ledger with scheduling. A future coordinator should own admission, concurrency limits, fairness, cancellation/deadlines, and resource accounting; the ledger should record durable state and evidence.
+
+**Factory coordinator design candidate (research only):**
+1. Per-project bounded queues, with global admission limits.
+2. Weighted fair scheduling or deficit round-robin across projects; age waiting tasks to prevent starvation.
+3. Separate resource classes: CPU-bound, I/O-bound, provider/rate-limited, memory-heavy, and exclusive/shared-state.
+4. Global and per-project limits for active workers, process count, memory reservation, and queued work.
+5. Deadline/cancellation propagation and bounded shutdown; never silently convert a timed-out task into success.
+6. Backpressure when queue or memory limits are reached; reject/defer explicitly rather than spawn unbounded processes.
+7. Keep task-local adaptive tuning below the coordinator. The coordinator decides which project receives capacity; the local scheduler decides how a task uses its assigned capacity.
+
+**Falsifiable multi-tenant test matrix:** one project with many tiny tasks; two projects with equal CPU work; one CPU-heavy project plus one latency-sensitive project; memory-heavy and CPU-heavy mixed load; provider throttling; one hung/cancelled worker; saturated queue/job slots; worker crash during a task; and project arrival/exit churn. Measure per-project throughput, p50/p95/p99 wait and completion latency, maximum starvation interval, CPU utilization, peak resident memory, queue depth, cancellation latency, worker restart cost, and correctness/evidence parity. A fairness policy is not accepted merely because aggregate throughput rises.
+
+No Factory coordinator code is proposed in this research PR. First prototype should use synthetic read-only tasks and a deterministic scheduler simulator; only later consider a small isolated runtime experiment.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
