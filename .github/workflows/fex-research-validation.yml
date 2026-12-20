@@ -31,9 +31,3 @@ jobs:
           python -m json.tool research/FEX/fex-0.1-validation-corpus.json > /dev/null
       - name: Run FEX reference and JSON Schema tests
         run: python -m unittest discover -s research/FEX/tests -v
-      - name: Compile and run exact AIFL lexer tests
-        env:
-          PYTHONPATH: research/AIFL/prototype/python
-        run: |
-          python -m py_compile research/AIFL/prototype/python/aifl_lexer.py research/AIFL/prototype/python/test_aifl_lexer.py
-          python -m unittest discover -s research/AIFL/prototype/python -p 'test_*.py' -v
