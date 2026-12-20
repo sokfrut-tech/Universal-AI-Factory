@@ -137,6 +137,40 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             for dep in task["depends_on"]:
                 self.assertLess(positions[dep], positions[task["id"]])
 
+    def test_trusted_profile_versions_are_mandatory(self):
+        profiles = copy.deepcopy(self.profiles)
+        del profiles["factory-readonly-v1"]["profile_version"]
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_SCHEMA_TYPE_OR_RANGE")
+
+    def test_trusted_operation_implementation_version_is_mandatory(self):
+        profiles = copy.deepcopy(self.profiles)
+        del profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]["implementation_version"]
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_SCHEMA_TYPE_OR_RANGE")
+
+    def test_profile_allowlist_must_match_descriptors(self):
+        profiles = copy.deepcopy(self.profiles)
+        profiles["factory-readonly-v1"]["allowed_ops"].append("extra.operation.v1")
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_malformed_profile_types_are_rejected_without_typeerror(self):
+        profiles = copy.deepcopy(self.profiles)
+        profiles["factory-readonly-v1"]["allowed_ops"].append({"not": "hashable"})
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_lone_surrogate_is_rejected_as_utf8_error(self):
+        raw = b'{"fex_version":"0.1","plan_id":"p","capability_profile":"factory-readonly-v1","tasks":[{"id":"x","op":"artifact.hash.v1","depends_on":[],"inputs":{"artifact_ref":"\\ud800"},"resources":{"cpu_millis":1,"memory_bytes":1048576,"timeout_ms":1},"effects":{"class":"read_only","idempotency_key":null},"retry":{"max_attempts":1,"backoff_ms":0},"cancel":{"mode":"cooperative","grace_ms":0},"evidence":{"required":false,"media_type":"x"}}]}'
+        with self.assertRaises(FEXError) as caught:
+            validate(raw, self.profiles)
+        self.assertEqual(caught.exception.code, "E_UTF8")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
