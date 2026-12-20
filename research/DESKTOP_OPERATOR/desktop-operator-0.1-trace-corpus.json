@@ -1124,6 +1124,90 @@
       "expected_violations": [
         "E_SUPERVISOR_WORKER_MISMATCH"
       ]
+    },
+    {
+      "id": "DO-032",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 805,
+          "reservation_id": "res-a1",
+          "event_id": "e1",
+          "sequence": 2
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1",
+          "fencing_token": 805,
+          "event_id": "e2",
+          "sequence": 1
+        }
+      ],
+      "expected_violations": [
+        "E_EVENT_SEQUENCE_ORDER"
+      ]
+    },
+    {
+      "id": "DO-033",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 806,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 806,
+          "request_id": "r1",
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "worker_started",
+          "attempt_id": "a1",
+          "fencing_token": 806,
+          "supervisor_id": "supervisor-test",
+          "worker_identity": "worker-A"
+        },
+        {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "fencing_token": 806,
+          "confirmed": true,
+          "supervisor_id": "supervisor-other",
+          "worker_identity": "worker-A",
+          "evidence_ref": "supervisor://other"
+        }
+      ],
+      "expected_violations": [
+        "E_SUPERVISOR_WORKER_MISMATCH"
+      ]
+    },
+    {
+      "id": "DO-034",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 807,
+          "reservation_id": "res-a1",
+          "event_id": "e1",
+          "sequence": 1
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1",
+          "fencing_token": 807
+        }
+      ],
+      "expected_violations": [
+        "E_INVALID_EVENT_ENVELOPE"
+      ]
     }
   ]
 }
