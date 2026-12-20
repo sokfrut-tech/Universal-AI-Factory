@@ -147,3 +147,11 @@ Sources:
 - Added dedicated unit tests for stale-token dispatch and reservation-ID mismatch.
 - Scope remains trace-level: no claim of global token monotonicity, trusted issuance, cryptographic authenticity, or atomic enforcement by a real resource store.
 - This change is research-only; no production coordinator/ledger/store or database schema modified.
+
+
+## Admission-state hardening — follow-up
+
+- Further adversarial review found two transition gaps: events could be processed before any valid admission, and an unsafe new-attempt admission was flagged but still activated the new attempt.
+- The checker now rejects pre-admission events and keeps the old attempt current when a new attempt arrives before reconciliation/quiescence. Events for the rejected new attempt are stale and cannot dispatch.
+- Added DO-026 and DO-027 plus corresponding unit tests.
+- This closes trace-state sequencing gaps only; actual coordinator enforcement remains unimplemented and requires integration testing.
