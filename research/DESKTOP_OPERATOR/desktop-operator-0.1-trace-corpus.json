@@ -153,6 +153,11 @@
           "attempt_id": "a1"
         },
         {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "confirmed": true
+        },
+        {
           "kind": "retry_dispatched",
           "attempt_id": "a1"
         }
@@ -469,6 +474,31 @@
       ],
       "expected_violations": [
         "E_NEW_ATTEMPT_BEFORE_RECONCILIATION"
+      ]
+    },
+    {
+      "id": "DO-023",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "retry_dispatched",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_UNSAFE_RETRY"
       ]
     }
   ]
