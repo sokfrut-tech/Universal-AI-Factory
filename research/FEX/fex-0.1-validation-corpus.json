@@ -573,6 +573,50 @@
           }
         ]
       }
+    },
+    {
+      "id": "non-idempotent-with-idempotency-key",
+      "expect": "reject",
+      "error": "E_EFFECT_KEY_INVALID",
+      "reason": "A caller-provided key does not turn a non-idempotent operation into an idempotent one; v0.1 forbids misleading keys on non-idempotent/unknown effects.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "non_idempotent"
+        },
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/idempotency_key",
+          "value": "caller-key"
+        }
+      ]
+    },
+    {
+      "id": "terminate-after-grace-with-zero-grace",
+      "expect": "reject",
+      "error": "E_CANCEL_POLICY",
+      "reason": "terminate_after_grace requires a positive grace_ms value.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/cancel/mode",
+          "value": "terminate_after_grace"
+        }
+      ]
+    },
+    {
+      "id": "cooperative-with-positive-grace",
+      "expect": "reject",
+      "error": "E_CANCEL_POLICY",
+      "reason": "grace_ms is meaningful only with terminate_after_grace in v0.1.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/cancel/grace_ms",
+          "value": 100
+        }
+      ]
     }
   ],
   "fixture_semantics": "Each negative case starts from the valid document. replace/add mutations use JSON Pointer. generate mutations are harness directives: clone_array_item builds an array with total_count copies of the source item; nested_object builds a nested object at the requested depth; utf8_string builds one UTF-8 string with the requested byte length; array builds an array with the requested count. raw_input supplies parser-level bytes. Fixture directives are never passed to the validator."
