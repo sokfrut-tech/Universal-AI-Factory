@@ -1071,7 +1071,7 @@
         "task-ir",
         "cross-platform"
       ],
-      "description": "Qualitative primary-documentation comparison of Rust, Zig, Nim, C3, Hare, Odin, V and Go. No binary/RSS measurements. Recommends no big-bang rewrite: keep Python optional and prototype a native core with stable ABI. Proposes FEX, a constrained declarative task IR rather than a new general-purpose language. Next: same-workload Rust/Zig/Python baseline with deploy bundle, binary, RSS/PSS, startup, p95, build cache and parity metrics. Added FEX v0.1 spec and JSON Schema as a research prototype: declarative DAG and allowlisted capability names, no embedded arbitrary code. Structural schema only; semantic validation and fuzzing remain pending. FEX follow-up adds semantic validation contract, 18-case differential corpus (1 accept/17 reject, with mutation recipes), and Python/Rust/Zig benchmark protocol. JSON parse integrity checked; no actual validator/fuzzer/benchmark run. Canonical encoding remains open.",
+      "description": "Qualitative primary-documentation comparison of Rust, Zig, Nim, C3, Hare, Odin, V and Go. No binary/RSS measurements. Recommends no big-bang rewrite: keep Python optional and prototype a native core with stable ABI. Proposes FEX, a constrained declarative task IR rather than a new general-purpose language. Next: same-workload Rust/Zig/Python baseline with deploy bundle, binary, RSS/PSS, startup, p95, build cache and parity metrics. Added FEX v0.1 spec and JSON Schema as a research prototype: declarative DAG and allowlisted capability names, no embedded arbitrary code. Structural schema only; semantic validation and fuzzing remain pending. FEX follow-up adds semantic validation contract, 18-case differential corpus (1 accept/17 reject, with mutation recipes), and Python/Rust/Zig benchmark protocol. JSON parse integrity checked; no actual validator/fuzzer/benchmark run. Canonical encoding remains open. Added canonical encoding comparison: JCS RFC 8785 vs deterministic CBOR RFC 8949 vs Protobuf deterministic serialization; JCS provisional hash candidate, CBOR optional wire candidate; no adoption.",
       "created_at": "2026-12-20T15:40:00+03:00",
       "updated_at": "2026-12-20T15:40:00+03:00",
       "created_by_agent": "GPT-6",
@@ -1094,7 +1094,8 @@
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1fa2ba30a78cb4dbbdce4e51128611085845cf75",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/13ae2c63ee9f85a4c2a273c9ee9dacb36e540f19",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/5020c94592adbac71fda82629bb96f844ee8bc85",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/42a77d881ab451b5535a305cafd62d8029c5ff0d"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/42a77d881ab451b5535a305cafd62d8029c5ff0d",
+        "research/FEX/FEX_CANONICAL_ENCODING_OPTIONS_0.1.md"
       ],
       "tags": [
         "research-only",
