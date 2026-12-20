@@ -592,7 +592,7 @@
       "license": null,
       "provenance": "Primary official language documentation reviewed 2026-12-20. Claims are qualitative and not benchmarked; report separates documentation facts from project hypotheses.",
       "adoption_status": "under-review",
-      "verification_status": "RESEARCH_ONLY",
+      "verification_status": "REPORTED",
       "evidence": [
         "research/UNHOBBLEX/COMPACT_SYSTEMS_LANGUAGE_EVALUATION_2026-12-20.md",
         "UPKB/JOURNAL/global/2026-12-20-compact-systems-language-research.md",
