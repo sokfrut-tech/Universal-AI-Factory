@@ -11,7 +11,8 @@
     "max_input_array_items": 4096,
     "max_string_utf8_bytes": 65536,
     "max_total_input_bytes": 524288,
-    "max_profile_operations": 1024
+    "max_profile_operations": 1024,
+    "max_json_depth": 64
   },
   "capability_profiles": {
     "factory-readonly-v1": {
