@@ -44,6 +44,11 @@ class LexerTests(unittest.TestCase):
             tokenize("a b", max_tokens=1)
         self.assertEqual(ctx.exception.code, "AIFL_LEX_TOKEN_LIMIT")
 
+    def test_utf8_bom_rejected(self):
+        with self.assertRaises(LexError) as ctx:
+            tokenize("\\ufeffaifl 0.1 Plan {}")
+        self.assertEqual(ctx.exception.code, "AIFL_LEX_BOM")
+
     def test_non_ascii_identifier_rejected(self):
         with self.assertRaises(LexError) as ctx:
             tokenize("café")
