@@ -38,11 +38,11 @@ class TraceConformanceTests(unittest.TestCase):
                             ("approval_valid", "E_INVALID_APPROVAL")):
             event = dict(base, target_unique=True, in_scope=True, approval_valid=True)
             event.pop(field)
-            self.assertEqual(evaluate_trace([{"kind": "admitted", "attempt_id": "a1"}, event]), [code])
+            self.assertEqual(evaluate_trace([{"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"}, event]), [code])
 
     def test_success_requires_dispatch_before_verifier(self):
         trace = [
-            {"kind": "admitted", "attempt_id": "a1"},
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"},
             {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301},
             {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
@@ -50,12 +50,12 @@ class TraceConformanceTests(unittest.TestCase):
 
     def test_valid_dispatch_then_verifier_can_succeed(self):
         trace = [
-            {"kind": "admitted", "attempt_id": "a1"},
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"},
             {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 301, "request_id": "r1",
              "idempotency_class": "read_only", "target_unique": True,
              "in_scope": True, "approval_valid": True},
-            {"kind": "verifier_postcondition_passed", "attempt_id": "a1"},
-            {"kind": "task_succeeded", "attempt_id": "a1"},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301},
+            {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
         self.assertEqual(evaluate_trace(trace), [])
 
@@ -99,7 +99,7 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertEqual(evaluate_trace(trace), ["E_RESERVATION_ID_MISMATCH"])
 
     def test_success_needs_verifier(self):
-        trace = [{"kind": "admitted", "attempt_id": "a1"}, {"kind": "task_succeeded", "attempt_id": "a1"}]
+        trace = [{"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"}, {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301}]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
 
 if __name__ == "__main__":
