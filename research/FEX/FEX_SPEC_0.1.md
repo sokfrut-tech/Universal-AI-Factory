@@ -35,7 +35,7 @@ Each task contains:
 
 ## Safety and determinism invariants
 
-1. Unknown fields are rejected at every level.
+1. Unknown FEX envelope/task/control fields are rejected. The `inputs` object is validated against the selected capability's trusted input schema; the generic FEX schema does not invent a universal input-field vocabulary.
 2. Unknown operations/capabilities are rejected before execution.
 3. No shell command, import, eval, reflection, dynamic library path, URL, or arbitrary filesystem path is executable merely because it appears in the document.
 4. Dependencies must exist; cycles and duplicate task IDs are rejected.
