@@ -92,6 +92,18 @@ class FEXReferenceCorpusTests(unittest.TestCase):
                         validate(raw, self.profiles)
                     self.assertEqual(caught.exception.code, case["error"])
 
+    def test_shared_parser_fixtures_match_expected_acceptance(self):
+        fixtures = json.loads((ROOT / "rust-parser-conformance" / "parser-cases.json").read_text(encoding="utf-8"))
+        from fex_reference import parse_document
+        for case in fixtures["cases"]:
+            with self.subTest(case=case["id"]):
+                raw = bytes.fromhex(case["hex"]) if "hex" in case else case["raw"].encode("utf-8")
+                if case["accept"]:
+                    parse_document(raw)
+                else:
+                    with self.assertRaises(FEXError):
+                        parse_document(raw)
+
     def test_duplicate_keys_are_rejected_before_document_validation(self):
         with self.assertRaises(FEXError) as caught:
             parse_document(b'{"x":1,"x":2}')
