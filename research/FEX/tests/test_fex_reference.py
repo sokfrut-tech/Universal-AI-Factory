@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 import unittest
 import sys
 from pathlib import Path
@@ -83,9 +84,9 @@ class FEXReferenceCorpusTests(unittest.TestCase):
     def test_all_corpus_cases(self):
         for case in CORPUS["cases"]:
             with self.subTest(case=case["id"]):
-                raw = _materialize(case, self.base)
+                raw = _materialize(case, case.get("document", self.base))
                 if case["expect"] == "accept":
-                    self.assertEqual(validate(raw, self.profiles), ["hash", "validate", "finalize"])
+                    self.assertEqual(validate(raw, self.profiles), case.get("expected_order", ["hash", "validate", "finalize"]))
                 else:
                     with self.assertRaises(FEXError) as caught:
                         validate(raw, self.profiles)
@@ -106,9 +107,40 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             parse_document(b" " * (CORPUS["limits"]["max_document_bytes"] + 1))
         self.assertEqual(caught.exception.code, "E_DOCUMENT_LIMIT")
 
+
+    def test_reference_limits_match_corpus(self):
+        from fex_reference import LIMITS
+        self.assertEqual(LIMITS, CORPUS["limits"])
+
+    def test_generated_dags_preserve_dependency_order_and_are_deterministic(self):
+        rng = random.Random(20261220)
+        tasks = []
+        for i in range(24):
+            task_id = f"t{i:02d}"
+            deps = [f"t{j:02d}" for j in range(i) if rng.random() < 0.18]
+            tasks.append({
+                "id": task_id, "op": "artifact.hash.v1", "depends_on": deps,
+                "inputs": {"artifact_ref": f"artifact://{task_id}"},
+                "resources": {"cpu_millis": 10, "memory_bytes": 1048576, "timeout_ms": 1000},
+                "effects": {"class": "read_only", "idempotency_key": None},
+                "retry": {"max_attempts": 1, "backoff_ms": 0},
+                "cancel": {"mode": "cooperative", "grace_ms": 0},
+                "evidence": {"required": False, "media_type": "application/octet-stream"},
+            })
+        doc = {"fex_version": "0.1", "plan_id": "generated-dag-001",
+               "capability_profile": "factory-readonly-v1", "tasks": list(reversed(tasks))}
+        raw = json.dumps(doc, separators=(",", ":"))
+        order = validate(raw, self.profiles)
+        self.assertEqual(order, validate(raw, self.profiles))
+        positions = {task_id: index for index, task_id in enumerate(order)}
+        for task in tasks:
+            for dep in task["depends_on"]:
+                self.assertLess(positions[dep], positions[task["id"]])
+
     def test_topological_order_is_lexicographically_stable(self):
-        raw = json.dumps(self.base, separators=(",", ":"))
-        self.assertEqual(validate(raw, self.profiles), ["hash", "validate", "finalize"])
+        order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
+        raw = json.dumps(order_case["document"], separators=(",", ":"))
+        self.assertEqual(validate(raw, self.profiles), ["alpha", "middle", "zeta"])
 
 
 if __name__ == "__main__":
