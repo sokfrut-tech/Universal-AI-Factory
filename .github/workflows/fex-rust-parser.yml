@@ -26,7 +26,9 @@ jobs:
           cargo --version
       - name: Check formatting
         run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
-      - name: Run strict JSON parser conformance tests
+      - name: Stage semantic corpus inside Rust package root
+        run: cp research/FEX/fex-0.1-validation-corpus.json research/FEX/rust-parser-conformance/fex-0.1-validation-corpus.json
+      - name: Run strict parser and semantic conformance tests
         run: cargo test --locked --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
 
   zig-parser:
