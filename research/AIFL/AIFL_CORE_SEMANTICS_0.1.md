@@ -25,7 +25,7 @@ Strings are Unicode scalar sequences encoded as UTF-8 at interchange boundaries.
 
 ## 3. Expressions and evaluation
 
-Core expressions: literals; variable references; immutable record construction and field selection; tagged variant construction and exhaustive match; pure function application; bounded map, fold, and filter over finite lists; let binding; explicit Result propagation / match.
+Core expression ideas include literals; variable references; immutable record construction and field selection; tagged variant construction and exhaustive match; pure function application; let binding; and explicit Result propagation / match. Bounded map, fold and filter are deferred features, not part of the first parser/compiler slice until their syntax, maximum-length propagation, fuel accounting and error semantics are specified.
 
 Evaluation is strict, left-to-right, call-by-value. Function arguments are evaluated in source order. Record fields are evaluated in declared source order. Map/fold traversal preserves list order. Map/set iteration order is never implicit.
 
@@ -57,7 +57,7 @@ Effectful task execution is not evaluated as an ordinary expression. It emits a 
 
 A plan consists of declared inputs with types and bounds; pure definitions; task declarations with unique stable IDs; explicit dependencies; typed output references; resource budgets; and evidence obligations.
 
-The graph is finite and acyclic. A task may consume only declared plan inputs or outputs of transitive predecessors. Forward references may be accepted by the parser, but semantic resolution must complete before lowering. Cycles, missing references, duplicate IDs and ambiguous names are errors.
+The graph is finite and acyclic. A task may consume only declared plan inputs or typed outputs of transitive predecessors. The current surface grammar does not yet define an unambiguous task-output reference or binding syntax, and FEX 0.1 has no typed binding representation. Accordingly, task-output references are reserved semantics only: the first AIFL-to-FEX 0.1 compiler slice rejects them with AIFL_LOWER_UNREPRESENTABLE. Do not encode them as string values, magic keys or dependency-order conventions. Forward references may be accepted by a future parser once the syntax and target IR are specified, but semantic resolution must complete before lowering. Cycles, missing references, duplicate IDs and ambiguous names are errors.
 
 The semantic order is a deterministic topological order: among currently ready nodes choose the lexicographically smallest UTF-8 byte sequence of task ID. This is a stable serialization rule, not a scheduling fairness policy. Runtime scheduling may choose another order only among independent ready tasks and must preserve observable effect dependencies.
 
@@ -71,7 +71,7 @@ A verified type is a typed reference to an authoritative verification record; it
 
 ## 8. Resource semantics
 
-Each task declares finite upper bounds for CPU time, wall-clock timeout, memory, input bytes, output bytes, collection sizes and evaluation fuel.
+Each task declares finite upper bounds for CPU time, wall-clock timeout, memory, input bytes, output bytes, collection sizes and evaluation fuel. FEX 0.1 directly carries CPU time, timeout and memory bounds only. Input/output byte ceilings may be omitted from FEX only when an immutable trusted capability descriptor enforces an equal-or-stricter limit; otherwise lowering rejects. Evaluation fuel is a compiler/evaluator guard and must not be presented as an FEX task budget. If the task's correctness depends on runtime fuel enforcement unavailable in the target IR, lowering rejects.
 
 All arithmetic in bound calculations is checked for overflow. Missing bounds are rejected for effectful tasks. Host ceilings can be stricter than source bounds and always win. Timeout does not prove process termination; task state remains unresolved until the supervisor confirms termination or recovery policy reaches a terminal uncertain state.
 
@@ -111,3 +111,19 @@ Language, compiler, FEX IR, capability profile, operation implementation and ver
 Not specified in 0.1: canonical source format and Unicode normalization policy; exact surface syntax; type inference; modules/imports; user-defined recursive functions; general loops; macros/metaprogramming; proof assistant integration; signed profile wire format; streaming tasks and unbounded data; binary encoding.
 
 These remain research questions, not implied features.
+
+
+## 14. First-slice support boundary
+
+The compiler-slice profile and surface grammar define the supported subset; this broader semantics proposal must not be read as a claim that every described value/operator is currently expressible or lowerable.
+
+For the first compiler slice:
+- supported candidate expressions are literals, names, immutable records/lists, named calls, field access, let bindings and closed Option/Result matches;
+- `map`, `fold`, `filter`, loops, recursion, lambdas, imports, macros and user-defined variants are deferred;
+- signed integer literals are permitted, but general unary arithmetic is not; `-0` is rejected;
+- task-output binding is not representable in FEX 0.1 and must fail closed;
+- FEX 0.1 lowering must preserve CPU, wall-time and memory ceilings and may not silently discard input/output byte or fuel constraints;
+- cancellation mode `manual_only` is a distinct value and must never be rewritten as a stronger termination promise;
+- compiler-known constructors are closed; unknown constructors are rejected.
+
+This is a research support boundary, not a production language guarantee. AIFL 0.1 remains provisional until exact grammar, AST, diagnostic, corpus and cross-language parity tests agree.
