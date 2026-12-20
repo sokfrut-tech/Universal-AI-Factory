@@ -293,6 +293,25 @@ The Cloth source documents an actual ordering failure: several cloth tasks appen
 
 Do not parallelize a pipeline stage until its reads, writes, side effects and ordering requirements are enumerated.
 
+### 3.18 Adaptive cost model: estimate, gate, probe, measure, and fall back
+
+Primary sources:
+- [loader/par.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c)
+- [loader/par_280.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_280.c)
+- [loader/par_cloth.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c)
+
+The 2.8.3 fluid path uses a per-fluid/per-cell cost history with a short validity window (40 calls). It predicts packet cost from the previous measured cell cost, scales cautiously when particle count changes (bounded 0.5x–2x), and falls back to a global average-per-particle estimate when the history is absent/stale. It learns from serial calls too, so a workload initially classified as small can become eligible for parallel execution later. If predicted total work is below `g_min_us`, it runs the original serial path and measures that run. Otherwise it builds tasks whose predicted duration is about half a thread's fair share, but not below a configurable target floor; packet splitting is bounded by a max piece count and clone cap. If the clone cap would be exceeded, it relaxes the target (multiplies by 1.5) and replans rather than allocating unbounded tasks. A pool-busy condition falls back to serial.
+
+The 2.8.0/2.8.1 path estimates time from a per-object cost model, sizes pieces by a time target (about one quarter of fair per-thread share, at least 100 microseconds), caps pieces per definition, and uses an EMA (70% previous estimate / 30% new measured cost). It separately reports original-stage queue construction and parallel collision time.
+
+The Cloth model is more advanced and importantly opt-in: `g_model_mode` defaults to 0 (legacy); modes 1 and 2 enable per-scene and per-cloth learning. In model mode it keeps per-phase efficiency for helper counts, initially sweeps a bounded candidate set, periodically re-sweeps, and probes the current best ±1. The score is measured wall time per work unit and smoothed with an EMA (85% old / 15% new); a candidate replaces the current best only when it is more than 3% better. Per-cloth/per-phase cost estimates have a 40-step freshness window. The actual number of workers that joined is used for measurement, not merely the requested count. The helper cap is also bounded by task count and pool capacity.
+
+**Key distinction:** the model does not simply maximize thread count. It learns where the phase stops scaling (e.g. allocator contention), can settle on fewer helpers, and can record the scene-thread-only path as a candidate. The code comments say the more complex model remains opt-in until representative workloads establish a gain.
+
+**Factory transfer:** define a scheduler policy with five explicit stages: (1) cheap initial estimate, (2) minimum-work gate, (3) bounded chunk plan, (4) measured outcome including queue/wait/slowest-task overhead, (5) periodic controlled probe with hysteresis. Keep independent models per workload class/phase, not one global model. Always retain serial/async fallback and cap both task count and memory. Do not copy UnhobbleX's numerical thresholds: its microsecond values are specific to its Windows PhysX call paths and must be learned from Factory's own measurements.
+
+**Factory experiment proposal:** for three read-only federated adapters, compare sequential execution with bounded fan-out at concurrency 1/2/3 and, only if justified, a process-based CPU path. Measure p50/p95 wall latency, total CPU time, memory, queue/wait overhead, exact ordered result parity, ACL parity and error parity. Use paired repeated runs on the same query corpus. Select a higher concurrency only if it beats the lower setting by a predeclared practical margin and does not regress correctness or resource limits. Keep sequential output authoritative until the experiment is independently verified.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -307,7 +326,8 @@ The following are source-level concerns to test, not reproduced runtime defects:
 8. The release builder's shared `run()` helper invokes build and check subprocesses without a timeout. This is a static reliability caveat: a stuck tool can stall packaging indefinitely. The public source tests shown do not demonstrate a hang, so this is not a reproduced defect.
 9. The independent playground WorkerPool has no callback exception transport/cancellation contract; callbacks must be non-throwing or exceptions need a wrapper at the call site. This is a static API limitation, not a reproduced crash.
 10. The Cloth recorder's bounded overflow tail is forwarded under a critical section in arrival order, not the normal deterministic task order; overflow is counted and logged. Treat overflow as a degraded mode and test it explicitly before adopting the pattern.
-11. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
+11. The Cloth helper-count learning model is present but defaults to legacy mode (`g_model_mode=0`); source inspection does not establish that its experimental modes are enabled in normal releases or broadly validated.
+12. The profiler and native hooks rely on version-specific layouts, offsets and call conventions. They are not general-purpose instrumentation techniques.
 
 These caveats reinforce why the Factory should reimplement the safe abstractions rather than copy implementation details.
 
