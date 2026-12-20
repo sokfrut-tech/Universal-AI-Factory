@@ -105,7 +105,7 @@ class ParserTests(unittest.TestCase):
 
 
     def test_all_concrete_language_corpus_sources_are_syntactically_classified(self):
-        corpus_path = Path(__file__).resolve().parents[1] / "aifl-0.1-conformance-corpus.json"
+        corpus_path = Path(__file__).resolve().parents[2] / "aifl-0.1-conformance-corpus.json"
         corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
         expected_lexical = {"non-ascii-identifier"}
         expected_parse = {"integer-leading-zero", "negative-zero"}
