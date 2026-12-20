@@ -158,3 +158,8 @@ Local test command: `python -m unittest -v test_coordinator_simulator.py` from t
 Explicit limitations: one task per project per scheduler tick (possible underutilization for a single active project); abstract CPU service units; hard memory reservation rather than RSS measurement; global queue hard limit without global watermarks; no GPU/disk/network model; no real process supervision, heartbeat transport, durable lease storage, coordinator restart, cancellation protocol, distributed concurrency or deadline/aging policy. Expired attempts retain resource reservations until termination is confirmed. No application executor code or dependencies were changed.
 
 Report section 3.22 and UPKB indexes were updated. The next research slice is weighted service-share and maximum-starvation measurement, bounded multi-task DRR visits, global watermarks, cancellation/crash-restart, and resource-release/late-worker races.
+
+
+## Validation correction — Research Index source enum
+
+Latest-head UPKB validation run `50613628189` failed at `Validate UPKB indexes and schemas` before downstream context-packet and contract tests. Exact errors: four newly appended UnhobbleX research source entries used unsupported `technical_documentation` values. Corrected source types: DRR papers → `paper`; Airflow and Kubernetes docs → `official_documentation`. Research Index correction commit: `22a0906f4a24cc7189c6c9b3f1418d11b099e5b6`. Report records this failure and correction. A fresh workflow run for the corrected latest head has not yet been returned; CI remains unverified, not green.
