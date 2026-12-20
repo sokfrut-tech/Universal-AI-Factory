@@ -29,7 +29,7 @@ jobs:
         run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
       - name: Run local Ollama worker mock-transport contracts
         run: python -m unittest discover -s workers/local_ollama_worker -p "test_*.py" -v
-      - name: Compile and run exact AIFL lexer tests
+      - name: Compile and run exact AIFL lexer and parser tests
         env:
           PYTHONPATH: research/AIFL/prototype/python
         run: |
