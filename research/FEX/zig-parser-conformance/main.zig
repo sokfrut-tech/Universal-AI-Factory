@@ -56,7 +56,7 @@ fn fixtureString(object: std.json.Value, key: []const u8) ?[]const u8 {
 
 test "shared Rust and Python parser fixtures" {
     const allocator = std.testing.allocator;
-    const fixture_bytes = @embedFile("../rust-parser-conformance/parser-cases.json");
+    const fixture_bytes = @embedFile("parser-cases.json");
     var fixtures = try std.json.parseFromSlice(std.json.Value, allocator, fixture_bytes, .{
         .duplicate_field_behavior = .@"error",
     });
