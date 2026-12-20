@@ -20,7 +20,29 @@
       ],
       "max_cpu_millis": 1000,
       "max_memory_bytes": 67108864,
-      "max_timeout_ms": 30000
+      "max_timeout_ms": 30000,
+      "operations": {
+        "artifact.hash.v1": {
+          "effect_class": "read_only",
+          "required_inputs": [
+            "artifact_ref"
+          ],
+          "input_types": {
+            "artifact_ref": "string"
+          },
+          "additional_inputs": false
+        },
+        "evidence.validate.v1": {
+          "effect_class": "read_only",
+          "required_inputs": [
+            "hash_task"
+          ],
+          "input_types": {
+            "hash_task": "string"
+          },
+          "additional_inputs": false
+        }
+      }
     }
   },
   "cases": [
@@ -92,6 +114,37 @@
               "required": true,
               "media_type": "application/vnd.factory.validation"
             }
+          },
+          {
+            "id": "finalize",
+            "op": "evidence.validate.v1",
+            "depends_on": [
+              "validate"
+            ],
+            "inputs": {
+              "hash_task": "validate"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 100
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
           }
         ]
       }
@@ -141,13 +194,13 @@
       "id": "multi-node-cycle",
       "expect": "reject",
       "error": "E_GRAPH_CYCLE",
-      "reason": "Cycle detection must reject A→B→C→A.",
+      "reason": "Cycle detection must reject the three-node cycle hash -> validate -> finalize -> hash.",
       "mutations": [
         {
           "op": "replace",
           "path": "/tasks/0/depends_on",
           "value": [
-            "validate"
+            "finalize"
           ]
         }
       ]
@@ -229,18 +282,11 @@
       "reason": "Nested inputs deeper than 16 levels are rejected before execution.",
       "mutations": [
         {
-          "op": "replace",
+          "op": "generate",
           "path": "/tasks/0/inputs",
-          "value": {
-            "nested": {
-              "nested": {
-                "nested": "..."
-              }
-            },
-            "$fixture_generator": {
-              "kind": "nested_object",
-              "depth": 17
-            }
+          "generator": {
+            "kind": "nested_object",
+            "depth": 17
           }
         }
       ]
@@ -252,13 +298,11 @@
       "reason": "Aggregate input data above 512 KiB is rejected.",
       "mutations": [
         {
-          "op": "replace",
+          "op": "generate",
           "path": "/tasks/0/inputs",
-          "value": {
-            "$fixture_generator": {
-              "kind": "utf8_string",
-              "bytes": 524289
-            }
+          "generator": {
+            "kind": "utf8_string",
+            "utf8_bytes": 524289
           }
         }
       ]
@@ -325,11 +369,12 @@
       "reason": "More than 4096 tasks are rejected.",
       "mutations": [
         {
-          "op": "add",
-          "path": "/tasks/0/$fixture_generator",
-          "value": {
-            "kind": "duplicate_tasks",
-            "count": 4097
+          "op": "generate",
+          "path": "/tasks",
+          "generator": {
+            "kind": "clone_array_item",
+            "source_index": 0,
+            "total_count": 4097
           }
         }
       ]
@@ -345,7 +390,81 @@
           "value": "{\"fex_version\":\"0.1\",\"fex_version\":\"0.1\"}"
         }
       ]
+    },
+    {
+      "id": "float_input_number",
+      "expect": "reject",
+      "error": "E_INPUT_NUMBER",
+      "reason": "v0.1 input values use integers only; decimal quantities must be capability-defined strings.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/inputs",
+          "value": {
+            "amount": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "input_array_limit",
+      "expect": "reject",
+      "error": "E_INPUT_LIMIT",
+      "reason": "An input array may contain at most 4096 elements.",
+      "mutations": [
+        {
+          "op": "generate",
+          "path": "/tasks/0/inputs",
+          "generator": {
+            "kind": "array",
+            "count": 4097
+          }
+        }
+      ]
+    },
+    {
+      "id": "capability_effect_mismatch",
+      "expect": "reject",
+      "error": "E_EFFECT_CLASS_MISMATCH",
+      "reason": "The plan cannot downgrade or reclassify the effect class declared by the trusted capability descriptor.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "idempotent"
+        }
+      ]
+    },
+    {
+      "id": "idempotent_retry_without_key",
+      "expect": "reject",
+      "error": "E_IDEMPOTENCY_KEY_REQUIRED",
+      "reason": "An idempotent capability retried more than once must have a non-empty deduplication key.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "idempotent"
+        },
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/max_attempts",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "duplicate_json_object_key_nested",
+      "expect": "reject",
+      "error": "E_DUPLICATE_JSON_KEY",
+      "reason": "Duplicate keys are rejected at every JSON object depth.",
+      "mutations": [
+        {
+          "op": "raw_input",
+          "value": "{\"fex_version\":\"0.1\",\"fex_version\":\"0.1\"}"
+        }
+      ]
     }
   ],
-  "fixture_semantics": "Each negative case is derived from the valid case by applying its ordered JSON Pointer mutations. $fixture_generator is a harness directive, not part of FEX; raw_input supplies parser-level bytes. Canonical encoding is not yet selected; this fixture tests duplicate-key rejection only. A test harness must materialize generated values before validation and must not pass fixture directives to the validator."
+  "fixture_semantics": "Each negative case starts from the valid document. replace/add mutations use JSON Pointer. generate mutations are harness directives: clone_array_item builds an array with total_count copies of the source item; nested_object builds a nested object at the requested depth; utf8_string builds one UTF-8 string with the requested byte length; array builds an array with the requested count. raw_input supplies parser-level bytes. Fixture directives are never passed to the validator."
 }
