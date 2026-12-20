@@ -137,7 +137,7 @@ The lowerer accepts only a fully validated typed IR and an explicit FEX target v
 - Independent FEX validation is mandatory after lowering.
 
 
-## 8. Phase ownership and lexer-to-diagnostic mapping
+## 8A. Phase ownership and lexer-to-diagnostic mapping
 
 Lexical failures retain the exact `AIFL_LEX_*` codes defined by the lexer contract; they must not be renamed to parse errors by a parser wrapper. The parser owns `AIFL_PARSE_*` codes only after a valid token stream exists.
 
