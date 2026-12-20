@@ -177,6 +177,31 @@ The public code also exposes resource-hardening gaps: the collection queue's `re
 
 **Transferable lesson:** when work depends on mutable upstream scratch data, snapshot the minimum required immutable inputs at the exact handoff boundary. Validate that the capture contract matches the original work count. On mismatch or an incomplete split plan, do not parallelize; retain the intact serial path. Resource acquisition and snapshot construction must fail atomically before a batch is published.
 
+### 3.12 Adaptive budget for non-critical work
+
+Primary implementation: [loader/par_bl2_live.c](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c).
+
+The live Borderlands 2 bridge contains a frame-budget controller for cosmetic particle emissions, explicitly not for gameplay physics. It smooths frame-time observations with an exponential response (`alpha = 1 - exp(-dt / 0.4)`). When the smoothed frame time exceeds 20 ms, it reduces the emission multiplier exponentially, down to a floor of 1x. When frame time stays below 18 ms, it waits two seconds and then recovers the multiplier gradually toward 16x. Between the two thresholds, recovery is reset; invalid timing samples do not increase the budget.
+
+The bridge also enforces one owner for Mode 3: it yields to an installed Python bridge and disables itself while a Python test scene owns the control block. Native test scenes use their own explicit ownership path. This avoids two independent controllers mutating the same runtime state.
+
+**Transferable lesson:** separate critical work from optional work, use smoothed load signals and hysteresis to avoid oscillation, reduce optional work faster than it is restored, and establish a single owner for mutable control state. This is potentially useful for non-critical background work in Jarvis / Android UI or infotainment overlays, but it is not a justification to shed evidence validation, user commands, voice interaction, simulation correctness, or other critical work. The numeric thresholds are game-specific and must not be copied as device defaults.
+
+### 3.13 Reproducible release and privacy boundary
+
+Primary sources: [DEVELOPMENT.md](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md), [release/source-files.txt](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/source-files.txt), [tools/release.py](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py), [scripts/test_release.py](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release.py), [scripts/test_release_privacy.py](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/scripts/test_release_privacy.py), [release/run_checks.ps1](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/run_checks.ps1).
+
+The release contract is unusually explicit:
+
+- `release/source-files.txt` is a path-by-path allowlist, not a glob. The guide says the public export contains exactly two Markdown guides and excludes private research notes, historical audits and raw measurements.
+- The release builder freezes and hashes the selected source bytes, builds from a fresh copy, derives embedded-resource expectations from the build command, extracts and hashes those resources without executing the panel, and compares them with their source inputs.
+- It records release identity using the requested version, aggregate source fingerprint and executable hash. A source build alone is not treated as proof of the final package.
+- The pipeline avoids exposing the final upload directory until required steps pass. The synthetic tests cover path traversal, absolute paths, case collisions, missing inputs, frozen-snapshot behavior, unexpected docs, archive contents, embedded executables/scripts and privacy failures.
+- Privacy tests include synthetic tokens, private keys, personal paths, archive contents and compressed content. The guide explicitly warns that these checks cannot prove the absence of arbitrary unknown secrets.
+- The documented Windows checks use synthetic game paths / mode-switch behavior and state that no game files are modified. The guide also warns against unrestricted test discovery in the larger private checkout because some legacy scripts may require proprietary runtimes or perform integration work at import time.
+
+**Transferable lesson:** Factory release and evidence-export workflows should use explicit path allowlists, content-frozen snapshots, source and artifact hashes, archive inspection, privacy scans on the actual staged output, and a final upload gate. Synthetic contract tests, local builds and real runtime acceptance should be reported as different evidence levels. Do not copy UnhobbleX's two-document publication policy; copy the auditable boundary and tailor the allowlist to each Factory product.
+
 ## 4. Static-review caveats in the inspected source
 
 The following are source-level concerns to test, not reproduced runtime defects:
@@ -334,6 +359,9 @@ All source links below are pinned to public snapshot `f2f243af942ccedb8e16d4abae
 - [Self-verifying, self-disabling query cache](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h)
 - [Exact helper replacements with CPU-feature fallback](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_273.c)
 - [Loader attach/detach and process-lifetime boundary](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/physx_loader.c)
+- [Live cosmetic frame-budget controller and bridge ownership](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bl2_live.c)
+- [Explicit release source allowlist](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/release/source-files.txt)
+- [Release builder](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/tools/release.py)
 - [Profiler integration](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c)
 - [Benchmark collection](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c)
 - [Independent playground worker pool](https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h)
