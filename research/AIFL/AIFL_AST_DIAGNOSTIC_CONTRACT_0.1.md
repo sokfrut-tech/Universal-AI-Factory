@@ -95,7 +95,6 @@ A fatal decoding or parser-state error may stop later analysis. The compiler mus
 - AIFL_PARSE_INVALID_ESCAPE
 - AIFL_PARSE_INTEGER
 - AIFL_PARSE_DEPTH_LIMIT
-- AIFL_PARSE_DEPTH_LIMIT
 - AIFL_NAME_DUPLICATE
 - AIFL_NAME_UNRESOLVED
 - AIFL_TYPE_MISMATCH
