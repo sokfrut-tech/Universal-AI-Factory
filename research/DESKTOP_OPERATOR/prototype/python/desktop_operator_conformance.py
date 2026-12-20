@@ -38,6 +38,7 @@ def evaluate_trace(
     event_ids: dict[str, dict[str, object]] = {}
     event_sequences: dict[int, str] = {}
     last_sequence = 0
+    envelope_mode: bool | None = None
     bound_supervisor_id: str | None = None
     bound_worker_identity: str | None = None
 
@@ -50,6 +51,11 @@ def evaluate_trace(
         has_event_id = event_id is not None
         has_sequence = sequence is not None
         if has_event_id != has_sequence:
+            violations.append("E_INVALID_EVENT_ENVELOPE")
+            continue
+        if envelope_mode is None:
+            envelope_mode = has_event_id
+        elif envelope_mode != has_event_id:
             violations.append("E_INVALID_EVENT_ENVELOPE")
             continue
         if has_event_id:
