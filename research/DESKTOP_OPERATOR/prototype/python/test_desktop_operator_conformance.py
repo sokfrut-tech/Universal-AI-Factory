@@ -32,7 +32,7 @@ class TraceConformanceTests(unittest.TestCase):
 
     def test_action_dispatch_requires_explicit_target_scope_and_approval(self):
         base = {"kind": "action_dispatched", "attempt_id": "a1", "request_id": "r1",
-                "idempotency_class": "read_only"}
+                "idempotency_class": "read_only", "fencing_token": 301}
         for field, code in (("target_unique", "E_AMBIGUOUS_TARGET"),
                             ("in_scope", "E_OUT_OF_SCOPE_ACTION"),
                             ("approval_valid", "E_INVALID_APPROVAL")):
@@ -58,6 +58,25 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "task_succeeded", "attempt_id": "a1"},
         ]
         self.assertEqual(evaluate_trace(trace), [])
+
+    def test_events_before_admission_are_rejected(self):
+        self.assertEqual(evaluate_trace([{"kind": "task_succeeded", "attempt_id": "a1",
+                                          "fencing_token": 1}]), ["E_EVENT_WITHOUT_ADMISSION"])
+
+    def test_new_attempt_is_not_activated_before_old_attempt_reconciliation(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 501, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 501,
+             "request_id": "r1", "idempotency_class": "non_idempotent",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "admitted", "attempt_id": "a2", "fencing_token": 502, "reservation_id": "res-a2"},
+            {"kind": "action_dispatched", "attempt_id": "a2", "fencing_token": 502,
+             "request_id": "r2", "idempotency_class": "read_only",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+        ]
+        self.assertEqual(evaluate_trace(trace), [
+            "E_NEW_ATTEMPT_BEFORE_RECONCILIATION", "E_STALE_ATTEMPT"
+        ])
 
     def test_stale_fencing_token_cannot_dispatch(self):
         trace = [
