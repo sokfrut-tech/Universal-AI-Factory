@@ -1,0 +1,434 @@
+{
+  "version": "0.1",
+  "status": "research_fixture_only",
+  "cases": [
+    {
+      "id": "DO-001",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "request_id": "r1",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "verifier_postcondition_passed",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": []
+    },
+    {
+      "id": "DO-002",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_SUCCESS_WITHOUT_VERIFIER"
+      ]
+    },
+    {
+      "id": "DO-003",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_acknowledged",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_SUCCESS_WITHOUT_VERIFIER"
+      ]
+    },
+    {
+      "id": "DO-004",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "cancel_requested",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_UNSAFE_RESERVATION_RELEASE"
+      ]
+    },
+    {
+      "id": "DO-005",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "lease_expired",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_UNSAFE_RESERVATION_RELEASE"
+      ]
+    },
+    {
+      "id": "DO-006",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "retry_dispatched",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_UNSAFE_RETRY"
+      ]
+    },
+    {
+      "id": "DO-007",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "retry_dispatched",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": []
+    },
+    {
+      "id": "DO-008",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a2"
+        },
+        {
+          "kind": "response_received",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_STALE_ATTEMPT"
+      ]
+    },
+    {
+      "id": "DO-009",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "request_id": "r1",
+          "idempotency_class": "read_only"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "request_id": "r1",
+          "idempotency_class": "read_only"
+        }
+      ],
+      "expected_violations": [
+        "E_DUPLICATE_REQUEST"
+      ]
+    },
+    {
+      "id": "DO-010",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "user_takeover",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        }
+      ],
+      "expected_violations": [
+        "E_ACTION_AFTER_CANCEL"
+      ]
+    },
+    {
+      "id": "DO-011",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "capability_expanded_by_observation",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_OBSERVATION_CHANGED_CAPABILITY"
+      ]
+    },
+    {
+      "id": "DO-012",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "read_only",
+          "target_unique": false
+        }
+      ],
+      "expected_violations": [
+        "E_AMBIGUOUS_TARGET"
+      ]
+    },
+    {
+      "id": "DO-013",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "out_of_scope_action_dispatched",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_OUT_OF_SCOPE_ACTION"
+      ]
+    },
+    {
+      "id": "DO-014",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "expired_approval_dispatched",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_INVALID_APPROVAL"
+      ]
+    },
+    {
+      "id": "DO-015",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "request_id": "r1",
+          "idempotency_class": "read_only",
+          "approval_valid": false
+        }
+      ],
+      "expected_violations": [
+        "E_INVALID_APPROVAL"
+      ]
+    },
+    {
+      "id": "DO-016",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "confirmed": true
+        },
+        {
+          "kind": "verifier_side_effect_present",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": []
+    },
+    {
+      "id": "DO-017",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_acknowledged",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "verifier_postcondition_failed",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_SUCCESS_WITHOUT_VERIFIER"
+      ]
+    },
+    {
+      "id": "DO-018",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "unknown"
+        },
+        {
+          "kind": "retry_dispatched",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_UNSAFE_RETRY"
+      ]
+    },
+    {
+      "id": "DO-019",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "idempotency_class": "non_idempotent"
+        },
+        {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "confirmed": false
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_UNSAFE_RESERVATION_RELEASE"
+      ]
+    },
+    {
+      "id": "DO-020",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a2"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1"
+        }
+      ],
+      "expected_violations": [
+        "E_STALE_ATTEMPT",
+        "E_UNSAFE_RESERVATION_RELEASE"
+      ]
+    }
+  ]
+}
