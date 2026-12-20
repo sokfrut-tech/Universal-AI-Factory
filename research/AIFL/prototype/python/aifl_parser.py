@@ -545,8 +545,10 @@ class Parser:
                              payload=token.value)
         if self.at("true") or self.at("false") or self.at("none"):
             token = self.take()
+            payload = (token.value == "true") if token.value in {"true", "false"} else None
             return self.make("Pattern", token, token,
-                             pattern_kind=token.value, payload=None)
+                             pattern_kind=("Bool" if token.value in {"true", "false"} else "None"),
+                             payload=payload)
         name = self.identifier()
         if self.accept("("):
             bindings = []
