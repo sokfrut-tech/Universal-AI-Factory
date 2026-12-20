@@ -215,9 +215,9 @@ mod tests {
     #[test]
     fn enforces_nesting_limit() {
         let input = format!(
-            "{}0{}",
-            format!("{{\"x\":{}", "[".repeat(MAX_JSON_DEPTH + 1)),
-            format!("{} }}", "]".repeat(MAX_JSON_DEPTH + 1))
+            "{{\"x\":{}0{}}}",
+            "[".repeat(MAX_JSON_DEPTH + 1),
+            "]".repeat(MAX_JSON_DEPTH + 1)
         );
         assert!(parse_strict(input.as_bytes()).is_err());
     }
