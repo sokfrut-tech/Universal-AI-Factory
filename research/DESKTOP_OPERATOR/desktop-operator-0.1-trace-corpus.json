@@ -426,8 +426,28 @@
         }
       ],
       "expected_violations": [
+        "E_STALE_ATTEMPT"
+      ]
+    },
+    {
+      "id": "DO-021",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a2"
+        },
+        {
+          "kind": "verifier_postcondition_passed",
+          "attempt_id": "a1"
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a2"
+        }
+      ],
+      "expected_violations": [
         "E_STALE_ATTEMPT",
-        "E_UNSAFE_RESERVATION_RELEASE"
+        "E_SUCCESS_WITHOUT_VERIFIER"
       ]
     }
   ]
