@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T14:20:00+03:00",
+  "updated_at": "2026-12-20T14:35:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -903,6 +903,50 @@
         "count-byte-watermarks",
         "deterministic-simulation",
         "active-reservation-accounting"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-ATTEMPT-RESERVATION-RACE-EXPERIMENT-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "Attempt-Scoped Resource Reservation and Release-Race Experiment",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/ATTEMPT_SCOPED_RESERVATION_RACE_EXPERIMENT_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "e60f48012bf3d3c1d6f441a56f1b86778a326899",
+      "affected_area": [
+        "worker-leases",
+        "resource-reservations",
+        "fencing-tokens",
+        "idempotent-release",
+        "retry-recovery"
+      ],
+      "description": "Thread-safe in-process reservation ledger with unique task/attempt/fencing-token reservation IDs. Five local tests pass, including 16 concurrent duplicate-release contenders (one release, 15 no-ops), stale old-attempt release after retry, owner mismatch and lease-expiry retention until termination confirmation. Does not prove distributed atomicity or durable restart recovery; no CI or production executor changes.",
+      "created_at": "2026-12-20T14:35:00+03:00",
+      "updated_at": "2026-12-20T14:35:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-ATTEMPT-RESERVATION-RACE-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Model coordinator restart while old worker remains alive; test durable reservation reconstruction and stale completion after a new attempt completes.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-GLOBAL-QUEUE-BACKPRESSURE-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0953e931d64c5d44005eb7fb384e45ea50e687ff",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/11a49d7df4a90498793d0383580845ba868b51d8",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/e60f48012bf3d3c1d6f441a56f1b86778a326899",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/57606a559bd76b385bbdcd849b6b4548cfceac61"
+      ],
+      "tags": [
+        "research-only",
+        "attempt-scoped-reservations",
+        "fencing",
+        "idempotent-release",
+        "threaded-race-test",
+        "worker-lease"
       ]
     }
   ],
