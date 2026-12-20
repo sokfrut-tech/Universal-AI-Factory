@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "1e137318f96b1581ba7b7904bc35e5d7bedba8b",
+      "commit_hash": "d76b80d5c0d4955fe7bfe05b1c0db9a38b53187e",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,9 +637,9 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Source-pinned UnhobbleX audit: adaptive CPU scheduling, shared task pools, dependency-aware serial repair, deterministic/shadow verification, self-disabling exact-scope cache, stage profiling, adaptive non-critical load shedding, reproducible release and privacy boundary. Includes Factory PR #61 mapping and falsifiable shadow-parallelism candidate. Static review only; no runtime benchmark reproduced.",
+      "description": "Source-pinned UnhobbleX audit covering specialized schedulers, worker memory publication, callback exception boundary, dependency-aware Cloth side-effect replay and overflow degradation, shadow verification and circuit-breaker cache, profiling, load shedding, and release/privacy controls. Includes Factory PR #61 mapping and falsifiable shadow-parallelism experiment. Static review only; no runtime benchmark reproduced.",
       "created_at": "2026-12-20T11:50:00Z",
-      "updated_at": "2026-12-20T12:00:00Z",
+      "updated_at": "2026-12-20T12:15:00Z",
       "created_by_agent": "GPT-6",
       "agent_type": "GPT",
       "task_id": "RESEARCH-UNHOBBLEX-ADAPTIVE-EXECUTION-2026-12-20",
@@ -658,7 +658,10 @@
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_debris_sleep.cpp",
         "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_cloth_policy.h",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1e137318f96b1581ba7b7904bc35e5d7bedba8b",
-        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h"
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/mafia_query_cache.h",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d76b80d5c0d4955fe7bfe05b1c0db9a38b53187e",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_cloth.c"
       ],
       "tags": [
         "unhobblex",
