@@ -43,7 +43,8 @@ class TraceConformanceTests(unittest.TestCase):
     def test_success_requires_dispatch_before_verifier(self):
         trace = [
             {"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"},
-            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301,
+             "verifier_id": "verifier-test", "evidence_ref": "evidence://unit/pre-dispatch"},
             {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
@@ -57,7 +58,7 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301},
             {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
-        self.assertEqual(evaluate_trace(trace), [])
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}), [])
 
     def test_events_before_admission_are_rejected(self):
         self.assertEqual(evaluate_trace([{"kind": "task_succeeded", "attempt_id": "a1",
@@ -97,7 +98,7 @@ class TraceConformanceTests(unittest.TestCase):
              "supervisor_id": "supervisor-test", "evidence_ref": "supervisor-evidence://unit"},
             {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 402, "reservation_id": "res-other"},
         ]
-        self.assertEqual(evaluate_trace(trace), ["E_RESERVATION_ID_MISMATCH"])
+        self.assertEqual(evaluate_trace(trace, trusted_supervisor_ids={"supervisor-test"}), ["E_RESERVATION_ID_MISMATCH"])
 
     def test_untrusted_verifier_cannot_reconcile_side_effect(self):
         trace = [
