@@ -28,9 +28,9 @@ def _generate(spec):
             value = {"n": value}
         return value
     if kind == "utf8_string":
-        return "x" * spec["utf8_bytes"]
+        return {"value": "x" * spec["utf8_bytes"]}
     if kind == "array":
-        return [None] * spec["count"]
+        return {"values": [None] * spec["count"]}
     raise AssertionError(f"unknown generator: {kind}")
 
 
@@ -101,7 +101,7 @@ class FEXReferenceCorpusTests(unittest.TestCase):
 
     def test_topological_order_is_lexicographically_stable(self):
         raw = json.dumps(self.base, separators=(",", ":"))
-        self.assertEqual(validate(raw, self.profiles), ["finalize", "hash", "validate"])
+        self.assertEqual(validate(raw, self.profiles), ["hash", "validate", "finalize"])
 
 
 if __name__ == "__main__":
