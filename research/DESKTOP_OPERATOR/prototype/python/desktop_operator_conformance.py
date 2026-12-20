@@ -40,6 +40,8 @@ def evaluate_trace(events: Iterable[Mapping[str, object]]) -> list[str]:
         attempt = event.get("attempt_id")
         if kind == "admitted":
             if current_attempt is not None and attempt != current_attempt:
+                if dispatched and (not quiescent or not side_effect_reconciled):
+                    violations.append("E_NEW_ATTEMPT_BEFORE_RECONCILIATION")
                 current_attempt = attempt
                 dispatched = False
                 side_effect_reconciled = False
