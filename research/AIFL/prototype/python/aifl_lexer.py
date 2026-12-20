@@ -169,7 +169,7 @@ def tokenize(source, max_source_bytes=DEFAULT_MAX_SOURCE_BYTES,
             col += 2
             add("SYMBOL", symbol, a, i, ln, cl)
             continue
-        if ch in "{}()[],:;.!<>_=":
+        if ch in "{}()[],:;.!<>_=-":
             i += 1
             col += 1
             add("SYMBOL", ch, a, i, ln, cl)
