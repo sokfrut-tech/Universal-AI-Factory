@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "96bbb550e7c16b13bad3f4c8fcabfcd417b8d080",
-    "research_index": "9777fba618eb2e9378a07870c69644e173a8f15d",
-    "document_index": "447d56b10459c6cddfc5e2382b7434c3ff3622a5"
+    "audit_document": "8df7722c7289640ce86afdb913b1afe1d4bf0ae0",
+    "research_index": "b12d8196ad083d7d55c0fa5d982bf2352a2f6ac6",
+    "document_index": "ac193bf8ebe55e30d43b7ec6be355723cfa4b549"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -37,6 +37,12 @@
     "file_database": "Per-operation SQLite connections; WAL; BEGIN IMMEDIATE serialized writes with busy timeout/retry.",
     "memory_database": "One shared in-memory sqlite3.Connection retained by store instance; do not share across worker threads without an explicit thread/connection design.",
     "policy": "Keep writes serialized and preserve same-transaction/hash-chain semantics."
+  },
+  "adapter_benchmark_protocol": {
+    "candidate": "shadow-parallelism for read-only SQL FTS, TF-IDF and graph-link adapters",
+    "baseline": "current sequential implementation remains authoritative",
+    "requirements": ["exact QueryResponse equivalence", "deterministic ordered RRF aggregation", "project ACL parity", "injected per-adapter failure parity", "paired repeated latency/CPU/memory measurement", "serial fallback when overhead exceeds benefit"],
+    "caveat": "Most adapter work is Python CPU code; thread speedup may be GIL-limited. Process execution includes corpus serialization/duplication cost. No speedup is assumed."
   },
   "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; updated indexes parse as JSON. No Windows build, runtime test, independent benchmark reproduction, schema CI run or private upstream research-harness audit was performed.",
   "adoption": "under-review; no code or dependency adopted",
