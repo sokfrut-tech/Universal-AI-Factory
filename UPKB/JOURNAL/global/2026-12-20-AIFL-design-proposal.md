@@ -125,3 +125,11 @@ Validation status: source files were written to the research branch. The unit te
 - The corpus needs explicit phase/target-FEX/trusted-profile metadata, expected AST or canonical FEX bytes, and exact diagnostics. Parser-only acceptance parity is not semantic or lowering parity.
 - This is static review only; the corpus has not been executed by a parser or semantic compiler. No parser/runtime/production code was added.
 - The AIFL workflow is active but the last observed push run #11 on head `0bc583833e4bae080c041b28985cbb5054d11766` failed. A failed-job rerun was accepted; its result was not yet observed. Job logs could not be retrieved (GitHub log storage returned 404), so the failure cause remains unknown. Later document commits have not yet produced a visible run in the commit-specific lookup.
+
+
+### AIFL workflow rerun result — attempt 2 (2026-12-20)
+
+- Rerun attempt 2 of workflow run #50621223693 also completed with failure. Job ID: `156199360668`.
+- GitHub reports the job completed in approximately six seconds, with `runner_id=0`, empty runner name and no recorded steps. The steps endpoint returns an empty list; the job-log download endpoint returns `BlobNotFound` (404).
+- This points to a runner/job startup failure before any workflow step, not evidence of a lexer test failure. Exact infrastructure cause remains unknown; do not mark the lexer tests as failed or passed from this run.
+- AIFL workflow is active but no usable runner execution evidence exists yet. The workflow should be checked against repository Actions runner/billing/availability settings or moved temporarily into an already-proven workflow after confirming isolation. Do not repeatedly rerun without a runner-startup diagnosis.
