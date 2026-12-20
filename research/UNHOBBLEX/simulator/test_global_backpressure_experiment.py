@@ -29,10 +29,9 @@ class GlobalBackpressureTests(unittest.TestCase):
         self.assertFalse(gate.paused)
 
     def test_hard_limit_is_distinct_from_backpressure(self):
-        gate = GlobalBackpressure(3, 1, 30, 10, 4, 40)
-        for i in range(3):
-            self.assertEqual(gate.submit(str(i), 10, 0), "accepted")
-        self.assertEqual(gate.submit("overflow", 10, 0), "global_backpressure")
+        gate = GlobalBackpressure(3, 1, 100, 10, 4, 200)
+        self.assertEqual(gate.submit("oversized", 201, 0), "global_hard_limit")
+        self.assertFalse(gate.paused)
 
     def test_invalid_watermark_order_rejected(self):
         with self.assertRaises(ValueError):
