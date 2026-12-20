@@ -97,3 +97,9 @@ No platform adapter or production executor is included.
 - Reservation release must name the exact reservation ID bound at admission (E_RESERVATION_ID_MISMATCH) and still requires quiescence plus side-effect reconciliation.
 - A new attempt may use a new fencing token/reservation ID only after the previous dispatched attempt is reconciled and quiescent.
 - This remains trace-level validation. The prototype does not prove that tokens are globally monotonic, cryptographically authentic, issued by a trusted coordinator, or atomically enforced by the real resource store. Those require integration tests against the authoritative ledger/store.
+
+
+## 10. Admission-state hardening
+
+- Non-admission events before the first valid admission are rejected (`E_EVENT_WITHOUT_ADMISSION`).
+- If a new attempt is proposed while the prior dispatched attempt lacks quiescence or side-effect reconciliation, the admission is rejected and the old attempt remains current. Subsequent events for the proposed attempt are stale; they cannot dispatch work.
