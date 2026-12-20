@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T14:10:00+03:00",
+  "updated_at": "2026-12-20T14:20:00+03:00",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -859,6 +859,50 @@
         "overload",
         "queue-wait-tail",
         "deterministic-simulation"
+      ]
+    },
+    {
+      "document_id": "DOC-UNHOBBLEX-GLOBAL-QUEUE-BACKPRESSURE-2026-12-20",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "Global Queue Backpressure Hysteresis Experiment",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/GLOBAL_QUEUE_BACKPRESSURE_HYSTERESIS_2026-12-20.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "18c67b48c1086c06d4b0a4098e14c455142b5992",
+      "affected_area": [
+        "global-backpressure",
+        "queue-capacity",
+        "count-byte-watermarks",
+        "active-work-accounting",
+        "producer-flow-control"
+      ],
+      "description": "Deterministic model tracks queued+active task count and bytes. With 3 arrivals/tick, 2 completions/tick, high=12 and hard=16, narrow low=11 produces 381 pause/resume transitions; wider low=4 produces 43. Accepted 410 vs 408; max outstanding 12 in both. Five local tests pass after hard-limit test correction. Abstract model only; no CI or production threshold claim.",
+      "created_at": "2026-12-20T14:20:00+03:00",
+      "updated_at": "2026-12-20T14:20:00+03:00",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-UNHOBBLEX-GLOBAL-BACKPRESSURE-2026-12-20",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Test attempt-scoped reservation IDs and resource release races across retries, cancellation and coordinator restart.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-DRR-DYNAMIC-ARRIVALS-EXPERIMENT-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/9bf1c5758e163d1bf20e23b95b37938cfdf5dea7",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/47dd33b6230646b05598ac41c83886e12c268c3f",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/18c67b48c1086c06d4b0a4098e14c455142b5992",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/84262d39290aa201fbe50c59784ec100b8560e6a"
+      ],
+      "tags": [
+        "research-only",
+        "global-backpressure",
+        "hysteresis",
+        "count-byte-watermarks",
+        "deterministic-simulation",
+        "active-reservation-accounting"
       ]
     }
   ],
