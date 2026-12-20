@@ -16,7 +16,7 @@ Status: parser-only parity evidence; not full semantic-validator parity.
 | Non-finite constants | parse_constant reject | parser rejects | parser fixture pending execution |
 | Trailing tokens | json.loads rejects | deserializer.end() | parseFromSlice behavior fixture pending execution |
 | Root must be object | explicit check | explicit check | parsed Value root check |
-| Maximum nesting | 64 levels post-parse tree walk | StrictSeed depth 64 | string/escape-aware lexical preflight |
+| Maximum nesting | 64 nested object/array containers below root | StrictVisitor depth 64 on containers | string/escape-aware preflight counts containers; 64 nested below root |
 | Signed i64 boundaries | Python arbitrary precision + semantic bound | serde_json Number i64 exact | Zig Value integer i64; larger integer tokens number_string |
 
 ## Evidence status
