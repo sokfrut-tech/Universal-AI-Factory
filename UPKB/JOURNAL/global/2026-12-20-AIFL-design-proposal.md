@@ -87,3 +87,13 @@ Validation status: source files were written to the research branch. The unit te
 - Commits: BOM implementation ebe46d103e7ab77e5947aca0c97866cee66c8927; test 74729c376eeba4a557eaa6b0653c3299eeeac045; contract 324ddb95f4b7d8846a3f4d4cdf9f1a7f3e04ea43.
 - A local behavioral spot-check of a mirrored copy of the lexer logic passed 8 groups: comments/arrow/line, UTF-8 byte spans, escaped newline and surrogate-pair decoding, malformed UTF-8, lone surrogate, malformed/unterminated strings, source/token limits and non-ASCII identifier rejection. This was not execution of the checked-in module or its unittest file; treat it as a development sanity check only.
 - Remaining verification: execute the exact checked-in unittest file in CI; test BOM and CRLF/tab/multibyte span boundaries; then Rust/Zig differential lexer parity. No parser/compiler or production code.
+
+## Lexer hardening and exact-test CI wiring (2026-12-20)
+- Replaced repeated UTF-8 prefix encoding for token spans (quadratic on many-token inputs) with a compact linear byte-offset table. Source and token limits can now only be tightened by callers; the mandatory EOF token consumes one token slot.
+- Invalid UTF-8 bytes now report the line/scalar column derived from the valid prefix.
+- Added regression cases for literal BOM rejection, CRLF/tab/multibyte byte positions, invalid UTF-8 location, and EOF-inclusive token limits.
+- Added `.github/workflows/aifl-research-prototype.yml` to compile and run the exact checked-in Python lexer unittest suite on research-branch pushes, PRs and manual dispatch.
+- Contract clarified: linear-time byte offsets, caller-tightenable limits, EOF counting, BOM rejection and CR/LF column semantics.
+- Commits: lexer hardening `14ad953b193add7e1cf68d9a020d9edf85d99c61`; regression tests `08071b84e0bdf746295c384583be2bd6083eca93`; workflow `61c2058517fd4facb244173dc1b5d6a0d9ade49f`; contract `35143c6b1b80604556a6517025808f5040b6e3cf`.
+- Verification status: workflow-run lookup for the workflow-file commit returned no run. The exact test suite has not yet been executed by CI or locally in this checkpoint. The workflow is now present; do not mark the lexer verified until a real run completes successfully.
+- Remaining gaps: parser and AST are not implemented; Rust/Zig parity is absent; the language-neutral corpus is not yet wired to this lexer; no fuzzing or performance measurements exist. No production code, main branch or active SQL/World Intelligence PRs changed.
