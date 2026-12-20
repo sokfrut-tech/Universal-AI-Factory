@@ -185,7 +185,7 @@ def _validate_task_shape(task: Any, index: int) -> dict[str, Any]:
     _integer(resources["memory_bytes"], f"{where}.resources.memory_bytes", 1_048_576, 1_099_511_627_776)
     _integer(resources["timeout_ms"], f"{where}.resources.timeout_ms", 1, 86_400_000)
     effects = _keys(task["effects"], {"class", "idempotency_key"}, {"class", "idempotency_key"}, f"{where}.effects")
-    if effects["class"] not in _EFFECTS:
+    if not isinstance(effects["class"], str) or effects["class"] not in _EFFECTS:
         _fail("E_SCHEMA_INVALID", f"{where}.effects.class")
     key = effects["idempotency_key"]
     if key is not None:
@@ -194,7 +194,7 @@ def _validate_task_shape(task: Any, index: int) -> dict[str, Any]:
     _integer(retry["max_attempts"], f"{where}.retry.max_attempts", 1, 5)
     _integer(retry["backoff_ms"], f"{where}.retry.backoff_ms", 0, 3_600_000)
     cancel = _keys(task["cancel"], {"mode", "grace_ms"}, {"mode", "grace_ms"}, f"{where}.cancel")
-    if cancel["mode"] not in _CANCEL:
+    if not isinstance(cancel["mode"], str) or cancel["mode"] not in _CANCEL:
         _fail("E_SCHEMA_INVALID", f"{where}.cancel.mode")
     _integer(cancel["grace_ms"], f"{where}.cancel.grace_ms", 0, 60_000)
     evidence = _keys(task["evidence"], {"required", "media_type"}, {"required", "media_type"}, f"{where}.evidence")
@@ -301,6 +301,8 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
     if not isinstance(allowed_ops, list) or not isinstance(operations, dict):
         _fail("E_PROFILE_INVALID", profile_id)
     _string(profile.get("profile_version"), f"{profile_id}.profile_version", 64)
+    if any(not isinstance(op, str) for op in allowed_ops):
+        _fail("E_PROFILE_INVALID", f"{profile_id}.allowed_ops")
     if len(set(allowed_ops)) != len(allowed_ops) or set(allowed_ops) != set(operations):
         _fail("E_PROFILE_INVALID", f"{profile_id}: allowlist and operation descriptors differ")
     for field in ("max_cpu_millis", "max_memory_bytes", "max_timeout_ms"):
@@ -318,20 +320,22 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
         if set(descriptor) - allowed_descriptor_fields:
             _fail("E_PROFILE_INVALID", f"{op_name}: unknown descriptor field")
         _string(descriptor.get("implementation_version"), f"{op_name}.implementation_version", 64)
-        if descriptor.get("effect_class") not in _EFFECTS:
+        if not isinstance(descriptor.get("effect_class"), str) or descriptor.get("effect_class") not in _EFFECTS:
             _fail("E_PROFILE_INVALID", f"{op_name}.effect_class")
         required = descriptor.get("required_inputs")
         input_types = descriptor.get("input_types")
         additional = descriptor.get("additional_inputs")
         if not isinstance(required, list) or not isinstance(input_types, dict) or not isinstance(additional, bool):
             _fail("E_PROFILE_INVALID", f"{op_name}: input schema")
+        if any(not isinstance(name, str) for name in required):
+            _fail("E_PROFILE_INVALID", f"{op_name}: required input names")
         if len(set(required)) != len(required) or not set(required).issubset(input_types):
             _fail("E_PROFILE_INVALID", f"{op_name}: required input declarations")
         if any(not isinstance(k, str) or v not in {"string", "integer", "boolean", "object", "array"} for k, v in input_types.items()):
             _fail("E_PROFILE_INVALID", f"{op_name}: input types")
         if additional:
             extra_type = descriptor.get("additional_input_type")
-            if extra_type not in {"string", "integer", "boolean", "object", "array"}:
+            if not isinstance(extra_type, str) or extra_type not in {"string", "integer", "boolean", "object", "array"}:
                 _fail("E_PROFILE_INVALID", f"{op_name}: additional input type")
         elif "additional_input_type" in descriptor:
             _fail("E_PROFILE_INVALID", f"{op_name}: unexpected additional_input_type")
