@@ -79,17 +79,17 @@
     {
       "id": "escaped-quote-and-bracket",
       "accept": true,
-      "raw": "{\"text\":\"quote: \\\\\" and bracket: ]\"}"
+      "raw": "{\"text\":\"quote: \\\" and bracket: ]\"}"
     },
     {
       "id": "valid-surrogate-pair",
       "accept": true,
-      "raw": "{\"text\":\"\\\\uD83D\\\\uDE00\"}"
+      "raw": "{\"text\":\"\\uD83D\\uDE00\"}"
     },
     {
       "id": "unicode-normalization-distinct-keys",
       "accept": true,
-      "raw": "{\"é\":1,\"e\\\\u0301\":2}"
+      "raw": "{\"é\":1,\"e\\u0301\":2}"
     },
     {
       "id": "integer-above-i64-parser-level",
@@ -109,7 +109,7 @@
     {
       "id": "invalid-string-escape",
       "accept": false,
-      "raw": "{\"text\":\"\\\\x\"}"
+      "raw": "{\"text\":\"\\x\"}"
     },
     {
       "id": "leading-zero-number",
