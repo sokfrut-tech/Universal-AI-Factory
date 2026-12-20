@@ -128,3 +128,18 @@ Factory mapping from current main: `factory_runner/isolated_executor.py` is per-
 Proposed first step is a deterministic scheduler simulator with synthetic read-only tasks, not production executor changes. Test equal-share, CPU-heavy vs latency-sensitive, memory-heavy mix, throttled provider, hung/cancelled worker, saturated queue, worker crash, and tenant churn. Measure per-project throughput, p50/p95/p99 wait/completion latency, starvation interval, CPU, peak RSS, queue depth, cancellation latency and correctness/evidence parity.
 
 Report commit: `ba6510472afc6c20f4b5edfb25f00478ed526af2`. Research only; no Factory runtime implementation or dependency adopted.
+
+
+## Checkpoint 2026-12-20 — DRR, bounded backpressure, and worker recovery
+
+Reviewed the original Shreedhar–Varghese DRR paper and current Airflow pool / Kubernetes priority documentation. DRR provides near-fair throughput allocation across continuously backlogged queues, but the original paper does not provide latency bounds. Therefore DRR alone is not a deadline or starvation-latency guarantee. Airflow provides a practical model for bounded pool slots and weighted task slot consumption; Kubernetes documents priority/preemption and the risk of unrestricted high-priority workloads.
+
+Factory proposal: hierarchical project-level DRR; resource-specific CPU, memory, provider and exclusive-resource admission; bounded per-project/global queues by count and estimated bytes; high/low watermark backpressure; bounded deadline promotion; no worker held while waiting for an unavailable resource. For worker loss, use attempt IDs, leases and monotonically increasing fencing tokens; reject late stale completions; retry only idempotent work or reconcile side effects, otherwise preserve an explicit uncertain state. Cancellation and resource release must be race-safe.
+
+Added report section 3.21 and updated Research Index / Document Index. This is a literature-based design proposal, not an UnhobbleX implementation finding and not a Factory runtime implementation. No production code, dependencies or existing implementation PRs changed.
+
+Research report update commit: `44d585535849ccf90aecc2fa22945b3ae72c5cf0`.
+Research Index update commit: `cac4ccfc4f410976488f9cd1afd724fca7b8c1ca`.
+Document Index update commit: `8ed8d9cac5b784d67f64368ebe5a9d81ea890984`.
+
+Sources: [DRR paper](https://web.stanford.edu/class/ee384x/EE384X/papers/DRR.pdf); [Airflow pools](https://airflow.apache.org/docs/apache-airflow/stable/administration-and-deployment/pools.html); [Kubernetes priority/preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/).
