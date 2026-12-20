@@ -115,3 +115,13 @@ Validation status: source files were written to the research branch. The unit te
 - Exact checked-in lexer currently has 14 unittest methods. Source review confirms the lexer recognizes both `->` and `=>`, and the recent precise-surrogate test uses a string source with a surrogate after a multibyte scalar. The current failed workflow must be diagnosed from a fresh run; mirrored local tests are not a substitute.
 - Existing AIFL↔FEX audit also identifies that AIFL task-output references and several resource budgets cannot be lowered losslessly to FEX 0.1. The profile explicitly makes the lowerer reject those cases instead of silently weakening semantics.
 - No parser has been implemented. No language/runtime selection, production code, SQL schema or main-branch change.
+
+
+## AIFL conformance corpus static audit (2026-12-20)
+
+- Added `research/AIFL/AIFL_CONFORMANCE_CORPUS_GAP_AUDIT_0.1.md` (commit `1e86577bf83f33d44f125736c5be352f8ed712bb`).
+- Static review found that `pure-calls-effectful` currently references an undeclared builtin and would fail name resolution before effect checking; the non-ASCII identifier fixture expects a parse code while the lexer emits a lexical code; and the accepted task fixture includes input/output byte limits and fuel whose enforcement must be justified by an immutable trusted descriptor or rejected by FEX 0.1 lowering.
+- Other missing coverage: typed task-output binding rejection for FEX 0.1, empty/multiple function body expressions, signed I32/I64 boundaries, `manual_only` cancellation, duplicate record fields, brace ambiguity, task-inside-function and exact diagnostic spans.
+- The corpus needs explicit phase/target-FEX/trusted-profile metadata, expected AST or canonical FEX bytes, and exact diagnostics. Parser-only acceptance parity is not semantic or lowering parity.
+- This is static review only; the corpus has not been executed by a parser or semantic compiler. No parser/runtime/production code was added.
+- The AIFL workflow is active but the last observed push run #11 on head `0bc583833e4bae080c041b28985cbb5054d11766` failed. A failed-job rerun was accepted; its result was not yet observed. Job logs could not be retrieved (GitHub log storage returned 404), so the failure cause remains unknown. Later document commits have not yet produced a visible run in the commit-specific lookup.
