@@ -201,6 +201,47 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             validate(json.dumps(bad), self.profiles)
         self.assertEqual(caught.exception.code, "E_RETRY_POLICY")
 
+    def test_nested_capability_input_schema_rejects_unknown_nested_fields(self):
+        profiles = copy.deepcopy(self.profiles)
+        desc = profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]
+        desc["input_schema"] = {
+            "type": "object",
+            "properties": {
+                "artifact_ref": {"type": "string", "minLength": 1, "maxLength": 2048},
+                "options": {
+                    "type": "object",
+                    "properties": {"algorithm": {"type": "string", "minLength": 1, "maxLength": 32}},
+                    "required": ["algorithm"],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["artifact_ref", "options"],
+            "additionalProperties": False,
+        }
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["inputs"]["options"] = {"algorithm": "sha256", "shell": "forbidden"}
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), profiles)
+        self.assertEqual(caught.exception.code, "E_CAPABILITY_INPUT")
+
+    def test_capability_schema_malformed_regex_free_subset_rejected(self):
+        profiles = copy.deepcopy(self.profiles)
+        profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]["input_schema"] = {
+            "type": "object", "properties": {}, "required": [], "additionalProperties": True
+        }
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_capability_input_string_byte_bounds(self):
+        profiles = copy.deepcopy(self.profiles)
+        profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]["input_schema"]["properties"]["artifact_ref"]["maxLength"] = 8
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["inputs"]["artifact_ref"] = "artifact://too-long"
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), profiles)
+        self.assertEqual(caught.exception.code, "E_CAPABILITY_INPUT")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
