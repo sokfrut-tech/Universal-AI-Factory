@@ -628,7 +628,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "e09eff6b94601e832859f2753dbaee83fc360874",
+      "commit_hash": "ba6510472afc6c20f4b5edfb25f00478ed526af2",
       "affected_area": [
         "adaptive-scheduling",
         "scientific-center",
@@ -637,7 +637,7 @@
         "benchmarking",
         "upkb-research"
       ],
-      "description": "Source-pinned UnhobbleX audit covering workload-specific scheduling, adaptive per-cell/per-object cost estimates, serial learning, minimum-work gates, bounded chunk plans, per-phase helper-count probes and EMA/hysteresis (Cloth model opt-in by default), dependency-aware side-effect replay, verified cache, diagnostics, and release/privacy controls. Maps candidate shadow-parallelism experiment to Factory PR #61. Static source review; no runtime benchmark reproduced. Includes separate analysis of system-level serial fallback, EMA comparison, sample freshness/reset rules, limitations as a general drift detector, and a falsifiable regime-shift/mode-flapping test matrix.",
+      "description": "Source-pinned UnhobbleX audit covering workload-specific scheduling, adaptive per-cell/per-object cost estimates, serial learning, minimum-work gates, bounded chunk plans, per-phase helper-count probes and EMA/hysteresis (Cloth model opt-in by default), dependency-aware side-effect replay, verified cache, diagnostics, and release/privacy controls. Maps candidate shadow-parallelism experiment to Factory PR #61. Static source review; no runtime benchmark reproduced. Includes separate analysis of system-level serial fallback, EMA comparison, sample freshness/reset rules, limitations as a general drift detector, and a falsifiable regime-shift/mode-flapping test matrix. Adds shared worker-pool analysis across concurrent ClothSystems: 31-helper cap, eight static job slots, atomic admission, caller-thread fallback, worker job scanning/draining, and absence of an explicit cross-project fairness/quota policy in inspected code. Maps the distinction between Factory's isolated patch executor, storage-only Task Ledger, and a future resource coordinator.",
       "created_at": "2026-12-20T11:50:00Z",
       "updated_at": "2026-12-20T12:30:00Z",
       "created_by_agent": "GPT-6",
