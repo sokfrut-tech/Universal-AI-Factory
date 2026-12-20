@@ -190,3 +190,13 @@ Sources:
 - Added DO-032 (out-of-order sequence), DO-033 (different trusted supervisor attempts to confirm another supervisor's worker), and DO-034 (mixed-envelope downgrade). Corpus now has 34 unique case IDs.
 - Unit coverage added for mixed-envelope rejection; corpus test trust fixture includes two distinct trusted supervisor IDs so the competing-supervisor scenario tests identity binding rather than merely untrusted actor rejection.
 - Independent JavaScript implementation-equivalent check before these three additions matched 31/31 cases. New cases require a fresh parity pass; Python unittest/CI remains unverified because latest GitHub Actions job failed before steps started (runner_id 0/steps null).
+
+
+## Final replay/supervisor checkpoint — 2026-12-20
+
+- Final corpus integrity: 34 cases, 34 unique case IDs.
+- Independent JavaScript implementation-equivalent evaluator matched all 34/34 expected violation lists after the event-envelope downgrade and competing-supervisor additions.
+- This remains a separate evaluator/corpus parity check. It is not a run of the Python implementation or unittest suite.
+- Latest checked PR #63 head before this journal-only commit: `593a7414c165433db7ecfcbb25366bc7484e85e5`; PR remains Draft/Open and unmerged.
+- UPKB validation run 50671081081 for that head failed before executing workflow steps. Job 156355031433 returned `steps=null` and `logs_url=null`; no source-level test outcome is available. Do not mark Python tests as passed or failed.
+- Research boundary unchanged: no production changes, no runtime desktop adapter, no actual process supervisor, no durable event-store fault injection and no concurrent atomic reservation-store test.
