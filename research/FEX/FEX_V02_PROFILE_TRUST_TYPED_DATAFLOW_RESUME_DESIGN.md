@@ -25,7 +25,7 @@ JCS (RFC 8785) is the preferred initial canonicalization candidate because it ha
 Proposed v0.2 rule:
 - canonicalized numeric values are restricted to the exact safe integer range (-(2^53-1)..+(2^53-1));
 - values requiring signed-64-bit range use an explicit capability-schema type `int64_decimal`, represented as a canonical base-10 string with grammar `0 | -?[1-9][0-9]*`, no plus sign, no leading zeroes, no negative zero, and exact signed-64-bit range;
-- resource/time/count fields remain JSON integers and have tighter per-field limits;
+- resource/time/count fields remain JSON integers and have tighter per-field limits; profile versions, registry sequence numbers and timestamps are also constrained to the JCS safe-integer range;
 - reject floats, NaN, infinities, unpaired surrogates and duplicate keys before canonicalization.
 
 This is a candidate v0.2 compatibility break. Do not silently reinterpret v0.1 numbers.
