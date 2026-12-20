@@ -239,30 +239,107 @@ def _topological_order(tasks: list[dict[str, Any]]) -> list[str]:
     return order
 
 
+def _validate_input_schema(schema: Any, depth: int = 0) -> None:
+    if depth > LIMITS["max_input_depth"]:
+        _fail("E_PROFILE_INVALID", "input schema nesting")
+    if not isinstance(schema, dict):
+        _fail("E_PROFILE_INVALID", "input schema must be an object")
+    allowed = {
+        "type", "properties", "required", "additionalProperties",
+        "minLength", "maxLength", "minItems", "maxItems", "items",
+        "minimum", "maximum",
+    }
+    if set(schema) - allowed:
+        _fail("E_PROFILE_INVALID", "unknown input schema keyword")
+    kind = schema.get("type")
+    if kind not in {"object", "array", "string", "integer", "boolean", "null"}:
+        _fail("E_PROFILE_INVALID", "unsupported input schema type")
+    if kind == "object":
+        props = schema.get("properties")
+        required = schema.get("required", [])
+        if not isinstance(props, dict) or not isinstance(required, list):
+            _fail("E_PROFILE_INVALID", "object schema properties/required")
+        if schema.get("additionalProperties", False) is not False:
+            _fail("E_PROFILE_INVALID", "additionalProperties must be false in FEX 0.1")
+        if any(not isinstance(k, str) for k in props) or any(not isinstance(k, str) for k in required):
+            _fail("E_PROFILE_INVALID", "object schema property names")
+        if len(set(required)) != len(required) or not set(required).issubset(props):
+            _fail("E_PROFILE_INVALID", "object schema required names")
+        for child in props.values():
+            _validate_input_schema(child, depth + 1)
+        if set(schema) - {"type", "properties", "required", "additionalProperties"}:
+            _fail("E_PROFILE_INVALID", "object schema has scalar/array keywords")
+    elif kind == "array":
+        if "items" not in schema:
+            _fail("E_PROFILE_INVALID", "array schema requires items")
+        if set(schema) - {"type", "items", "minItems", "maxItems"}:
+            _fail("E_PROFILE_INVALID", "array schema keywords")
+        _validate_input_schema(schema["items"], depth + 1)
+        low = schema.get("minItems", 0)
+        high = schema.get("maxItems", LIMITS["max_input_array_items"])
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (low, high)) or low < 0 or high < low or high > LIMITS["max_input_array_items"]:
+            _fail("E_PROFILE_INVALID", "array schema bounds")
+    elif kind == "string":
+        if set(schema) - {"type", "minLength", "maxLength"}:
+            _fail("E_PROFILE_INVALID", "string schema keywords")
+        low = schema.get("minLength", 0)
+        high = schema.get("maxLength", LIMITS["max_string_utf8_bytes"])
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (low, high)) or low < 0 or high < low or high > LIMITS["max_string_utf8_bytes"]:
+            _fail("E_PROFILE_INVALID", "string schema bounds")
+    elif kind == "integer":
+        if set(schema) - {"type", "minimum", "maximum"}:
+            _fail("E_PROFILE_INVALID", "integer schema keywords")
+        low = schema.get("minimum", -(2**63))
+        high = schema.get("maximum", 2**63 - 1)
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (low, high)) or low < -(2**63) or high > 2**63 - 1 or low > high:
+            _fail("E_PROFILE_INVALID", "integer schema bounds")
+    elif set(schema) != {"type"}:
+        _fail("E_PROFILE_INVALID", "boolean/null schema has extra keywords")
+
+
+def _validate_input_value(value: Any, schema: dict[str, Any], where: str, depth: int = 0) -> None:
+    if depth > LIMITS["max_input_depth"]:
+        _fail("E_CAPABILITY_INPUT", f"{where}: nesting")
+    kind = schema["type"]
+    if kind == "object":
+        if not isinstance(value, dict):
+            _fail("E_CAPABILITY_INPUT", f"{where}: expected object")
+        props = schema["properties"]
+        missing = set(schema.get("required", [])) - set(value)
+        unknown = set(value) - set(props)
+        if missing or unknown:
+            _fail("E_CAPABILITY_INPUT", f"{where}: missing={sorted(missing)} unknown={sorted(unknown)}")
+        for key, child in value.items():
+            _validate_input_value(child, props[key], f"{where}.{key}", depth + 1)
+    elif kind == "array":
+        if not isinstance(value, list):
+            _fail("E_CAPABILITY_INPUT", f"{where}: expected array")
+        if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", LIMITS["max_input_array_items"]):
+            _fail("E_CAPABILITY_INPUT", f"{where}: array bounds")
+        for index, child in enumerate(value):
+            _validate_input_value(child, schema["items"], f"{where}[{index}]", depth + 1)
+    elif kind == "string":
+        if not isinstance(value, str):
+            _fail("E_CAPABILITY_INPUT", f"{where}: expected string")
+        length = _utf8_len(value, where)
+        if length < schema.get("minLength", 0) or length > schema.get("maxLength", LIMITS["max_string_utf8_bytes"]):
+            _fail("E_CAPABILITY_INPUT", f"{where}: string bounds")
+    elif kind == "integer":
+        if isinstance(value, bool) or not isinstance(value, int):
+            _fail("E_CAPABILITY_INPUT", f"{where}: expected integer")
+        if value < schema.get("minimum", -(2**63)) or value > schema.get("maximum", 2**63 - 1):
+            _fail("E_CAPABILITY_INPUT", f"{where}: integer bounds")
+    elif kind == "boolean":
+        if not isinstance(value, bool):
+            _fail("E_CAPABILITY_INPUT", f"{where}: expected boolean")
+    elif kind == "null" and value is not None:
+        _fail("E_CAPABILITY_INPUT", f"{where}: expected null")
+
+
 def _validate_capability_inputs(task: dict[str, Any], descriptor: dict[str, Any]) -> None:
-    inputs = task["inputs"]
-    required = descriptor.get("required_inputs", [])
-    types = descriptor.get("input_types", {})
-    additional = descriptor.get("additional_inputs", False)
-    if not isinstance(required, list) or not isinstance(types, dict) or not isinstance(additional, bool):
-        _fail("E_PROFILE_INVALID", task["op"])
-    missing = set(required) - set(inputs)
-    if missing:
-        _fail("E_CAPABILITY_INPUT", f"{task['op']} missing {sorted(missing)}")
-    unknown = set(inputs) - set(types)
-    if unknown and not additional:
-        _fail("E_CAPABILITY_INPUT", f"{task['op']} unknown {sorted(unknown)}")
-    for name, value in inputs.items():
-        expected = types.get(name, descriptor.get("additional_input_type") if additional else None)
-        valid = {
-            "string": lambda v: isinstance(v, str),
-            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
-            "boolean": lambda v: isinstance(v, bool),
-            "object": lambda v: isinstance(v, dict),
-            "array": lambda v: isinstance(v, list),
-        }.get(expected)
-        if valid is None or not valid(value):
-            _fail("E_CAPABILITY_INPUT", f"{task['op']}.{name}")
+    schema = descriptor.get("input_schema")
+    _validate_input_schema(schema)
+    _validate_input_value(task["inputs"], schema, f"{task['op']}.inputs")
 
 
 def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
@@ -315,8 +392,7 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
         if not isinstance(op_name, str) or not isinstance(descriptor, dict):
             _fail("E_PROFILE_INVALID", f"{profile_id}.operations")
         allowed_descriptor_fields = {
-            "effect_class", "required_inputs", "input_types", "additional_inputs",
-            "additional_input_type", "implementation_version", "idempotency_mode",
+            "effect_class", "input_schema", "implementation_version", "idempotency_mode",
             "max_attempts", "max_backoff_ms",
             "max_cpu_millis", "max_memory_bytes", "max_timeout_ms",
         }
@@ -325,23 +401,7 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
         _string(descriptor.get("implementation_version"), f"{op_name}.implementation_version", 64)
         if not isinstance(descriptor.get("effect_class"), str) or descriptor.get("effect_class") not in _EFFECTS:
             _fail("E_PROFILE_INVALID", f"{op_name}.effect_class")
-        required = descriptor.get("required_inputs")
-        input_types = descriptor.get("input_types")
-        additional = descriptor.get("additional_inputs")
-        if not isinstance(required, list) or not isinstance(input_types, dict) or not isinstance(additional, bool):
-            _fail("E_PROFILE_INVALID", f"{op_name}: input schema")
-        if any(not isinstance(name, str) for name in required):
-            _fail("E_PROFILE_INVALID", f"{op_name}: required input names")
-        if len(set(required)) != len(required) or not set(required).issubset(input_types):
-            _fail("E_PROFILE_INVALID", f"{op_name}: required input declarations")
-        if any(not isinstance(k, str) or not isinstance(v, str) or v not in {"string", "integer", "boolean", "object", "array"} for k, v in input_types.items()):
-            _fail("E_PROFILE_INVALID", f"{op_name}: input types")
-        if additional:
-            extra_type = descriptor.get("additional_input_type")
-            if not isinstance(extra_type, str) or extra_type not in {"string", "integer", "boolean", "object", "array"}:
-                _fail("E_PROFILE_INVALID", f"{op_name}: additional input type")
-        elif "additional_input_type" in descriptor:
-            _fail("E_PROFILE_INVALID", f"{op_name}: unexpected additional_input_type")
+        _validate_input_schema(descriptor.get("input_schema"))
         for field in ("max_cpu_millis", "max_memory_bytes", "max_timeout_ms"):
             if field in descriptor:
                 ceiling = descriptor[field]
