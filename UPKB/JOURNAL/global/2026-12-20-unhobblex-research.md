@@ -78,6 +78,12 @@
     "quality_policy": "Cosmetic cloth iterations are changed under a hysteretic frame budget and authored values are restored in finally; separate optional 16-point motion sampling can halve iterations only after sustained quiet.",
     "test_gap": "Public standalone CMake suite exercises independent Jolt cloth behavior but does not include dedicated unit tests for the Mafia policy headers or Windows hooks."
   },
+  "verified_cache": {
+    "source": "loader/mafia_query_cache.h",
+    "scope": "one verified game build, one call site, Mode 3, one joined collision dispatch",
+    "safeguards": "Versioned dispatch epoch, bounded fixed-size table, native bypass for unsupported cases, sampled or forced shadow verification, process-wide disable on mismatch.",
+    "Factory_transfer": "Only deterministic read-only derived results; prefer content/version keys, authoritative fallback and circuit breaker. Never cache ACL/evidence/security decisions."
+  },
   "verification": "Normal mode samples 1 in 64 cache hits per worker thread; check mode validates every hit against the original function, output pointer/count/list and related state; mismatch disables cache for the process.",
     "policy": "Use epoch-scoped caches only for pure/local computations, keep native/original fallback available, and never promote evidence from a cache hit."
   },
