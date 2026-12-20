@@ -334,7 +334,7 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
             _fail("E_PROFILE_INVALID", f"{op_name}: required input names")
         if len(set(required)) != len(required) or not set(required).issubset(input_types):
             _fail("E_PROFILE_INVALID", f"{op_name}: required input declarations")
-        if any(not isinstance(k, str) or v not in {"string", "integer", "boolean", "object", "array"} for k, v in input_types.items()):
+        if any(not isinstance(k, str) or not isinstance(v, str) or v not in {"string", "integer", "boolean", "object", "array"} for k, v in input_types.items()):
             _fail("E_PROFILE_INVALID", f"{op_name}: input types")
         if additional:
             extra_type = descriptor.get("additional_input_type")
@@ -348,7 +348,7 @@ def validate(raw: bytes | str, trusted_profiles: dict[str, Any]) -> list[str]:
                 if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
                     _fail("E_PROFILE_INVALID", f"{op_name}.{field}")
         idempotency_mode = descriptor.get("idempotency_mode")
-        if idempotency_mode not in {"none", "keyed"}:
+        if not isinstance(idempotency_mode, str) or idempotency_mode not in {"none", "keyed"}:
             _fail("E_PROFILE_INVALID", f"{op_name}.idempotency_mode")
         if (descriptor["effect_class"] == "idempotent") != (idempotency_mode == "keyed"):
             _fail("E_PROFILE_INVALID", f"{op_name}: effect/idempotency mode mismatch")
