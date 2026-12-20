@@ -208,6 +208,41 @@ The Factory's existing roadmap already defines a Task Ledger, Planner, Agent Mes
 
 **Important distinction:** UnhobbleX schedules homogeneous CPU-bound work in one process. Factory tasks may be network-bound, model-provider-bound, quota-limited, or human-gated. The CPU scheduler must not become an automatic fan-out mechanism for Gemini/Claude/other agents or external APIs.
 
+### 5.1 Mapping against the current Factory implementation snapshot
+
+**Inspection basis:** the open World Intelligence PR #61 branch `feat/world-intelligence-w0-w1-and-artex-audit-2026-12-17`, head `2658bc965148998d0b387e1b92e2a2f7a1905dda`, base `cab57830feacb90ecf2b1cfc48cb7489bab172b1`. This is a review of that PR head, not a claim that the code is already on `main`. The branch may move after this review.
+
+Files inspected: `factory_runner/task_ledger.py`, `factory_runner/isolated_executor.py`, `scientific_center/pipeline.py`, `scientific_center/federated_query.py`, and the E0 `generator.py` / `evaluator.py` / `splits.py` implementation.
+
+#### Existing boundaries
+
+- **Task Ledger is storage-only.** Its module contract explicitly says it does not execute commands, call providers, access repositories or grant permissions. It maintains an append-only SHA-256 hash chain, legal task-state transitions, one exclusive writer, compare-and-swap on the expected head, and strict Task Evidence v1 verification before completion when configured. Treat it as the authoritative journal, not as the worker queue or scheduler.
+- **Isolated Executor is a bounded single-invocation process boundary, not a pool.** It validates the patch, copies a symlink-free snapshot into a disposable workspace, applies the patch, runs one allowlisted profile using `subprocess.run` with `shell=False` and a profile timeout, sanitizes the environment, redacts/bounds output, and removes the workspace in `finally`. Unknown profiles, invalid profiles and patch validation failures return rejected evidence. Its own boundary note says process isolation plus environment sanitization do not enforce an OS/container network namespace; that needs separate runtime review. No worker queue, cost predictor or shared concurrency controller is present in this module.
+- **Scientific Center pipeline is sequential and evidence-gated.** The inspected eight-stage workflow validates scope/roles, performs federated search, synthesizes the hypothesis and experiment plan, creates and checks E0 scenarios, evaluates holdout and negative control, enforces critic/verifier checks, writes reports and finally appends/re-reads the Task Ledger. Keep report publication, the independent critic/verifier boundary and the ledger's single-writer semantics unchanged.
+- **Federated Query Engine has the clearest low-risk parallel boundary.** It scopes the immutable loaded corpus by `allowed_projects` before invoking three independent read-only adapters. The SQL FTS adapter creates its own in-memory SQLite connection per call; TF-IDF builds local dictionaries and scores in memory; graph search builds local link maps and scores in memory. They return rankings; the caller merges them with deterministic RRF and builds provenance-bearing hits, including a second project-scope check. The current implementation invokes the adapters sequentially in `request.enabled_adapters` order and records individual adapter failures as degradation.
+- **E0 scenario generation is independently seeded, but not yet an adopted parallel boundary.** The generator constructs a local `random.Random(seed)` per invocation and returns a bundle; the evaluator consumes a bundle and returns metrics without writing reports. This suggests that distinct scenarios can be prepared for an isolated comparison. The pipeline currently writes each scenario's input and evaluator-only ground truth to its own directory, runs temporal/leakage checks and gates metrics. Parallel evaluation should only be considered after verifying separate output paths, deterministic outputs and evaluator invariants with paired serial/parallel fixtures.
+
+#### Recommended first experiment — retrieval adapter shadow-parallelism
+
+The first candidate is not the whole Scientific Center pipeline and not agent/provider fan-out. It is the three local, read-only federated-search adapters:
+
+1. Keep corpus loading, project scoping and query tokenization on the calling thread.
+2. Run the existing three adapter callables in a bounded executor, initially in **shadow mode**: collect their outputs while continuing to use the current serial result as authoritative.
+3. Merge parallel results in the exact configured adapter order, not future-completion order, so `adapters_used`, degradation ordering, `matched_adapters`, RRF tie-breaks and final serialization remain deterministic.
+4. Compare per-adapter rankings and final response objects against the serial baseline for a fixed corpus/query/ACL matrix. Inject a failure into each adapter and verify that per-adapter degradation remains identical.
+5. Measure serial and candidate paths with repeated paired runs, including small corpora where thread startup/coordination may cost more than the work. Enable only if the measured benefit exceeds overhead and outputs match.
+6. Retain the serial path for small requests, failures, unsupported task types and any uncertainty. No model/API calls, Task Ledger writes or World Knowledge Store writes are included.
+
+This recommendation is **a candidate for a separate experiment**, not an assertion that parallel adapters are already implemented or benchmarked. Because the three paths perform similar CPU work over the same corpus, concurrency may increase CPU contention without reducing latency for small indexes.
+
+#### What must remain serialized / protected
+
+- Task Ledger append and verification transitions: one authoritative writer; do not let workers append concurrently.
+- Critic and Verifier decisions: independent roles and strict evidence contracts remain distinct; worker completion is not verification.
+- Report/manifest publication and any shared mutable SQLite writer: one owner/transaction boundary unless the relevant store defines a tested concurrency contract.
+- External model agents, network providers, user approvals and quotas: outside a CPU-local scheduler.
+- Any multi-step task with ordering dependencies, shared output paths or hidden mutable state: serial until dependencies and join semantics are proven.
+
 ## 6. Proposed Factory design contract (not implemented)
 
 A future policy layer may expose the following concepts without replacing the existing Task Ledger or executor:
@@ -254,10 +289,10 @@ Do not apply these stages to live provider calls, production workflows, Jarvis d
 - **Current PRs:** no existing implementation PR was modified by this research branch.
 
 Next source-audit actions:
-1. Inspect the remaining specialized Borderlands 2 fluid and cloth code paths, including their queue capture, side-effect replay and safe fallback behavior.
-2. Trace the full worker failure and shutdown lifecycle and determine which concerns above are reachable in normal runtime.
-3. Compare the public release checks to the exact release allowlist and identify what evidence is intentionally unavailable in the public export.
-4. After the current SQL / World Intelligence PR chain stabilizes, map the proposed policy onto the actual Task Ledger and Scientific Center executor interfaces before proposing code.
+1. Keep the current UPKB/PR #62 research audit current and inspect CI validation results for its latest head.
+2. Independently validate the proposed federated-adapter shadow experiment with serial-versus-parallel contract tests and paired benchmark design; do not implement it inside PR #60 or #61.
+3. Review the World Intelligence SQLite write/transaction paths before considering any concurrency in that subsystem.
+4. After the SQL / World Intelligence PR chain stabilizes, propose a separate opt-in experiment PR only if the adapter benchmark demonstrates a reliable gain without output or provenance drift.
 
 ## 9. Source references
 
