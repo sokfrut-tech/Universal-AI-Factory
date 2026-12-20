@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "de9296245336ebec4c09d04512a96e4b1f622658",
-    "research_index": "e6955611c6c451e0f35188bae78616dd9c197f30",
-    "document_index": "26c4ed8026dfce083c67327ffbb450f874cfe3f9"
+    "audit_document": "0c63cf112c326a3b501073f00655aaae5bd4d4e6",
+    "research_index": "5d3b6beac524348160a32144980a07bf155cfd26",
+    "document_index": "7ae74fde224a6027ab87cb7d63b4e218e72ab95f"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -60,6 +60,13 @@
     "sources": ["release/source-files.txt", "tools/release.py", "scripts/test_release.py", "scripts/test_release_privacy.py", "release/run_checks.ps1"],
     "policy": "Explicit file allowlist, frozen hashed source snapshot, build from fresh copy, embedded-resource hash validation, privacy scan on staged output, upload only after all checks pass."
   },
+  "diagnostic_profiler": {
+    "source": "loader/par_cloth.c",
+    "mode": "PXPAR_CLOTHSAMPLE=1 or par_clothsample.txt",
+    "period_us": "150 default; 1000 for marker-file run",
+    "caveat": "Suspends threads briefly to capture instruction/caller samples; diagnostics only; measured timings are not representative."
+  },
+  "release_subprocess_caveat": "tools/release.py run() invokes build/check subprocesses without a timeout; static reliability concern, not a reproduced hang.",
   "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; updated indexes parse as JSON. No Windows build, runtime test, independent benchmark reproduction, schema CI run or private upstream research-harness audit was performed.",
   "adoption": "under-review; no code or dependency adopted",
   "scope_safety": "No existing implementation PR, main-branch file or external project was modified. Research changes are isolated on a documentation-only branch.",
