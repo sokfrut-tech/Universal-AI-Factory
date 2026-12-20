@@ -139,3 +139,13 @@ Every operation descriptor defines:
 - `idempotency_mode`: `none` or `keyed`. It must agree with the trusted effect class: only `idempotent` operations use `keyed`; read_only, non_idempotent and unknown use `none`.
 - non_idempotent and unknown operations must set the descriptor's max_attempts to one.
 The host descriptor, not the plan, defines whether keyed deduplication is supported. A plan's retry request is further bounded by these per-operation ceilings.
+
+
+## Retry ceilings in trusted profiles
+
+Each operation descriptor must carry:
+- `max_attempts` (1–5);
+- `max_backoff_ms` (0–3,600,000);
+- `idempotency_mode` (`none` or `keyed`).
+
+The descriptor's effect class and idempotency mode must agree. Only idempotent operations may use keyed idempotency; non-idempotent/unknown operations must cap attempts at one. Task-level retry requests may be stricter than, but never exceed, the trusted descriptor. Malformed enum types and missing ceilings are rejected as profile errors.
