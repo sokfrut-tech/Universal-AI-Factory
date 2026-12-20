@@ -10,9 +10,9 @@
   "branch": "research/unhobblex-adaptive-execution-2026-12-20",
   "base_commit": "cab57830feacb90ecf2b1cfc48cb7489bab172b1",
   "commits": {
-    "audit_document": "0c63cf112c326a3b501073f00655aaae5bd4d4e6",
-    "research_index": "5d3b6beac524348160a32144980a07bf155cfd26",
-    "document_index": "7ae74fde224a6027ab87cb7d63b4e218e72ab95f"
+    "audit_document": "0901a8b1170070613839ebfd6c38d91dc9166687",
+    "research_index": "37906c8aa5110a1f1481e79c1be32239a8c27684",
+    "document_index": "1e61094e2a415f1cde9f8abb54efcaf1bd2bd0e1"
   },
   "upstream": {
     "repository": "villevu/UnhobbleX",
@@ -67,7 +67,13 @@
     "caveat": "Suspends threads briefly to capture instruction/caller samples; diagnostics only; measured timings are not representative."
   },
   "release_subprocess_caveat": "tools/release.py run() invokes build/check subprocesses without a timeout; static reliability concern, not a reproduced hang.",
-  "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; updated indexes parse as JSON. No Windows build, runtime test, independent benchmark reproduction, schema CI run or private upstream research-harness audit was performed.",
+  "cache_epoch_model": {
+    "source": "loader/par.c + loader/mafia_query_cache.h",
+    "scope": "one collision dispatch; epoch propagated into each worker task through thread-local state and restored in finally",
+    "verification": "Normal mode samples 1 in 64 cache hits per worker thread; check mode validates every hit against the original function, output pointer/count/list and related state; mismatch disables cache for the process.",
+    "policy": "Use epoch-scoped caches only for pure/local computations, keep native/original fallback available, and never promote evidence from a cache hit."
+  },
+  "verification": "REPORTED: public source files and UPKB JSON indexes were fetched and inspected; indexes parse as JSON. Factory UPKB CI run 50611770253 passed index/schema validation, all checkpoint context packet builds, negative/positive schema and context contract tests, and local Ollama mock-transport contracts. No Windows build, UnhobbleX runtime test, independent performance benchmark reproduction, or private upstream research-harness audit was performed.",
   "adoption": "under-review; no code or dependency adopted",
   "scope_safety": "No existing implementation PR, main-branch file or external project was modified. Research changes are isolated on a documentation-only branch.",
   "next_action": "Audit remaining PhysX core variants and worker shutdown/failure paths; then map only safe CPU-local scheduling and shadow-verification contracts onto the actual Factory executor after the current SQL and World Intelligence PR chain stabilizes."
