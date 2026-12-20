@@ -43,6 +43,9 @@ def tokenize(source, max_source_bytes=1_048_576, max_tokens=100_000):
     else:
         raise TypeError("source must be str or bytes")
 
+    if text.startswith("\ufeff"):
+        raise LexError("AIFL_LEX_BOM", "UTF-8 BOM is not permitted", Span(0, 3, 1, 1))
+
     tokens, i, line, col = [], 0, 1, 1
     n = len(text)
 
