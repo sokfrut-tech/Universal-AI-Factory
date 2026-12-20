@@ -9,6 +9,8 @@ class LexerTests(unittest.TestCase):
         self.assertEqual(got[0].value, "fn")
         self.assertEqual(got[0].span.line, 2)
         self.assertIn("->", [token.value for token in got])
+        match_tokens = tokenize("match x { _ => true; }")
+        self.assertIn("=>", [token.value for token in match_tokens])
 
     def test_utf8_byte_spans(self):
         got = tokenize('"é" name')
@@ -71,6 +73,20 @@ class LexerTests(unittest.TestCase):
         with self.assertRaises(LexError) as ctx:
             tokenize("a", max_tokens=1)
         self.assertEqual(ctx.exception.code, "AIFL_LEX_TOKEN_LIMIT")
+
+    def test_surrogate_source_reports_precise_position(self):
+        with self.assertRaises(LexError) as ctx:
+            tokenize("a\\né\\ud800")
+        self.assertEqual(ctx.exception.code, "AIFL_LEX_UTF8")
+        self.assertEqual((ctx.exception.span.start_byte, ctx.exception.span.end_byte), (4, 4))
+        self.assertEqual((ctx.exception.span.line, ctx.exception.span.column), (2, 2))
+
+    def test_limits_reject_boolean_and_non_integer_values(self):
+        for value in (True, 1.5, "10"):
+            with self.assertRaises(ValueError):
+                tokenize("x", max_source_bytes=value)
+            with self.assertRaises(ValueError):
+                tokenize("x", max_tokens=value)
 
     def test_non_ascii_identifier_rejected(self):
         with self.assertRaises(LexError) as ctx:
