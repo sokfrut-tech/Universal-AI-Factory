@@ -237,6 +237,28 @@ The first candidate is not the whole Scientific Center pipeline and not agent/pr
 
 This recommendation is **a candidate for a separate experiment**, not an assertion that parallel adapters are already implemented or benchmarked. Because the three paths perform similar CPU work over the same corpus, concurrency may increase CPU contention without reducing latency for small indexes.
 
+#### Required evaluation protocol before changing adapter execution
+
+The adapter methods are read-only and use request-local state, but their workload is largely Python CPU work. A thread pool may therefore be limited by Python interpreter/GIL overhead; the SQL FTS path also does substantial native SQLite work and may overlap differently. Do not assume a thread pool will speed this up. A process pool is not automatically better because it would have to serialize or duplicate the corpus and incur startup / memory costs.
+
+The benchmark should compare three implementations against the exact same corpus and query matrix:
+
+- existing sequential path (authoritative baseline);
+- bounded thread execution with ordered result collection;
+- only if evidence justifies it, process execution with explicit corpus transfer/initialization cost included.
+
+Record separately: corpus-load and scope time, each adapter's wall time, total request wall time, process CPU time, queue/dispatch overhead, peak memory, output equality, and degradation behavior. Use fixed query/ACL cases across small, medium and large corpora; warm up separately; perform paired repeated runs; report median, p95, worst, variance and confidence interval of paired latency change. Include FTS5-present and LIKE-fallback environments if both are supported in the test matrix.
+
+Acceptance requirements:
+1. The final `QueryResponse` must match the serial result exactly (including adapter order, failures, hit ordering, matched adapter lists, scores and source SHA-256 provenance).
+2. Access-control filtering must happen before any adapter runs, with the existing result-scope defense retained.
+3. An injected exception in any one adapter must produce the same per-adapter degradation contract, and other adapters must still contribute as before.
+4. Small-corpus performance must not regress materially. If scheduling overhead exceeds expected saved time, keep the serial path or use a measured admission threshold.
+5. The parallel path must not use a global unbounded executor or create nested thread pools. Its worker count and lifecycle must be explicit and bounded.
+6. If the measured paired latency benefit is not robust beyond benchmark noise, retain serial execution.
+
+No numeric speedup target is set before measuring the current implementation; the first result is a baseline report, not a feature enablement decision.
+
 #### What must remain serialized / protected
 
 - Task Ledger append and verification transitions: one authoritative writer; do not let workers append concurrently.
