@@ -242,6 +242,27 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             validate(json.dumps(bad), profiles)
         self.assertEqual(caught.exception.code, "E_CAPABILITY_INPUT")
 
+    def test_unhashable_schema_type_is_rejected_without_typeerror(self):
+        profiles = copy.deepcopy(self.profiles)
+        profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]["input_schema"]["type"] = []
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_nested_array_item_type_and_bounds_are_enforced(self):
+        profiles = copy.deepcopy(self.profiles)
+        desc = profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]
+        desc["input_schema"]["properties"]["options"] = {
+            "type": "array", "minItems": 1, "maxItems": 2,
+            "items": {"type": "integer", "minimum": 1, "maximum": 9},
+        }
+        desc["input_schema"]["required"].append("options")
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["inputs"]["options"] = [1, True]
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), profiles)
+        self.assertEqual(caught.exception.code, "E_CAPABILITY_INPUT")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
