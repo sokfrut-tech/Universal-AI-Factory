@@ -1,0 +1,27 @@
+name: FEX Rust parser conformance
+
+on:
+  pull_request:
+    paths:
+      - "research/FEX/rust-parser-conformance/**"
+      - ".github/workflows/fex-rust-parser.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fex-rust-parser-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check formatting
+        run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
+      - name: Run strict JSON parser conformance tests
+        run: cargo test --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
