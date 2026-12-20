@@ -29,3 +29,11 @@ This module does not parse grammar, validate names/types/effects/graphs/capabili
 
 ## Cross-language conformance
 Rust and Zig ports must match token kind/value, byte spans, line/column, first error code and error span on one shared corpus. Unicode is not normalized implicitly. The source and token limits are protocol guardrails, not substitutes for runtime memory limits.
+
+## Implementation clarifications
+- `max_source_bytes` and `max_tokens` are caller-tightenable only; callers cannot raise the protocol defaults.
+- The token limit includes the mandatory EOF token.
+- Byte-offset lookup must be linear-time or better for the whole source; repeated full-prefix UTF-8 encoding is non-conforming for the bounded-input performance objective.
+- Invalid UTF-8 diagnostics should report the byte range and the 1-based line/scalar column at the first invalid sequence when that position can be established from the valid prefix.
+- A leading UTF-8 BOM is rejected with `AIFL_LEX_BOM`.
+- CR is whitespace and advances the scalar column; LF advances the line and resets the column. CRLF therefore counts as CR whitespace followed by one line break.
