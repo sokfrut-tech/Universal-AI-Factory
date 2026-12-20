@@ -172,3 +172,13 @@ Sources:
 - Rechecked corpus IDs: 27 unique cases, no duplicate IDs. Independent JavaScript implementation-equivalent check previously matched all 27 expected violation lists; this does not execute Python tests.
 - Latest checked PR #63 head: `0a00f035afde6b5faa7a9b397c1d9b60fcede8fe`; PR remains Draft/Open, unmerged, nine files, 2032 additions.
 - No workflow run was yet listed for this exact head at the last lookup. Python test execution remains unverified; no claim of CI success.
+
+
+## Desktop Operator replay and supervisor binding — 2026-12-20
+
+- Re-fetched PR #63 and the current branch artifacts before editing. PR #63 remains Draft/Open; the PR description had stale 23-case wording while the branch corpus contained 27 cases. This checkpoint expands the corpus to 31 cases and updates the harness contract.
+- Added optional event envelope replay checks to the trace prototype: paired event_id/sequence, exact duplicate redelivery is a no-op, conflicting payload under the same event ID is rejected, sequence collisions and non-increasing new sequence values are rejected. Legacy fixtures without envelope fields remain accepted for 0.1 compatibility; production profile must require them.
+- Added worker_started binding: trusted supervisor ID plus non-empty worker identity are bound to the active dispatched attempt. adapter_quiescent must match both; a different worker identity cannot establish quiescence.
+- Updated existing quiescence traces to include worker_started and worker_identity; added DO-028 exact replay, DO-029 conflicting event ID, DO-030 sequence collision, DO-031 worker identity mismatch. Added focused unit tests.
+- Scope remains research-only. Trace checks do not prove durable event storage, signed event authenticity, supervisor epoch integrity, OS process-tree termination, or atomic release/admission races. No real process supervisor or platform adapter was exercised.
+- Python execution/CI must be freshly verified; prior GitHub Actions runner-startup failures are not test results.
