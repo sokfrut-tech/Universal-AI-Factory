@@ -103,3 +103,10 @@ No platform adapter or production executor is included.
 
 - Non-admission events before the first valid admission are rejected (`E_EVENT_WITHOUT_ADMISSION`).
 - If a new attempt is proposed while the prior dispatched attempt lacks quiescence or side-effect reconciliation, the admission is rejected and the old attempt remains current. Subsequent events for the proposed attempt are stale; they cannot dispatch work.
+
+
+## 11. Trusted verifier and supervisor identities (trace prototype)
+
+- Verifier events must carry a non-empty evidence reference and a verifier ID present in the host-supplied trusted verifier set. Otherwise the event is rejected as E_UNTRUSTED_VERIFIER and cannot mutate reconciliation or success state.
+- Adapter quiescence events must carry a non-empty evidence reference and a supervisor ID present in the host-supplied trusted supervisor set. Otherwise they are rejected as E_UNTRUSTED_SUPERVISOR and cannot establish quiescence.
+- Trust sets are injected by the host; the trace itself cannot declare its own actors trusted. The prototype does not authenticate the trust-set source or cryptographically validate evidence references. Production requires signed/verified identity and evidence provenance from the authoritative coordinator/supervisor/verifier.
