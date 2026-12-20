@@ -159,3 +159,14 @@ Validation status: source files were written to the research branch. The unit te
 - Parser is a first syntax prototype only. The AST representation currently uses a closed generic immutable Node(kind, fields, span) plus Program rather than one Python dataclass per AST variant; this is a deliberate compact prototype seam but must be reconciled with the AST contract before freezing or porting.
 - Known follow-up: parser and grammar still need a strict fixture-by-fixture audit; AST shape goldens and exact diagnostic byte spans are not yet in corpus. Semantic/name/type/effect/bound/graph validation and FEX lowering do not exist.
 - No production code, runtime, database schema, PR #60/#61 or main branch changes.
+
+
+### Parser hardening and corpus linkage (2026-12-20)
+
+- Parser result now includes SHA-256 of exact source bytes and a parser version string. The parser enforces a 19-decimal-digit magnitude ceiling before host integer conversion to avoid unbounded/host-limit-dependent decimal conversion; 19-digit signed-range checks remain semantic analysis.
+- Added a distinct `AIFL_PARSE_NODE_LIMIT` diagnostic; nesting and AST node exhaustion are no longer conflated.
+- Match integer patterns are represented as Pattern nodes rather than expression Literal nodes. Empty task budget blocks are rejected. Budget keys and effect names are closed to the 0.1 grammar set. Minus must be byte-adjacent to the following integer.
+- Added a corpus-link test that sends every concrete source fixture through the parser and expects syntax acceptance except for explicitly lexical/parse-invalid cases. Harness-only generated cases remain materialized separately and are not passed as JSON objects to the compiler.
+- Added a node-limit regression test. Corrected the oversized-source corpus diagnostic to `AIFL_LEX_SOURCE_LIMIT`, matching the lexer phase.
+- Both the dedicated AIFL workflow and the UPKB validation workflow now include py_compile + unittest discovery for lexer and parser. No successful run is yet recorded for these newly added parser tests.
+- Important implementation caveat: parser is a syntax-only reference prototype; it does not yet enforce signed I32/I64 ranges, symbol uniqueness, name resolution, type correctness, effect compatibility, exhaustive matches, task DAG validity, capability profile trust, resource ceilings or FEX lowerability. Those are separate compiler phases and must not be inferred from parse success.
