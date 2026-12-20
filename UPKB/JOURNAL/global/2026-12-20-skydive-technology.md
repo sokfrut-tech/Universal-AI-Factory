@@ -155,3 +155,11 @@ Sources:
 - The checker now rejects pre-admission events and keeps the old attempt current when a new attempt arrives before reconciliation/quiescence. Events for the rejected new attempt are stale and cannot dispatch.
 - Added DO-026 and DO-027 plus corresponding unit tests.
 - This closes trace-state sequencing gaps only; actual coordinator enforcement remains unimplemented and requires integration testing.
+
+
+## Trusted verifier/supervisor trace identities — follow-up
+
+- Extended the checker with host-supplied trusted verifier and supervisor ID sets. The trace cannot self-authorize either actor.
+- Verifier events now require a trusted verifier ID plus non-empty evidence reference; supervisor quiescence requires a trusted supervisor ID plus non-empty evidence reference. Untrusted events cannot mutate state.
+- Updated corpus and unit fixtures with explicit test identities/evidence refs; added adversarial tests for untrusted verifier and supervisor claims.
+- Trust-set authenticity and cryptographic evidence verification remain outside this trace prototype and are still production integration requirements.
