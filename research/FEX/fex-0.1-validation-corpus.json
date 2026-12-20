@@ -100,103 +100,252 @@
       "id": "duplicate-task-id",
       "expect": "reject",
       "error": "E_DUPLICATE_TASK_ID",
-      "reason": "Task IDs must be unique within a plan."
+      "reason": "Task IDs must be unique within a plan.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/1/id",
+          "value": "hash"
+        }
+      ]
     },
     {
       "id": "missing-dependency",
       "expect": "reject",
       "error": "E_DEPENDENCY_NOT_FOUND",
-      "reason": "Every dependency must refer to an existing task."
+      "reason": "Every dependency must refer to an existing task.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/1/depends_on/0",
+          "value": "missing"
+        }
+      ]
     },
     {
       "id": "self-dependency",
       "expect": "reject",
       "error": "E_GRAPH_CYCLE",
-      "reason": "A task cannot depend on itself."
+      "reason": "A task cannot depend on itself.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/depends_on",
+          "value": [
+            "hash"
+          ]
+        }
+      ]
     },
     {
       "id": "multi-node-cycle",
       "expect": "reject",
       "error": "E_GRAPH_CYCLE",
-      "reason": "Cycle detection must reject A→B→C→A."
+      "reason": "Cycle detection must reject A→B→C→A.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/depends_on",
+          "value": [
+            "validate"
+          ]
+        }
+      ]
     },
     {
       "id": "unknown-capability",
       "expect": "reject",
       "error": "E_CAPABILITY_DENIED",
-      "reason": "Operation must exist in the selected host-trusted capability profile."
+      "reason": "Operation must exist in the selected host-trusted capability profile.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/op",
+          "value": "filesystem.read.v1"
+        }
+      ]
     },
     {
       "id": "profile-not-installed",
       "expect": "reject",
       "error": "E_PROFILE_UNAVAILABLE",
-      "reason": "Document cannot create or broaden a capability profile."
+      "reason": "Document cannot create or broaden a capability profile.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/capability_profile",
+          "value": "factory-admin-v1"
+        }
+      ]
     },
     {
       "id": "non-idempotent-retry",
       "expect": "reject",
       "error": "E_RETRY_UNSAFE",
-      "reason": "non_idempotent and unknown effects must have max_attempts=1 in v0.1."
+      "reason": "non_idempotent and unknown effects must have max_attempts=1 in v0.1.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "non_idempotent"
+        },
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/max_attempts",
+          "value": 2
+        }
+      ]
     },
     {
       "id": "read-only-with-key",
       "expect": "reject",
       "error": "E_EFFECT_KEY_INVALID",
-      "reason": "read_only effects must not carry an idempotency key."
+      "reason": "read_only effects must not carry an idempotency key.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/idempotency_key",
+          "value": "caller-key"
+        }
+      ]
     },
     {
       "id": "resource-above-profile",
       "expect": "reject",
       "error": "E_RESOURCE_LIMIT",
-      "reason": "Per-task CPU, memory and timeout must fit the host-trusted profile ceilings."
+      "reason": "Per-task CPU, memory and timeout must fit the host-trusted profile ceilings.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/resources/memory_bytes",
+          "value": 134217728
+        }
+      ]
     },
     {
       "id": "input-depth-overflow",
       "expect": "reject",
       "error": "E_INPUT_LIMIT",
-      "reason": "Nested inputs deeper than 16 levels are rejected before execution."
+      "reason": "Nested inputs deeper than 16 levels are rejected before execution.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/inputs",
+          "value": {
+            "nested": {
+              "nested": {
+                "nested": "..."
+              }
+            },
+            "$fixture_generator": {
+              "kind": "nested_object",
+              "depth": 17
+            }
+          }
+        }
+      ]
     },
     {
       "id": "input-byte-overflow",
       "expect": "reject",
       "error": "E_INPUT_LIMIT",
-      "reason": "Aggregate input data above 512 KiB is rejected."
+      "reason": "Aggregate input data above 512 KiB is rejected.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/inputs",
+          "value": {
+            "$fixture_generator": {
+              "kind": "utf8_string",
+              "bytes": 524289
+            }
+          }
+        }
+      ]
     },
     {
       "id": "unknown-field",
       "expect": "reject",
       "error": "E_UNKNOWN_FIELD",
-      "reason": "Unknown fields are rejected at every schema level."
+      "reason": "Unknown fields are rejected at every schema level.",
+      "mutations": [
+        {
+          "op": "add",
+          "path": "/tasks/0/unexpected",
+          "value": true
+        }
+      ]
     },
     {
       "id": "operation-string-is-not-command",
       "expect": "reject",
       "error": "E_CAPABILITY_DENIED",
-      "reason": "Shell, URL, path, import, eval or arbitrary command strings are not capabilities."
+      "reason": "Shell, URL, path, import, eval or arbitrary command strings are not capabilities.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/op",
+          "value": "shell.exec.v1"
+        }
+      ]
     },
     {
       "id": "integer-overflow",
       "expect": "reject",
       "error": "E_SCHEMA_TYPE_OR_RANGE",
-      "reason": "Numeric values must be bounded integers; floating-point, negative and out-of-range values are rejected."
+      "reason": "Numeric values must be bounded integers; floating-point, negative and out-of-range values are rejected.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/resources/timeout_ms",
+          "value": 9007199254740992
+        }
+      ]
     },
     {
       "id": "duplicate-dependency",
       "expect": "reject",
       "error": "E_DUPLICATE_DEPENDENCY",
-      "reason": "A task dependency list must not contain duplicate IDs."
+      "reason": "A task dependency list must not contain duplicate IDs.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/1/depends_on",
+          "value": [
+            "hash",
+            "hash"
+          ]
+        }
+      ]
     },
     {
       "id": "oversized-task-count",
       "expect": "reject",
       "error": "E_TASK_LIMIT",
-      "reason": "More than 4096 tasks are rejected."
+      "reason": "More than 4096 tasks are rejected.",
+      "mutations": [
+        {
+          "op": "add",
+          "path": "/tasks/0/$fixture_generator",
+          "value": {
+            "kind": "duplicate_tasks",
+            "count": 4097
+          }
+        }
+      ]
     },
     {
       "id": "noncanonical-encoding",
       "expect": "reject",
       "error": "E_CANONICAL_ENCODING",
-      "reason": "Hash/signature operations require the selected canonical encoding; semantically equivalent encodings must not yield ambiguous identities."
+      "reason": "Hash/signature operations require the selected canonical encoding; semantically equivalent encodings must not yield ambiguous identities.",
+      "mutations": [
+        {
+          "op": "raw_input",
+          "value": "{\"fex_version\":\"0.1\",\"fex_version\":\"0.1\"}"
+        }
+      ]
     }
-  ]
+  ],
+  "fixture_semantics": "Each negative case is derived from the valid case by applying its ordered JSON Pointer mutations. $fixture_generator is a harness directive, not part of FEX; raw_input supplies parser-level bytes. A test harness must materialize generated values before validation and must not pass fixture directives to the validator."
 }
