@@ -102,3 +102,16 @@ Sources:
 - Project mapping: UFB and Jarvis benefit more from Android UI Automator + ADB/device evidence than Skydive; GitHub/Cloudflare APIs remain authoritative; Playwright is a candidate for controlled web UI tests.
 - No backend installed, built, benchmarked or tested on a real device/desktop. No implementation or production changes.
 - Sources: Playwright official docs; Android Developers UI Automator/accessibility docs; Microsoft UI Automation; Apple AXUIElement; GNOME AT-SPI2. Exact URLs are listed in the backend comparison document.
+
+
+## Desktop Operator conformance harness prototype — 2026-12-20
+
+- Added `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_CONFORMANCE_HARNESS_0.1.md`: test layers, event-trace model, mandatory invariants, 20 initial scenario categories, PASS/FAIL/NOT_RUN reporting and production acceptance gates.
+- Added standard-library-only Python trace checker: `research/DESKTOP_OPERATOR/prototype/python/desktop_operator_conformance.py`.
+- Added Python unittest module: `research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_conformance.py`.
+- Added JSON trace corpus: `research/DESKTOP_OPERATOR/desktop-operator-0.1-trace-corpus.json`, expanded to 22 cases.
+- Coverage includes verifier-required success, unsafe retries, lease-expiry reservation retention, cancellation/takeover, duplicate request IDs, stale attempts, prompt-injection capability mutation, ambiguous/out-of-scope targets, invalid approval, and new attempt admission before prior attempt reconciliation.
+- Static review found and fixed a stale-attempt issue: stale verifier/response events must not mutate current attempt state. A second guard now rejects admission of a new attempt when a previously dispatched action has not been reconciled/quiesced.
+- Executed an independent JavaScript implementation-equivalent trace check against all 22 JSON cases: 22/22 expected violation lists matched. This is a corpus consistency check only; it is NOT execution of the Python checker or its unittest module.
+- Python prototype and unittest have not yet been run in a real Python runtime or successful GitHub Actions job. No real Playwright/ADB/native UI adapter or platform integration was tested.
+- This remains research-only. No production executor, runtime dependency, database change or main-branch change.
