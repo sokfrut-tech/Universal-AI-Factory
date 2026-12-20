@@ -7,7 +7,7 @@
 ## Grammar
 
     program        = "aifl" version identifier "{" { declaration } "}" ;
-    version        = integer "." integer ;
+    version        = unsigned_integer "." unsigned_integer ;
     declaration    = input_decl | let_decl | fn_decl | task_decl ;
     input_decl     = "input" identifier ":" type bound? ";" ;
     let_decl       = "let" identifier ":" type "=" expression ";" ;
