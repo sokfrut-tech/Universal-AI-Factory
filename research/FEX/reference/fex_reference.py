@@ -252,7 +252,7 @@ def _validate_input_schema(schema: Any, depth: int = 0) -> None:
     if set(schema) - allowed:
         _fail("E_PROFILE_INVALID", "unknown input schema keyword")
     kind = schema.get("type")
-    if kind not in {"object", "array", "string", "integer", "boolean", "null"}:
+    if not isinstance(kind, str) or kind not in {"object", "array", "string", "integer", "boolean", "null"}:
         _fail("E_PROFILE_INVALID", "unsupported input schema type")
     if kind == "object":
         props = schema.get("properties")
