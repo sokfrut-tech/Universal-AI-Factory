@@ -187,6 +187,20 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             validate(json.dumps(bad), self.profiles)
         self.assertEqual(caught.exception.code, "E_EFFECT_KEY_INVALID")
 
+    def test_malformed_operation_descriptor_enums_are_rejected(self):
+        profiles = copy.deepcopy(self.profiles)
+        profiles["factory-readonly-v1"]["operations"]["artifact.hash.v1"]["idempotency_mode"] = []
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(self.base), profiles)
+        self.assertEqual(caught.exception.code, "E_PROFILE_INVALID")
+
+    def test_retry_attempts_above_capability_ceiling_are_rejected(self):
+        bad = copy.deepcopy(self.base)
+        bad["tasks"][0]["retry"]["max_attempts"] = 4
+        with self.assertRaises(FEXError) as caught:
+            validate(json.dumps(bad), self.profiles)
+        self.assertEqual(caught.exception.code, "E_RETRY_POLICY")
+
     def test_topological_order_is_lexicographically_stable(self):
         order_case = next(c for c in CORPUS["cases"] if c["id"] == "valid-independent-ready-order")
         raw = json.dumps(order_case["document"], separators=(",", ":"))
