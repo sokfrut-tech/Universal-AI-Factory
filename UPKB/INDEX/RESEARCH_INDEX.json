@@ -63,7 +63,7 @@
         "evidence-profiler",
         "isolated-experiments"
       ],
-      "summary": "Source-pinned audit of UnhobbleX adaptive schedulers: short-lived per-cell/per-object cost histories, serial-path learning, minimum-work gate, bounded task planning and clone cap, per-phase helper-count probing with EMA/hysteresis (experimental Cloth model opt-in by default), workload-specific ordering and fallbacks, verified cache, worker lifecycle, profiling and release/privacy controls. Factory recommendation: bounded shadow-parallelism experiment on read-only federated adapters; no implementation/dependency adopted.",
+      "summary": "Source-pinned audit of UnhobbleX adaptive schedulers: short-lived per-cell/per-object cost histories, serial-path learning, minimum-work gate, bounded task planning and clone cap, per-phase helper-count probing with EMA/hysteresis (experimental Cloth model opt-in by default), workload-specific ordering and fallbacks, verified cache, worker lifecycle, profiling and release/privacy controls. Factory recommendation: bounded shadow-parallelism experiment on read-only federated adapters; no implementation/dependency adopted. Added workload-drift audit: system-level serial fallback compares EMA parallel time with a refreshed serial baseline (80% threshold; every-64th-step skip), distinct from optional per-phase helper optimizer. Explicitly notes this is not a general concept-drift detector; Factory tests cover regime shifts, noisy measurements, stale history and mode flapping.",
       "license": "MIT (upstream repository metadata)",
       "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark. Factory architecture mapping inspected PR #61 head 2658bc965148998d0b387e1b92e2a2f7a1905dda against base cab57830feacb90ecf2b1cfc48cb7489bab172b1; this was a branch snapshot, not main, and remains read-only.",
       "adoption_status": "under-review",
@@ -153,7 +153,11 @@
         "minimum-work-gate",
         "helper-count-probing",
         "hysteresis",
-        "serial-learning"
+        "serial-learning",
+        "concept-drift",
+        "serial-fallback",
+        "mode-flapping",
+        "hysteresis-testing"
       ],
       "lifecycle_status": "RESEARCHING",
       "record_version": "1.0.0",
