@@ -1,0 +1,93 @@
+# FEX v0.1 Semantic Validation Contract
+
+This document supplements the JSON Schema. A document must pass both structural and semantic validation before the executor can resolve or invoke any capability.
+
+## Trust boundary
+
+The `capability_profile` string in a plan is only a selector. It does not define permissions. The host supplies a trusted, installed, versioned profile. The profile must be authenticated by the host's configuration mechanism and contain operation allowlists, per-operation schemas, permissions and resource ceilings. A plan cannot install, modify or broaden a profile.
+
+## Deterministic validation order
+
+Implementations return the first error in this order; this prevents Rust/Zig/Python implementations from disagreeing on the reported failure:
+1. Document byte limit and encoding validity.
+2. JSON parse and duplicate object-key rejection.
+3. Structural schema validation and unknown-field rejection.
+4. Global/task/input limits.
+5. Unique task IDs and dependency reference existence.
+6. Cycle detection.
+7. Trusted profile lookup and operation allowlist checks.
+8. Per-operation input schema and capability-specific authorization.
+9. Resource ceilings.
+10. Effect/idempotency/retry consistency.
+11. Canonical encoding and content hash.
+12. Only then may a scheduler consider the plan for execution.
+
+No operation is resolved or invoked before all validation succeeds.
+
+## Initial v0.1 hard limits
+
+The values are initial conservative protocol limits for the corpus, not claims about optimal Factory limits:
+- document <= 1 MiB UTF-8;
+- <= 4096 tasks;
+- task ID <= 128 UTF-8 bytes;
+- operation name <= 128 UTF-8 bytes;
+- input nesting depth <= 16;
+- <= 128 properties per input object;
+- <= 4096 elements per input array;
+- each input string <= 64 KiB UTF-8;
+- aggregate encoded input data <= 512 KiB;
+- each task's CPU/memory/timeout must also fit the selected trusted profile.
+
+The host may impose stricter limits. A plan may not raise them. Limit counting must be specified over UTF-8 encoded bytes, not language-specific character counts.
+
+## Semantic invariants
+
+### Graph
+- Task IDs are unique.
+- Every dependency exists.
+- Self-dependencies and cycles are rejected.
+- Topological ordering uses lexicographic task ID as a deterministic tie-breaker among currently ready nodes.
+- Duplicate dependency IDs are rejected, not silently deduplicated.
+
+### Capabilities
+- An operation is a capability identifier, never a shell command or path.
+- Operation must be present in the installed trusted profile.
+- Per-operation input validation and authorization are mandatory.
+- Artifact references are opaque identifiers passed to a capability resolver; FEX itself does not dereference URIs or grant filesystem/network access.
+- The host grants capability-scoped handles; no ambient authority is inherited from arbitrary plan strings.
+
+### Effects and retries
+- `read_only`: idempotency key must be null; retry may be bounded by policy.
+- `idempotent`: retry may be >1 only if the capability descriptor explicitly declares the operation idempotent and defines its deduplication semantics.
+- `non_idempotent` or `unknown`: `max_attempts` must equal 1 in v0.1. A timeout or lost worker must transition to uncertain/reconciliation, not automatic retry.
+- A caller-provided idempotency key alone does not make an operation idempotent.
+- Capability descriptor is authoritative over a plan's claimed effect class. A plan cannot downgrade a non-idempotent capability to read_only.
+
+### Resources
+- CPU, memory and timeout are positive bounded integers.
+- Values must fit both protocol hard limits and trusted profile ceilings.
+- Resource meaning is fixed: `cpu_millis` is a requested CPU-time budget in milliseconds, not a CPU core count. The executor must separately reserve a host-specific concurrency slot.
+- A timeout is not proof of process termination and does not authorize releasing a reservation.
+
+### Canonical identity
+- Duplicate JSON object keys are rejected at parse time.
+- The canonical serialization algorithm must be selected and pinned before signing/hashing is normative. Do not rely on default serializer ordering or floating-point formatting.
+- v0.1 JSON is interchange/debug form. A canonical CBOR profile is a candidate, not yet selected. The corpus marks noncanonical identity as a rejection until the algorithm is pinned.
+
+## Cross-implementation error codes
+
+The corpus defines stable first-error codes such as `E_DUPLICATE_TASK_ID`, `E_DEPENDENCY_NOT_FOUND`, `E_GRAPH_CYCLE`, `E_CAPABILITY_DENIED`, `E_RETRY_UNSAFE` and `E_RESOURCE_LIMIT`. Exact precedence is the numbered validation order above.
+
+## Required differential tests
+
+Rust and Zig validators must consume the exact same corpus and produce:
+- same accept/reject decision;
+- same first error code;
+- same deterministic topological order for accepted graphs;
+- same canonical bytes and digest once canonicalization is standardized.
+
+Fuzz JSON parsing, duplicate keys, deeply nested inputs, integer boundaries, Unicode byte counts, large arrays, graph cycles and malformed encodings. A schema validator alone is not sufficient.
+
+## Status
+
+Research-only contract. The corpus currently specifies cases and embeds one valid example; mutation fixtures for negative cases and executable validators are still to be implemented. No FEX document is executable.
