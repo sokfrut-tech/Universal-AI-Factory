@@ -409,32 +409,33 @@ class Parser:
             value = self.expression()
             self.expect("in")
             body = self.expression()
-            return self.make("LetExpr", start, _TokenEnd(body.span),
-                             name=name.value, declared_type=typ,
-                             value=value, body=body)
+            value = self.make("LetExpr", start, _TokenEnd(body.span),
+                              name=name.value, declared_type=typ,
+                              value=value, body=body)
+            return self.field_suffix(value)
         if self.at("match"):
-            return self.match_expr()
+            return self.field_suffix(self.match_expr())
         if self.at("{"):
-            return self.record_expr()
+            return self.field_suffix(self.record_expr())
         if self.at("["):
-            return self.list_expr()
+            return self.field_suffix(self.list_expr())
         if self.at("-") or self.current.kind == "INTEGER":
-            literal = self.integer_literal()
-            return self.make("Pattern", _TokenStart(literal.span),
-                             _TokenEnd(literal.span), pattern_kind="Integer",
-                             payload=literal.get("value"))
+            return self.field_suffix(self.integer_literal())
         if self.current.kind == "STRING":
             token = self.take()
-            return self.make("Literal", token, token, literal_kind="String",
-                             value=token.value)
+            value = self.make("Literal", token, token, literal_kind="String",
+                              value=token.value)
+            return self.field_suffix(value)
         if self.at("true") or self.at("false"):
             token = self.take()
-            return self.make("Literal", token, token, literal_kind="Bool",
-                             value=(token.value == "true"))
+            value = self.make("Literal", token, token, literal_kind="Bool",
+                              value=(token.value == "true"))
+            return self.field_suffix(value)
         if self.at("none"):
             token = self.take()
-            return self.make("Literal", token, token, literal_kind="None",
-                             value=None)
+            value = self.make("Literal", token, token, literal_kind="None",
+                              value=None)
+            return self.field_suffix(value)
         if self.at("("):
             self.take()
             value = self.expression()
@@ -448,6 +449,9 @@ class Parser:
                                   callee_name=name.value, arguments=args)
             else:
                 value = self.make("NameRef", name, name, name=name.value)
+        return self.field_suffix(value)
+
+    def field_suffix(self, value):
         while self.accept("."):
             field = self.identifier()
             value = self.make("FieldExpr", _TokenStart(value.span),
