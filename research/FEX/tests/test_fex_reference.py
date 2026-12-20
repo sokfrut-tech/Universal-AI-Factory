@@ -109,6 +109,19 @@ class FEXReferenceCorpusTests(unittest.TestCase):
             parse_document(b'{"x":1,"x":2}')
         self.assertEqual(caught.exception.code, "E_DUPLICATE_JSON_KEY")
 
+    def test_json_parser_rejects_lone_surrogate_escapes(self):
+        with self.assertRaises(FEXError) as caught:
+            parse_document(b'{"x":"\\uD800"}')
+        self.assertEqual(caught.exception.code, "E_UTF8")
+
+    def test_json_parser_enforces_maximum_nesting_depth(self):
+        from fex_reference import LIMITS
+        depth = LIMITS["max_json_depth"] + 1
+        raw = ("[" * depth + "0" + "]" * depth).encode()
+        with self.assertRaises(FEXError) as caught:
+            parse_document(raw)
+        self.assertEqual(caught.exception.code, "E_JSON_DEPTH")
+
     def test_invalid_utf8_is_rejected(self):
         with self.assertRaises(FEXError) as caught:
             parse_document(b'{"x":"\xff"}')
