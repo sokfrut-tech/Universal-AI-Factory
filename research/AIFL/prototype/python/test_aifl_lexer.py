@@ -9,6 +9,7 @@ class LexerTests(unittest.TestCase):
         self.assertEqual(got[0].value, "fn")
         self.assertEqual(got[0].span.line, 2)
         self.assertIn("->", [token.value for token in got])
+        self.assertIn("-", [token.value for token in tokenize("-1")])
         match_tokens = tokenize("match x { _ => true; }")
         self.assertIn("=>", [token.value for token in match_tokens])
 
