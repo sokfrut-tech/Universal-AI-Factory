@@ -23,11 +23,11 @@ A passing fake-adapter suite is necessary but not sufficient. Every concrete bac
 
 ## 3. Trace model
 
-Each test is an ordered list of events with event sequence number, task ID, attempt ID, optional fencing token, event kind, optional action/idempotency class and optional verifier/quiescence result.
+Each test is an ordered list of events. Versioned envelopes use a globally unique event ID and positive, strictly increasing sequence, alongside task/attempt IDs, fencing token, kind and actor/evidence fields. Exact at-least-once redelivery of an identical event is a no-op; an ID reused with different payload, a sequence collision or out-of-order new event is rejected.
 
-The harness evaluates traces as an observer. It does not execute clicks, shell commands, ADB commands or arbitrary code. Event names and payload fields are closed and schema-validated before evaluation. The prototype currently treats adapter/verifier assertions as fixture inputs; it does not authenticate verifier identity, supervisor identity, evidence references, fencing-token authority or reservation ownership. Those are explicit gaps, not proof of real-world trust.
+The harness evaluates traces as an observer. It does not execute clicks, shell commands, ADB commands or arbitrary code. Event names and payload fields are closed and schema-validated before evaluation. The prototype accepts host-supplied verifier/supervisor trust sets and binds quiescence to the worker identity reported at worker_started. It still does not authenticate trust-set provisioning, signatures, evidence bytes, global token issuance or atomic reservation ownership. Those remain external integration obligations.
 
-Recommended event kinds: admitted, action_dispatched, action_acknowledged, action_rejected, cancel_requested, adapter_cancel_acknowledged, adapter_quiescent, lease_expired, verifier_side_effect_absent, verifier_side_effect_present, verifier_postcondition_passed, verifier_postcondition_failed, retry_dispatched, response_received, reservation_released, task_succeeded, reconcile_required.
+Recommended event kinds: admitted, worker_started, action_dispatched, action_acknowledged, action_rejected, cancel_requested, adapter_cancel_acknowledged, adapter_quiescent, lease_expired, verifier_side_effect_absent, verifier_side_effect_present, verifier_postcondition_passed, verifier_postcondition_failed, retry_dispatched, response_received, reservation_released, task_succeeded, reconcile_required.
 
 Unknown event kinds must be rejected, not ignored.
 
@@ -38,8 +38,8 @@ Unknown event kinds must be rejected, not ignored.
 - cancel_requested alone cannot justify cancelled_verified or reservation release.
 - Lease expiry alone cannot establish quiescence or release a reservation.
 - If a dispatched non-idempotent/unknown action has uncertain outcome, retry is forbidden until a verifier proves no side effect occurred or a human-approved reconciliation authorizes a new attempt.
-- A response with stale attempt ID or fencing token cannot mutate current task state. The current prototype checks attempt IDs only; fencing-token validation remains unimplemented and is a blocker for adapter certification.
-- A reservation release requires current attempt identity and verified quiescence/reconciliation. Reservation ID/token binding is not yet implemented in the prototype.
+- A response with stale attempt ID or fencing token cannot mutate current task state. The prototype checks both attempt ID and fencing token.
+- A reservation release requires current attempt identity, exact reservation ID and verified quiescence/reconciliation.
 - A new action after cancellation request is forbidden unless the coordinator explicitly starts a separately approved attempt after reconciliation.
 - Out-of-scope capability, target or action must be denied before dispatch.
 - No successful outcome may be inferred from UI-only evidence.
@@ -110,3 +110,11 @@ No platform adapter or production executor is included.
 - Verifier events must carry a non-empty evidence reference and a verifier ID present in the host-supplied trusted verifier set. Otherwise the event is rejected as E_UNTRUSTED_VERIFIER and cannot mutate reconciliation or success state.
 - Adapter quiescence events must carry a non-empty evidence reference and a supervisor ID present in the host-supplied trusted supervisor set. Otherwise they are rejected as E_UNTRUSTED_SUPERVISOR and cannot establish quiescence.
 - Trust sets are injected by the host; the trace itself cannot declare its own actors trusted. The prototype does not authenticate the trust-set source or cryptographically validate evidence references. Production requires signed/verified identity and evidence provenance from the authoritative coordinator/supervisor/verifier.
+
+
+## 12. Event replay and worker identity binding
+
+- Envelopes may carry both `event_id` and `sequence`; if either is present, both are required. The prototype keeps legacy fixtures without these fields for backward compatibility, but a production protocol profile must require them.
+- Exact redelivery of the same event ID, sequence and complete payload is idempotently ignored. Reusing an event ID with a changed payload yields `E_EVENT_ID_CONFLICT`; reusing a sequence for a different event yields `E_EVENT_SEQUENCE_CONFLICT`; a new event with a non-increasing sequence yields `E_EVENT_SEQUENCE_ORDER`.
+- `worker_started` binds a trusted supervisor ID to a non-empty worker identity for the active attempt. A later quiescence assertion must match both values; otherwise it cannot establish quiescence (`E_SUPERVISOR_WORKER_MISMATCH`). A second, conflicting binding is rejected (`E_WORKER_IDENTITY_REBIND`).
+- These checks are deterministic trace semantics only. They do not prove that the worker identity is an OS-authenticated PID/handle/pidfd/job object, that a supervisor actually terminated the process tree, or that the event log is durably committed. Production needs authenticated supervisor epochs, platform-native process identity and durable append/CAS semantics.
