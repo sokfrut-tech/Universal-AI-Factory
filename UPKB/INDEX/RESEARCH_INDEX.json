@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-09",
+  "updated_at": "2026-12-20",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -47,6 +47,86 @@
         "causal-inference",
         "synthetic-benchmark",
         "read-only"
+      ]
+    },
+    {
+      "research_id": "UNHOBBLEX-ADAPTIVE-EXECUTION-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "UnhobbleX: adaptive CPU execution, profiling, deterministic benchmarking and release-boundary audit",
+      "source": "research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
+      "source_date": "2026-12-20",
+      "project_scope": [
+        "factory-adaptive-scheduling",
+        "scientific-center-execution",
+        "cpu-parallelism",
+        "deterministic-benchmarking",
+        "evidence-profiler",
+        "isolated-experiments"
+      ],
+      "summary": "Source-level audit of the public UnhobbleX export. Reusable patterns include recent-cost prediction, bounded task splitting, heavy-first scheduling, reusable workers, isolated per-worker state, explicit serial fallback, profiling at safe boundaries, separated work/wait/wall metrics, serial-vs-parallel tests and frozen release snapshots. No code or dependency adopted; dynamic build/benchmark reproduction not performed.",
+      "license": "MIT (upstream repository metadata)",
+      "provenance": "Inspected the public export at villevu/UnhobbleX commit f2f243af942ccedb8e16d4abae4d7a5fee52fd08 on 2026-12-20. Private working-repository notes and simulator harnesses are not in the public export. This is a source audit, not a reproduced runtime benchmark.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "research/UNHOBBLEX/UNHOBBLEX_ADAPTIVE_EXECUTION_AUDIT_2026-12-20.md",
+        "https://github.com/villevu/UnhobbleX",
+        "https://github.com/villevu/UnhobbleX/commit/f2f243af942ccedb8e16d4abae4d7a5fee52fd08",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_bench.c",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/fluid_test.cpp",
+        "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/DEVELOPMENT.md"
+      ],
+      "tags": [
+        "adaptive-scheduling",
+        "worker-pool",
+        "cost-prediction",
+        "profiling",
+        "benchmarking",
+        "determinism",
+        "cpu",
+        "research-only"
+      ],
+      "lifecycle_status": "RESEARCHING",
+      "record_version": "1.0.0",
+      "technology": "Adaptive CPU task scheduling and PhysX multithreading patterns",
+      "version": null,
+      "upstream_commit": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08",
+      "sources": [
+        {
+          "source_id": "UNHOBBLEX-PUBLIC-REPOSITORY",
+          "uri": "https://github.com/villevu/UnhobbleX",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-PHYSX-SCHEDULER",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-PROFILER",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/loader/par_prof.c",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        },
+        {
+          "source_id": "UNHOBBLEX-PLAYGROUND-POOL",
+          "uri": "https://github.com/villevu/UnhobbleX/blob/f2f243af942ccedb8e16d4abae4d7a5fee52fd08/playground/independent/parallel.h",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-20T11:50:00Z",
+          "published_at": null,
+          "version_ref": "f2f243af942ccedb8e16d4abae4d7a5fee52fd08"
+        }
       ]
     }
   ],
