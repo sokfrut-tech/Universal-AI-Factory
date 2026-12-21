@@ -246,3 +246,13 @@ Every native supervisor adapter must linearize `ensure_started` and `request_sto
 - A new worker requires a new attempt, fencing token, reservation and launch ID after the previous attempt's release/reconciliation gates pass.
 
 This is an integration/fault-injection requirement, not currently represented by a platform process backend in the trace checker.
+
+
+### OS-visible launch identity and re-adoption
+
+- Repeated `ensure_started` for the same launch ID and same envelope digest returns the same worker or its terminal state; a changed digest is an identity conflict.
+- On Linux, test lookup by systemd unit/invocation identity or per-launch cgroup instance.
+- On Windows, test reopening a named Job Object and the missing-object case after kill-on-last-handle.
+- On macOS, test helper registry recovery after XPC service crash/restart; untracked children force reconcile_required.
+- On Android, test WorkManager `KEEP` for an existing pending unique-work chain and a separate durable tombstone after work history is pruned.
+- In every profile, missing OS metadata is NOT_STARTED only when the supervisor proves the launch could not have occurred; otherwise it is reconcile_required and cannot be retried automatically.
