@@ -255,3 +255,15 @@ Full platform comparison and source links: `research/DESKTOP_OPERATOR/DESKTOP_OP
 For each immutable `launch_id`, the supervisor serializes `ensure_started` with `request_stop`. Once the stop transition commits, the launch gate is permanently closed for that attempt: duplicate start requests return the existing/terminal state or are rejected; they never create or resurrect a worker. Quiescence evidence must bind `spawn_gate_closed=true` and the closing supervisor epoch in addition to the OS-specific empty-boundary evidence. A subsequent worker requires a new attempt, fencing token, reservation and launch ID.
 
 The exact platform stop/start race requirements are defined in `DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`.
+
+
+### OS-specific launch lookup and recovery
+
+The supervisor's `lookup(launch_id)` must distinguish `running`, `quiescent`, `not_started_verified`, `reconcile_required` and `identity_conflict`. A generic not-found result is not proof that a process was never created. The OS-specific lookup mechanisms and failure handling are documented in `DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`.
+
+- Linux/systemd may locate a unit by stable unit/invocation identity; direct cgroup profiles retain a per-launch cgroup instance identity.
+- Windows may reopen a named Job Object while it exists; a missing job after kill-on-close is not a durable launch tombstone.
+- macOS uses the XPC helper's durable launch registry; service identity alone is not task identity.
+- Android may use WorkManager unique work with `KEEP` for pending-chain deduplication, but retains a separate app-owned launch tombstone.
+
+A missing OS record or lost helper connection defaults to `reconcile_required`, never speculative relaunch.
