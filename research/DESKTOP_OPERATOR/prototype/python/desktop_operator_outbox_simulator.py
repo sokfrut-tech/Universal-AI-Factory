@@ -438,8 +438,8 @@ class OutboxLedger:
         """Atomically claim and return the exact fencing lease ID, or None."""
         if not owner or lease_ticks <= 0:
             raise ValueError("owner must be non-empty and lease_ticks positive")
-        if isinstance(now_tick, bool) or not isinstance(now_tick, int):
-            raise ValueError("now_tick must be an integer")
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
+            raise ValueError("now_tick must be a non-negative integer")
         if isinstance(lease_ticks, bool) or not isinstance(lease_ticks, int):
             raise ValueError("lease_ticks must be an integer")
         with self.lock:
@@ -473,11 +473,12 @@ class OutboxLedger:
             raise StaleLease("coordinator write requires an explicit lease ID or forced supervisor transition")
         if entry.lease_id is None or lease_id != entry.lease_id:
             raise StaleLease("lease has already been cleared or superseded")
-        if now_tick is not None:
-            if isinstance(now_tick, bool) or not isinstance(now_tick, int):
-                raise ValueError("now_tick must be an integer")
-            if now_tick >= entry.lease_expires_tick:
-                raise StaleLease("dispatcher lease expired before acknowledgement commit")
+        if now_tick is None:
+            raise StaleLease("dispatcher acknowledgement must supply its commit tick")
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
+            raise ValueError("now_tick must be a non-negative integer")
+        if now_tick >= entry.lease_expires_tick:
+            raise StaleLease("dispatcher lease expired before acknowledgement commit")
 
     def clear_lease(self, launch_id: str, lease_id: str | None = None,
                     now_tick: int | None = None, *, force: bool = False) -> None:
