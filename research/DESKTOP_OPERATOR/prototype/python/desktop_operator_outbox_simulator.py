@@ -578,12 +578,14 @@ class OutboxLedger:
     def claim(self, launch_id: str, owner: str, now_tick: int,
               lease_ticks: int = 3) -> str | None:
         """Atomically claim and return the exact fencing lease ID, or None."""
-        if not owner or lease_ticks <= 0:
-            raise ValueError("owner must be non-empty and lease_ticks positive")
+        if not isinstance(launch_id, str) or not launch_id.strip():
+            raise ValueError("launch_id must be a non-empty string")
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("owner must be a non-empty string")
         if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
             raise ValueError("now_tick must be a non-negative integer")
-        if isinstance(lease_ticks, bool) or not isinstance(lease_ticks, int):
-            raise ValueError("lease_ticks must be an integer")
+        if isinstance(lease_ticks, bool) or not isinstance(lease_ticks, int) or lease_ticks <= 0:
+            raise ValueError("lease_ticks must be a positive integer")
         with self.lock:
             entry = self.entries[launch_id]
             if entry.state in {"worker_started", "worker_not_spawned", "quiescent", "released"}:
@@ -613,8 +615,10 @@ class OutboxLedger:
             return
         if not isinstance(lease_id, str) or not lease_id:
             raise StaleLease("coordinator write requires an explicit lease ID or forced supervisor transition")
-        if entry.lease_id is None or lease_id != entry.lease_id or entry.lease_owner is None:
+        if not isinstance(entry.lease_id, str) or not entry.lease_id or lease_id != entry.lease_id:
             raise StaleLease("lease has already been cleared or superseded")
+        if not isinstance(entry.lease_owner, str) or not entry.lease_owner.strip():
+            raise StaleLease("current lease owner is missing or invalid")
         if now_tick is None:
             raise StaleLease("dispatcher acknowledgement must supply its commit tick")
         if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
