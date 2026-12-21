@@ -59,10 +59,18 @@ class LaunchIntent:
         if isinstance(self.fencing_token, bool) or not isinstance(self.fencing_token, int) or self.fencing_token <= 0:
             raise ValueError("fencing_token must be a positive integer")
 
+    @property
+    def binding_key(self) -> tuple[str, str, int, str, str, str]:
+        return (
+            self.task_id, self.attempt_id, self.fencing_token,
+            self.reservation_id, self.capability_digest, self.envelope_digest,
+        )
+
 
 @dataclass
 class CatalogEntry:
     envelope_digest: str
+    binding_key: tuple[str, str, int, str, str, str]
     worker_identity: str
     alive: bool = True
 
@@ -76,29 +84,31 @@ class ProcessCatalog:
         self.available = True
         self.lock = threading.RLock()
 
-    def lookup(self, launch_id: str, envelope_digest: str) -> tuple[str, str | None]:
+    def lookup(self, intent: LaunchIntent) -> tuple[str, str | None]:
         with self.lock:
             if not self.available:
                 return "unknown", None
-            entry = self.entries.get(launch_id)
+            entry = self.entries.get(intent.launch_id)
             if entry is None:
                 return "absent", None
-            if entry.envelope_digest != envelope_digest:
+            if entry.envelope_digest != intent.envelope_digest or entry.binding_key != intent.binding_key:
                 return "conflict", entry.worker_identity
             return ("running" if entry.alive else "stopped"), entry.worker_identity
 
-    def spawn_once(self, launch_id: str, envelope_digest: str) -> str | None:
+    def spawn_once(self, intent: LaunchIntent) -> str | None:
         with self.lock:
             if not self.available:
                 return None
-            entry = self.entries.get(launch_id)
+            entry = self.entries.get(intent.launch_id)
             if entry is not None:
-                if entry.envelope_digest != envelope_digest:
-                    raise LaunchConflict("launch marker already belongs to another envelope")
+                if entry.envelope_digest != intent.envelope_digest or entry.binding_key != intent.binding_key:
+                    raise LaunchConflict("launch marker already belongs to another immutable intent")
                 return entry.worker_identity
-            self.spawn_count[launch_id] = self.spawn_count.get(launch_id, 0) + 1
-            identity = f"fake-worker:{launch_id}:{self.spawn_count[launch_id]}"
-            self.entries[launch_id] = CatalogEntry(envelope_digest, identity, True)
+            self.spawn_count[intent.launch_id] = self.spawn_count.get(intent.launch_id, 0) + 1
+            identity = f"fake-worker:{intent.launch_id}:{self.spawn_count[intent.launch_id]}"
+            self.entries[intent.launch_id] = CatalogEntry(
+                intent.envelope_digest, intent.binding_key, identity, True
+            )
             return identity
 
     def terminate(self, launch_id: str, worker_identity: str) -> bool:
@@ -131,6 +141,7 @@ class ProcessCatalog:
 @dataclass
 class SupervisorRecord:
     envelope_digest: str
+    binding_key: tuple[str, str, int, str, str, str]
     state: Literal["accepted", "running", "reconcile_required", "worker_not_spawned", "quiescent"]
     owner_epoch: int
     worker_identity: str | None = None
@@ -225,10 +236,10 @@ class FakeSupervisor:
             self._check_epoch()
             record = self.registry.records.get(intent.launch_id)
             if record is None:
-                record = SupervisorRecord(intent.envelope_digest, "accepted", self.epoch)
+                record = SupervisorRecord(intent.envelope_digest, intent.binding_key, "accepted", self.epoch)
                 self.registry.records[intent.launch_id] = record
-            elif record.envelope_digest != intent.envelope_digest:
-                raise LaunchConflict("launch ID is already bound to another envelope")
+            elif record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
+                raise LaunchConflict("launch ID is already bound to another immutable intent")
             if record.spawn_gate_closed:
                 status = "not_spawned" if record.state == "worker_not_spawned" else (
                     "quiescent" if record.state == "quiescent" else "unknown"
@@ -238,9 +249,7 @@ class FakeSupervisor:
             if crash_at == "after_accept_before_spawn":
                 raise SimulatedCrash("crash after supervisor accepted launch ID, before process creation")
 
-            catalog_state, catalog_worker = self.catalog.lookup(
-                intent.launch_id, intent.envelope_digest
-            )
+            catalog_state, catalog_worker = self.catalog.lookup(intent)
             if catalog_state == "conflict":
                 raise LaunchConflict("OS-visible launch marker has a different envelope digest")
             if catalog_state == "unknown":
@@ -257,9 +266,7 @@ class FakeSupervisor:
                 record.state = "reconcile_required"
                 return self._receipt(intent, record, "unknown", False)
 
-            worker_identity = self.catalog.spawn_once(
-                intent.launch_id, intent.envelope_digest
-            )
+            worker_identity = self.catalog.spawn_once(intent)
             if worker_identity is None:
                 record.state = "reconcile_required"
                 return self._receipt(intent, record, "unknown", False)
@@ -280,15 +287,15 @@ class FakeSupervisor:
                 # A process without a committed launch record cannot be trusted/adopted.
                 return SupervisorReceipt(intent.launch_id, intent.envelope_digest, "unknown",
                                          self.epoch, None, False, True, False)
-            if record.envelope_digest != intent.envelope_digest:
-                raise LaunchConflict("launch ID is already bound to another envelope")
+            if record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
+                raise LaunchConflict("launch ID is already bound to another immutable intent")
             if record.spawn_gate_closed:
                 if record.state == "worker_not_spawned":
                     return self._receipt(intent, record, "not_spawned", True)
                 if record.state == "quiescent":
                     return self._receipt(intent, record, "quiescent", True)
                 return self._receipt(intent, record, "unknown", False)
-            catalog_state, worker = self.catalog.lookup(intent.launch_id, intent.envelope_digest)
+            catalog_state, worker = self.catalog.lookup(intent)
             if catalog_state == "unknown":
                 record.state = "reconcile_required"
                 return self._receipt(intent, record, "unknown", False)
@@ -313,13 +320,13 @@ class FakeSupervisor:
             record = self.registry.records.get(intent.launch_id)
             if record is None:
                 record = SupervisorRecord(
-                    intent.envelope_digest, "worker_not_spawned", self.epoch,
+                    intent.envelope_digest, intent.binding_key, "worker_not_spawned", self.epoch,
                     spawn_gate_closed=True, closing_epoch=self.epoch,
                 )
                 self.registry.records[intent.launch_id] = record
                 return self._receipt(intent, record, "not_spawned", True)
-            if record.envelope_digest != intent.envelope_digest:
-                raise LaunchConflict("launch ID is already bound to another envelope")
+            if record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
+                raise LaunchConflict("launch ID is already bound to another immutable intent")
             if record.state == "worker_not_spawned":
                 return self._receipt(intent, record, "not_spawned", True)
             if record.state == "quiescent":
@@ -329,7 +336,7 @@ class FakeSupervisor:
             record.spawn_gate_closed = True
             record.closing_epoch = self.epoch
             record.owner_epoch = self.epoch
-            catalog_state, worker = self.catalog.lookup(intent.launch_id, intent.envelope_digest)
+            catalog_state, worker = self.catalog.lookup(intent)
             if catalog_state == "unknown":
                 record.state = "reconcile_required"
                 return self._receipt(intent, record, "unknown", False)
@@ -350,7 +357,7 @@ class FakeSupervisor:
                 if not stopped:
                     record.state = "reconcile_required"
                     return self._receipt(intent, record, "unknown", False)
-            final_state, final_worker = self.catalog.lookup(intent.launch_id, intent.envelope_digest)
+            final_state, final_worker = self.catalog.lookup(intent)
             if final_state == "stopped" and final_worker == record.worker_identity:
                 record.state = "quiescent"
                 return self._receipt(intent, record, "quiescent", True)
