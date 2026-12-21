@@ -63,6 +63,19 @@ The test `test_p0_b_real_pr60_migration_runner_plus_pr61_0006_integration` uses:
 
 It proves the migration chain, bridge projection, integrity, and foreign keys. It does not prove that the W0–W4 runtime classes can use the project-scoped `0006` tables as their own storage.
 
+## Focused SQLite incompatibility reproduction
+
+A minimal in-memory SQLite reproduction was executed using the required columns/constraints from migration `0006` and the same column lists/parameter shapes used by the current runtime insert statements. The four operations failed independently:
+
+| Runtime operation | Result against the migrated schema |
+|---|---|
+| `WorldKnowledgeStore.record()` assertion insert | `NOT NULL constraint failed: world_assertions.project_id` |
+| `WorldKnowledgeStore._append_event_tx()` event insert | `NOT NULL constraint failed: world_events.project_id` |
+| `DualGraphMemory.upsert_asset()` | `NOT NULL constraint failed: asset_nodes.project_id` |
+| `DualGraphMemory.record_exploration()` | `NOT NULL constraint failed: exploration_edges.project_id` |
+
+This focused reproducer used the schema constraints and SQL insert shapes inspected from the exact PR #61 source. It is not a full execution of the project test suite and does not change the conclusion that the current separate-database prototype is valid. It confirms that pointing the unchanged runtime writers at a database containing the project-scoped `0006` tables is incompatible.
+
 ## Risk classification
 
 **Severity: P1 for a planned single-database runtime; informational/design boundary for the current two-database prototype.**
