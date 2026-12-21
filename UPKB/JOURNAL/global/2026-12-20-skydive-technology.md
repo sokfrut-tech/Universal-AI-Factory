@@ -558,3 +558,13 @@ Sources:
 - The ledger still checks exact active lease ID and expiry at commit time. A stale callback may reconcile an already-authorized supervisor request but cannot mutate coordinator state under a superseded lease.
 - Added three negative tests: invalid logical tick does not spawn; noncanonical request ID does not spawn; rebound task/attempt/reservation intent does not spawn. Current test module now contains 49 methods.
 - These tests are present in GitHub source but have not been executed successfully by Python/Actions in this checkpoint.
+
+
+## Latest callback validation CI result — 2026-12-21
+
+- Current inspected HEAD before this journal update: `deeebf89d79e340ca7e5ba4fb7a76282ded0e4c9`; PR #63 Draft/Open, unmerged; branch 214 commits ahead and 0 behind `main`.
+- Current source inventory: 25 trace-conformance methods, 20 SQLite durable-store methods, 49 Fake Supervisor/Outbox methods, 43 unique deterministic trace cases.
+- Callback-envelope checks execute before `complete_start`: type-check logical tick/PendingDelivery, enforce launch ID and canonical request ID, exact current immutable intent, and a non-empty lease ID. Three negative tests assert invalid callbacks cannot invoke supervisor/process side effects.
+- Push run #971 (`50818317164`), job `156833997216`, and pull_request run #972 (`50818324329`), job `156834024092`, both completed with failure before any steps ran (`steps=null`, no logs). Classification: runner-startup NOT_RUN. They did not execute py_compile or unittest.
+- The current Python test modules have not produced a successful runtime/CI result. The 43/43 independent JavaScript corpus parity is earlier cross-implementation consistency evidence only, not Python execution.
+- No production code, runtime dependency, main-branch change, DB migration or other PR changed.
