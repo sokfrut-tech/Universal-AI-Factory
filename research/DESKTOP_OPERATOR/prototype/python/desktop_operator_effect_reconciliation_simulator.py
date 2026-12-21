@@ -442,6 +442,7 @@ class EffectCoordinator:
                 record.state = receipt.status
                 if (
                     record.worker_quiescent and record.provider_dispatch_gate_closed
+                    and not record.queued_dispatch_ids and not record.in_flight_dispatch_ids
                     and receipt.status in self.TERMINAL_PROVIDER_STATES
                 ):
                     record.effect_guard_held = False
@@ -457,6 +458,7 @@ class EffectCoordinator:
         record.state = receipt.status
         if (
             record.worker_quiescent and record.provider_dispatch_gate_closed
+            and not record.queued_dispatch_ids and not record.in_flight_dispatch_ids
             and receipt.status in self.TERMINAL_PROVIDER_STATES
         ):
             record.effect_guard_held = False
@@ -625,6 +627,8 @@ class EffectCoordinator:
             return (
                 record.worker_quiescent
                 and record.provider_dispatch_gate_closed
+                and not record.queued_dispatch_ids
+                and not record.in_flight_dispatch_ids
                 and not record.worker_resources_held
                 and not record.effect_guard_held
                 and record.provider_state in self.RETRYABLE_PROVIDER_STATES
