@@ -315,6 +315,7 @@ A dispatcher lease is a fencing token. It is not enough to check only that an ow
 Required regressions: acknowledgement at exact expiry, stale acknowledgement after lease reclamation, stale cleanup after reclamation, and concurrent claims with exactly one returned lease token.
 
 
+
 ## 26. Asynchronous start request and delayed callback conformance
 
 - Distinguish an accepted start request from a started worker. While any accepted request remains pending, receipts must set `no_pending_start_requests=false`; a process-boundary-empty observation cannot be treated as final quiescence.
@@ -323,64 +324,19 @@ Required regressions: acknowledgement at exact expiry, stale acknowledgement aft
 - A late callback after stop may reconcile catalog state, but it must not start a process. If the catalog is unavailable, remain `reconcile_required`.
 - After supervisor restart, an old-epoch callback is rejected. A new supervisor epoch may re-adopt or complete the same pending launch request.
 - An expired outbox dispatcher lease fences the old dispatcher's acknowledgement/cleanup but does not erase a start request already accepted by the supervisor. The delayed callback may finish; it cannot commit the expired lease. A new dispatcher reuses the same launch/request ID and adopts the same worker.
-- Added deterministic tests for pending-state visibility, stop-before-callback, delayed callback after stop, stale lease after callback, restart, duplicate callbacks, multiple pending request IDs and begin/stop race.
-
-The fake supervisor serializes its model operations with one per-registry lock. A production supervisor must implement the equivalent atomic launch gate, durable pending-request state, accepted-request cancellation and native process containment. These tests are model-level only.
-
-
-## 26. Asynchronous Start acceptance, completion and Stop cancellation
-
-- Model start as two independently ordered operations: begin_start accepts and records a stable request ID without spawning; complete_start performs the OS-visible catalog lookup and idempotent spawn/adoption later.
-- The request ID is deterministic per launch ID and immutable intent. Outbox retries reuse it rather than inventing a new process-creation request.
-- SupervisorRegistry snapshots include pending start records. A new supervisor epoch resumes the same accepted request; old epochs are rejected.
-- SupervisorReceipt.no_pending_start_requests is derived from all accepted requests for the launch. Accepted pending work prevents any no-spawn or quiescence receipt from claiming no pending starts.
-- request_stop uses the shared supervisor lock to close spawn_gate and cancel all accepted pending requests before process-catalog reconciliation. This is the start/stop linearization point.
-- Delayed complete_start after the stop gate is closed must not spawn. It rechecks the exact launch marker, adopts/stops any process already created before the gate closed, or remains reconcile_required if lookup is unavailable.
-- The outbox uses begin_delivery / complete_delivery to model a callback arriving after the dispatcher lease was claimed. Every result commit and lease clear is fenced by exact lease ID and commit tick. Stale callbacks may not mutate or clear a replacement dispatcher's lease.
-- The current Fake Supervisor + Outbox test module contains 49 methods, including pending cancellation, stop-before-callback, duplicate callback, supervisor snapshot/restore, supervisor epoch handoff, lease-expiry callback and stale callback after lease reclamation. Source count only; Python execution remains unverified.
-
+- Supervisor registry snapshots retain pending requests. A restarted supervisor can resume the same stable request ID; duplicate completion adopts the same worker. If the process catalog was unavailable during Stop and later reveals a stopped marker, the cancelled callback adopts the worker identity and completes quiescent reconciliation.
+- Source test inventory: 46 outbox simulator methods. This is a source count, not a Python runtime pass.
 
 ## 27. Complete-start versus Stop race
 
 - The critical asynchronous race is between complete_start (the callback that may call spawn_once) and request_stop (the operation that closes the launch gate).
-- The test runs both calls concurrently. Because both use the same supervisor registry lock, either:
-  - completion commits first, after which Stop finds and drains that worker; or
-  - Stop closes the gate first, after which completion sees the cancelled request and cannot spawn.
-- In both schedules the final invariants are: closed spawn gate, no accepted pending starts, process boundary empty, and spawn count no greater than one.
-- The Fake Supervisor / Outbox test module now has 49 methods. This is a source count, not a successful runtime result.
-
-
-## 28. Completion/Stop concurrent linearization test
-
-- Added direct race between complete_start and request_stop after one pending request was accepted.
-- The supervisor lock serializes process creation against gate closure. Regardless of winner, Stop must return only after the gate is closed and the process boundary is empty; if Stop wins, the later completion cannot spawn.
-- The test also checks accepted-pending count is zero and total worker creation count never exceeds one.
-- Current simulator test source contains 49 methods. This is a source count only; no successful Python runtime/CI pass is claimed.
-
-
-## 27. Idempotent Stop after reservation release
-
-- A launch whose reservation is already released is terminal. Repeated coordinator Stop returns the current `released` state without another supervisor transition.
-- It must not try to convert a released outbox entry back into `worker_not_spawned` or `quiescent`.
-- Regression verifies reservation/outbox state remains released and no additional launch or spawn occurs.
-
+- The test runs both calls concurrently. Because both use the same supervisor registry lock, either completion commits first and Stop drains that worker, or Stop closes the gate first and completion cannot spawn.
+- Both schedules must end with a closed spawn gate, no accepted pending starts, process boundary empty, and spawn count no greater than one.
+- The race result is deterministic model evidence only; it does not exercise a native OS supervisor.
 
 ## 28. Terminal Stop idempotency
 
 - After reservation release, repeated `request_stop` is an idempotent read returning `released`.
 - The coordinator must not call the supervisor or attempt to rewrite the terminal outbox state as no-spawn/quiescent.
-- Test the repeated Stop after exact reservation release and verify the terminal state plus launch count remain unchanged.
-- The current Fake Supervisor + Outbox test module contains 49 methods; source count only, not a Python runtime pass.
-
-
-## 30. Asynchronous callback envelope validation
-
-- Before complete_delivery calls the supervisor, it validates:
-  - logical completion tick is an integer and not bool;
-  - pending launch ID matches the embedded immutable LaunchIntent;
-  - request ID matches the canonical launch-scoped request;
-  - current coordinator outbox contains that exact immutable intent;
-  - lease ID is non-empty.
-- Ledger mutation still performs the stronger exact lease ID and expiry check after the supervisor receipt returns. A late callback can help reconcile an already-authorized same launch request, but cannot commit using a stale/reclaimed lease.
-- Regression tests confirm invalid tick, changed request ID and rebound intent are rejected before the fake catalog creates a worker.
-- Current outbox simulator test source contains 49 methods. Source count only; no Python runtime pass is claimed.
+- The regression verifies the reservation/outbox state remains released and no additional launch or spawn occurs.
+- Source test inventory remains 46 outbox simulator methods; no Python runtime pass is claimed.
