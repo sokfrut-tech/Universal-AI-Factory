@@ -200,3 +200,19 @@ Sources:
 - Latest checked PR #63 head before this journal-only commit: `593a7414c165433db7ecfcbb25366bc7484e85e5`; PR remains Draft/Open and unmerged.
 - UPKB validation run 50671081081 for that head failed before executing workflow steps. Job 156355031433 returned `steps=null` and `logs_url=null`; no source-level test outcome is available. Do not mark Python tests as passed or failed.
 - Research boundary unchanged: no production changes, no runtime desktop adapter, no actual process supervisor, no durable event-store fault injection and no concurrent atomic reservation-store test.
+
+
+## Durable event journal and coordinator-recovery checkpoint — 2026-12-21
+
+- Added research-only SQLite implementation and tests:
+  - research/DESKTOP_OPERATOR/prototype/python/desktop_operator_durable_store.py
+  - research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_durable_store.py
+  - research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_DURABLE_EVENT_JOURNAL_AND_RECOVERY_0.1.md
+- Each state-changing operation uses a fresh SQLite connection and BEGIN IMMEDIATE; attempt/reservation state, event insert, sequence/hash head and resulting materialized-state digest commit together.
+- Journal integrity includes canonical JSON, unique event ID, monotonic sequence, payload hash, predecessor hash, event hash, state digest and head receipt. Integrity tests detect payload tampering, tail deletion and materialized reservation-row edits.
+- Reservation lifecycle binds task, attempt, fencing token, reservation ID, trusted supervisor ID/epoch, worker identity, verifier ID and evidence references. Release is blocked until matching worker quiescence and a known side-effect result (absent/present). Unknown blocks release. A new attempt is admitted only after old release plus side-effect absence; present blocks retry.
+- Tests cover two distinct trusted supervisors on separate concurrent tasks, cross-claim rejection, duplicate concurrent admissions, old release vs new admission race, process exit before commit and process exit after commit before acknowledgement followed by idempotent replay.
+- Local verification on Python 3.13.5 / SQLite 3.46.1: py_compile passed; 15 unittest cases passed, then the suite passed five additional consecutive runs (75 more test-case executions).
+- The test crash seam uses child-process os._exit, not SIGKILL/power cut. SQLite race uses threads / independent per-operation connections on one host. This does not prove distributed locking, multi-host fencing, hardware durability, supervisor process-tree termination, signed evidence or exactly-once external side effects.
+- Added the durable test files to the existing UPKB validation workflow so GitHub Actions will execute them on relevant PR/push paths. The most recent observed Actions startup failures had no executed steps; CI confirmation remains pending until a run actually executes these steps and reports a result.
+- PR #63 remains research-only; no main, production runtime, DB migration or other project PR changed.
