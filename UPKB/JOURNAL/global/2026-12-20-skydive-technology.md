@@ -479,3 +479,18 @@ Sources:
 - Added seven async-start regressions plus one begin/stop race regression. The outbox simulator test module now has 42 methods.
 - Current validation run #919 (`50817025972`), job `156829568067`, failed before steps ran (`steps=null`, no logs). This is runner-startup NOT_RUN; no Python tests were executed.
 - Research-only: no real OS process, native supervisor or production database worker was launched.
+
+
+## Asynchronous supervisor callback / Outbox recovery checkpoint — 2026-12-21
+
+- Extended FakeSupervisor into a two-phase asynchronous model:
+  - begin_start persists one stable launch-scoped request ID and immutable intent binding without spawning.
+  - complete_start runs later, checks the spawn gate, queries the independent launch catalog, then starts/adopts only if still permitted.
+- SupervisorRegistry snapshots now include pending start requests. Restarted supervisor epochs can resume the same accepted request ID; stale epochs cannot complete it.
+- Supervisor receipts compute no_pending_start_requests from live accepted pending records rather than hardcoding true.
+- request_stop closes spawn_gate and cancels all accepted pending start requests under the same registry lock before catalog reconciliation. Delayed callback after Stop cannot spawn; it may only reconcile/adopt/terminate a process that already exists.
+- If the process catalog is unavailable, the result stays unknown/reconcile_required and the reservation remains held. If a stopped launch marker is later discovered after registry loss, the callback can now adopt its worker identity and finish quiescent reconciliation.
+- OutboxDispatcher now exposes begin_delivery / complete_delivery to exercise asynchronous acknowledgement. It preserves the exact lease token and checks the callback's logical commit tick; stale/expired callbacks cannot commit state or clear a replacement lease.
+- Added eight async-focused test methods. Current test module count is 44 methods. This is source inspection only; no Python runtime pass is claimed.
+- Workflow upkb-validation.yml explicitly py-compiles the outbox simulator/test module and unittest discovery at research/DESKTOP_OPERATOR/prototype/python includes it in the full research test suite.
+- Latest branch PR remains research-only. GitHub Actions runner-startup history still needs a run that executes steps before any Python pass can be certified.
