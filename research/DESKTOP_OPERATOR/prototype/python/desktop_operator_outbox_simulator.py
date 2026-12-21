@@ -477,6 +477,7 @@ class OutboxLedger:
             self._validate_receipt(entry, receipt)
             if entry.state not in {"worker_not_spawned", "quiescent", "released"}:
                 entry.last_receipt = receipt
+                entry.supervisor_epoch = receipt.supervisor_epoch
                 entry.state = "reconcile_required"
 
     def mark_worker_not_spawned(self, launch_id: str, receipt: SupervisorReceipt) -> None:
@@ -554,6 +555,11 @@ class OutboxLedger:
             or receipt.binding_key != entry.intent.binding_key
         ):
             raise LaunchConflict("supervisor receipt is not bound to this exact immutable launch intent")
+        epoch = receipt.supervisor_epoch
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch <= 0:
+            raise StaleSupervisor("supervisor receipt must carry a positive integer epoch")
+        if entry.supervisor_epoch is not None and epoch < entry.supervisor_epoch:
+            raise StaleSupervisor("receipt from an older supervisor epoch cannot mutate the outbox")
 
 
 class OutboxDispatcher:
