@@ -694,3 +694,11 @@ Sources:
 - Current effect-reconciliation test module contains 40 methods; Fake Supervisor/Outbox suite contains 60. These are source counts only; no local Python execution or CI PASS is claimed.
 - Updated UPKB validation workflow to py_compile both effect simulator files. The existing unittest discovery includes all test_*.py modules in the Desktop Operator prototype directory.
 - Key limitation: dispatch_quiescence_evidence_ref is an opaque string in the simulator, not authenticated broker evidence; a real outbound adapter must durably track queued/in-flight requests and prove gate closure/drain.
+
+
+## Effect-coordinator ID validation and 41-test inventory — 2026-12-21
+
+- Added validation of effect_id in apply_receipt, reconcile and request_cancel, supplementing earlier guards in register/get/dispatch/retry paths.
+- Malformed list/object/integer/boolean/empty effect IDs now fail closed before record lookup or provider operation.
+- Added one regression covering the receipt, query and cancel APIs and checking no valid provider state is altered.
+- Current effect reconciliation test module contains 41 methods; this is a source count only, not a Python test PASS.
