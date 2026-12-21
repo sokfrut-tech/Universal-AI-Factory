@@ -5,8 +5,9 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from unittest.mock import Mock, patch
 
-from UPKB.SQL.backup import BackupError, backup_database, restore_database
+from UPKB.SQL.backup import BackupError, _online_copy, backup_database, restore_database
 from UPKB.SQL.migrate import migrate
 
 
@@ -22,6 +23,19 @@ class TestUpkbSqlBackup(unittest.TestCase):
                 "INSERT INTO projects(project_id, name, created_at, updated_at) "
                 "VALUES ('P1', 'Project One', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
             )
+
+    def test_online_copy_closes_source_when_destination_open_fails(self) -> None:
+        source_connection = Mock()
+        destination_error = sqlite3.OperationalError("cannot open target")
+
+        with patch(
+            "UPKB.SQL.backup.sqlite3.connect",
+            side_effect=[source_connection, destination_error],
+        ):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "cannot open target"):
+                _online_copy(Path("source.sqlite"), Path("destination.sqlite"))
+
+        source_connection.close.assert_called_once_with()
 
     def test_backup_restore_round_trip_preserves_data_and_schema(self) -> None:
         backup = self.root / "backups" / "upkb.sqlite"
