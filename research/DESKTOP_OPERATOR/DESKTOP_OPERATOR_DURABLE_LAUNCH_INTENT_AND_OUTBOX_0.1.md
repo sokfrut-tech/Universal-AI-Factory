@@ -218,3 +218,10 @@ Two additional recovery regressions close adjacent restart windows:
 - If Stop occurred while the ProcessCatalog was temporarily unavailable, a later cancelled callback can query the catalog again. When the stable launch marker reports an already-stopped worker, the supervisor adopts its identity and returns quiescent rather than remaining unresolved or creating another worker.
 
 The test module now contains 44 methods. These checks exercise snapshot-backed fake state only; they do not certify OS process persistence or native supervisor recovery.
+
+
+### Terminal Stop idempotency
+
+Once the outbox reservation has been released, the launch is terminal. A repeated coordinator Stop returns the existing `released` state without invoking the supervisor or rewriting the terminal outbox record. This prevents a cleanup retry from attempting to move an already released attempt back to `worker_not_spawned` or `quiescent`.
+
+The regression test verifies that the state and reservation remain released and that no additional worker spawn occurs. The outbox simulator now contains 46 test methods.
