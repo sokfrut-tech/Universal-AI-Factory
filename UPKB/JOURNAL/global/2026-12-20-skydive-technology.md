@@ -263,3 +263,11 @@ Sources:
 - Added three focused Python tests and corpus cases DO-038–DO-040. The corpus now contains 40 cases.
 - Research-only changes on branch research/skydive-computer-use-2026-12-20. No production execution code, database schema, main branch or other PR changed.
 - Verification status: source edits and corpus updates are committed to the branch; Python runtime execution remains unverified because GitHub Actions runner startup has repeatedly failed before executing steps. A new successful job is required before claiming test pass.
+
+
+## Latest 40-case corpus parity and Actions result — 2026-12-21
+
+- Independent JavaScript implementation of the current trace semantics evaluated the entire current JSON corpus: 40/40 expected violation lists matched, including DO-035–DO-040. This verifies corpus/evaluator agreement only, not the Python implementation's runtime execution.
+- Structural corpus check: 40 cases, IDs DO-001 through DO-040, no duplicate IDs.
+- GitHub Actions run 50811228799 (UPKB validation run #761) completed with failure before any steps ran. Job 156809599327 returned `steps=null`; this remains infrastructure NOT_RUN, not a source-level failure or pass.
+- Python unit tests and py_compile are still unverified in a fresh Python runtime after the latest trace-checker changes.
