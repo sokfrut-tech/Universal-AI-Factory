@@ -456,6 +456,8 @@ class SQLiteCoordinatorStore:
             row = self._get_attempt_tx(conn, task_id, attempt_id, fencing_token)
             if row["state"] == "released":
                 raise StaleAttempt("reservation is already released")
+            if row["quiescent"] != 1 or not row["quiescence_evidence_ref"]:
+                raise UnsafeRelease("side-effect reconciliation requires verified worker quiescence")
             existing = str(row["side_effect_outcome"])
             if existing != "unknown" and existing != outcome:
                 raise IdempotencyConflict("a known side-effect outcome cannot be changed")
