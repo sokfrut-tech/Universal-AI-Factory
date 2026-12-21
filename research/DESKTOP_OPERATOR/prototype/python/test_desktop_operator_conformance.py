@@ -121,14 +121,15 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 602,
              "request_id": "r1", "idempotency_class": "non_idempotent",
              "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 602,
+             "confirmed": True, "supervisor_id": "untrusted", "worker_identity": "worker-a",
+             "evidence_ref": "supervisor://fake"},
             {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 602,
              "verifier_id": "verifier-test", "evidence_ref": "evidence://unit/absent"},
-            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 602,
-             "confirmed": True, "supervisor_id": "untrusted", "evidence_ref": "supervisor://fake"},
             {"kind": "retry_dispatched", "attempt_id": "a1", "fencing_token": 602},
         ]
         self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}),
-                         ["E_UNTRUSTED_SUPERVISOR", "E_UNSAFE_RETRY"])
+                         ["E_UNTRUSTED_SUPERVISOR", "E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE", "E_UNSAFE_RETRY"])
 
     def test_exact_event_replay_is_idempotent(self):
         trace = [
@@ -265,6 +266,18 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"},
                                          trusted_supervisor_ids={"supervisor-test"}),
                          ["E_DUPLICATE_RESERVATION_RELEASE"])
+
+
+    def test_side_effect_absence_requires_quiescence_first(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1004, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1004, "request_id": "r1",
+             "idempotency_class": "non_idempotent", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 1004,
+             "verifier_id": "verifier-test", "evidence_ref": "effect://too-early"},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}),
+                         ["E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE"])
 
 if __name__ == "__main__":
     unittest.main()
