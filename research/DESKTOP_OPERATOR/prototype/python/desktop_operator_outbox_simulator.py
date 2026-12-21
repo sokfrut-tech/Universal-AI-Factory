@@ -748,47 +748,83 @@ class OutboxLedger:
             raise StaleSupervisor("receipt from an older supervisor epoch cannot mutate the outbox")
 
 
+@dataclass(frozen=True)
+class PendingDelivery:
+    launch_id: str
+    lease_id: str
+    request_id: str
+    intent: LaunchIntent
+
+
 class OutboxDispatcher:
     def __init__(self, ledger: OutboxLedger, supervisor: FakeSupervisor) -> None:
         self.ledger = ledger
         self.supervisor = supervisor
 
-    def deliver(self, launch_id: str, owner: str, now_tick: int,
-                lease_ticks: int = 3, crash_at_supervisor: str | None = None,
-                crash_after_supervisor_ack: bool = False,
-                completion_tick: int | None = None) -> str:
+    def begin_delivery(self, launch_id: str, owner: str, now_tick: int,
+                       lease_ticks: int = 3) -> PendingDelivery | None:
+        """Claim an outbox lease and durably submit the same launch-scoped request."""
         lease_id = self.ledger.claim(launch_id, owner, now_tick, lease_ticks)
         if lease_id is None:
-            return self.ledger.get(launch_id).state
+            return None
         intent = self.ledger.get(launch_id).intent
-        receipt = self.supervisor.ensure_started(intent, crash_at=crash_at_supervisor)
+        request_id = f"{launch_id}:start:v1"
+        self.supervisor.begin_start(intent, request_id)
+        return PendingDelivery(launch_id, lease_id, request_id, intent)
+
+    def complete_delivery(self, pending: PendingDelivery, now_tick: int,
+                          crash_at_supervisor: str | None = None,
+                          crash_after_supervisor_ack: bool = False) -> str:
+        """Complete a delayed supervisor callback and fence its coordinator write."""
+        receipt = self.supervisor.complete_start(
+            pending.intent, pending.request_id, crash_at=crash_at_supervisor
+        )
         if crash_after_supervisor_ack:
             raise SimulatedCrash("coordinator crashed after supervisor acknowledgement, before ledger commit")
-        if completion_tick is None:
-            commit_tick = now_tick
-        else:
-            if isinstance(completion_tick, bool) or not isinstance(completion_tick, int):
-                raise ValueError("completion_tick must be an integer")
-            if completion_tick < now_tick:
-                raise ValueError("completion_tick cannot precede the claim tick")
-            commit_tick = completion_tick
+        launch_id = pending.launch_id
+        lease_id = pending.lease_id
         if receipt.status == "started":
-            self.ledger.mark_started(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
+            self.ledger.mark_started(launch_id, receipt, lease_id=lease_id, now_tick=now_tick)
         elif receipt.status == "not_spawned":
-            self.ledger.mark_worker_not_spawned(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
+            self.ledger.mark_worker_not_spawned(
+                launch_id, receipt, lease_id=lease_id, now_tick=now_tick
+            )
         elif receipt.status == "quiescent" and receipt.worker_identity:
             current = self.ledger.get(launch_id)
             if current.worker_identity is None:
                 self.ledger.mark_started(launch_id, SupervisorReceipt(
                     receipt.launch_id, receipt.envelope_digest, receipt.binding_key, "started",
-                    receipt.supervisor_epoch, receipt.worker_identity,
-                    False, True, False,
-                ), lease_id=lease_id, now_tick=commit_tick)
-            self.ledger.mark_quiescent(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
+                    receipt.supervisor_epoch, receipt.worker_identity, False, True, False,
+                ), lease_id=lease_id, now_tick=now_tick)
+            self.ledger.mark_quiescent(
+                launch_id, receipt, lease_id=lease_id, now_tick=now_tick
+            )
         else:
-            self.ledger.mark_reconcile_required(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
-        self.ledger.clear_lease(launch_id, lease_id=lease_id, now_tick=commit_tick)
+            self.ledger.mark_reconcile_required(
+                launch_id, receipt, lease_id=lease_id, now_tick=now_tick
+            )
+        self.ledger.clear_lease(launch_id, lease_id=lease_id, now_tick=now_tick)
         return self.ledger.get(launch_id).state
+
+    def deliver(self, launch_id: str, owner: str, now_tick: int,
+                lease_ticks: int = 3, crash_at_supervisor: str | None = None,
+                crash_after_supervisor_ack: bool = False,
+                completion_tick: int | None = None) -> str:
+        pending = self.begin_delivery(launch_id, owner, now_tick, lease_ticks)
+        if pending is None:
+            return self.ledger.get(launch_id).state
+        if crash_at_supervisor == "after_accept_before_spawn":
+            raise SimulatedCrash("crash after supervisor accepted launch ID, before process creation")
+        commit_tick = now_tick if completion_tick is None else completion_tick
+        if isinstance(commit_tick, bool) or not isinstance(commit_tick, int):
+            raise ValueError("completion_tick must be an integer")
+        if commit_tick < now_tick:
+            raise ValueError("completion_tick cannot precede the claim tick")
+        return self.complete_delivery(
+            pending, commit_tick,
+            crash_at_supervisor=crash_at_supervisor,
+            crash_after_supervisor_ack=crash_after_supervisor_ack,
+        )
 
     def request_stop(self, launch_id: str) -> str:
         intent = self.ledger.get(launch_id).intent
