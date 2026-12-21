@@ -402,3 +402,10 @@ Sources:
 - Added recovery requirements to the Desktop Operator contract and harness. No code, schema, runtime supervisor or OS launcher was implemented.
 - Sources reviewed 2026-12-21: systemd D-Bus Manager API; Microsoft CreateJobObjectW/OpenJobObjectW; Apple XPC lifecycle; Android WorkManager unique-work API.
 - Architectural rule: the system must not relaunch the same launch ID after losing its in-memory process handle. It must re-adopt by OS/supervisor identity or enter reconcile_required and reconcile side effects.
+
+
+## Latest Actions result after OS launch-ID recovery update — 2026-12-21
+
+- UPKB validation run #836 (`50814257945`) for branch head `a600933315a6b42cd324a36fb1f9d6b0514b70ba` completed with failure before any steps ran.
+- Job `156820020394` has `steps=null` and no job log URL. Treat this as runner-startup NOT_RUN, not a source-level test failure or pass.
+- The current branch contains the OS-specific launch lookup/recovery additions in the native supervisor comparison, Desktop Operator contract and conformance harness. These are documentation/specification changes only.
