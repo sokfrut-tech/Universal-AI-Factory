@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 
@@ -342,6 +342,10 @@ class EffectRecord:
     worker_resources_held: bool = True
     provider_dispatch_gate_closed: bool = False
     dispatch_quiescence_evidence_ref: str | None = None
+    queued_dispatch_ids: set[str] = field(default_factory=set)
+    in_flight_dispatch_ids: set[str] = field(default_factory=set)
+    completed_dispatch_ids: set[str] = field(default_factory=set)
+    cancelled_dispatch_ids: set[str] = field(default_factory=set)
     effect_guard_held: bool = True
     effect_occurred: bool | None = None
     retry_safe: bool = False
@@ -457,23 +461,96 @@ class EffectCoordinator:
         ):
             record.effect_guard_held = False
 
-    def submit(self, effect_id: str, provider: FakeAsyncProvider, now_tick: int,
-               *, crash_after_accept: bool = False) -> EffectRecord:
+    def queue_provider_dispatch(self, effect_id: str, dispatch_id: str) -> EffectRecord:
+        """Persist one outbound send request before the network call begins."""
+        if not isinstance(dispatch_id, str) or not dispatch_id.strip():
+            raise ValueError("dispatch_id must be a non-empty string")
         with self.lock:
             record = self.records[effect_id]
+            if record.provider_dispatch_gate_closed:
+                raise UnsafeRetry("provider dispatch gate is closed")
+            if record.worker_quiescent:
+                raise UnsafeRetry("a quiescent worker cannot enqueue a new provider send")
+            if dispatch_id in record.in_flight_dispatch_ids or dispatch_id in record.queued_dispatch_ids:
+                return copy.deepcopy(record)
+            record.queued_dispatch_ids.add(dispatch_id)
+            return copy.deepcopy(record)
+
+    def begin_provider_dispatch(self, effect_id: str, dispatch_id: str) -> EffectRecord:
+        """Move an already queued request to in-flight; never begin after gate closure."""
+        if not isinstance(dispatch_id, str) or not dispatch_id.strip():
+            raise ValueError("dispatch_id must be a non-empty string")
+        with self.lock:
+            record = self.records[effect_id]
+            if record.provider_dispatch_gate_closed:
+                raise UnsafeRetry("provider dispatch gate is closed")
+            if dispatch_id not in record.queued_dispatch_ids:
+                raise ProviderConflict("dispatch ID is not in the accepted outbound queue")
+            record.queued_dispatch_ids.remove(dispatch_id)
+            record.in_flight_dispatch_ids.add(dispatch_id)
+            record.state = "submission_uncertain"
+            return copy.deepcopy(record)
+
+    def complete_provider_dispatch(self, effect_id: str, dispatch_id: str) -> EffectRecord:
+        """Record that the local network call ended; provider outcome may still be unknown."""
+        with self.lock:
+            record = self.records[effect_id]
+            if dispatch_id not in record.in_flight_dispatch_ids:
+                if dispatch_id in record.completed_dispatch_ids:
+                    return copy.deepcopy(record)
+                raise ProviderConflict("dispatch ID is not currently in flight")
+            record.in_flight_dispatch_ids.remove(dispatch_id)
+            record.completed_dispatch_ids.add(dispatch_id)
+            return copy.deepcopy(record)
+
+    def dispatch_queued_provider_request(
+        self, effect_id: str, provider: FakeAsyncProvider, dispatch_id: str,
+        now_tick: int, *, crash_after_accept: bool = False,
+    ) -> EffectRecord:
+        """Perform one previously queued provider request with explicit in-flight tracking."""
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
+            raise ValueError("now_tick must be a non-negative integer")
+        with self.lock:
+            intent = self.records[effect_id].intent
+        self.begin_provider_dispatch(effect_id, dispatch_id)
+        try:
+            receipt = provider.submit(intent, now_tick, crash_after_accept=crash_after_accept)
+        except BaseException:
+            self.complete_provider_dispatch(effect_id, dispatch_id)
+            with self.lock:
+                record = self.records[effect_id]
+                if record.provider_state not in self.TERMINAL_PROVIDER_STATES:
+                    record.state = "reconcile_required"
+            raise
+        self.complete_provider_dispatch(effect_id, dispatch_id)
+        if receipt is None:
+            with self.lock:
+                record = self.records[effect_id]
+                if record.provider_state not in self.TERMINAL_PROVIDER_STATES:
+                    record.state = "reconcile_required"
+                return copy.deepcopy(record)
+        return self.apply_receipt(effect_id, receipt)
+
+    def submit(self, effect_id: str, provider: FakeAsyncProvider, now_tick: int,
+               *, crash_after_accept: bool = False) -> EffectRecord:
+        """Convenience dispatcher using a stable key-derived local dispatch ID."""
+        with self.lock:
+            record = self.records[effect_id]
+            intent = record.intent
+            dispatch_id = f"dispatch:{intent.idempotency_key}"
             if record.provider_dispatch_gate_closed:
                 raise UnsafeRetry("provider dispatch gate is closed; no new outbound request may be sent")
             if record.provider_state in {"succeeded", "failed_terminal", "cancelled_verified"}:
                 return copy.deepcopy(record)
-            # The worker may already be quiescent while a previously queued
-            # outbox request is still in flight. The outbound dispatcher may
-            # complete that same idempotency-key delivery until its gate closes.
-            record.state = "submission_uncertain"
-            intent = record.intent
-        receipt = provider.submit(intent, now_tick, crash_after_accept=crash_after_accept)
-        if receipt is not None:
-            self.apply_receipt(effect_id, receipt)
-        return self.get(effect_id)
+            already_queued = dispatch_id in record.queued_dispatch_ids
+            if record.worker_quiescent and not already_queued:
+                raise UnsafeRetry("cannot enqueue a new provider send after worker quiescence")
+        if not already_queued:
+            self.queue_provider_dispatch(effect_id, dispatch_id)
+        return self.dispatch_queued_provider_request(
+            effect_id, provider, dispatch_id, now_tick,
+            crash_after_accept=crash_after_accept,
+        )
 
     def apply_receipt(self, effect_id: str, receipt: ProviderReceipt) -> EffectRecord:
         with self.lock:
@@ -521,18 +598,22 @@ class EffectCoordinator:
 
     def confirm_provider_dispatch_quiescent(self, effect_id: str,
                                             evidence_ref: str) -> EffectRecord:
-        """Close the outbound submission gate after the broker proves no sends are in flight."""
+        """Close new dispatch admission, cancel queued-unsent work and require in-flight drain."""
         if not isinstance(evidence_ref, str) or not evidence_ref.strip():
             raise ValueError("evidence_ref must be a non-empty string")
         with self.lock:
             record = self.records[effect_id]
             if not record.worker_quiescent:
                 raise UnsafeRetry("provider dispatch gate cannot close before local worker quiescence")
-            if record.provider_dispatch_gate_closed:
+            if not record.provider_dispatch_gate_closed:
+                record.provider_dispatch_gate_closed = True
+                record.cancelled_dispatch_ids.update(record.queued_dispatch_ids)
+                record.queued_dispatch_ids.clear()
+            if record.dispatch_quiescence_evidence_ref is not None:
                 if record.dispatch_quiescence_evidence_ref != evidence_ref:
                     raise ProviderConflict("dispatch-gate closure evidence cannot be rebound")
-                return copy.deepcopy(record)
-            record.provider_dispatch_gate_closed = True
+            if record.in_flight_dispatch_ids:
+                raise UnsafeRetry("provider dispatch calls are still in flight")
             record.dispatch_quiescence_evidence_ref = evidence_ref
             if record.provider_state in self.TERMINAL_PROVIDER_STATES:
                 record.effect_guard_held = False
