@@ -424,6 +424,31 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.coordinator.apply_receipt("effect-1", self.provider.settle_success(self.intent))
         self.assertFalse(self.coordinator.get("effect-1").effect_guard_held)
 
+    def test_terminal_provider_receipt_cannot_release_guard_while_dispatch_is_in_flight(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.queue_provider_dispatch("effect-1", "slow-duplicate-send")
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.begin_provider_dispatch("effect-1", "slow-duplicate-send")
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.confirm_provider_dispatch_quiescent(
+                "effect-1", "dispatch-drained://premature"
+            )
+        # The provider may report terminal success while another local request
+        # is still in-flight. The effect guard must remain until that call ends.
+        terminal = self.provider.settle_success(self.intent)
+        intermediate = self.coordinator.apply_receipt("effect-1", terminal)
+        self.assertEqual(intermediate.provider_state, "succeeded")
+        self.assertTrue(intermediate.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+        self.coordinator.complete_provider_dispatch("effect-1", "slow-duplicate-send")
+        final = self.coordinator.confirm_provider_dispatch_quiescent(
+            "effect-1", "dispatch-drained://verified-empty"
+        )
+        self.assertFalse(final.effect_guard_held)
+        self.assertFalse(final.in_flight_dispatch_ids)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
     def test_dispatch_gate_cancels_queued_unsent_dispatches(self):
         self.coordinator.queue_provider_dispatch("effect-1", "unsent-A")
         self.coordinator.queue_provider_dispatch("effect-1", "unsent-B")
