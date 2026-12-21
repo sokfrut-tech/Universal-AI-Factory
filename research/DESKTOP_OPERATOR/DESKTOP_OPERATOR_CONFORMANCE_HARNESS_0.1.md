@@ -363,3 +363,11 @@ The fake supervisor serializes its model operations with one per-registry lock. 
 - A launch whose reservation is already released is terminal. Repeated coordinator Stop returns the current `released` state without another supervisor transition.
 - It must not try to convert a released outbox entry back into `worker_not_spawned` or `quiescent`.
 - Regression verifies reservation/outbox state remains released and no additional launch or spawn occurs.
+
+
+## 28. Terminal Stop idempotency
+
+- After reservation release, repeated `request_stop` is an idempotent read returning `released`.
+- The coordinator must not call the supervisor or attempt to rewrite the terminal outbox state as no-spawn/quiescent.
+- Test the repeated Stop after exact reservation release and verify the terminal state plus launch count remain unchanged.
+- The current Fake Supervisor + Outbox test module contains 46 methods; source count only, not a Python runtime pass.
