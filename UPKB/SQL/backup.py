@@ -49,11 +49,13 @@ def _validate_database(path: str | Path) -> None:
 
 def _online_copy(source: Path, target: Path) -> None:
     src = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)
-    dst = sqlite3.connect(target, timeout=10.0)
     try:
-        src.backup(dst)
+        dst = sqlite3.connect(target, timeout=10.0)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
     finally:
-        dst.close()
         src.close()
 
 
