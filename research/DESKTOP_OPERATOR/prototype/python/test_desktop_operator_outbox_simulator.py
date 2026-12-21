@@ -324,5 +324,37 @@ class OutboxSimulatorTests(unittest.TestCase):
             self.ledger.mark_quiescent("launch-1", bad)
 
 
+
+    def test_stop_after_supervisor_registry_loss_adopts_and_drains_catalog_worker(self):
+        started = self.supervisor.ensure_started(self.intent)
+        self.assertEqual(started.status, "started")
+        identity = started.worker_identity
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+        # Simulate lost supervisor metadata while the OS-visible launch marker survives.
+        recovered_supervisor = FakeSupervisor(SupervisorRegistry(), self.catalog)
+        receipt = recovered_supervisor.request_stop(self.intent)
+
+        self.assertEqual(receipt.status, "quiescent")
+        self.assertEqual(receipt.worker_identity, identity)
+        self.assertTrue(receipt.spawn_gate_closed)
+        self.assertTrue(receipt.no_pending_start_requests)
+        self.assertTrue(receipt.process_boundary_empty)
+        self.assertFalse(self.catalog.entries["launch-1"].alive)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+        self.assertEqual(recovered_supervisor.ensure_started(self.intent).status, "quiescent")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_stop_after_registry_loss_and_unknown_catalog_never_claims_not_spawned(self):
+        recovered_supervisor = FakeSupervisor(SupervisorRegistry(), self.catalog)
+        self.catalog.available = False
+        receipt = recovered_supervisor.request_stop(self.intent)
+
+        self.assertEqual(receipt.status, "unknown")
+        self.assertTrue(receipt.spawn_gate_closed)
+        self.assertFalse(receipt.process_boundary_empty)
+        self.assertEqual(recovered_supervisor.lookup(self.intent).status, "unknown")
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+
 if __name__ == "__main__":
     unittest.main()
