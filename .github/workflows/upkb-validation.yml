@@ -2,10 +2,10 @@ name: UPKB validation
 
 on:
   push:
-    branches: [main, "feature/upkb-knowledge-base-bootstrap"]
-    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
+    branches: [main, "feature/upkb-knowledge-base-bootstrap", "research/skydive-computer-use-2026-12-20", "research/unhobblex-adaptive-execution-2026-12-20"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
-    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", ".github/workflows/upkb-validation.yml"]
   workflow_dispatch:
 
 permissions:
@@ -29,3 +29,12 @@ jobs:
         run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
       - name: Run local Ollama worker mock-transport contracts
         run: python -m unittest discover -s workers/local_ollama_worker -p "test_*.py" -v
+      - name: Compile Desktop Operator research prototypes
+        run: >-
+          python -m py_compile
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_conformance.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_conformance.py
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_durable_store.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_durable_store.py
+      - name: Run Desktop Operator research contracts
+        run: python -m unittest discover -s research/DESKTOP_OPERATOR/prototype/python -p "test_*.py" -v
