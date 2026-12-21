@@ -201,6 +201,20 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(receipt.status, "quiescent")
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_delayed_dispatch_adopts_worker_already_quiescent_at_supervisor(self):
+        started = self.supervisor.ensure_started(self.intent)
+        self.assertEqual(started.status, "started")
+        stopped = self.supervisor.request_stop(self.intent)
+        self.assertEqual(stopped.status, "quiescent")
+        # Coordinator missed both acknowledgements; its outbox still says pending.
+        self.assertEqual(self.ledger.get("launch-1").state, "pending")
+        recovered = OutboxDispatcher(self.ledger, self.supervisor.restart())
+        self.assertEqual(recovered.deliver("launch-1", "late-dispatcher", 0), "quiescent")
+        entry = self.ledger.get("launch-1")
+        self.assertEqual(entry.worker_identity, started.worker_identity)
+        self.assertEqual(entry.state, "quiescent")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
     def test_start_stop_race_is_linearized_and_never_relaunches(self):
         outcomes = []
         barrier = threading.Barrier(2)
