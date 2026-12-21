@@ -225,3 +225,9 @@ Sources:
 - Added tests for boolean-token substitution, new-attempt rejection before exact release, and acceptance after exact release.
 - These are research-prototype changes only. They do not modify Factory production execution or the main branch.
 - CI on the previous head had completed with failure before any steps ran (`steps=null`); this is NOT_RUN, not evidence of a source failure. A fresh run for the updated head is still required.
+
+
+## Conformance corpus extension — 2026-12-21
+
+- Extended the versioned trace corpus from 34 to 37 cases: DO-035 rejects boolean token substitution; DO-036 rejects a new attempt before exact reservation release; DO-037 accepts a new attempt after exact reservation release.
+- The three corresponding unit-level checks are also present in the Python test module. GitHub Actions currently reports runner startup failures with no executed steps, so execution remains unverified remotely.
