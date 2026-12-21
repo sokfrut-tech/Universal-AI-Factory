@@ -282,3 +282,12 @@ Current simulator test module: 29 test methods, including complete immutable rec
 - The process catalog also stores the full binding tuple. A launch ID cannot be rebound even if a caller reuses the same envelope-digest string while changing task/attempt/reservation metadata.
 - If supervisor-registry metadata is missing, request_stop must inspect the independent process catalog before returning not_spawned. If a live worker exists, it adopts and drains that exact worker. If lookup is unavailable, state remains reconcile_required.
 - The simulator test module now contains 29 methods. This count is source inspection only; no successful Python runner execution is claimed.
+
+
+### Supervisor receipt epoch fencing
+
+- The coordinator records the highest accepted supervisor epoch for each launch.
+- A receipt from a lower epoch must be rejected before it can mutate state, including `worker_started`, `reconcile_required`, `quiescent` and `worker_not_spawned`.
+- Recording a new `reconcile_required` receipt must also advance the remembered supervisor epoch; it is not merely an informational state.
+- A delayed old `started` acknowledgement must not overwrite a newer epoch's `reconcile_required` state.
+- This prototype check assumes host-authenticated, monotonic epochs. Production must authenticate the supervisor identity and persist epoch allocation against rollback/replay.
