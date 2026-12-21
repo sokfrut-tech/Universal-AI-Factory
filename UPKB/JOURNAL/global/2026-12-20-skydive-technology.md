@@ -722,3 +722,18 @@ Sources:
 - The cancellation command does not reopen submission gate or create a new effect-producing queued/in-flight dispatch.
 - cancel_requested remains unresolved and retains effect_guard_held. Only provider-confirmed cancelled_verified clears the guard, assuming worker quiescence and dispatch-gate conditions are already met.
 - Effect reconciliation test source now contains 42 unique methods. Source count only; no Python runtime PASS.
+
+
+## External-effect async dispatch final checkpoint — 2026-12-21
+
+- Current PR #63 inspected HEAD before this journal append: 149025aabb6cb4280cf89ecf0964e3cf3b391eb8; PR remains Draft/Open/unmerged.
+- Current source inventory: 60 unique Fake Supervisor / Outbox test methods; 42 unique Async External-Effect Reconciliation test methods.
+- EffectCoordinator separates local worker resource hold from remote-effect guard. Worker quiescence alone cannot release effect guard or permit retry.
+- Provider submission has an explicit local dispatch state: queued, in_flight, completed, cancelled. A previously queued send may begin after local worker exit while the submission gate is still open; new queues are rejected after worker quiescence.
+- Closing the effect submission gate is monotonic. Unsent queued IDs are cancelled. Existing in-flight network calls must finish before dispatch quiescence can be confirmed. A terminal provider receipt arriving while an in-flight call remains does not release the effect guard.
+- Effect guard release/retry requires: worker quiescent, submission gate closed, queued and in-flight sets empty, authoritative terminal provider receipt with no effect and retry_safe=true, and new attempt/fence/effect/idempotency identities.
+- Cancellation is a control-plane operation on an existing provider operation. It remains available after submission-gate closure but does not reopen effect submissions. cancel_requested is not terminal; provider-confirmed cancelled_verified or another authoritative terminal status is required.
+- Effect test source validates provider/account trust, stable idempotency key + payload digest, provider revisions, eventual lookup uncertainty, cancel/success races, explicit dispatch queue/in-flight state, snapshot/restore, malformed effect/dispatch IDs and explicit trusted allowlists on restore.
+- Validation workflow includes both effect simulator files in py_compile and unittest discovery covers the full Desktop Operator prototype directory.
+- UPKB validation push run #1100 (50824181224), job 156854252055, and pull_request run #1101 (50824189843), job 156854282775, both completed before any steps executed (steps=null, no logs). Treat as runner-startup NOT_RUN, not source-test failures or passes.
+- No current Python runtime pass and no overall CI PASS are claimed. No real provider/network operations, payments, publication, customer data or production integration performed.
