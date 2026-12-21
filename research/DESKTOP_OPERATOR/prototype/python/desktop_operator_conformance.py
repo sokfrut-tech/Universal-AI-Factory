@@ -214,6 +214,9 @@ def evaluate_trace(
                 violations.append("E_UNTRUSTED_VERIFIER")
                 continue
             if kind in {"verifier_side_effect_absent", "verifier_side_effect_present"}:
+                if not quiescent:
+                    violations.append("E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE")
+                    continue
                 side_effect_reconciled = True
             elif kind == "verifier_postcondition_passed":
                 verifier_passed = True
