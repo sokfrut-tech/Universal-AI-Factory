@@ -271,3 +271,13 @@ Sources:
 - Structural corpus check: 40 cases, IDs DO-001 through DO-040, no duplicate IDs.
 - GitHub Actions run 50811228799 (UPKB validation run #761) completed with failure before any steps ran. Job 156809599327 returned `steps=null`; this remains infrastructure NOT_RUN, not a source-level failure or pass.
 - Python unit tests and py_compile are still unverified in a fresh Python runtime after the latest trace-checker changes.
+
+
+## Worker-start crash-window checkpoint — 2026-12-21
+
+- Added two more recovery tests to the durable-store suite:
+  1. Supervisor registry already contains a worker after coordinator crash but the worker_started journal update was not committed. On restart, the test simulates supervisor lookup and records the exact supervisor ID/epoch/worker identity; false worker_not_spawned evidence is rejected.
+  2. worker_started state and event commit, but child process exits before acknowledgement. A replay of the exact event ID/payload returns the original sequence with no duplicate event.
+- Local Python 3.13.5 / SQLite 3.46.1: py_compile passed; all 19 durable-store tests passed; five further full runs passed (95 further executions).
+- The supervisor registry is a simulated external JSON fixture, not Windows Job Object, Linux pidfd/cgroup, macOS process, or Android OS process inspection.
+- Identified the next critical gap: the protocol needs a durable launch-intent/outbox with a stable unique launch ID before spawning the worker. The real supervisor must use that ID as an idempotency key and support lookup/re-adoption after coordinator restart. Otherwise a crash between spawn and worker_started persistence can still cause duplicate workers.
