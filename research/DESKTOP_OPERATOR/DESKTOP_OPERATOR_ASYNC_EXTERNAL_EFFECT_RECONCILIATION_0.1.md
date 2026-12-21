@@ -183,7 +183,7 @@ The dispatch_quiescence_evidence_ref remains a test fixture input. It is not aut
 - Provider receipts are runtime type-checked; status must be a string in the closed state set; authoritative must be the literal boolean true.
 - No malformed ID, receipt or snapshot value should be treated as evidence of absent work.
 
-Current effect-reconciliation test module contains 41 methods. This is a source inventory only; no Python runtime pass is claimed.
+Current effect-reconciliation test module contains 42 methods. This is a source inventory only; no Python runtime pass is claimed.
 
 
 ## 15. Effect ID validation across public coordinator paths
@@ -201,4 +201,17 @@ The fake provider models cancellation synchronously. A production adapter must s
 
 ## 17. Current test source inventory
 
-The effect-reconciliation test module contains 41 unique unittest methods. The Fake Supervisor / Outbox test module contains 60. These are source counts only; no successful Python runtime execution is claimed.
+The effect-reconciliation test module contains 42 unique unittest methods. The Fake Supervisor / Outbox test module contains 60. These are source counts only; no successful Python runtime execution is claimed.
+
+
+## 18. Cancellation control plane after effect-submit gate closure
+
+Closing the effect-producing submit gate does not prohibit a cancellation command for an already-known provider operation. The cancellation call is a control-plane request, not a new effect submission:
+- the submit gate remains closed;
+- no queued/in-flight effect submission is reopened;
+- the provider cancellation status remains cancel_requested until an authoritative terminal result arrives;
+- the effect guard remains held until cancelled_verified or another authoritative terminal outcome is received.
+
+The fake provider models this control-plane call synchronously. A production adapter must separately persist/correlate cancellation requests and reconcile lost cancellation acknowledgements by provider operation ID.
+
+The effect-reconciliation test module now contains 42 unique methods. This is a source inventory only; no Python runtime pass is claimed.
