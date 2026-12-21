@@ -28,6 +28,10 @@ class StaleSupervisor(SimulatorError):
     """A superseded supervisor epoch attempted to mutate the registry."""
 
 
+class StaleLease(SimulatorError):
+    """A dispatcher no longer owns the exact unexpired outbox lease."""
+
+
 class StaleLaunch(SimulatorError):
     """An operation attempted to mutate a terminal or mismatched launch."""
 
@@ -447,43 +451,79 @@ class OutboxLedger:
                 entry.state = "leased"
             return True
 
-    def clear_lease(self, launch_id: str) -> None:
+    @staticmethod
+    def _clear_lease_entry(entry: OutboxEntry) -> None:
+        entry.lease_owner = None
+        entry.lease_id = None
+        entry.lease_expires_tick = -1
+        if entry.state == "leased":
+            entry.state = "pending"
+
+    @staticmethod
+    def _validate_lease(entry: OutboxEntry, lease_id: str | None,
+                        now_tick: int | None, force: bool = False) -> None:
+        if force:
+            return
+        if entry.lease_id is None:
+            if lease_id is not None:
+                raise StaleLease("lease has already been cleared or superseded")
+            return
+        if not isinstance(lease_id, str) or lease_id != entry.lease_id:
+            raise StaleLease("dispatcher does not own the current lease")
+        if now_tick is not None:
+            if isinstance(now_tick, bool) or not isinstance(now_tick, int):
+                raise ValueError("now_tick must be an integer")
+            if now_tick >= entry.lease_expires_tick:
+                raise StaleLease("dispatcher lease expired before acknowledgement commit")
+
+    def clear_lease(self, launch_id: str, lease_id: str | None = None,
+                    now_tick: int | None = None, *, force: bool = False) -> None:
         with self.lock:
             entry = self.entries[launch_id]
-            entry.lease_owner = None
-            entry.lease_id = None
-            entry.lease_expires_tick = -1
-            if entry.state == "leased":
-                entry.state = "pending"
+            self._validate_lease(entry, lease_id, now_tick, force)
+            self._clear_lease_entry(entry)
 
-    def mark_started(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+    def mark_started(self, launch_id: str, receipt: SupervisorReceipt, *,
+                     lease_id: str | None = None, now_tick: int | None = None,
+                     force: bool = False) -> None:
         with self.lock:
             entry = self.entries[launch_id]
             self._validate_receipt(entry, receipt)
+            self._validate_lease(entry, lease_id, now_tick, force)
             if receipt.status != "started" or not receipt.worker_identity:
                 raise StaleLaunch("started receipt must include a worker identity")
             if entry.state in {"worker_not_spawned", "quiescent", "released"}:
                 raise StaleLaunch("terminal outbox entry cannot become running")
             if entry.worker_identity is not None and entry.worker_identity != receipt.worker_identity:
                 raise LaunchConflict("coordinator already recorded a different worker identity")
+            if force:
+                self._clear_lease_entry(entry)
             entry.worker_identity = receipt.worker_identity
             entry.supervisor_epoch = receipt.supervisor_epoch
             entry.last_receipt = receipt
             entry.state = "worker_started"
 
-    def mark_reconcile_required(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+    def mark_reconcile_required(self, launch_id: str, receipt: SupervisorReceipt, *,
+                                lease_id: str | None = None, now_tick: int | None = None,
+                                force: bool = False) -> None:
         with self.lock:
             entry = self.entries[launch_id]
             self._validate_receipt(entry, receipt)
+            self._validate_lease(entry, lease_id, now_tick, force)
             if entry.state not in {"worker_not_spawned", "quiescent", "released"}:
+                if force:
+                    self._clear_lease_entry(entry)
                 entry.last_receipt = receipt
                 entry.supervisor_epoch = receipt.supervisor_epoch
                 entry.state = "reconcile_required"
 
-    def mark_worker_not_spawned(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+    def mark_worker_not_spawned(self, launch_id: str, receipt: SupervisorReceipt, *,
+                                lease_id: str | None = None, now_tick: int | None = None,
+                                force: bool = False) -> None:
         with self.lock:
             entry = self.entries[launch_id]
             self._validate_receipt(entry, receipt)
+            self._validate_lease(entry, lease_id, now_tick, force)
             if receipt.status != "not_spawned" or not (
                 receipt.spawn_gate_closed and receipt.no_pending_start_requests
                 and receipt.process_boundary_empty
@@ -493,14 +533,19 @@ class OutboxLedger:
                 raise StaleLaunch("a launch with a recorded worker cannot become no-spawn")
             if entry.state == "released":
                 raise StaleLaunch("released launch is terminal")
+            if force:
+                self._clear_lease_entry(entry)
             entry.last_receipt = receipt
             entry.supervisor_epoch = receipt.supervisor_epoch
             entry.state = "worker_not_spawned"
 
-    def mark_quiescent(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+    def mark_quiescent(self, launch_id: str, receipt: SupervisorReceipt, *,
+                       lease_id: str | None = None, now_tick: int | None = None,
+                       force: bool = False) -> None:
         with self.lock:
             entry = self.entries[launch_id]
             self._validate_receipt(entry, receipt)
+            self._validate_lease(entry, lease_id, now_tick, force)
             if receipt.status != "quiescent" or not (
                 receipt.spawn_gate_closed and receipt.no_pending_start_requests
                 and receipt.process_boundary_empty
@@ -508,6 +553,8 @@ class OutboxLedger:
                 raise UnsafeRelease("quiescence receipt lacks spawn-gate closure or process-boundary proof")
             if entry.worker_identity is None or entry.worker_identity != receipt.worker_identity:
                 raise StaleLaunch("quiescence does not identify the coordinator-bound worker")
+            if force:
+                self._clear_lease_entry(entry)
             entry.last_receipt = receipt
             entry.supervisor_epoch = receipt.supervisor_epoch
             entry.state = "quiescent"
@@ -569,17 +616,23 @@ class OutboxDispatcher:
 
     def deliver(self, launch_id: str, owner: str, now_tick: int,
                 lease_ticks: int = 3, crash_at_supervisor: str | None = None,
-                crash_after_supervisor_ack: bool = False) -> str:
+                crash_after_supervisor_ack: bool = False,
+                completion_tick: int | None = None) -> str:
         if not self.ledger.claim(launch_id, owner, now_tick, lease_ticks):
             return self.ledger.get(launch_id).state
-        intent = self.ledger.get(launch_id).intent
+        claimed = self.ledger.get(launch_id)
+        lease_id = claimed.lease_id
+        if lease_id is None:
+            raise StaleLease("successful claim did not create a lease ID")
+        intent = claimed.intent
         receipt = self.supervisor.ensure_started(intent, crash_at=crash_at_supervisor)
         if crash_after_supervisor_ack:
             raise SimulatedCrash("coordinator crashed after supervisor acknowledgement, before ledger commit")
+        commit_tick = now_tick if completion_tick is None else completion_tick
         if receipt.status == "started":
-            self.ledger.mark_started(launch_id, receipt)
+            self.ledger.mark_started(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
         elif receipt.status == "not_spawned":
-            self.ledger.mark_worker_not_spawned(launch_id, receipt)
+            self.ledger.mark_worker_not_spawned(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
         elif receipt.status == "quiescent" and receipt.worker_identity:
             current = self.ledger.get(launch_id)
             if current.worker_identity is None:
@@ -587,18 +640,18 @@ class OutboxDispatcher:
                     receipt.launch_id, receipt.envelope_digest, receipt.binding_key, "started",
                     receipt.supervisor_epoch, receipt.worker_identity,
                     False, True, False,
-                ))
-            self.ledger.mark_quiescent(launch_id, receipt)
+                ), lease_id=lease_id, now_tick=commit_tick)
+            self.ledger.mark_quiescent(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
         else:
-            self.ledger.mark_reconcile_required(launch_id, receipt)
-        self.ledger.clear_lease(launch_id)
+            self.ledger.mark_reconcile_required(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
+        self.ledger.clear_lease(launch_id, lease_id=lease_id, now_tick=commit_tick)
         return self.ledger.get(launch_id).state
 
     def request_stop(self, launch_id: str) -> str:
         intent = self.ledger.get(launch_id).intent
         receipt = self.supervisor.request_stop(intent)
         if receipt.status == "not_spawned":
-            self.ledger.mark_worker_not_spawned(launch_id, receipt)
+            self.ledger.mark_worker_not_spawned(launch_id, receipt, force=True)
         elif receipt.status == "quiescent":
             current = self.ledger.get(launch_id)
             if current.worker_identity is None:
@@ -606,9 +659,9 @@ class OutboxDispatcher:
                     receipt.launch_id, receipt.envelope_digest, receipt.binding_key, "started",
                     receipt.supervisor_epoch, receipt.worker_identity,
                     False, True, False,
-                ))
-            self.ledger.mark_quiescent(launch_id, receipt)
+                ), force=True)
+            self.ledger.mark_quiescent(launch_id, receipt, force=True)
         else:
-            self.ledger.mark_reconcile_required(launch_id, receipt)
-        self.ledger.clear_lease(launch_id)
+            self.ledger.mark_reconcile_required(launch_id, receipt, force=True)
+        self.ledger.clear_lease(launch_id, force=True)
         return self.ledger.get(launch_id).state
