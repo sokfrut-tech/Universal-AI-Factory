@@ -381,3 +381,11 @@ Sources:
 - Quiescence evidence must include `spawn_gate_closed=true`, closing supervisor epoch and no outstanding accepted start request, plus platform-specific process-boundary-empty proof.
 - After supervisor restart, a persisted stop state must be resumed, not interpreted as permission to relaunch. Reopening requires a new attempt/fence/reservation/launch ID after previous release and side-effect reconciliation.
 - Added spawn-gate invariants to the Native Supervisor comparison, Desktop Operator contract and conformance harness. No code or native backend was implemented; this is design/test specification only.
+
+
+## Current runner state after spawn-gate update — 2026-12-21
+
+- UPKB validation run #822 (`50813498304`) completed with failure before any steps ran. Job `156817408907` returned `steps=null` and no log URL. This is runner-startup NOT_RUN.
+- Run #828 (`50813679880`) was queued for head `4afcfa396a4fce02e086706d23645e8f2d8fd991`; job `156818031341` had not started at the latest lookup.
+- Current branch checkpoint: corpus 43 unique scenarios, independent JavaScript parity 43/43; 25 Python trace-conformance methods and 20 durable-store methods. Python trace-conformance runtime remains unverified.
+- PR #63 remains Draft/Open, unmerged; branch is 126 commits ahead and 0 behind main at the latest comparison.
