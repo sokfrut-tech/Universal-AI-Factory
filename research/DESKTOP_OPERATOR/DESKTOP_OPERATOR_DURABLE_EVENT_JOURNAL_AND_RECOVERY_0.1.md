@@ -64,6 +64,8 @@ The trusted identity sets are supplied by the host. This prototype does not esta
 
 The test suite includes:
 - close/reopen reconstruction of active attempt and reservation state;
+- coordinator restart after the supervisor started a worker but before the worker_started journal entry was committed; simulated supervisor-registry lookup re-adopts the exact process identity;
+- worker_started transaction committed but acknowledgement lost; exact replay returns the original event sequence without duplicating the journal entry;
 - abrupt child-process exit after all SQL mutations but before commit: both state and event remain absent after reopen;
 - abrupt child-process exit immediately after commit but before the caller receives acknowledgement: state and event survive, and replay with the same event ID returns the original sequence without duplication;
 - concurrent duplicate admissions using separate SQLite connections;
@@ -85,8 +87,8 @@ Standard library only. No desktop automation packages, external services or new 
 
 Verification performed locally on Python 3.13.5 / SQLite 3.46.1:
 - py_compile of the implementation and test module — passed.
-- unittest — 17 tests passed.
-- Repeated the 17-test suite five additional fresh runs — all passed (85 further test-case executions).
+- unittest — 19 tests passed.
+- Repeated the 19-test suite five additional fresh runs — all passed (95 further test-case executions).
 
 GitHub Actions has not yet independently confirmed these tests. The repository's recent workflow jobs have failed before executing steps (runner startup returned no steps); such runs are not source-test results.
 
@@ -95,6 +97,7 @@ GitHub Actions has not yet independently confirmed these tests. The repository's
 Not implemented or proven:
 - OS-specific authenticated worker identity (Windows Job Object/process handle, Linux pidfd/cgroup/systemd, macOS process-group/launchd contract, Android restrictions).
 - actual process-tree termination, descendant containment, worker heartbeat transport or supervisor failover;
+- a durable, idempotent launch-intent/outbox keyed by launch ID and a supervisor API that can query/re-adopt a process after coordinator restart; the current recovery test uses a simulated external supervisor registry;
 - multiple hosts, network partitions, distributed consensus or cross-host reservation fencing;
 - outbox delivery, consumer offsets, exactly-once external side effects or external provider reconciliation;
 - power-loss/storage-controller fault injection and filesystem guarantees;
