@@ -134,6 +134,29 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.assertFalse(state.effect_guard_held)
         self.assertFalse(self.coordinator.retry_permitted("effect-1"))
 
+    def test_cancel_control_request_remains_available_after_effect_submit_gate_closes(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.confirm_provider_dispatch_quiescent(
+            "effect-1", "dispatch-drain://closed"
+        )
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.submit("effect-1", self.provider, 1)
+
+        cancel = self.coordinator.request_cancel("effect-1", self.provider)
+        self.assertEqual(cancel.provider_state, "cancel_requested")
+        self.assertTrue(cancel.provider_dispatch_gate_closed)
+        self.assertTrue(cancel.effect_guard_held)
+        self.assertEqual(cancel.queued_dispatch_ids, set())
+        self.assertEqual(cancel.in_flight_dispatch_ids, set())
+
+        verified = self.provider.settle_cancelled(self.intent)
+        final = self.coordinator.apply_receipt("effect-1", verified)
+        self.assertEqual(final.provider_state, "cancelled_verified")
+        self.assertFalse(final.provider_dispatch_gate_closed is False)
+        self.assertFalse(final.effect_guard_held)
+        self.assertTrue(self.coordinator.retry_permitted("effect-1"))
+
     def test_cancel_requested_is_not_cancelled_verified(self):
         self.coordinator.submit("effect-1", self.provider, 0)
         cancel = self.coordinator.request_cancel("effect-1", self.provider)
