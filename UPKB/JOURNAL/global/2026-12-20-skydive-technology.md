@@ -372,3 +372,12 @@ Sources:
 - Run #818 (`50813371565`) completed with failure before any steps ran. Job `156816975834` returned `steps=null` and `logs_url=null`; classify as runner-startup NOT_RUN, not a source-level failure or pass.
 - Current code counts confirmed from branch blobs: 25 trace-conformance test methods, 20 durable-store test methods. Trace corpus: 43 unique cases; independent JavaScript parity 43/43.
 - Current GitHub CI still has no executed trace-checker Python test result. Local durable-store mirror result remains as reported above, not GitHub CI.
+
+
+## Spawn-gate race hardening — 2026-12-21
+
+- Follow-up to native supervisor comparison: an empty OS process boundary is insufficient if the same `launch_id` can still be started again by a delayed dispatcher, scheduled retry, helper callback or supervisor recovery path.
+- Added a supervisor-owned spawn gate. `ensure_started` and `request_stop` must be linearized for the same launch ID. If start wins first, exactly one worker is recorded and then drained; if stop wins first, the launch is permanently closed and no process may start.
+- Quiescence evidence must include `spawn_gate_closed=true`, closing supervisor epoch and no outstanding accepted start request, plus platform-specific process-boundary-empty proof.
+- After supervisor restart, a persisted stop state must be resumed, not interpreted as permission to relaunch. Reopening requires a new attempt/fence/reservation/launch ID after previous release and side-effect reconciliation.
+- Added spawn-gate invariants to the Native Supervisor comparison, Desktop Operator contract and conformance harness. No code or native backend was implemented; this is design/test specification only.
