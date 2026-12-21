@@ -154,3 +154,12 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - Event rows use SQLite update/delete triggers as a defense against accidental mutation. The write path checks that materialized state, event count and latest event still agree with the committed journal head; database open performs full hash-chain verification.
 - These are local research safeguards. A supervisor's no-spawn evidence is not authenticated by the prototype, and no real worker spawn/termination process API is connected.
 - Updated durable-store tests cover restart in the pre-spawn window and late worker rejection. Local Python 3.13.5 / SQLite 3.46.1 verification: 17 unittest cases passed; five further full runs passed (85 additional test-case executions).
+
+
+## 15. Terminal and reservation lifecycle closure
+
+- Once the exact reservation has been released, the same attempt cannot start another worker, dispatch another action or dispatch a retry. A subsequent attempt must receive a new admission and reservation.
+- Once `task_succeeded` has been accepted after a dispatched action and trusted postcondition verifier, the attempt is terminal. Any subsequent event for that attempt is rejected, except a single pending reservation-release event needed for cleanup.
+- A reservation can be released only once. Duplicate release events are rejected, even when they name the exact reservation.
+- Added DO-038 (action after release), DO-039 (action after task success), and DO-040 (duplicate reservation release).
+- These are observer-level trace semantics only. An actual coordinator and resource manager must independently enforce the same terminal state and atomic release rules.
