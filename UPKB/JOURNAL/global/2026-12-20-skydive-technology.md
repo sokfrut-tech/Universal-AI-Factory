@@ -389,3 +389,16 @@ Sources:
 - Run #828 (`50813679880`) was queued for head `4afcfa396a4fce02e086706d23645e8f2d8fd991`; job `156818031341` had not started at the latest lookup.
 - Current branch checkpoint: corpus 43 unique scenarios, independent JavaScript parity 43/43; 25 Python trace-conformance methods and 20 durable-store methods. Python trace-conformance runtime remains unverified.
 - PR #63 remains Draft/Open, unmerged; branch is 126 commits ahead and 0 behind main at the latest comparison.
+
+
+## OS launch-ID recovery research — 2026-12-21
+
+- Extended the native supervisor comparison with OS-specific restart lookup:
+  - Linux/systemd exposes unit lookup by name, invocation ID and control-group identity.
+  - Windows named Job Objects can be reopened while the kernel object exists; `KILL_ON_JOB_CLOSE` terminates remaining members and destroys the object after its last handle closes.
+  - macOS XPC helper identity is not a durable per-task identity; use a helper-owned persistent launch registry.
+  - Android WorkManager `beginUniqueWork(..., KEEP, ...)` deduplicates a pending chain, but does not replace a durable terminal tombstone or prove process-tree quiescence.
+- Added a strict recovery result vocabulary: running, quiescent, not_started_verified, reconcile_required and identity_conflict. Generic not-found is not an allowed synonym for not-started.
+- Added recovery requirements to the Desktop Operator contract and harness. No code, schema, runtime supervisor or OS launcher was implemented.
+- Sources reviewed 2026-12-21: systemd D-Bus Manager API; Microsoft CreateJobObjectW/OpenJobObjectW; Apple XPC lifecycle; Android WorkManager unique-work API.
+- Architectural rule: the system must not relaunch the same launch ID after losing its in-memory process handle. It must re-adopt by OS/supervisor identity or enter reconcile_required and reconcile side effects.
