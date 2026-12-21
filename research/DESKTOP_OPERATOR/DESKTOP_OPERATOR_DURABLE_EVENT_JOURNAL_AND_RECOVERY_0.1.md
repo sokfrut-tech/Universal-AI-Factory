@@ -87,8 +87,8 @@ Standard library only. No desktop automation packages, external services or new 
 
 Verification performed locally on Python 3.13.5 / SQLite 3.46.1:
 - py_compile of the implementation and test module — passed.
-- unittest — 19 tests passed.
-- Repeated the 19-test suite five additional fresh runs — all passed (95 further test-case executions).
+- unittest — 20 tests passed.
+- Repeated the 19-test suite five additional fresh runs — all passed (100 further test-case executions).
 
 GitHub Actions has not yet independently confirmed these tests. The repository's recent workflow jobs have failed before executing steps (runner startup returned no steps); such runs are not source-test results.
 
@@ -129,3 +129,10 @@ Regression coverage:
 - SQLite: reject side-effect evidence before quiescence; accept it after quiescence.
 - Trace: reject premature side-effect evidence; retain the valid post-quiescence path.
 - Corpus: DO-007 reordered; DO-019 and DO-023 updated; DO-041 added.
+
+
+## 9. Latest local verification after evidence-ordering fix
+
+On Python 3.13.5 / SQLite 3.46.1, the local recovery prototype and its 20-case test module passed py_compile and unittest. The 20-test suite then passed five additional consecutive full runs (100 further test-case executions).
+
+The local verification copy was updated to include the same current side-effect-before-quiescence rejection rule and matching 20 test scenarios. It was not verified byte-for-byte identical to the latest GitHub blobs. GitHub Actions remains NOT_RUN where the job ends before any step executes; a successful CI result is still outstanding.
