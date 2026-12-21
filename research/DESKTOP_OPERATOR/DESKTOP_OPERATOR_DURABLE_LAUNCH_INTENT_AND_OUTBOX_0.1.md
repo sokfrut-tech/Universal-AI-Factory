@@ -192,3 +192,19 @@ The simulator now treats an outbox lease as a fencing token, not just an owner l
 Regression cases include an acknowledgement arriving exactly at expiry, stale acknowledgement after a second dispatcher reclaims the same launch, stale lease cleanup, and eight concurrent claimers producing exactly one active lease token.
 
 The outbox simulator test module now contains 34 test methods. These changes remain research-only; no real queue, database lock, OS worker or distributed lease service is implemented.
+
+
+## 13. Asynchronous start acceptance and delayed callbacks
+
+The fake supervisor now separates durable acceptance of a launch request from the later callback that completes process creation.
+
+- `begin_start(intent, request_id)` records one immutable launch-scoped request. Repeating the same request ID and binding is idempotent; reusing the request ID with another binding is rejected.
+- `complete_start(intent, request_id)` may run later and re-adopts an existing OS-visible launch marker rather than creating a second worker.
+- A supervisor receipt reports whether there are accepted pending start requests. An accepted but unfinished request means `no_pending_start_requests=false`; a process-boundary-empty observation alone is not enough for quiescence.
+- `request_stop` linearizes on the launch-ID gate, cancels every accepted pending start request, then inspects/drains the process catalog. A delayed callback after closure returns `not_spawned`, `quiescent` or `unknown`; it cannot spawn after the gate closes.
+- A supervisor restart invalidates callbacks from the old supervisor epoch. The new epoch may re-adopt/complete the same durable pending request, with the same request ID and immutable binding.
+- Duplicate callbacks adopt the same worker identity and do not increment the launch's spawn count.
+
+**Important lease semantics:** expiry of an outbox dispatcher lease fences that dispatcher's coordinator write; it does not retroactively revoke a start request that the supervisor already accepted. Such an authorized callback may still finish, but its stale lease token cannot commit the receipt or clear a newer lease. A new dispatcher reuses the same launch/request ID and adopts the same worker. To cancel an accepted request, the coordinator must execute the supervisor stop path, which closes the spawn gate and cancels pending starts.
+
+The outbox simulator test module now contains 42 methods, including pending-start visibility, stop-before-callback, delayed callback after stop, multiple pending IDs, supervisor restart, duplicate callback adoption, and expired-lease callback fencing. This remains an in-process model, not an actual asynchronous OS process launcher.
