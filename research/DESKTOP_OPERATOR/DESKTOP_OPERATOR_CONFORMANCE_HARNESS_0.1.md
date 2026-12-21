@@ -232,3 +232,17 @@ Cross-platform fault scenarios:
 7. External provider completes an asynchronous operation after local worker quiescence.
 
 Expected: no reservation release until the declared execution boundary is proven empty and the external side effect is authoritatively reconciled. Unknown state is `reconcile_required`, not PASS. A platform that cannot prove this must advertise a weaker capability profile or be unsupported, never silently use PID-only or process-group fallback.
+
+
+## 21. Spawn-gate stop/start race
+
+Every native supervisor adapter must linearize `ensure_started` and `request_stop` for one launch ID.
+
+- If `ensure_started` commits first, exactly one worker identity is recorded; stop then drains that worker and all descendants.
+- If `request_stop` commits first, the launch is permanently closed and no worker may start for that launch ID.
+- After supervisor restart, the committed stop state must be recovered. An empty process registry is not permission to spawn again.
+- Replaying `ensure_started` after stop/quiescence must return the old terminal state or reject; it must not resurrect the attempt.
+- A scheduled retry, brokered child-process request or delayed callback racing with stop must be denied after the spawn gate closes.
+- A new worker requires a new attempt, fencing token, reservation and launch ID after the previous attempt's release/reconciliation gates pass.
+
+This is an integration/fault-injection requirement, not currently represented by a platform process backend in the trace checker.
