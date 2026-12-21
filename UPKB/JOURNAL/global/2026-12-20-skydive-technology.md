@@ -847,3 +847,24 @@ Sources:
 - Raw Jobs API payloads show push job `156868539168` and pull_request job `156868566393` each had `runner_id=0`, blank `runner_name`, `labels=["ubuntu-latest"]`, and `steps=[]`.
 - Thus both event types reproduce the same hosted-runner-not-assigned signature. This confirms no runner was assigned for these attempts; it does not identify whether the account's billing allowance/payment/budget, GitHub service routing, or another allocation control caused it.
 - No Python source test was run. Do not count these workflow failures as source-test failures.
+
+
+## BrowserToolset / Playwright / ComputerToolset comparison — 2026-12-21
+
+- Reviewed current official OpenAI Computer Use guide and SDK driver reference, plus Playwright's documentation entry point.
+- Clarified category distinction: Playwright is a browser automation/driver library; BrowserToolset is the OpenAI SDK's model-facing typed browser tool layer that an application can back with a Playwright driver. They are complementary, not competing tools.
+- ComputerToolset is the screenshot/coordinate-based alternative for browser or desktop surfaces where semantic page state is unavailable. Code execution + Playwright is a third path with more expressive but broader code authority.
+- Official task routing: screenshots and mouse/keyboard -> ComputerToolset; page text, controls and tabs -> BrowserToolset; OpenAI-hosted browser -> separate Agents API computer-use path. Current guide recommends code execution for GPT-6 Astra specifically; do not generalize this to all tasks/models.
+- BrowserToolset provides a selectable method allowlist; state-changing methods require exact-true confirmation; navigate/new_tab also require a URL policy. Driver refs are ephemeral and must be revalidated against current tab/document generation after approval. Page changes during human approval are a TOCTOU risk; approval alone does not freeze focus or DOM.
+- Structured BrowserReadV1 reports text and controls with roles/refs; driver owns visibility and private-field exposure. SDK does not bound total page text/elements/report size, so Factory must impose its own budgets. URL callbacks do not replace environment network restrictions for redirects/popups/scripts/embedded resources.
+- High-risk optional methods (run_script, diagnostics, upload/download) are disabled by default and should remain unavailable in the first PoC. Raw Playwright/page handles should not be exposed to the model.
+- Cancellation is cooperative; helper can be draining while earlier work may still have effects. SDK cannot force-stop arbitrary driver calls or undo effects. Factory must distinguish cancel_requested, driver completion, browser quiescence, remote effect terminal, verifier success and reconcile_required.
+- Created report: research/SKYDIVE/BROWSERTOOLSET_PLAYWRIGHT_COMPUTERTOOLSET_COMPARISON_0.1.md. Commit: 6f0e8974ac8bfc484aa5b979cf87930428f44b38.
+- Recommendation: first PoC candidate is BrowserToolset + Playwright with a read-only, allowlisted driver in a disposable Linux browser environment. Later permit only narrowly approved reversible actions. Keep ComputerToolset for visual-only surfaces. No production implementation or dependency update.
+- Proposed test phases: read-only local page; target-ref invalidation; prompt injection; stale/focus-changed target rejection; reversible field/toggle actions; stop/acknowledgement races; browser crash; compare visual backend using success, wrong-target, stale rejection, p50/p95, tokens/image cost, CPU/RAM, interruption and reconciliation.
+- Official sources:
+  - https://developers.openai.com/api/docs/guides/tools-computer-use
+  - https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
+  - https://developers.openai.com/api/docs/guides/tools-computer-use-integration
+  - https://playwright.dev/docs/intro
+- Research-only. No API key, API call, browser session, runtime, dependency, production code, SQL schema or main-branch change.
