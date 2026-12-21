@@ -291,3 +291,48 @@ Additional fault-injection tests:
 - Crash after stop state commits but before OS termination; restart must continue stopping, not launch.
 - Replay `ensure_started` after quiescence for the old launch ID; it must return terminal state/reject, never create a process.
 - Race a scheduled retry, Windows process broker, macOS helper callback or Android WorkManager retry against gate closure; no work may be resurrected for the stopped attempt.
+
+
+## 12. OS-specific launch-ID lookup and restart recovery
+
+A durable `launch_id` must resolve to an OS-visible or supervisor-durable record after a coordinator restart. A missing in-memory PID/handle record must never be treated as permission to spawn again.
+
+| Platform | Lookup/re-adoption mechanism | Recovery rule |
+|---|---|---|
+| Linux/systemd | Use a deterministic unit name plus systemd invocation identity; query the systemd manager by unit or invocation ID and inspect its ControlGroup/state. If directly using cgroup v2, reserve a deterministic per-launch cgroup and retain its instance identity until a durable terminal receipt is written. | If the unit/cgroup exists, inspect and adopt its current state. If it is absent, do not infer "never started"; consult the durable supervisor/outbox record and side-effect verifier. Ambiguous cleanup or missing history becomes reconcile_required. |
+| Windows | Create a named Job Object derived from a non-secret hash of launch_id. CreateJobObjectW can open an existing named job and reports ERROR_ALREADY_EXISTS; OpenJobObject can reopen a named job while it exists. | If the named job exists, inspect membership/accounting and adopt it. If it is gone, KILL_ON_JOB_CLOSE may have terminated its processes when the last handle closed, or the job may never have been created. The OS result alone cannot distinguish every history; never relaunch the same launch ID until durable launch history and side effects are reconciled. |
+| macOS | Persist a supervisor-owned launch registry keyed by launch_id and stable XPC service/helper identity. launchd owns helper lifecycle and may relaunch an XPC service after a crash, but the reviewed docs do not provide a generic query for arbitrary child processes by launch ID. | Reconnect to the helper and load its durable registry. If a previously launched child is missing from the registry or cannot be queried, do not restart it automatically; return reconcile_required. |
+| Android | Use launch_id as the WorkManager unique-work name and an appropriate ExistingWorkPolicy such as KEEP to deduplicate a still-pending chain. Keep a separate durable terminal/tombstone record in the app coordinator. | Query WorkManager state and reconcile the app-owned process/operation. WorkManager's unique name deduplicates active work, but it does not prove a child process tree is empty and does not replace a durable terminal record after work history is pruned. |
+
+### Recovery states
+
+The supervisor's `lookup(launch_id)` must return one of:
+
+- `running`: exact process/containment identity is found and matches the immutable launch envelope.
+- `quiescent`: the exact boundary is empty and the spawn gate is closed; the result includes platform-native evidence.
+- `not_started_verified`: the supervisor can prove that no process was created for this launch ID and that no delayed start can still occur.
+- `reconcile_required`: the launch may have started, exited, escaped, or performed an external side effect, but the supervisor cannot prove which state applies.
+- `identity_conflict`: the same launch ID is associated with a different envelope digest, task/attempt/fence or containment reference; fail closed and raise an integrity/security finding.
+
+**Important:** `not_found` is not a valid synonym for `not_started_verified`. If the supervisor registry, OS object or systemd unit is missing, the safe default is `reconcile_required`. The process may have run and exited before the supervisor persisted its acknowledgement. No OS API can atomically commit the Factory database transaction and arbitrary external side effect.
+
+### Platform-specific edge notes
+
+- **Linux:** systemd exposes manager lookup by unit name, control group, PID/PIDFD and invocation ID. Keep the invocation/unit identity and terminal receipt long enough for recovery. A cgroup path reused for a different launch must be distinguished by its cgroup instance identity and supervisor epoch.
+- **Windows:** named Job Objects support reopening while the kernel object still exists. With `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, closing the last handle terminates associated processes and destroys the job. A named job is therefore a live recovery anchor, not an indefinite durable tombstone; the coordinator must keep a separate terminal record.
+- **macOS:** XPC service identity is a helper-service identity, not a unique durable task identity. Put launch_id dedupe in the helper protocol and persistent helper registry; treat a lost connection as unknown until the helper can re-establish state.
+- **Android:** `beginUniqueWork(name, KEEP, request)` ensures a new chain is a no-op while a chain with that unique name is pending. Preserve a separate launch tombstone so a later retry after pruning cannot resurrect an already stopped attempt.
+
+Additional tests:
+1. Crash after OS creation but before the supervisor response is journaled; restart must re-adopt the OS object or return reconcile_required.
+2. OS object missing after supervisor crash; verify no code path treats not-found as not-started.
+3. Reuse an old launch_id with a changed envelope digest; reject identity conflict.
+4. WorkManager chain has been pruned but durable tombstone remains; no same-attempt enqueue.
+5. systemd unit invocation or named Windows Job is reused/recreated; stale incarnation must not satisfy the old launch.
+
+Official references for this recovery profile:
+- systemd D-Bus Manager API: https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html
+- Microsoft CreateJobObjectW: https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-createjobobjectw
+- Microsoft OpenJobObjectW: https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-openjobobjectw
+- Apple XPC service lifecycle: https://developer.apple.com/documentation/XPC
+- Android WorkManager unique work: https://developer.android.com/reference/kotlin/androidx/work/WorkManager#beginUniqueWork(kotlin.String,androidx.work.ExistingWorkPolicy,androidx.work.OneTimeWorkRequest)
