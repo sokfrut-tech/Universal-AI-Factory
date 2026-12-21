@@ -799,3 +799,12 @@ Sources:
 - Updated research/SKYDIVE/SKYDIVE_FACTORY_ADAPTER_BOUNDARY_0.1.md with a separate Computer Use API section and corrected distinction. Commit: e4df93822b335b7eef50a97e3beaa0e9637298f4.
 - Practical Factory decision: API adapter is technically plausible, but defer implementation. First prototype should use a disposable Linux desktop guest and one harmless reversible task; compare BrowserToolset/Playwright against ComputerToolset, with coordinator-led approval, target revalidation, bounded actions, cancellation reconciliation and independent postcondition verification. No host desktop or Android/ColorOS access is assumed.
 - No API key, API call, runtime integration, dependency or production change was created or performed. This is documentation research only.
+
+
+## Primary evaluation correction — 2026-12-21
+
+- Updated research/SKYDIVE/SKYDIVE_COMPUTER_USE_EVALUATION_2026-12-20.md to explicitly distinguish the Skydive desktop product from the separately documented Responses API Computer Use integration.
+- The earlier conclusion remains valid only for Skydive-specific embedding: no public Skydive SDK/API was established in reviewed docs. The Responses API computer tool is a documented public integration path, with an application-owned driver and environment.
+- Updated the evaluation decision: Skydive remains a product/reference, not a Factory dependency; a separate API adapter is technically plausible but deferred pending a justified, isolated proof of concept.
+- Report update commit: 9bb7333747eec289f35206036a6ebf19a125ba5e.
+- Current API details and official references are recorded in the report and adapter-boundary document. No runtime, API request, key, dependency or production code was used.
