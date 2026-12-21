@@ -605,3 +605,11 @@ Sources:
 - Added regression tests for malformed request IDs, wrong nested intent type, non-receipt objects and lease token with missing owner. Current test source has 55 unique test methods.
 - Current latest checked PR head at this checkpoint was c4828c76eedf169070d56b5577ca095873cb2705. UPKB validation push run #991 (50819011036), job 156836361961, and pull_request run #992 (50819024378), job 156836407130, both completed before workflow steps (steps=null, no logs). Treat as runner-startup NOT_RUN; neither executed Python tests.
 - Workflow source rechecked: outbox implementation/test are explicitly included in py_compile, and unittest discovery covers the Desktop Operator prototype folder. No production/main/database changes.
+
+
+## Lease owner input type-safety follow-up — 2026-12-21
+
+- Tightened `OutboxLedger.claim`: launch ID and owner must be non-empty strings; tick and lease duration must be proper bounded integer inputs before state mutation.
+- Tightened lease commit/clear validation: stored lease ID must be a non-empty string matching the supplied token, and the current owner must also be a non-empty string. Missing/empty/non-string owners fail closed even when a lease ID matches.
+- Expanded the lease-owner regression across null, empty, whitespace and non-string owner values; added a separate invalid-claim-owner regression. The outbox simulator test source now contains 56 methods.
+- These are source-level regressions only. The latest actual Actions attempts continue to fail before workflow steps; no Python test verdict is inferred.
