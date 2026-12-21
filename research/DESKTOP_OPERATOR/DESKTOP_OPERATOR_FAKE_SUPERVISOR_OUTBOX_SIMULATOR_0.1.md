@@ -153,3 +153,16 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - A receipt from an older epoch cannot overwrite a newer worker/reconciliation state, even when its launch ID and immutable intent binding are otherwise correct.
 - Added deterministic tests for both stale started receipts after quiescence and stale started receipts after a newer reconcile_required state.
 - The current simulator test module contains 31 methods. Python execution remains unverified until a runner executes the workflow steps.
+
+
+## 13. Asynchronous Start callbacks and pending-request cancellation
+
+- Split start into begin_start and complete_start. begin_start persists a launch-scoped request ID and immutable intent binding without creating a process; complete_start may be invoked later as an asynchronous callback.
+- Pending start requests are stored in the supervisor-registry snapshot and survive simulated restart. A new supervisor epoch can complete the existing request ID; an older epoch cannot complete it.
+- Repeated begin_start with the same launch/request ID and same binding is idempotent. The stable request ID is launch-scoped, so dispatcher retries do not create new independent starts.
+- Supervisor receipts compute no_pending_start_requests from the pending-start registry. It is not a constant and remains false while any request for that launch is accepted.
+- request_stop closes the spawn gate and atomically marks all accepted pending start requests cancelled while holding the same supervisor lock used by begin_start/complete_start.
+- A delayed callback after Stop sees the cancelled request and closed gate. It may inspect/adopt/drain a process that already exists, but it cannot call spawn_once after the gate closes. If the process catalog is unavailable, state remains unknown/reconcile_required and resources remain held.
+- The outbox dispatcher is split into begin_delivery and complete_delivery. It carries the exact lease token across the asynchronous boundary; coordinator receipt mutation and lease cleanup still require that exact current token and an unexpired logical commit tick.
+- A stale callback after lease expiry/reclamation cannot update coordinator state or clear a newer dispatcher's lease. The supervisor may complete the already-authorized same launch request idempotently; the current lease owner must reconcile/adopt its receipt.
+- Current test module: 44 deterministic test methods. This count is source inspection only. No successful Python execution/Actions result is claimed.
