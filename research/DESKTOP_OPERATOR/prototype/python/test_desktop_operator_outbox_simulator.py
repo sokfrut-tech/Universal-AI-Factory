@@ -635,6 +635,45 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(self.dispatcher.complete_delivery(retry, now_tick=2), "worker_started")
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_pending_start_request_survives_supervisor_registry_snapshot_restore(self):
+        request_id = "launch-1:start:v1"
+        accepted = self.supervisor.begin_start(self.intent, request_id)
+        self.assertTrue(accepted.accepted)
+        before = self.supervisor.lookup(self.intent)
+        self.assertFalse(before.no_pending_start_requests)
+
+        restored_registry = SupervisorRegistry.restore(self.registry.snapshot())
+        restored_catalog = ProcessCatalog.restore(self.catalog.snapshot())
+        recovered_supervisor = FakeSupervisor(restored_registry, restored_catalog)
+        receipt = recovered_supervisor.complete_start(self.intent, request_id)
+
+        self.assertEqual(receipt.status, "started")
+        self.assertTrue(receipt.no_pending_start_requests)
+        self.assertEqual(restored_catalog.spawn_count["launch-1"], 1)
+
+    def test_cancelled_callback_adopts_stopped_process_when_catalog_recovers(self):
+        request_id = "launch-1:start:v1"
+        self.supervisor.begin_start(self.intent, request_id)
+        self.catalog.available = False
+        stopped = self.supervisor.request_stop(self.intent)
+        self.assertEqual(stopped.status, "unknown")
+        self.assertTrue(stopped.spawn_gate_closed)
+        self.assertTrue(stopped.no_pending_start_requests)
+
+        # The worker may have existed and exited while the process catalogue
+        # was temporarily unavailable. The late callback must adopt the
+        # authoritative stopped marker, not remain permanently unresolved.
+        self.catalog.available = True
+        self.catalog.spawn_once(self.intent)
+        self.catalog.terminate("launch-1", self.catalog.entries["launch-1"].worker_identity)
+        recovered = self.supervisor.complete_start(self.intent, request_id)
+        self.assertEqual(recovered.status, "quiescent")
+        self.assertIsNotNone(recovered.worker_identity)
+        self.assertTrue(recovered.spawn_gate_closed)
+        self.assertTrue(recovered.no_pending_start_requests)
+        self.assertTrue(recovered.process_boundary_empty)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
     def test_racing_async_begin_and_stop_never_spawns_after_gate_closes(self):
         barrier = threading.Barrier(2)
         outcomes = {}
