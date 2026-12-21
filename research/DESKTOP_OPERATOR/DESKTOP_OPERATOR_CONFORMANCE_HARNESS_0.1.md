@@ -326,3 +326,15 @@ Required regressions: acknowledgement at exact expiry, stale acknowledgement aft
 - Added deterministic tests for pending-state visibility, stop-before-callback, delayed callback after stop, stale lease after callback, restart, duplicate callbacks, multiple pending request IDs and begin/stop race.
 
 The fake supervisor serializes its model operations with one per-registry lock. A production supervisor must implement the equivalent atomic launch gate, durable pending-request state, accepted-request cancellation and native process containment. These tests are model-level only.
+
+
+## 26. Asynchronous Start acceptance, completion and Stop cancellation
+
+- Model start as two independently ordered operations: begin_start accepts and records a stable request ID without spawning; complete_start performs the OS-visible catalog lookup and idempotent spawn/adoption later.
+- The request ID is deterministic per launch ID and immutable intent. Outbox retries reuse it rather than inventing a new process-creation request.
+- SupervisorRegistry snapshots include pending start records. A new supervisor epoch resumes the same accepted request; old epochs are rejected.
+- SupervisorReceipt.no_pending_start_requests is derived from all accepted requests for the launch. Accepted pending work prevents any no-spawn or quiescence receipt from claiming no pending starts.
+- request_stop uses the shared supervisor lock to close spawn_gate and cancel all accepted pending requests before process-catalog reconciliation. This is the start/stop linearization point.
+- Delayed complete_start after the stop gate is closed must not spawn. It rechecks the exact launch marker, adopts/stops any process already created before the gate closed, or remains reconcile_required if lookup is unavailable.
+- The outbox uses begin_delivery / complete_delivery to model a callback arriving after the dispatcher lease was claimed. Every result commit and lease clear is fenced by exact lease ID and commit tick. Stale callbacks may not mutate or clear a replacement dispatcher's lease.
+- The current Fake Supervisor + Outbox test module contains 44 methods, including pending cancellation, stop-before-callback, duplicate callback, supervisor snapshot/restore, supervisor epoch handoff, lease-expiry callback and stale callback after lease reclamation. Source count only; Python execution remains unverified.
