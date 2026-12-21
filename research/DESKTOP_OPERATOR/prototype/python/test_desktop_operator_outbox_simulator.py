@@ -14,6 +14,7 @@ from desktop_operator_outbox_simulator import (
     ProcessCatalog,
     SimulatedCrash,
     StaleLaunch,
+    StaleLease,
     StaleSupervisor,
     SupervisorReceipt,
     SupervisorRegistry,
@@ -459,6 +460,54 @@ class OutboxSimulatorTests(unittest.TestCase):
         current = self.ledger.get("launch-1")
         self.assertEqual(current.state, "reconcile_required")
         self.assertEqual(current.supervisor_epoch, current_supervisor.epoch)
+
+
+    def test_expired_dispatcher_ack_is_rejected_at_commit_deadline(self):
+        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3))
+        lease_a = self.ledger.get("launch-1").lease_id
+        self.assertIsNotNone(lease_a)
+        receipt_a = self.supervisor.ensure_started(self.intent)
+
+        with self.assertRaises(StaleLease):
+            self.ledger.mark_started(
+                "launch-1", receipt_a, lease_id=lease_a, now_tick=3
+            )
+
+        current = self.ledger.get("launch-1")
+        self.assertEqual(current.state, "leased")
+        self.assertIsNone(current.worker_identity)
+        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-B", 3, lease_ticks=3))
+
+    def test_stale_dispatcher_cannot_commit_or_clear_reclaimed_lease(self):
+        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3))
+        lease_a = self.ledger.get("launch-1").lease_id
+        receipt_a = self.supervisor.ensure_started(self.intent)
+
+        # The old lease expires and a second dispatcher reclaims the same launch.
+        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-B", 3, lease_ticks=3))
+        lease_b = self.ledger.get("launch-1").lease_id
+        self.assertNotEqual(lease_a, lease_b)
+        receipt_b = self.supervisor.ensure_started(self.intent)
+        self.ledger.mark_started(
+            "launch-1", receipt_b, lease_id=lease_b, now_tick=3
+        )
+
+        # A late acknowledgement and a late cleanup from dispatcher A are fenced.
+        with self.assertRaises(StaleLease):
+            self.ledger.mark_started(
+                "launch-1", receipt_a, lease_id=lease_a, now_tick=3
+            )
+        with self.assertRaises(StaleLease):
+            self.ledger.clear_lease("launch-1", lease_id=lease_a)
+
+        current = self.ledger.get("launch-1")
+        self.assertEqual(current.state, "worker_started")
+        self.assertEqual(current.lease_id, lease_b)
+        self.assertEqual(current.lease_owner, "dispatcher-B")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+        self.ledger.clear_lease("launch-1", lease_id=lease_b, now_tick=3)
+        self.assertIsNone(self.ledger.get("launch-1").lease_id)
 
 if __name__ == "__main__":
     unittest.main()
