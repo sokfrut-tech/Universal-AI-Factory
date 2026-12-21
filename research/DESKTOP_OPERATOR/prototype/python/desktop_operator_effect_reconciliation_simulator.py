@@ -216,6 +216,18 @@ class FakeAsyncProvider:
                 return None
             return self._receipt(operation)
 
+    def mark_pending(self, intent: EffectIntent) -> ProviderReceipt:
+        """Advance an accepted provider operation into its asynchronous work queue."""
+        self._validate_intent(intent)
+        with self.lock:
+            operation = self.operations.get(self._key(intent))
+            if operation is None:
+                raise ProviderConflict("cannot mark pending an operation that was never accepted")
+            if operation.status == "accepted":
+                operation.status = "pending"
+                operation.revision += 1
+            return self._receipt(operation)
+
     def request_cancel(self, intent: EffectIntent) -> ProviderReceipt | None:
         self._validate_intent(intent)
         with self.lock:
