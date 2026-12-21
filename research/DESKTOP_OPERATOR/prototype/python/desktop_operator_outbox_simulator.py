@@ -435,9 +435,11 @@ class FakeSupervisor:
             record = self.registry.records.get(intent.launch_id)
             if record is None:
                 # A process without a committed launch record cannot be trusted/adopted.
+                # Pending requests may nevertheless survive a partial registry restore.
+                no_pending = not self._pending_for_launch(intent.launch_id)
                 return SupervisorReceipt(
                     intent.launch_id, intent.envelope_digest, intent.binding_key, "unknown",
-                    self.epoch, None, False, True, False,
+                    self.epoch, None, False, no_pending, False,
                 )
             if record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
                 raise LaunchConflict("launch ID is already bound to another immutable intent")
