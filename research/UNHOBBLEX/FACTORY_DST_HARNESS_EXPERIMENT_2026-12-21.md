@@ -91,3 +91,14 @@ python -W error::ResourceWarning -m unittest -v
 5. Only after the model is stable, consider adapting the exact transition functions into a shared coordinator module; do not copy this model into production as-is.
 
 No existing simulator was modified. No production code, `main`, SQL Core PR #60, World Intelligence PR #61, Task Ledger, or synchronous executor was changed.
+
+
+## Source snapshot identity
+
+The exact local source snapshot used for the reported runs is available as the attached archive `factory_dst_research_2026-12-21.zip`. The archive contains the harness, test module and this experiment report. The source and test modules are attached to this conversation for download; they are not yet tracked as executable files in PR #62. The PR contains this evidence report only.
+
+SHA-256:
+- `factory_dst_harness.py`: `af79a06302dc17c35e7438b435de64c99506aeb91cfba8bed14508473ae8f874`
+- `test_factory_dst_harness.py`: `7864e096613a1ea83d97153a531e3aedc2b02ee9ac26b8b1b4057ce8d8f87c02`
+- `FACTORY_DST_HARNESS_EXPERIMENT_2026-12-21.md`: `5395f34f775ad15dd9375d8c41fbe33c796bb21ff9b862218ee9aed9f6782649`
+- Archive `factory_dst_research_2026-12-21.zip`: `45351a0006cbcc47d97d609101673b31257946001ada38525ccf2c92759a2981`
