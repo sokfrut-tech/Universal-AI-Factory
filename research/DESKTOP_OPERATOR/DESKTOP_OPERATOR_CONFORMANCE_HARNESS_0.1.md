@@ -356,3 +356,10 @@ The fake supervisor serializes its model operations with one per-registry lock. 
 - The supervisor lock serializes process creation against gate closure. Regardless of winner, Stop must return only after the gate is closed and the process boundary is empty; if Stop wins, the later completion cannot spawn.
 - The test also checks accepted-pending count is zero and total worker creation count never exceeds one.
 - Current simulator test source contains 45 methods. This is a source count only; no successful Python runtime/CI pass is claimed.
+
+
+## 27. Idempotent Stop after reservation release
+
+- A launch whose reservation is already released is terminal. Repeated coordinator Stop returns the current `released` state without another supervisor transition.
+- It must not try to convert a released outbox entry back into `worker_not_spawned` or `quiescent`.
+- Regression verifies reservation/outbox state remains released and no additional launch or spawn occurs.
