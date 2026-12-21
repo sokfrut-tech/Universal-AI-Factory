@@ -767,6 +767,30 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(self.ledger.get("launch-1").state, "worker_started")
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_complete_delivery_rejects_wrong_nested_intent_type_without_side_effect(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
+        self.assertIsNotNone(pending)
+        forged = PendingDelivery(
+            pending.launch_id, pending.lease_id, pending.request_id, None
+        )
+        with self.assertRaises(TypeError):
+            self.dispatcher.complete_delivery(forged, now_tick=0)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        self.assertEqual(self.ledger.get("launch-1").lease_id, pending.lease_id)
+        self.assertEqual(self.dispatcher.complete_delivery(pending, now_tick=0), "worker_started")
+
+    def test_ledger_rejects_non_receipt_object_before_state_mutation(self):
+        lease_id = self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3)
+        self.assertIsInstance(lease_id, str)
+        with self.assertRaises(TypeError):
+            self.ledger.mark_started(
+                "launch-1", None, lease_id=lease_id, now_tick=1
+            )
+        entry = self.ledger.get("launch-1")
+        self.assertEqual(entry.state, "leased")
+        self.assertEqual(entry.lease_id, lease_id)
+        self.assertIsNone(entry.worker_identity)
+
     def test_complete_delivery_rejects_invalid_tick_before_supervisor_side_effect(self):
         pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
         self.assertIsNotNone(pending)
