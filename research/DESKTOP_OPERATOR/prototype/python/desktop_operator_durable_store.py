@@ -90,6 +90,7 @@ class SQLiteCoordinatorStore:
         self.fault_hook = fault_hook
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
+        self.verify_integrity()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(
@@ -161,6 +162,10 @@ class SQLiteCoordinatorStore:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS one_held_reservation_per_task
                     ON reservations(task_id) WHERE state = 'held';
+                CREATE TRIGGER IF NOT EXISTS events_immutable_update
+                    BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'event rows are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS events_immutable_delete
+                    BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'event rows are immutable'); END;
                 PRAGMA user_version=1;
                 """
             )
@@ -190,10 +195,29 @@ class SQLiteCoordinatorStore:
         if self.fault_hook is not None:
             self.fault_hook(stage)
 
+    @staticmethod
+    def _assert_current_head_tx(conn: sqlite3.Connection) -> None:
+        head = conn.execute(
+            "SELECT last_sequence,last_event_hash,last_state_digest FROM journal_head WHERE singleton=1"
+        ).fetchone()
+        state_digest = SQLiteCoordinatorStore._state_digest_tx(conn)
+        if state_digest != head["last_state_digest"]:
+            raise JournalIntegrityError("materialized state changed outside the event transaction")
+        count = int(conn.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+        if count != int(head["last_sequence"]):
+            raise JournalIntegrityError("event count differs from committed journal head")
+        tail = conn.execute("SELECT sequence,event_hash FROM events ORDER BY sequence DESC LIMIT 1").fetchone()
+        if count == 0:
+            if head["last_event_hash"] != GENESIS_HASH:
+                raise JournalIntegrityError("empty journal has a non-genesis head hash")
+        elif tail is None or int(tail["sequence"]) != count or tail["event_hash"] != head["last_event_hash"]:
+            raise JournalIntegrityError("latest event does not match committed journal head")
+
     def _write(self, operation: Callable[[sqlite3.Connection], Any]) -> Any:
         with contextlib.closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_current_head_tx(conn)
                 result = operation(conn)
                 self._fault("before_commit")
                 conn.commit()
@@ -356,6 +380,8 @@ class SQLiteCoordinatorStore:
             row = self._get_attempt_tx(conn, task_id, attempt_id, fencing_token)
             if row["state"] == "released":
                 raise StaleAttempt("reservation is already released")
+            if row["quiescent"] == 1:
+                raise StaleAttempt("attempt was already reconciled as having no live worker")
             if row["worker_identity"] is not None:
                 if any(row[key] != fields[val] for key, val in (
                     ("supervisor_id", "supervisor_id"), ("supervisor_epoch", "supervisor_epoch"),
@@ -369,6 +395,40 @@ class SQLiteCoordinatorStore:
                  task_id, attempt_id, fencing_token),
             )
             return self._append_event_tx(conn, event_id, event_type, payload_json)
+        return int(self._write(op))
+
+    def confirm_worker_never_started(
+        self, *, task_id: str, attempt_id: str, fencing_token: int,
+        supervisor_id: str, supervisor_epoch: int, evidence_ref: str, event_id: str,
+    ) -> int:
+        """Record trusted supervisor evidence that this attempt spawned no worker."""
+        for value, label in ((task_id, "task_id"), (attempt_id, "attempt_id"),
+                             (supervisor_id, "supervisor_id"), (evidence_ref, "evidence_ref"),
+                             (event_id, "event_id")):
+            self._validate_id(value, label)
+        self._validate_fence(fencing_token)
+        if supervisor_id not in self.trusted_supervisor_ids:
+            raise StoreError("supervisor_id is not in the host-supplied trust set")
+        if isinstance(supervisor_epoch, bool) or not isinstance(supervisor_epoch, int) or supervisor_epoch <= 0:
+            raise ValueError("supervisor_epoch must be a positive integer")
+        fields = {"task_id": task_id, "attempt_id": attempt_id,
+                  "fencing_token": fencing_token, "supervisor_id": supervisor_id,
+                  "supervisor_epoch": supervisor_epoch, "evidence_ref": evidence_ref}
+        payload_json = _canonical_json(self._event_payload("worker_not_spawned", event_id, fields))
+
+        def op(conn: sqlite3.Connection) -> int:
+            replay = self._existing_event(conn, event_id, "worker_not_spawned", payload_json)
+            if replay is not None:
+                return replay
+            row = self._get_attempt_tx(conn, task_id, attempt_id, fencing_token)
+            if row["state"] != "admitted" or row["worker_identity"] is not None or row["quiescent"] == 1:
+                raise UnsafeRelease("cannot assert no worker after worker identity or quiescence was recorded")
+            conn.execute(
+                "UPDATE attempts SET supervisor_id=?, supervisor_epoch=?, quiescent=1, "
+                "quiescence_evidence_ref=? WHERE task_id=? AND attempt_id=? AND fencing_token=?",
+                (supervisor_id, supervisor_epoch, evidence_ref, task_id, attempt_id, fencing_token),
+            )
+            return self._append_event_tx(conn, event_id, "worker_not_spawned", payload_json)
         return int(self._write(op))
 
     def record_side_effect_reconciliation(
