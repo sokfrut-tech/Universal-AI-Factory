@@ -136,3 +136,12 @@ Next adoption gate:
 6. Reconcile remote provider effects by authoritative operation ID after local worker quiescence.
 
 The fake simulator's passing tests, when run, are necessary protocol evidence but never sufficient to certify a real platform supervisor.
+
+
+## 11. Full immutable intent binding and supervisor-registry loss
+
+- The simulator binds the complete immutable intent tuple: task ID, attempt ID, fencing token, reservation ID, capability digest and envelope digest.
+- The supervisor registry and fake OS-visible process catalog store that binding. Reusing the same launch ID and envelope-digest string while changing task/attempt/fence/reservation/capability identity is rejected as a conflict.
+- Supervisor receipts carry the same binding tuple. The coordinator checks the full tuple before accepting started, no-spawn or quiescence evidence.
+- request_stop after loss of supervisor-registry metadata consults the independent process catalog before returning not_spawned. A found live worker is adopted and drained. If the catalog is unavailable, the result stays unknown and the reservation remains held.
+- The current Python test module contains 29 deterministic test methods, including full receipt binding, reservation/attempt uniqueness and registry-loss recovery. Tests are specified but not yet confirmed by a successful Python runtime/CI execution.
