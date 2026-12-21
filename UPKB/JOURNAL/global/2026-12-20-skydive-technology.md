@@ -990,3 +990,23 @@ Sources:
   - https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
   - https://developers.openai.com/api/docs/guides/tools-computer-use
   - https://github.com/openai/openai-python/blob/main/docs/browser.md
+
+
+## BrowserToolset SDK source inspection and compatibility-map correction — 2026-12-21
+
+- Inspected the public OpenAI Python SDK source directly, not just the prose guide:
+  - `docs/browser.md` blob `e6ed115eda4167fa967fb9d384c37273cc03d8d2`
+  - `src/openai/lib/browser.py` blob `6b7688938b7c5d94196f21511296ca21889955ab`
+  Both are snapshots from the moving `main` branch, not a pinned PyPI release/package. The compatibility map now records these exact snapshot hashes and that limitation.
+- Updated `research/SKYDIVE/BROWSERTOOLSET_SDK_COMPATIBILITY_MAP_0.1.md` in commit `1a36ef8c0b28576c1f441d5606bcd1079de55477`.
+- SDK source confirms that driver method names become Responses wire names with a `browser_` prefix (`browser_read_page`, `browser_click`, etc.). `browser_list_tabs` is SDK-derived from `state()`; no driver method named `list_tabs` is required.
+- SDK default member selection is broad. The default set includes navigation, click/type/key, scroll, select, hover, screenshot/zoom and tab management where a driver implements them. `additional_members` expands defaults; it is not a restrictive allowlist. Factory v0.1 must pass an explicit, minimal `members=[...]` set and must not rely on defaults or use `additional_members` as a security boundary.
+- SDK's optional `BrowserObservationV1` has only version, monotonic sequence, dropped-change counter, title-truncation flag and ordered browser-change events. It does not carry Factory task/attempt/fencing IDs, policy digest, timestamps/freshness deadlines, per-document generation or action/approval digest. Those remain host/driver-envelope responsibilities.
+- With observation metadata, SDK state accepts HTTP(S)/about:blank, projects HTTP(S) to canonical origins, strips credentials/path/query/fragment, truncates titles to 1,024 UTF-8 bytes and constrains tab IDs to 128 bytes; it imposes no tab-count limit. Legacy state without observation metadata preserves about:blank and projects non-HTTP schemes to scheme-only strings (e.g. data:, file:). These are serialization/privacy properties, not network access controls.
+- Source code confirms disabled member calls are rejected before state reads or consent; navigation/new_tab construction requires url_policy; state-changing operations require exact-true confirmation; callbacks receive prior state, not a lock. The SDK's own tool names/method validation do not replace Factory policy and coordinator nonce consumption.
+- Current-head PR workflow run #1160 (`50840675608`) on SDK-map commit `1a36ef8c0b28576c1f441d5606bcd1079de55477` completed as failure before any step. Raw job `156911710829`: `runner_id=0`, blank `runner_name`, `steps=[]`, labels [`ubuntu-latest`]. This is a confirmed runner-not-assigned result, not a code/test failure. SKYDIVE-only commit had no push event because `research/SKYDIVE/**` is outside current push paths; PR event still ran.
+- Python compile, Python unit tests, BrowserToolset integration tests and browser sandbox tests remain **NOT_RUN**. This research is source-level/docs review only; the mapped SDK code was not installed or executed. No key, API request, browser session, runtime, network operation, dependency, production code, SQL schema or main-branch change.
+- Current pre-journal head: `1a36ef8c0b28576c1f441d5606bcd1079de55477`, 322 commits ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remains Draft/Open/unmerged.
+- Source links:
+  - https://github.com/openai/openai-python/blob/main/docs/browser.md
+  - https://github.com/openai/openai-python/blob/main/src/openai/lib/browser.py
