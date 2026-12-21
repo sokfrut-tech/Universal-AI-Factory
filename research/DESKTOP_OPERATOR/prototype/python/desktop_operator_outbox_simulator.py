@@ -560,6 +560,15 @@ class OutboxDispatcher:
             self.ledger.mark_started(launch_id, receipt)
         elif receipt.status == "not_spawned":
             self.ledger.mark_worker_not_spawned(launch_id, receipt)
+        elif receipt.status == "quiescent" and receipt.worker_identity:
+            current = self.ledger.get(launch_id)
+            if current.worker_identity is None:
+                self.ledger.mark_started(launch_id, SupervisorReceipt(
+                    receipt.launch_id, receipt.envelope_digest, "started",
+                    receipt.supervisor_epoch, receipt.worker_identity,
+                    False, True, False,
+                ))
+            self.ledger.mark_quiescent(launch_id, receipt)
         else:
             self.ledger.mark_reconcile_required(launch_id, receipt)
         self.ledger.clear_lease(launch_id)
