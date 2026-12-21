@@ -781,6 +781,19 @@ class OutboxDispatcher:
                           crash_at_supervisor: str | None = None,
                           crash_after_supervisor_ack: bool = False) -> str:
         """Complete a delayed supervisor callback and fence its coordinator write."""
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int):
+            raise ValueError("now_tick must be an integer")
+        if not isinstance(pending, PendingDelivery):
+            raise TypeError("pending must be a PendingDelivery")
+        if pending.launch_id != pending.intent.launch_id:
+            raise LaunchConflict("pending delivery launch ID does not match immutable intent")
+        if pending.request_id != f"{pending.launch_id}:start:v1":
+            raise StaleLaunch("pending delivery has an unknown or non-canonical start request ID")
+        current_entry = self.ledger.get(pending.launch_id)
+        if current_entry.intent != pending.intent:
+            raise LaunchConflict("pending delivery intent does not match coordinator outbox")
+        if not isinstance(pending.lease_id, str) or not pending.lease_id:
+            raise StaleLease("pending delivery must carry its exact outbox lease ID")
         receipt = self.supervisor.complete_start(
             pending.intent, pending.request_id, crash_at=crash_at_supervisor
         )
