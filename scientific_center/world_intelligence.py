@@ -1063,6 +1063,11 @@ class UPKBSQLBridge:
            from both the assertion's `source` and recording `actor_id`.
         """
         self._check_project(project_id)
+        # Reject a corrupt or tampered source store before reading anything for projection.
+        integrity_ok, integrity_detail = store.verify_integrity()
+        if not integrity_ok:
+            raise ValueError(f"world_store_integrity_failed:{integrity_detail}")
+
         now = _utc_now_iso()
         assertions = store.query(include_retracted=True)
 
@@ -1159,6 +1164,18 @@ class UPKBSQLBridge:
                     """,
                     (project_id, project_id, now, now),
                 )
+                # research_id is globally unique in UPKB SQL Core. Never attach claims to
+                # an existing research record owned by another project.
+                existing_research = conn.execute(
+                    "SELECT project_id FROM research WHERE research_id = ?",
+                    (research_id,),
+                ).fetchone()
+                if existing_research is not None and str(existing_research["project_id"]) != project_id:
+                    raise PermissionError(
+                        f"research_project_mismatch: research_id {research_id!r} belongs to "
+                        f"project {existing_research['project_id']!r}, not {project_id!r}"
+                    )
+
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO research(
@@ -1168,6 +1185,16 @@ class UPKBSQLBridge:
                     """,
                     (research_id, project_id, f"World Memory {research_id}", "Epistemic world assertions", now, now),
                 )
+
+                # Re-read after insert/ignore while the write transaction is still held.
+                research_owner = conn.execute(
+                    "SELECT project_id FROM research WHERE research_id = ?",
+                    (research_id,),
+                ).fetchone()
+                if research_owner is None or str(research_owner["project_id"]) != project_id:
+                    raise PermissionError(
+                        f"research_project_mismatch: research_id {research_id!r} is not owned by {project_id!r}"
+                    )
 
                 exported_claims = 0
                 exported_evidence = 0
