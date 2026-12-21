@@ -33,13 +33,16 @@ class ProjectKnowledgeReader:
             uri=True,
             timeout=5.0,
         )
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only = ON")
-        connection.execute("PRAGMA foreign_keys = ON")
-        if connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA foreign_keys = ON")
+            if connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+                raise RuntimeError("SQLite query_only mode could not be enabled")
+            return connection
+        except BaseException:
             connection.close()
-            raise RuntimeError("SQLite query_only mode could not be enabled")
-        return connection
+            raise
 
     def _authorize(self, project_id: str) -> None:
         if project_id not in self.allowed_projects:
@@ -81,7 +84,7 @@ class ProjectKnowledgeReader:
     def get_project_context(self, project_id: str, limit: int = 20) -> dict[str, Any] | None:
         self._authorize(project_id)
         limit = self._limit(limit)
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             project_row = connection.execute(
                 "SELECT project_id, name, description, lifecycle_status, confidence_status, "
                 "created_at, updated_at, metadata_json FROM projects WHERE project_id=?",
@@ -211,7 +214,7 @@ class ProjectKnowledgeReader:
             ("source", "source_id", "title", "canonical_uri", "sources"),
             ("legacy", "record_id", "record_type", "record_json", "legacy_records"),
         )
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             for kind, id_column, first_column, second_column, table in statements:
                 rows = connection.execute(
                     f"SELECT {id_column} AS record_id, {first_column} AS title, "

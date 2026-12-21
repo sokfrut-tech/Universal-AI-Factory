@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 
 from UPKB.SQL.audit import (
@@ -23,7 +24,7 @@ class TestUpkbSqlAudit(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.db = self.root / "upkb.sqlite"
         migrate(self.db)
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute(
                 "INSERT INTO projects(project_id, name, created_at, updated_at) "
                 "VALUES ('P1', 'Project One', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
@@ -39,7 +40,7 @@ class TestUpkbSqlAudit(unittest.TestCase):
         query = "do not persist this raw query"
         with self.assertRaises(QueryAccessError):
             self.service.search_project("P2", query, request_id="req-2")
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             rows = connection.execute(
                 "SELECT action, project_id, outcome, request_id, query_sha256, metadata_json "
                 "FROM access_audit_log ORDER BY sequence_no"
@@ -54,7 +55,7 @@ class TestUpkbSqlAudit(unittest.TestCase):
 
     def test_audit_log_is_append_only(self) -> None:
         self.service.get_project_context("P1")
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
                 connection.execute("UPDATE access_audit_log SET outcome='denied'")
             with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
@@ -76,7 +77,7 @@ class TestUpkbSqlAudit(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=4) as executor:
             list(executor.map(write_batch, range(4)))
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             self.assertEqual(
                 connection.execute("SELECT COUNT(*) FROM access_audit_log").fetchone()[0],
                 20,

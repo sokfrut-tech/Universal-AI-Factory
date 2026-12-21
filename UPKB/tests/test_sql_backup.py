@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 
 from UPKB.SQL.backup import BackupError, backup_database, restore_database
 from UPKB.SQL.migrate import migrate
@@ -16,7 +17,7 @@ class TestUpkbSqlBackup(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.db = self.root / "source.sqlite"
         migrate(self.db)
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute(
                 "INSERT INTO projects(project_id, name, created_at, updated_at) "
                 "VALUES ('P1', 'Project One', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
@@ -27,7 +28,7 @@ class TestUpkbSqlBackup(unittest.TestCase):
         restored = self.root / "restore" / "upkb.sqlite"
         backup_database(self.db, backup)
         restore_database(backup, restored)
-        with sqlite3.connect(restored) as connection:
+        with closing(sqlite3.connect(restored)) as connection, connection:
             self.assertEqual(
                 connection.execute("SELECT name FROM projects WHERE project_id='P1'").fetchone()[0],
                 "Project One",
@@ -37,18 +38,20 @@ class TestUpkbSqlBackup(unittest.TestCase):
 
     def test_backup_includes_committed_wal_content(self) -> None:
         connection = sqlite3.connect(self.db)
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute(
-            "INSERT INTO projects(project_id, name, created_at, updated_at) "
-            "VALUES ('P2', 'WAL Project', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
-        )
-        connection.commit()
-        backup = self.root / "wal-backup.sqlite"
-        restored = self.root / "wal-restored.sqlite"
-        backup_database(self.db, backup)
-        connection.close()
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute(
+                "INSERT INTO projects(project_id, name, created_at, updated_at) "
+                "VALUES ('P2', 'WAL Project', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
+            )
+            connection.commit()
+            backup = self.root / "wal-backup.sqlite"
+            restored = self.root / "wal-restored.sqlite"
+            backup_database(self.db, backup)
+        finally:
+            connection.close()
         restore_database(backup, restored)
-        with sqlite3.connect(restored) as restored_connection:
+        with closing(sqlite3.connect(restored)) as restored_connection, restored_connection:
             self.assertEqual(
                 restored_connection.execute("SELECT name FROM projects WHERE project_id='P2'").fetchone()[0],
                 "WAL Project",
@@ -58,12 +61,12 @@ class TestUpkbSqlBackup(unittest.TestCase):
         backup = self.root / "backup.sqlite"
         destination = self.root / "restore.sqlite"
         backup_database(self.db, backup)
-        with sqlite3.connect(destination) as connection:
+        with closing(sqlite3.connect(destination)) as connection, connection:
             connection.execute("CREATE TABLE sentinel(value TEXT)")
         with self.assertRaises(BackupError):
             restore_database(backup, destination)
         restore_database(backup, destination, overwrite=True)
-        with sqlite3.connect(destination) as connection:
+        with closing(sqlite3.connect(destination)) as connection, connection:
             self.assertEqual(connection.execute("SELECT name FROM projects WHERE project_id='P1'").fetchone()[0], "Project One")
 
     def test_corrupt_backup_is_rejected_without_creating_destination(self) -> None:

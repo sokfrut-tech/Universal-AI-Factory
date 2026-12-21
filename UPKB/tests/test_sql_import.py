@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 
 from UPKB.SQL.bootstrap import bootstrap
 from UPKB.SQL.import_legacy import ImportError, import_legacy
@@ -123,7 +124,7 @@ class TestUpkbSqlImport(unittest.TestCase):
         self.assertTrue(first["written"])
         second = import_legacy(self.root, self.db, apply=True)
         self.assertEqual(first["import_batch_id"], second["import_batch_id"])
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0], 2)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM repositories").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM project_repositories").fetchone()[0], 2)

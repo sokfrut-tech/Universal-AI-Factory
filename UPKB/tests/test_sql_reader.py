@@ -135,6 +135,16 @@ class TestUpkbSqlReader(unittest.TestCase):
                     "VALUES ('P3', 'Injected', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z')"
                 )
 
+    def test_reader_releases_database_file_handles_after_queries(self) -> None:
+        reader = ProjectKnowledgeReader(self.db, {"P1"})
+        reader.list_projects()
+        reader.get_project_context("P1")
+        reader.search_project("P1", "alpha")
+
+        # Windows refuses to delete a database file while a SQLite handle is open.
+        self.db.unlink()
+        self.assertFalse(self.db.exists())
+
     def test_limit_and_empty_query_validation(self) -> None:
         reader = ProjectKnowledgeReader(self.db, {"P1"})
         with self.assertRaises(ValueError):

@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 
 from UPKB.SQL.migrate import MigrationError, migrate
@@ -29,7 +30,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
     def test_initial_migration_creates_expected_schema_and_is_idempotent(self) -> None:
         self.assertEqual(migrate(self.db, MIGRATIONS), ["0001_initial_core", "0002_legacy_record_archive", "0003_project_repository_links", "0004_legacy_records_append_only", "0005_access_audit_log"])
         self.assertEqual(migrate(self.db, MIGRATIONS), [])
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             names = {
                 row[0]
                 for row in connection.execute(
@@ -57,7 +58,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
     def test_concurrent_migration_bootstraps_are_idempotent(self) -> None:
         with ThreadPoolExecutor(max_workers=4) as executor:
             results = list(executor.map(lambda _: migrate(self.db, MIGRATIONS), range(4)))
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             versions = [
                 row[0] for row in connection.execute(
                     "SELECT version FROM schema_migrations ORDER BY version"
@@ -70,7 +71,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
 
     def test_foreign_keys_and_append_only_task_events_are_enforced(self) -> None:
         migrate(self.db, MIGRATIONS)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(
                     "INSERT INTO tasks(task_id, project_id, title, created_at, updated_at) "
@@ -107,7 +108,7 @@ class TestUpkbSqlMigrations(unittest.TestCase):
         )
         with self.assertRaises(MigrationError):
             migrate(self.db, migrations)
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             table = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transient_table'"
             ).fetchone()

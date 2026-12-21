@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 _MODULE_PATH = Path(__file__).resolve().parents[2] / "scientific_center" / "federated_query.py"
@@ -33,21 +34,20 @@ class ScientificCenterSqlAdapterTests(unittest.TestCase):
         ):
             (self.root / "INDEX" / name).write_text(payload, encoding="utf-8")
         self.db = self.root / "upkb.sqlite"
-        connection = sqlite3.connect(self.db)
-        connection.executescript("""
-            CREATE TABLE tasks(task_id TEXT, title TEXT, description TEXT, project_id TEXT);
-            CREATE TABLE research(research_id TEXT, title TEXT, question TEXT, project_id TEXT);
-            CREATE TABLE claims(claim_id TEXT, research_id TEXT, statement TEXT, status TEXT);
-            CREATE TABLE evidence(evidence_id TEXT, claim_id TEXT, source_id TEXT, excerpt TEXT);
-            CREATE TABLE experiments(experiment_id TEXT, project_id TEXT, title TEXT, result_json TEXT);
-            CREATE TABLE checkpoints(checkpoint_id TEXT, summary TEXT, next_action TEXT, project_id TEXT);
-            CREATE TABLE sources(source_id TEXT, project_id TEXT, source_type TEXT, canonical_uri TEXT, title TEXT, publisher TEXT, observed_at TEXT, content_sha256 TEXT, provenance_json TEXT);
-            CREATE TABLE legacy_records(record_id TEXT, record_type TEXT, record_json TEXT, project_id TEXT);
-            INSERT INTO tasks VALUES ('TASK-A', 'SQL isolation target', 'alpha-only evidence', 'PROJECT-A');
-            INSERT INTO tasks VALUES ('TASK-B', 'SQL isolation target', 'beta-only evidence', 'PROJECT-B');
-        """)
-        connection.commit()
-        connection.close()
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.executescript("""
+                CREATE TABLE tasks(task_id TEXT, title TEXT, description TEXT, project_id TEXT);
+                CREATE TABLE research(research_id TEXT, title TEXT, question TEXT, project_id TEXT);
+                CREATE TABLE claims(claim_id TEXT, research_id TEXT, statement TEXT, status TEXT);
+                CREATE TABLE evidence(evidence_id TEXT, claim_id TEXT, source_id TEXT, excerpt TEXT);
+                CREATE TABLE experiments(experiment_id TEXT, project_id TEXT, title TEXT, result_json TEXT);
+                CREATE TABLE checkpoints(checkpoint_id TEXT, summary TEXT, next_action TEXT, project_id TEXT);
+                CREATE TABLE sources(source_id TEXT, project_id TEXT, source_type TEXT, canonical_uri TEXT, title TEXT, publisher TEXT, observed_at TEXT, content_sha256 TEXT, provenance_json TEXT);
+                CREATE TABLE legacy_records(record_id TEXT, record_type TEXT, record_json TEXT, project_id TEXT);
+                INSERT INTO tasks VALUES ('TASK-A', 'SQL isolation target', 'alpha-only evidence', 'PROJECT-A');
+                INSERT INTO tasks VALUES ('TASK-B', 'SQL isolation target', 'beta-only evidence', 'PROJECT-B');
+            """)
+            connection.commit()
 
     def tearDown(self) -> None:
         self.temp.cleanup()

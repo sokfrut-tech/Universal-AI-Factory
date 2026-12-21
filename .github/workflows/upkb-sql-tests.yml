@@ -25,6 +25,21 @@ permissions:
   contents: read
 
 jobs:
+  windows-sqlite-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run complete UPKB SQL and Scientific Center adapter suite
+        run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import UPKB.tests.test_sql_reader UPKB.tests.test_scientific_center_sql_adapter UPKB.tests.test_sql_backup UPKB.tests.test_sql_audit -v
+
   sqlite-migrations:
     runs-on: ubuntu-latest
     timeout-minutes: 5
