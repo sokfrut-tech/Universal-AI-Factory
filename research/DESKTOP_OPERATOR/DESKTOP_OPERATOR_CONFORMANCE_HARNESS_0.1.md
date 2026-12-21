@@ -372,7 +372,7 @@ The outbox simulator source currently contains 59 test methods. This is a source
 - OutboxLedger validates the receipt object type before inspecting fields.
 - The active lease check now requires an exact lease ID plus a non-empty current owner and a non-negative integer commit tick strictly before expiry.
 - Tests verify the malformed values cannot trigger process-catalog spawn or mutate coordinator state.
-- The outbox simulator source currently contains 55 unique test methods. Source count only; no Python execution PASS is claimed.
+- The outbox simulator source currently contains 59 unique test methods. Source count only; no Python execution PASS is claimed.
 
 
 ## 31. Claim owner and stored lease-owner type safety
