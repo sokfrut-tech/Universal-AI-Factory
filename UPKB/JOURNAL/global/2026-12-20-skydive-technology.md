@@ -458,3 +458,11 @@ Sources:
 - The outbox simulator now has 34 test methods. The workflow explicitly py-compiles the outbox simulator and test module; unittest discovery already includes both.
 - This remains an in-process model. Production requires authoritative lease time and transactional compare-and-set on the persisted coordinator, not merely the Python lock. No real process, queue, database backend or production worker integration was added.
 - Latest Python runtime execution is still unverified; GitHub Actions runner-startup failures with `steps=null` remain NOT_RUN, not source-test results.
+
+
+## Lease-fencing Actions result — 2026-12-21
+
+- Push run #913 (`50816790735`), job `156828787866`, and pull_request run #914 (`50816796300`), job `156828809468`, both failed before executing workflow steps (`steps=null`, no job logs).
+- They did not execute py_compile or Python unittest. Classification is runner-startup NOT_RUN, not source-test failure or pass.
+- Source branch head at the time: `24e8f056ed7081c36fd1503c5450684d97625a8f`. PR #63 remains Draft/Open/unmerged.
+- Lease-fencing code and tests are committed; runtime verification remains pending until a runner executes the workflow.
