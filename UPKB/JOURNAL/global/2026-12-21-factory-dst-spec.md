@@ -4,7 +4,8 @@
 - **Parent PR:** [#62](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/62)
 - **Branch:** `research/unhobblex-adaptive-execution-2026-12-20`
 - **Specification:** [FACTORY_DST_SPEC_0.1.md](../../../../research/UNHOBBLEX/FACTORY_DST_SPEC_0.1.md)
-- **Spec commit:** `a295640106cfcab990d9db80577db1e03afe289e`
+- **Initial spec commit:** `a295640106cfcab990d9db80577db1e03afe289e`  
+**Latest spec amendment:** `1bac80e72b84d5f8ce659f800f7e78d107df32ff`
 
 ## Findings from source audit
 
@@ -47,3 +48,10 @@ Implement only an integrated research harness after reviewing this spec:
 5. Separate real multi-connection/multiprocess tests and later host-supervisor adapter tests.
 
 No production executor, main, SQL Core PR #60, World Intelligence PR #61, Task Ledger or FEX/AIFL runtime was modified. Only the research specification was added to PR #62; no simulator code or tests were changed in this checkpoint.
+
+
+## Key-scope clarification — 2026-12-21
+
+- `launch_key` is per worker attempt and remains stable only while recovering that same attempt. Its supervisor tombstone/terminal record must outlive the full recovery/replay horizon; missing history means `UNKNOWN`, never `NEVER_SEEN`.
+- External-effect idempotency key is per logical side effect and must remain stable across retries/attempts of that same effect. It must not be derived from `attempt_id` or `launch_key`.
+- A launch request digest must bind the worker payload, capability/implementation version and relevant effect/resource contract. Reusing the same launch key with a different digest is a conflict.
