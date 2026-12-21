@@ -248,3 +248,10 @@ The coordinator must commit launch intent/outbox state before dispatch. All retr
 2. independent reconciliation of the external side effect by stable operation/idempotency ID.
 
 Full platform comparison and source links: `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`. This is a research contract extension, not a production interface or implementation.
+
+
+### Spawn-gate invariant
+
+For each immutable `launch_id`, the supervisor serializes `ensure_started` with `request_stop`. Once the stop transition commits, the launch gate is permanently closed for that attempt: duplicate start requests return the existing/terminal state or are rejected; they never create or resurrect a worker. Quiescence evidence must bind `spawn_gate_closed=true` and the closing supervisor epoch in addition to the OS-specific empty-boundary evidence. A subsequent worker requires a new attempt, fencing token, reservation and launch ID.
+
+The exact platform stop/start race requirements are defined in `DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`.
