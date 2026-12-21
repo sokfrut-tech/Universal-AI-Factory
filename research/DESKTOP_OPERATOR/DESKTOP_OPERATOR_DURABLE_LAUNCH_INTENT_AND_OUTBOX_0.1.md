@@ -176,3 +176,19 @@ These are deterministic in-process tests for the state model. The `ProcessCatalo
 ### Supervisor epoch fencing
 
 The outbox ledger stores the latest accepted supervisor epoch from every accepted receipt, including `reconcile_required`. A later receipt with a lower epoch is rejected as stale and cannot overwrite a newer uncertainty or terminal state. A supervisor restart therefore fences late acknowledgements from the previous incarnation. This is a local monotonic check over host-supplied epoch values; production must authenticate the supervisor and persist/allocate epochs in an authoritative store.
+
+
+## 12. Outbox dispatcher lease fencing
+
+The simulator now treats an outbox lease as a fencing token, not just an owner label.
+
+- `OutboxLedger.claim()` atomically returns the exact newly issued lease ID while holding the ledger lock. A caller must retain that returned value; it must not claim first and then read the current lease ID separately, which would allow a delayed dispatcher to observe a later owner's token.
+- Every dispatcher-originated result write (`worker_started`, `worker_not_spawned`, `reconcile_required`, `quiescent`) and lease cleanup requires the exact lease ID.
+- The commit also requires the current logical tick. A result at or after `lease_expires_tick` is rejected, even when no replacement dispatcher has claimed the work yet.
+- When a lease is reclaimed, the previous lease ID becomes invalid. A stale acknowledgement cannot overwrite the new owner's state, and stale cleanup cannot clear the new owner's lease.
+- The supervisor stop path is a separate privileged transition: after the supervisor closes the launch gate and returns a bound receipt, it may forcibly supersede and clear the dispatch lease. Late dispatcher acknowledgements are then rejected.
+- The simulator's `completion_tick` is a deterministic clock seam. A production coordinator must compare against an authoritative monotonic/lease clock at commit and persist a lease-generation/fencing value suitable for its storage topology.
+
+Regression cases include an acknowledgement arriving exactly at expiry, stale acknowledgement after a second dispatcher reclaims the same launch, stale lease cleanup, and eight concurrent claimers producing exactly one active lease token.
+
+The outbox simulator test module now contains 34 test methods. These changes remain research-only; no real queue, database lock, OS worker or distributed lease service is implemented.
