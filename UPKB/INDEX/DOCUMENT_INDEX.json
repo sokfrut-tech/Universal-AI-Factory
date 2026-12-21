@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-21T13:40:00Z",
+  "updated_at": "2026-12-21T13:50:00Z",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -1164,7 +1164,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/FACTORY_DST_SPEC_0.1.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/unhobblex-adaptive-execution-2026-12-20",
-      "commit_hash": "a295640106cfcab990d9db80577db1e03afe289e",
+      "commit_hash": "1bac80e72b84d5f8ce659f800f7e78d107df32ff",
       "affected_area": [
         "deterministic-simulation-testing",
         "attempt-lifecycle",
@@ -1173,9 +1173,9 @@
         "crash-recovery",
         "sqlite-transaction-boundary"
       ],
-      "description": "Research-only DST specification. Defines durable launch-history states (NEVER_SEEN vs terminal/UNKNOWN), attempt-scoped CAS transitions, immutable attempt history, atomic attempt+reservation+outbox transaction, event replay, external-effect reconciliation and D00-D18 crash/race scenarios. Includes fresh static findings in PR #62; no runtime implementation or production adoption.",
+      "description": "Research-only DST specification. Defines durable launch-history states (NEVER_SEEN vs terminal/UNKNOWN), attempt-scoped CAS transitions, immutable attempt history, atomic attempt+reservation+outbox transaction, event replay, external-effect reconciliation and D00-D18 crash/race scenarios. Includes fresh static findings in PR #62; no runtime implementation or production adoption. Follow-up clarification: launch-key tombstone retention and stable cross-attempt logical-effect idempotency keys are distinct requirements.",
       "created_at": "2026-12-21T13:40:00Z",
-      "updated_at": "2026-12-21T13:40:00Z",
+      "updated_at": "2026-12-21T13:50:00Z",
       "created_by_agent": "GPT-6",
       "agent_type": "GPT",
       "task_id": "RESEARCH-FACTORY-DST-2026-12-21",
