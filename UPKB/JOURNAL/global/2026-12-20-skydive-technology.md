@@ -491,7 +491,7 @@ Sources:
 - request_stop closes spawn_gate and cancels all accepted pending start requests under the same registry lock before catalog reconciliation. Delayed callback after Stop cannot spawn; it may only reconcile/adopt/terminate a process that already exists.
 - If the process catalog is unavailable, the result stays unknown/reconcile_required and the reservation remains held. If a stopped launch marker is later discovered after registry loss, the callback can now adopt its worker identity and finish quiescent reconciliation.
 - OutboxDispatcher now exposes begin_delivery / complete_delivery to exercise asynchronous acknowledgement. It preserves the exact lease token and checks the callback's logical commit tick; stale/expired callbacks cannot commit state or clear a replacement lease.
-- Added ten async-focused test methods. Current test module count is 44 methods. This is source inspection only; no Python runtime pass is claimed.
+- Added ten async-focused test methods. Current test module count is 45 methods. This is source inspection only; no Python runtime pass is claimed.
 - Workflow upkb-validation.yml explicitly py-compiles the outbox simulator/test module and unittest discovery at research/DESKTOP_OPERATOR/prototype/python includes it in the full research test suite.
 - Latest branch PR remains research-only. GitHub Actions runner-startup history still needs a run that executes steps before any Python pass can be certified.
 
@@ -501,7 +501,7 @@ Sources:
 - Latest inspected PR #63 head: fadfa07bff0cc89f8a9238ea9e679cc3b99e5c09 (Draft/Open/unmerged).
 - UPKB validation run #931 (50817423455), job 156830936797, completed with failure before any step executed (steps=null, no log URL). Treat as runner-startup NOT_RUN, not a source-level failure or pass.
 - Workflow source was inspected: py_compile names both desktop_operator_outbox_simulator.py and test_desktop_operator_outbox_simulator.py; unittest discovery runs all test_*.py modules in research/DESKTOP_OPERATOR/prototype/python.
-- Current outbox simulator test module contains 44 methods. Ten async/fencing-focused methods were added above the previous 34-method suite. No successful Python runtime execution is claimed.
+- Current outbox simulator test module contains 45 methods. Ten async/fencing-focused methods were added above the previous 34-method suite. No successful Python runtime execution is claimed.
 - No production code, runtime dependency, main branch, database schema or other PR changed.
 
 
@@ -516,8 +516,18 @@ Sources:
 ## Latest PR #63 validation checkpoint — 2026-12-21
 
 - Confirmed current branch and PR HEAD: `c1dd8f50487a9873855f5f11b3ec00af9d400229`. PR #63 remains Draft/Open, unmerged; the branch is 188 commits ahead and 0 behind `main` at baseline `301eb46c6b4f6e6c542847eff4283723727cddcb`.
-- Current source counts: trace conformance 25 methods; durable SQLite store 20 methods; Fake Supervisor/Outbox 44 methods; deterministic trace corpus 43 unique cases.
+- Current source counts: trace conformance 25 methods; durable SQLite store 20 methods; Fake Supervisor/Outbox 45 methods; deterministic trace corpus 43 unique cases.
 - The outbox simulator now includes two extra recovery regressions beyond the 42-method checkpoint: pending-start persistence through supervisor-registry snapshot/restore, and adoption of a stopped process marker by a delayed cancelled callback after catalog recovery.
 - Latest GitHub Actions for this exact head: push run #932 (`50817563780`), job `156831428061`; pull_request run #933 (`50817572458`), job `156831452077`. Both failed before any steps ran (`steps=null`, no job logs). Classify as runner-startup NOT_RUN, not source-test failure or pass.
 - Workflow source explicitly compiles the outbox simulator/test file and unittest discovery includes all three Desktop Operator Python test modules. No Python runtime pass is claimed for the exact current branch HEAD.
 - Research-only: no production code, runtime dependency, main-branch change, DB migration or other PR modified.
+
+
+## Latest async race and Actions status — 2026-12-21
+
+- Added the final direct concurrent race between complete_start and request_stop. The test verifies both possible lock orders and requires a closed gate, zero accepted pending starts, process boundary empty, and no more than one created worker.
+- The Fake Supervisor + Outbox test module now contains 45 methods.
+- Latest checked PR head: 8fe654ee16b14105228f94ec166775bd2528f980 (PR #63 still Draft/Open/unmerged).
+- UPKB validation push run #939 (50817719681), job 156831959618, completed before any steps executed (steps=null, no logs). Treat as runner-startup NOT_RUN, not a source-level failure or pass.
+- Pull_request run #940 (50817725236), job 156831986472, remained queued at last inspection; no test result yet.
+- Workflow source inspection confirms the outbox simulator and test module are included in py_compile and unittest discovery. Python test execution remains unverified.
