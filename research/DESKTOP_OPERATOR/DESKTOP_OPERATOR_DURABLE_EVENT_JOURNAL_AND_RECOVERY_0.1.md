@@ -1,0 +1,100 @@
+# Desktop Operator durable event journal and recovery model — 0.1
+
+Date: 2026-12-21  
+Status: research-only SQLite prototype; no production adoption.
+
+## 1. Purpose
+
+Test whether admission, attempt fencing, reservation ownership, supervisor/worker identity, side-effect reconciliation and event history can survive process restart without splitting state from its audit record.
+
+This is a local, single-host SQLite model. It is not a distributed coordinator, a real process supervisor, or a certification of power-loss durability.
+
+## 2. Transaction boundary
+
+Each state-changing operation uses a new SQLite connection and BEGIN IMMEDIATE. The following changes occur in the same transaction:
+- the materialized attempt/reservation state transition;
+- the immutable event row;
+- the event sequence and hash-chain head;
+- the resulting materialized-state digest in the journal head.
+
+A transaction commits all of these or none. SQLite is configured for WAL mode and synchronous=FULL; actual durability still depends on the OS, filesystem, storage device, controller and their flush guarantees.
+
+## 3. Journal envelope and integrity
+
+Every committed event has:
+- monotonically increasing database sequence;
+- unique event_id;
+- closed event type;
+- canonical JSON payload;
+- SHA-256 payload digest;
+- previous event hash;
+- digest of the resulting materialized state;
+- event hash binding sequence, event ID/type, payload digest, state digest and predecessor hash.
+
+Exact duplicate event ID + event type + canonical payload returns the original sequence. Reusing the ID with different content fails closed.
+
+The materialized-state digest covers ordered rows from task_fences, attempts and reservations. Integrity verification checks:
+- contiguous event sequence;
+- canonical payload encoding and event envelope agreement;
+- payload digests and complete hash chain;
+- journal-head sequence/hash;
+- current materialized state against the last committed state digest.
+
+An external head receipt (sequence, event_hash, state_digest) can be retained separately and supplied during verification. Without an out-of-band anchor, an attacker with write access to the whole database could rewrite the events, materialized tables and local head consistently. The hash chain is tamper-evident against partial/accidental edits, not a signature or a tamper-proof ledger.
+
+Evidence references are opaque identifiers. The prototype does not fetch or hash the evidence objects themselves, verify signatures, establish issuer authenticity or prove that a reference points to truthful evidence.
+
+## 4. Attempt and reservation rules
+
+- Fencing token must be a positive integer and strictly increase for each task.
+- A task can have at most one held reservation in this store.
+- Worker start is bound to a host-trusted supervisor ID, supervisor epoch and opaque worker identity.
+- Quiescence must match that exact supervisor, epoch and worker identity.
+- A reservation cannot be released until worker quiescence is confirmed and the side-effect outcome is independently reported as absent or present.
+- Unknown keeps the reservation held; later trusted evidence may refine unknown to a known outcome.
+- A new attempt is admitted only after the prior reservation is released and side-effect absence is established.
+- If the side effect is present, worker resources can be released after quiescence, but automatic retry of the same task is blocked.
+
+The trusted identity sets are supplied by the host. This prototype does not establish how the host loads or protects them.
+
+## 5. Recovery and race experiments
+
+The test suite includes:
+- close/reopen reconstruction of active attempt and reservation state;
+- abrupt child-process exit after all SQL mutations but before commit: both state and event remain absent after reopen;
+- abrupt child-process exit immediately after commit but before the caller receives acknowledgement: state and event survive, and replay with the same event ID returns the original sequence without duplication;
+- concurrent duplicate admissions using separate SQLite connections;
+- concurrent old-reservation release versus new-attempt admission;
+- worker identity/supervisor epoch mismatches and two independent supervisors bound to different tasks;
+- unknown/present/absent side-effect transitions;
+- hash-chain, tail-deletion and materialized-state tampering checks.
+
+The crash tests use child processes terminating via os._exit, not a physical power cut or storage-controller fault. The admission/release race test uses concurrent threads and distinct per-operation SQLite connections in one process. It demonstrates SQLite transaction serialization for this local model, not multi-host coordination or distributed fencing.
+
+## 6. Executable prototype
+
+- prototype/python/desktop_operator_durable_store.py
+- prototype/python/test_desktop_operator_durable_store.py
+
+Standard library only. No desktop automation packages, external services or new runtime dependency.
+
+Verification performed locally on Python 3.13.5 / SQLite 3.46.1:
+- py_compile of the implementation and test module — passed.
+- unittest — 15 tests passed.
+- Repeated the 15-test suite five additional fresh runs — all passed (75 further test-case executions).
+
+GitHub Actions has not yet independently confirmed these tests. The repository's recent workflow jobs have failed before executing steps (runner startup returned no steps); such runs are not source-test results.
+
+## 7. Known limitations / production gates
+
+Not implemented or proven:
+- OS-specific authenticated worker identity (Windows Job Object/process handle, Linux pidfd/cgroup/systemd, macOS process-group/launchd contract, Android restrictions).
+- actual process-tree termination, descendant containment, worker heartbeat transport or supervisor failover;
+- multiple hosts, network partitions, distributed consensus or cross-host reservation fencing;
+- outbox delivery, consumer offsets, exactly-once external side effects or external provider reconciliation;
+- power-loss/storage-controller fault injection and filesystem guarantees;
+- signatures, trusted key rotation/revocation, evidence-object hashing and external head-anchor management;
+- capacity limits across tasks, CPU/memory overcommit policy, deadlines, cancellation propagation and quota arbitration;
+- database migration/backup/restore/compaction policy and long-running journal performance.
+
+Decision: useful as a bounded recovery reference and test fixture. It is not ready to replace Factory's ledger/coordinator or to own real worker processes.
