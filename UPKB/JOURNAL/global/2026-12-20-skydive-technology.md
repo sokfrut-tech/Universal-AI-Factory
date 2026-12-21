@@ -661,3 +661,10 @@ Sources:
 - After completing the first request, its receipt must still report no_pending_start_requests=false because the second remains accepted.
 - The second callback adopts the same worker identity; it reports no pending requests only after both requests are completed. ProcessCatalog spawn count remains exactly one.
 - Current outbox simulator test source contains 59 unique methods. No Python runtime pass is claimed.
+
+
+## Latest Actions result for pending-start aggregation — 2026-12-21
+
+- Latest inspected PR head before this journal update: 4e6ca251b6ff87be31e16854c3cb8d33d7882b71; source test module contained 59 unique methods.
+- UPKB validation push run #1031 (50820172387), job 156840374596, completed before any workflow step (steps=null, no logs). Classification: runner-startup NOT_RUN; neither py_compile nor unittest ran.
+- No current Python runtime pass is claimed. The simulator remains deterministic in-process research code, not a native OS supervisor.
