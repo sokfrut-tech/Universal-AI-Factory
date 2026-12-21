@@ -223,7 +223,7 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertTrue(record.spawn_gate_closed)
         self.assertIn(record.state, {"worker_not_spawned", "quiescent"})
         self.assertLessEqual(self.catalog.spawn_count.get("launch-1", 0), 1)
-        catalog_state, _ = self.catalog.lookup("launch-1", self.intent.envelope_digest)
+        catalog_state, _ = self.catalog.lookup(self.intent)
         self.assertIn(catalog_state, {"absent", "stopped"})
         late = self.supervisor.ensure_started(self.intent)
         self.assertIn(late.status, {"not_spawned", "quiescent"})
