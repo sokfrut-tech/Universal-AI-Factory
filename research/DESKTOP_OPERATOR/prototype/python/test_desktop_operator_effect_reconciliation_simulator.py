@@ -99,6 +99,19 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.assertTrue(visible.effect_guard_held)
         self.assertFalse(coordinator.retry_permitted("effect-1"))
 
+    def test_accepted_provider_operation_advances_to_pending_idempotently(self):
+        accepted = self.coordinator.submit("effect-1", self.provider, 0)
+        self.assertEqual(accepted.provider_state, "accepted")
+        first = self.provider.mark_pending(self.intent)
+        self.assertEqual(first.status, "pending")
+        applied = self.coordinator.apply_receipt("effect-1", first)
+        self.assertEqual(applied.provider_state, "pending")
+        repeated = self.provider.mark_pending(self.intent)
+        self.assertEqual(repeated.revision, first.revision)
+        self.assertEqual(repeated.status, "pending")
+        self.coordinator.apply_receipt("effect-1", repeated)
+        self.assertEqual(len(self.provider.operations), 1)
+
     def test_worker_resource_can_release_while_remote_effect_guard_stays_held(self):
         pending = self.coordinator.submit("effect-1", self.provider, 0)
         self.assertEqual(pending.provider_state, "accepted")
