@@ -537,14 +537,14 @@ Sources:
 
 - Static lifecycle review found that calling OutboxDispatcher.request_stop again after reservation release could ask the supervisor for a terminal receipt and then try to write worker_not_spawned/quiescent into an already released outbox entry.
 - The dispatcher now checks the coordinator's current state first. If reservation_state/state is already released, it returns `released` without invoking the supervisor or mutating the launch record.
-- Added regression `test_stop_after_reservation_release_is_idempotent_and_terminal`; the outbox simulator test module now contains 59 methods.
+- Added regression `test_stop_after_reservation_release_is_idempotent_and_terminal`; the outbox simulator test module now contains 60 methods.
 - This remains simulator-level research. Python runtime/CI execution on the latest source is still pending.
 
 
 ## Current branch and terminal Stop checkpoint — 2026-12-21
 
 - Confirmed branch/PR HEAD: `206849aeebbec9cd6a7448663497be8efda8b5dc`; PR #63 remains Draft/Open, unmerged. Branch comparison against `main` baseline `301eb46c6b4f6e6c542847eff4283723727cddcb`: 202 commits ahead, 0 behind, 18 changed files.
-- Current Python test source counts: trace conformance 25 methods, SQLite store 20 methods, Fake Supervisor/Outbox 59 methods. Trace corpus remains 43 unique deterministic scenarios.
+- Current Python test source counts: trace conformance 25 methods, SQLite store 20 methods, Fake Supervisor/Outbox 60 methods. Trace corpus remains 43 unique deterministic scenarios.
 - Added idempotent terminal Stop: once reservation_state is released, OutboxDispatcher.request_stop returns `released` without invoking the supervisor or changing terminal state. Added `test_stop_after_reservation_release_is_idempotent_and_terminal`.
 - Workflow source includes py_compile of the outbox simulator/test file and unittest discovery of all Desktop Operator research Python test modules.
 - Latest push validation run #954 (`50817944637`) was queued at the last lookup. No result or Python execution is yet claimed. Previous Actions runner-startup failures with `steps=null` remain NOT_RUN, not source-test failures or passes.
@@ -556,7 +556,7 @@ Sources:
 - Hardened OutboxDispatcher.complete_delivery to validate the callback envelope before invoking FakeSupervisor.complete_start.
 - now_tick must be an integer (bool is rejected). PendingDelivery.launch_id must match its immutable intent. Request ID must equal the canonical launch-scoped start request. The outbox's current immutable intent must match, and a non-empty lease ID must be present.
 - The ledger still checks exact active lease ID and expiry at commit time. A stale callback may reconcile an already-authorized supervisor request but cannot mutate coordinator state under a superseded lease.
-- Added three negative tests: invalid logical tick does not spawn; noncanonical request ID does not spawn; rebound task/attempt/reservation intent does not spawn. Current test module now contains 59 methods.
+- Added three negative tests: invalid logical tick does not spawn; noncanonical request ID does not spawn; rebound task/attempt/reservation intent does not spawn. Current test module now contains 60 methods.
 - These tests are present in GitHub source but have not been executed successfully by Python/Actions in this checkpoint.
 
 
@@ -593,7 +593,7 @@ Sources:
 
 - Latest code review confirmed the supervisor rejects empty/whitespace/non-string request IDs before changing registry state; the outbox lease validator requires both the exact lease token and a current non-empty lease owner.
 - Added two regression methods: malformed callback request IDs leave registry/pending-start/process-catalog state untouched; missing lease owner blocks a matching-token `worker_started` write.
-- Current outbox test source now contains 59 methods; source inventory only. The current Python test suite has not been successfully executed by Actions or an exact branch-matched local runtime.
+- Current outbox test source now contains 60 methods; source inventory only. The current Python test suite has not been successfully executed by Actions or an exact branch-matched local runtime.
 
 
 ## Nested callback / receipt type guards and lease owner integrity — 2026-12-21
@@ -611,7 +611,7 @@ Sources:
 
 - Tightened `OutboxLedger.claim`: launch ID and owner must be non-empty strings; tick and lease duration must be proper bounded integer inputs before state mutation.
 - Tightened lease commit/clear validation: stored lease ID must be a non-empty string matching the supplied token, and the current owner must also be a non-empty string. Missing/empty/non-string owners fail closed even when a lease ID matches.
-- Expanded the lease-owner regression across null, empty, whitespace and non-string owner values; added a separate invalid-claim-owner regression. The outbox simulator test source now contains 59 methods.
+- Expanded the lease-owner regression across null, empty, whitespace and non-string owner values; added a separate invalid-claim-owner regression. The outbox simulator test source now contains 60 methods.
 - These are source-level regressions only. The latest actual Actions attempts continue to fail before workflow steps; no Python test verdict is inferred.
 
 
@@ -641,7 +641,7 @@ Sources:
 
 - Added `test_lookup_reports_pending_when_launch_record_is_missing`. It accepts a pending start, removes the per-launch SupervisorRecord while retaining the pending-start registry, and verifies lookup returns unknown with `no_pending_start_requests=false` and `process_boundary_empty=false`.
 - Stop reconstructs the immutable binding, closes the launch gate, cancels the surviving pending request, and returns not_spawned after the process catalog confirms absence. Late completion remains terminal and cannot spawn.
-- Current outbox simulator source now contains 59 test methods. Current test-module inventory at this checkpoint: trace 25, SQLite store 20, outbox 57; corpus 43 unique deterministic cases.
+- Current outbox simulator source now contains 60 test methods. Current test-module inventory at this checkpoint: trace 25, SQLite store 20, outbox 57; corpus 43 unique deterministic cases.
 - UPKB validation push run #991 (`50819011036`), job `156836361961`, and pull_request run #992 (`50819024378`), job `156836407130`, both completed before any steps ran (`steps=null`, no logs). Classification: runner-startup NOT_RUN; neither executed Python tests.
 - No production code, runtime dependency, main-branch change, DB migration or other PR changed.
 
@@ -668,3 +668,11 @@ Sources:
 - Latest inspected PR head before this journal update: 4e6ca251b6ff87be31e16854c3cb8d33d7882b71; source test module contained 59 unique methods.
 - UPKB validation push run #1031 (50820172387), job 156840374596, completed before any workflow step (steps=null, no logs). Classification: runner-startup NOT_RUN; neither py_compile nor unittest ran.
 - No current Python runtime pass is claimed. The simulator remains deterministic in-process research code, not a native OS supervisor.
+
+
+## Delayed callback after terminal reservation release — 2026-12-21
+
+- Added regression retaining a PendingDelivery across Stop, side-effect-absence reconciliation and reservation release.
+- When that delayed complete_delivery arrives, the supervisor can only return the terminal state because the launch gate is closed; the coordinator rejects the invalidated old lease as StaleLease.
+- The released reservation and outbox state remain unchanged, and the process catalog spawn count remains zero.
+- Current outbox test module contains 60 unique methods. No Python runtime/Actions PASS is claimed.
