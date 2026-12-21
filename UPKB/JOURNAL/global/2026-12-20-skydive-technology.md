@@ -281,3 +281,15 @@ Sources:
 - Local Python 3.13.5 / SQLite 3.46.1: py_compile passed; all 19 durable-store tests passed; five further full runs passed (95 further executions).
 - The supervisor registry is a simulated external JSON fixture, not Windows Job Object, Linux pidfd/cgroup, macOS process, or Android OS process inspection.
 - Identified the next critical gap: the protocol needs a durable launch-intent/outbox with a stable unique launch ID before spawning the worker. The real supervisor must use that ID as an idempotency key and support lookup/re-adoption after coordinator restart. Otherwise a crash between spawn and worker_started persistence can still cause duplicate workers.
+
+
+## Durable launch-intent / outbox research — 2026-12-21
+
+- Added research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_DURABLE_LAUNCH_INTENT_AND_OUTBOX_0.1.md.
+- Core rule: a DB transaction cannot atomically commit with OS process creation. The architecture must not claim exactly-once spawn; it must persist immutable launch intent before dispatch and make retries idempotent by launch_id + envelope digest.
+- Coordinator commits reservation, attempt fence, immutable capability-bound launch envelope, outbox row and event in one transaction. Dispatcher delivery is at-least-once; every retry reuses the same launch ID.
+- Supervisor needs ensure_started, lookup, cancel, wait_quiescent and inspect_launch contracts; supervisor registry must dedupe same launch ID/digest and support process lookup/adoption after restart.
+- Crash matrix includes supervisor accepted request, OS process created before supervisor registry commit, registry committed but response lost, and coordinator crash with worker still running. Unknown resolution retains the reservation. A process cannot be assumed absent merely because no DB identity was recorded.
+- The OS spawn-before-supervisor-registry-commit interval remains the hardest gap. Without stable OS-visible launch marker or authoritative enumeration, correct behavior is reconcile_required, not a second spawn.
+- Implementation deliberately deferred: first define platform-specific process identity/containment, launch ID deduplication, supervisor epoch/fencing and cancellation/quiescence proofs.
+- No process launch API or outbox table was added to the SQLite prototype yet. No production changes.
