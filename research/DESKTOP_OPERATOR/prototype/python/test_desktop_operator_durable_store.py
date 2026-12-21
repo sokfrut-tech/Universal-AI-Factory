@@ -188,6 +188,73 @@ class DurableStoreTests(unittest.TestCase):
                                reservation_id="res-43", cpu_slots=1, memory_bytes=10, event_id="admit-43")
         self.assertEqual(reopened.snapshot("task")["reservations"][-1]["state"], "held")
 
+    def test_recovery_records_worker_already_started_before_coordinator_restart(self):
+        self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=45,
+                                 reservation_id="res-45", cpu_slots=1, memory_bytes=10,
+                                 event_id="admit-45")
+        # Simulate the supervisor's independent process registry. The process
+        # has started, but the coordinator died before persisting worker_started.
+        registry = Path(self.temp.name) / "supervisor-worker.json"
+        registry.write_text(
+            '{"supervisor_id":"supervisor-A","supervisor_epoch":11,'
+            '"worker_identity":"pid:450:start:11"}', encoding="utf-8"
+        )
+        reopened = make_store(self.db)
+        worker = json.loads(registry.read_text(encoding="utf-8"))
+        reopened.record_worker_started(
+            task_id="task", attempt_id="a1", fencing_token=45,
+            supervisor_id=worker["supervisor_id"], supervisor_epoch=worker["supervisor_epoch"],
+            worker_identity=worker["worker_identity"], evidence_ref="supervisor-registry://worker-45",
+            event_id="worker-started-45",
+        )
+        state = reopened.snapshot("task")
+        self.assertEqual(state["attempts"][0]["state"], "worker_started")
+        self.assertEqual(state["attempts"][0]["worker_identity"], "pid:450:start:11")
+        with self.assertRaises(UnsafeRelease):
+            reopened.confirm_worker_never_started(
+                task_id="task", attempt_id="a1", fencing_token=45,
+                supervisor_id="supervisor-A", supervisor_epoch=11,
+                evidence_ref="incorrect-no-spawn", event_id="false-no-spawn-45",
+            )
+        self.assertTrue(reopened.verify_integrity()["valid"])
+
+    def test_worker_started_commit_survives_lost_ack_and_replays_exactly(self):
+        self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=46,
+                                 reservation_id="res-46", cpu_slots=1, memory_bytes=10,
+                                 event_id="admit-46")
+        child_code = "\n".join([
+            "import os, sys",
+            "from desktop_operator_durable_store import SQLiteCoordinatorStore",
+            "store = SQLiteCoordinatorStore(",
+            "    sys.argv[1], trusted_verifier_ids={'verifier-A'},",
+            "    trusted_supervisor_ids={'supervisor-A', 'supervisor-B'},",
+            "    fault_hook=lambda stage: os._exit(73) if stage == 'after_commit_before_ack' else None,",
+            ")",
+            "store.record_worker_started(",
+            "    task_id='task', attempt_id='a1', fencing_token=46,",
+            "    supervisor_id='supervisor-A', supervisor_epoch=12,",
+            "    worker_identity='pid:460:start:12', evidence_ref='worker-evidence-46',",
+            "    event_id='worker-started-46',",
+            ")",
+        ])
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(MODULE_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+        proc = subprocess.run([sys.executable, "-c", child_code, str(self.db)],
+                              env=env, timeout=15)
+        self.assertEqual(proc.returncode, 73)
+        reopened = make_store(self.db)
+        sequence = reopened.record_worker_started(
+            task_id="task", attempt_id="a1", fencing_token=46,
+            supervisor_id="supervisor-A", supervisor_epoch=12,
+            worker_identity="pid:460:start:12", evidence_ref="worker-evidence-46",
+            event_id="worker-started-46",
+        )
+        state = reopened.snapshot("task")
+        self.assertEqual(sequence, 2)
+        self.assertEqual(state["event_count"], 2)
+        self.assertEqual(state["attempts"][0]["worker_identity"], "pid:460:start:12")
+        self.assertTrue(reopened.verify_integrity()["valid"])
+
     def test_late_worker_start_is_rejected_after_no_spawn_confirmation(self):
         self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=44,
                                  reservation_id="res-44", cpu_slots=1, memory_bytes=10, event_id="admit-44")
