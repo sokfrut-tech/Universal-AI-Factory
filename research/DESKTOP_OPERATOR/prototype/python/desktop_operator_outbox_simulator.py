@@ -76,7 +76,12 @@ class CatalogEntry:
 
 
 class ProcessCatalog:
-    """Fake OS-visible process catalog with a stable launch marker."""
+    """Fake authoritative launch catalog with stable active/stopped markers.
+
+    In this simulator, "absent" means no launch marker was ever committed.
+    A real adapter must not infer that from live-PID enumeration: it needs a
+    durable launch marker or must return unknown/reconcile_required.
+    """
 
     def __init__(self) -> None:
         self.entries: dict[str, CatalogEntry] = {}
@@ -319,12 +324,13 @@ class FakeSupervisor:
             self._check_epoch()
             record = self.registry.records.get(intent.launch_id)
             if record is None:
+                # The supervisor registry can be lost independently of the OS
+                # launch marker. Reconstruct the closed record, then inspect the
+                # authoritative catalog before claiming that no worker existed.
                 record = SupervisorRecord(
-                    intent.envelope_digest, intent.binding_key, "worker_not_spawned", self.epoch,
-                    spawn_gate_closed=True, closing_epoch=self.epoch,
+                    intent.envelope_digest, intent.binding_key, "accepted", self.epoch
                 )
                 self.registry.records[intent.launch_id] = record
-                return self._receipt(intent, record, "not_spawned", True)
             if record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
                 raise LaunchConflict("launch ID is already bound to another immutable intent")
             if record.state == "worker_not_spawned":
