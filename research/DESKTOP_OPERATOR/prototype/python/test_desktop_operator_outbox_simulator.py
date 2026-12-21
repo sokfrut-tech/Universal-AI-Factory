@@ -734,5 +734,20 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertLessEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
         self.assertIn(self.catalog.lookup(self.intent)[0], {"absent", "stopped"})
 
+
+    def test_stop_after_reservation_release_is_idempotent_and_terminal(self):
+        self.assertEqual(self.dispatcher.request_stop("launch-1"), "worker_not_spawned")
+        self.ledger.reconcile_side_effect("launch-1", "absent")
+        self.ledger.release_reservation("launch-1", "reservation-1")
+        before = self.ledger.get("launch-1")
+        spawn_count = self.catalog.spawn_count.get("launch-1", 0)
+
+        self.assertEqual(self.dispatcher.request_stop("launch-1"), "released")
+        after = self.ledger.get("launch-1")
+        self.assertEqual(after.state, "released")
+        self.assertEqual(after.reservation_state, "released")
+        self.assertEqual(after.lease_id, before.lease_id)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), spawn_count)
+
 if __name__ == "__main__":
     unittest.main()
