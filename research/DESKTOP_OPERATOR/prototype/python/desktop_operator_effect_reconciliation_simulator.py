@@ -441,6 +441,10 @@ class EffectCoordinator:
                *, crash_after_accept: bool = False) -> EffectRecord:
         with self.lock:
             record = self.records[effect_id]
+            if record.worker_quiescent:
+                raise UnsafeRetry(
+                    "a quiescent worker cannot submit a new provider operation; query the existing idempotency key"
+                )
             if record.state in self.TERMINAL_PROVIDER_STATES:
                 return copy.deepcopy(record)
             record.state = "submission_uncertain"
