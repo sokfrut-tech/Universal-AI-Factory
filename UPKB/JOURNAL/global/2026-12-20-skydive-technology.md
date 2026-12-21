@@ -1019,3 +1019,11 @@ Sources:
 - Neither job executed checkout, setup-python, py_compile, or unittest. Validation remains **NOT_RUN**, not source-test failure or pass. This reproduces the no-hosted-runner-assigned signature on both event types.
 - No rerun was initiated; no workflow changes were made. Current root cause remains **UNCONFIRMED** pending account-owner billing/budget inspection and direct annotation review.
 - Current pre-journal head was `c58fea2ca060f7f210f6392bc638748deacecb95`, 323 commits ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remains Draft/Open/unmerged.
+
+
+## Current-head Actions recheck — 2026-12-21 16:01 UTC (journal commit cf37)
+
+- Push run #1163 (`50840899309`), job `156912480541`, and pull_request run #1164 (`50840909944`), job `156912523054`, both targeted current journal commit `cf37b533675d644abf6adc1d0a2b49e03cc7e80d`.
+- Both raw Jobs payloads show `runner_id=0`, blank `runner_name`, labels [`ubuntu-latest`], empty `steps=[]`, and completed within seconds.
+- This is another confirmed no-runner assignment pair, not a Python test failure. No tests started and no retry was initiated.
+- Before this journal append, branch comparison was 324 ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remained Draft/Open/unmerged.
