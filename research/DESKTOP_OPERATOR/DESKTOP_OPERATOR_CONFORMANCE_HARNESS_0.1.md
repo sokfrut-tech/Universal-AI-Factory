@@ -354,7 +354,7 @@ Before a delayed callback may call the supervisor, reject:
 
 For each invalid callback, assert the supervisor/process catalog has no side effect and the valid pending delivery remains usable. After supervisor invocation, the coordinator still checks exact lease token and expiry atomically at commit. This separates authorization of the already accepted supervisor request from permission for a dispatcher to commit its result.
 
-The outbox simulator source currently contains 49 test methods. This is a source inventory only; Python runtime execution remains unverified.
+The outbox simulator source currently contains 55 test methods. This is a source inventory only; Python runtime execution remains unverified.
 
 
 ## 30. Supervisor callback and lease-owner integrity
@@ -362,4 +362,14 @@ The outbox simulator source currently contains 49 test methods. This is a source
 - `complete_start` must reject empty, whitespace-only and non-string request IDs before mutating registry state or consulting/spawning from the process catalog.
 - A dispatcher-originated ledger write must have both the exact current lease ID and a non-empty current lease owner. Matching a stale token while owner state is missing is still invalid.
 - Negative tests verify malformed request IDs leave registry, pending-request map and process catalog unchanged; missing current lease owner prevents the coordinator state from committing.
-- The Fake Supervisor/Outbox test module contains 53 methods by source inspection. This is not a Python runtime pass.
+- The Fake Supervisor/Outbox test module contains 55 methods by source inspection. This is not a Python runtime pass.
+
+
+## 31. Nested callback and lease-owner type integrity
+
+- Runtime type annotations do not validate nested dataclass contents. complete_delivery now rejects a PendingDelivery whose intent is not a LaunchIntent before reading its fields or calling the supervisor.
+- FakeSupervisor.complete_start rejects malformed request IDs before registry lookup.
+- OutboxLedger validates the receipt object type before inspecting fields.
+- The active lease check now requires an exact lease ID plus a non-empty current owner and a non-negative integer commit tick strictly before expiry.
+- Tests verify the malformed values cannot trigger process-catalog spawn or mutate coordinator state.
+- The outbox simulator source currently contains 55 unique test methods. Source count only; no Python execution PASS is claimed.
