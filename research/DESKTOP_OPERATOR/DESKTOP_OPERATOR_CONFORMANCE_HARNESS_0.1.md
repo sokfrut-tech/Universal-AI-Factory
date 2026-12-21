@@ -172,3 +172,13 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - The process registry is a test fixture, not a real OS process API. This demonstrates the storage/replay boundary only.
 - Local verification on Python 3.13.5 / SQLite 3.46.1: 19 durable-store tests passed; five additional complete runs passed (95 further test-case executions).
 - Remaining prerequisite before real worker launch: introduce a durable launch-intent/outbox keyed by a unique launch ID, require the process supervisor to deduplicate launches by that ID, and define an authoritative lookup/re-adoption protocol. A worker PID written only after process creation still leaves a crash window; the test does not close it.
+
+
+## 16. Durable launch intent and transactional outbox proposal
+
+- Added research proposal: research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_DURABLE_LAUNCH_INTENT_AND_OUTBOX_0.1.md.
+- Launch intent is immutable and bound to task/attempt/fencing/reservation, capability descriptor digest, bounded operation/parameter digest, target scope, budget, approval receipt and OS adapter profile.
+- The coordinator commits launch intent, outbox row, reservation and event in one DB transaction. Delivery is at-least-once and always reuses the same launch ID.
+- Supervisor API concept: ensure_started / lookup / cancel / wait_quiescent / inspect_launch. The supervisor must deduplicate by launch_id + immutable envelope digest and support process lookup/adoption after restart.
+- Identified the unresolved supervisor crash window between OS process creation and durable supervisor-registry write. If no stable OS-visible launch marker or authoritative query exists, state remains reconcile_required; never issue a speculative second spawn.
+- The proposal deliberately does not claim exactly-once OS process creation or exactly-once external side effects. Implementation is deferred until platform identity, supervisor epochs, process containment and launch deduplication are specified.
