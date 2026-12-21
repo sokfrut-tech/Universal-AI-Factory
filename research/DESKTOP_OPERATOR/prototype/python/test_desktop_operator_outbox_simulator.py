@@ -463,29 +463,31 @@ class OutboxSimulatorTests(unittest.TestCase):
 
 
     def test_expired_dispatcher_ack_is_rejected_at_commit_deadline(self):
-        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3))
-        lease_a = self.ledger.get("launch-1").lease_id
-        self.assertIsNotNone(lease_a)
-        receipt_a = self.supervisor.ensure_started(self.intent)
-
         with self.assertRaises(StaleLease):
-            self.ledger.mark_started(
-                "launch-1", receipt_a, lease_id=lease_a, now_tick=3
+            self.dispatcher.deliver(
+                "launch-1", "dispatcher-A", 0, lease_ticks=3, completion_tick=3
             )
 
         current = self.ledger.get("launch-1")
         self.assertEqual(current.state, "leased")
+        self.assertEqual(current.lease_owner, "dispatcher-A")
         self.assertIsNone(current.worker_identity)
-        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-B", 3, lease_ticks=3))
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+        recovered = OutboxDispatcher(self.ledger, self.supervisor)
+        self.assertEqual(
+            recovered.deliver("launch-1", "dispatcher-B", 3), "worker_started"
+        )
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
     def test_stale_dispatcher_cannot_commit_or_clear_reclaimed_lease(self):
-        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3))
-        lease_a = self.ledger.get("launch-1").lease_id
+        lease_a = self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3)
+        self.assertIsInstance(lease_a, str)
         receipt_a = self.supervisor.ensure_started(self.intent)
 
         # The old lease expires and a second dispatcher reclaims the same launch.
-        self.assertTrue(self.ledger.claim("launch-1", "dispatcher-B", 3, lease_ticks=3))
-        lease_b = self.ledger.get("launch-1").lease_id
+        lease_b = self.ledger.claim("launch-1", "dispatcher-B", 3, lease_ticks=3)
+        self.assertIsInstance(lease_b, str)
         self.assertNotEqual(lease_a, lease_b)
         receipt_b = self.supervisor.ensure_started(self.intent)
         self.ledger.mark_started(
