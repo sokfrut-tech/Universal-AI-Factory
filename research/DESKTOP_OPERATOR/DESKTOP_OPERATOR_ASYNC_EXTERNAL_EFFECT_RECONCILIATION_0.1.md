@@ -151,3 +151,36 @@ Before a real provider adapter:
 8. Add provider-specific conformance tests and fault injection.
 
 The model does not claim exactly-once external side effects. It narrows duplicate risk through stable idempotency keys, durable intent, explicit dispatch tracking, authoritative provider reconciliation and fail-closed retry admission.
+
+
+## 13. Explicit outbound queue and in-flight accounting
+
+The Fake EffectCoordinator now models local dispatch lifecycle, rather than accepting a single external "drained" assertion:
+
+- queue_provider_dispatch(effect_id, dispatch_id) records a dispatch before the network call. New queue entries are rejected after local worker quiescence or gate closure.
+- begin_provider_dispatch moves one pre-existing ID from queued to in-flight. A queued dispatch may start after worker exit because it was durably queued before that exit, but cannot begin after the gate closes.
+- complete_provider_dispatch removes exactly one in-flight ID and records local completion. This proves only that the local call returned; the remote provider operation may still be accepted/pending.
+- confirm_provider_dispatch_quiescent first closes dispatch admission and cancels every unsent queued ID. If any in-flight call remains, it raises UnsafeRetry and leaves the gate closed. Once all in-flight IDs have completed, the same method may record the dispatch-quiescence evidence reference.
+- An already-started outbound call may return a provider receipt after the gate is closed. That receipt can update remote operation state, but it does not reopen dispatch admission.
+
+The effect guard is released only when all conditions are simultaneously true:
+1. worker_quiescent;
+2. provider_dispatch_gate_closed;
+3. queued_dispatch_ids is empty;
+4. in_flight_dispatch_ids is empty;
+5. the provider receipt is authoritative and terminal.
+
+retry_permitted repeats these checks and additionally requires effect_occurred=false and retry_safe=true.
+
+The coordinator snapshot preserves the queued/in-flight/completed/cancelled dispatch ID collections. A coordinator restart with an in-flight call keeps the effect guard held; a restored dispatcher may complete/drain the exact old dispatch ID and then confirm quiescence.
+
+The dispatch_quiescence_evidence_ref remains a test fixture input. It is not authenticated, signed, or tied to a real network broker/process boundary in this prototype.
+
+## 14. Runtime input validation
+
+- Effect IDs and dispatch IDs must be non-empty strings before map/set use.
+- EffectCoordinator.restore requires explicit non-empty trusted provider and account-scope allowlists.
+- Provider receipts are runtime type-checked; status must be a string in the closed state set; authoritative must be the literal boolean true.
+- No malformed ID, receipt or snapshot value should be treated as evidence of absent work.
+
+Current effect-reconciliation test module contains 40 methods. This is a source inventory only; no Python runtime pass is claimed.
