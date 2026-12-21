@@ -409,3 +409,13 @@ Sources:
 - UPKB validation run #836 (`50814257945`) for branch head `a600933315a6b42cd324a36fb1f9d6b0514b70ba` completed with failure before any steps ran.
 - Job `156820020394` has `steps=null` and no job log URL. Treat this as runner-startup NOT_RUN, not a source-level test failure or pass.
 - The current branch contains the OS-specific launch lookup/recovery additions in the native supervisor comparison, Desktop Operator contract and conformance harness. These are documentation/specification changes only.
+
+
+## Outbox simulator and registry-loss audit — 2026-12-21
+
+- Added `research/DESKTOP_OPERATOR/prototype/python/desktop_operator_outbox_simulator.py` and `test_desktop_operator_outbox_simulator.py`. The simulator combines a fake process catalog, fake supervisor/epoch registry, coordinator outbox ledger and dispatcher. It injects crashes around accepted-before-spawn, process-start-before-registry-write, registry-commit-before-ack and ack-before-coordinator-commit.
+- Static audit found a P0 fail-closed defect: when supervisor registry metadata was missing, `request_stop()` previously returned `worker_not_spawned` without inspecting the OS-visible process catalog. That could hide a live worker. The method now reconstructs the closed launch record, checks the exact launch marker and adopts/stops a running worker; unavailable catalog returns unknown/reconcile_required.
+- The model explicitly treats `ProcessCatalog.absent` as authoritative only because it retains stable per-launch markers/tombstones. A real platform adapter must not infer "never started" from a live PID scan; absent OS metadata defaults to reconcile_required unless a durable launch marker proves no start occurred.
+- Hardened `SupervisorReceipt` with the full immutable `binding_key` (task, attempt, fencing token, reservation, capability digest and envelope digest). Outbox receipt validation now rejects any mismatch, not just launch ID/envelope digest.
+- The current outbox simulator test file contains 28 test methods. The Python runtime suite has not been executed successfully in this checkpoint; GitHub Actions jobs #861 and #862 both completed without executing steps (`steps=null`, no logs).
+- No real OS worker process was created or terminated. The simulator is in-process research code and is not a production supervisor, not multi-host consensus, and not proof of kernel-level containment.
