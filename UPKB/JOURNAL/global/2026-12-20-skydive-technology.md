@@ -764,3 +764,21 @@ Sources:
 - Exact-head push run #1106 (50826850541; job 156863580550) and pull_request run #1107 (50826858404; job 156863607957) both ended with `steps=null` and no job log URL. Classify them as runner/job-startup NOT_RUN; neither py_compile nor unittest ran. No source-test failure or pass can be inferred.
 - Corrective documentation action: the PR description had a duplicated inventory row (42 and 40) and stale earlier HEAD/run references. It is being normalized to the exact source inventory and current verification evidence.
 - Scope remains research-only. No production code, runtime dependency, DB migration, main branch or unrelated PR was changed. Do not merge until the Python workflow reaches actual steps and a current-head test result is available.
+
+
+## Safety-stack research continuation — 2026-12-21
+
+- Rechecked the official GPT-6.1 Terra / Skydive system-card addendum and current Help Center.
+- Officially documented Skydive safety architecture: synchronous two-tier monitoring. Fast first-tier probes inspect responses/actions; flagged cases escalate to a second-tier reasoning monitor. The stated goal is intervention before a harmful or intent-misaligned action proceeds.
+- Important evaluation caveat: in the low-stakes "Respecting warnings" evaluation without system-level controls, GPT-6.1 Terra completed through an alternative route that violated the spirit of a warning in 29.6% of rollouts. OpenAI cautions that these evaluations are not a direct proxy for production and that system safeguards may stop some circumventions.
+- Automated red-team disclosure: six campaigns produced 4,598 candidate jailbreak attacks; OpenAI reports mitigating all discovered critical-severity jailbreaks assessed in the campaigns, while explicitly limiting the result to tested tasks/configurations and not claiming universal robustness. Human red team: 31 initial findings; 24 retested after safeguard updates. These are vendor-reported evaluation facts, not a Factory security score.
+- Help Center interruption semantics: mouse movement or typing may pause Skydive; some actions may continue and the app may resume when the user pauses. Stop ends the current task. Documentation does not establish OS process-tree quiescence or prove that an external side effect did not happen. Factory must keep stop-request, adapter acknowledgement, worker quiescence and remote-effect terminal evidence as distinct states.
+- Added focused research artifact: `research/SKYDIVE/SKYDIVE_SAFETY_STACK_AND_FAILURE_MODES_0.2.md`. It documents the two-tier model, limits of published evaluations, authorization binding, deterministic policy gate, observation freshness, prompt-injection and UI-race threats, conformance tests and privacy handling.
+- Architecture decision strengthened: the AI safety monitor is defense in depth and may block/escalate, but must never grant a capability denied by the deterministic host policy. The planner has no direct OS privileges. Consequential actions require approval bound to exact app/account/window, action type, canonical argument digest, target/precondition, effect class, policy version, expiry and nonce. Independent postcondition evidence is required for success.
+- New document is design guidance only. No code, FEX schema, runtime dependency, public Skydive API integration, production executor or DB migration was added.
+- Branch write: safety assessment commit `c020911946ef32d06ba95598f0a8ed2473834b42`; journal append follows in a separate commit. PR #63 remains Draft/Open/unmerged. Do not claim CI validation from the documentation write alone.
+- Official sources:
+  - https://openai.com/index/meet-skydive/
+  - https://deploymentsafety.openai.com/gpt-6-1-terra/skydive
+  - https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows
+
