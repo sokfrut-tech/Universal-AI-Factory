@@ -340,3 +340,16 @@ Sources:
 - Durable-store local mirror evidence remains: 20 tests passed once plus five repeats (100 further test-case executions) on Python 3.13.5 / SQLite 3.46.1. Not byte-identical branch-blob proof and not GitHub CI.
 - GitHub Actions for latest PR branch head 091923b8766a7c976dfb505b5c2c1c98988d6728: push run 50812935234 (#807), PR run 50812938366 (#808). Both failed before steps executed; jobs 156815443783 and 156815451151 returned steps=null and logs_url=null. Treat as infrastructure NOT_RUN, not source failure or pass.
 - PR #63 remains Draft/Open, unmerged; no production/main/DB migration changed.
+
+
+## Native OS supervisor comparison — 2026-12-21
+
+- Added `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`, comparing Linux cgroup v2/pidfd/systemd, Windows Job Objects, macOS XPC/launchd and Android app-sandbox/WorkManager.
+- Linux: cgroup v2 is the subtree boundary; `cgroup.kill` kills the cgroup and descendants, and `cgroup.events populated=0` is the group-empty signal. pidfd identifies/monitors one process only and is not a tree proof. `clone3(CLONE_INTO_CGROUP)` can place a process directly into cgroup v2 at creation.
+- Windows: Job Objects can contain CreateProcess descendants by default; breakaway modes and WMI Win32_Process.Create are escape paths. Recommended suspended creation → assign to Job → verify membership → resume. TerminateJobObject requests termination; require ACTIVE_PROCESS_ZERO or a fresh ActiveProcesses==0 query before quiescence.
+- macOS: XPC/launchd provides system-managed helper lifecycle. The reviewed public docs do not establish a general recursive Job/cgroup-style process-tree handle. Use a strict helper-owned child registry; lost XPC connection is not quiescence.
+- Android: app process lifetime is system-controlled; killProcess is limited by app/UID permissions. WorkManager persists/schedules work but is not a generic process-tree containment API. Keep the profile sandbox-scoped.
+- Recommended common protocol: ensure_started/lookup/request_stop/wait_quiescent/inspect, all bound to a durable launch_id + immutable envelope digest + attempt fence. OS-specific containment evidence remains non-interchangeable.
+- Added section 13 to the Desktop Operator contract and section 20 to its conformance harness. No native supervisor implementation, process launch, production integration or new runtime dependency was added.
+- Sources reviewed 2026-12-21: Linux kernel cgroup v2 and man-pages pidfd/clone3; freedesktop systemd.kill/scope; Microsoft Job Objects, AssignProcessToJobObject, CREATE_SUSPENDED, job accounting and completion-port notifications; Apple XPC/background process documentation; Android process lifecycle, Process.killProcess and WorkManager docs.
+- Decision: first viable native profiles are Linux cgroup v2/systemd and Windows Job Objects. macOS remains helper-registry based unless stronger platform proof is demonstrated; Android remains a separate sandbox-limited profile. Reservation release must require local OS quiescence plus independent external-side-effect reconciliation.
