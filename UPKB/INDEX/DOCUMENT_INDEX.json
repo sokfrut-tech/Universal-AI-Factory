@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-20T15:15:00+03:00",
+  "updated_at": "2026-12-21T13:40:00Z",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -1154,6 +1154,58 @@
         "python-baseline",
         "FEX",
         "task-ir"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-DST-SPEC-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "Factory Deterministic Simulation Testing (DST) — Specification 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/unhobblex-adaptive-execution-2026-12-20/research/UNHOBBLEX/FACTORY_DST_SPEC_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/unhobblex-adaptive-execution-2026-12-20",
+      "commit_hash": "a295640106cfcab990d9db80577db1e03afe289e",
+      "affected_area": [
+        "deterministic-simulation-testing",
+        "attempt-lifecycle",
+        "dispatch-outbox",
+        "worker-supervisor",
+        "crash-recovery",
+        "sqlite-transaction-boundary"
+      ],
+      "description": "Research-only DST specification. Defines durable launch-history states (NEVER_SEEN vs terminal/UNKNOWN), attempt-scoped CAS transitions, immutable attempt history, atomic attempt+reservation+outbox transaction, event replay, external-effect reconciliation and D00-D18 crash/race scenarios. Includes fresh static findings in PR #62; no runtime implementation or production adoption.",
+      "created_at": "2026-12-21T13:40:00Z",
+      "updated_at": "2026-12-21T13:40:00Z",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "RESEARCH-FACTORY-DST-2026-12-21",
+      "status": "draft",
+      "checkpoint_id": null,
+      "continuation_point": "Build the integrated research harness only after review: shared CAS transition functions, one SQLite attempt/reservation/outbox store, durable fake supervisor registry and seeded event replay for D00-D18.",
+      "dependencies": [
+        "DOC-UNHOBBLEX-DISPATCH-CRASH-RECOVERY-2026-12-20"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/a295640106cfcab990d9db80577db1e03afe289e",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/ea1377195115c8f303639c9a5edfd076034cb7fc",
+        "https://apple.github.io/foundationdb/testing",
+        "https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md",
+        "https://www.sqlite.org/transactional.html",
+        "https://www.sqlite.org/wal.html",
+        "https://martinfowler.com/articles/deterministic-simulation-testing.html"
+      ],
+      "tags": [
+        "research-only",
+        "deterministic-simulation-testing",
+        "DST",
+        "attempt-history",
+        "CAS",
+        "idempotent-launch",
+        "worker-supervisor",
+        "crash-recovery",
+        "SQLite",
+        "fault-injection"
       ]
     }
   ],
