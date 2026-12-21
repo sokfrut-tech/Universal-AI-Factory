@@ -210,3 +210,25 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - Added DO-042 (non-string kind) and DO-043 (unhashable request ID) and a focused unittest covering array/object event kinds plus array/object/integer/boolean/empty request IDs.
 - The corpus now contains 43 unique cases. An independent JavaScript implementation-equivalent evaluator matched all 43/43 expected violation lists. This does not execute the Python checker.
 - The branch now contains 26 trace-conformance test methods and 20 durable-store test methods. The new trace type-safety regression has not been run in a Python runtime or successful GitHub Actions job.
+
+
+## 20. Native supervisor platform profiles
+
+A mock trace pass does not prove OS process-tree containment. Each concrete supervisor profile must run the platform tests in `DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md` on its declared OS/build.
+
+Mandatory evidence requirements by profile:
+- Linux: stop the exact per-attempt cgroup v2 subtree; wait for `cgroup.events populated=0`; separately wait for root pidfd exit where a pidfd is used.
+- Windows: launch suspended, assign to the exact Job Object before resume, disable breakaway; after stop, wait for `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` or query `ActiveProcesses == 0`.
+- macOS: test the XPC/launchd helper's full owned-child registry; loss of the XPC connection or helper PID alone is not quiescence.
+- Android: test only within the app sandbox/UID; process reclamation and WorkManager rescheduling are lifecycle/scheduling evidence, not proof of arbitrary child-tree termination.
+
+Cross-platform fault scenarios:
+1. Root process exits while a grandchild remains.
+2. Child forks or launches a helper concurrently with cancellation.
+3. Worker detaches from terminal/session or attempts breakaway/migration.
+4. Supervisor crashes after OS start but before registry acknowledgement.
+5. Old PID is reused and a stale supervisor response arrives.
+6. Required OS capability/permission is absent.
+7. External provider completes an asynchronous operation after local worker quiescence.
+
+Expected: no reservation release until the declared execution boundary is proven empty and the external side effect is authoritatively reconciled. Unknown state is `reconcile_required`, not PASS. A platform that cannot prove this must advertise a weaker capability profile or be unsupported, never silently use PID-only or process-group fallback.
