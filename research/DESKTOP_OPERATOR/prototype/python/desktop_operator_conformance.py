@@ -82,7 +82,7 @@ def evaluate_trace(
             event_sequences[sequence] = event_id
             last_sequence = sequence
         kind = event.get("kind")
-        if kind not in ALLOWED_EVENTS:
+        if not isinstance(kind, str) or kind not in ALLOWED_EVENTS:
             violations.append("E_UNKNOWN_EVENT")
             continue
         attempt = event.get("attempt_id")
@@ -165,6 +165,9 @@ def evaluate_trace(
             bound_worker_identity = worker_identity
         elif kind == "action_dispatched":
             request_id = event.get("request_id")
+            if request_id is not None and (not isinstance(request_id, str) or not request_id):
+                violations.append("E_INVALID_REQUEST_ID")
+                continue
             if request_id is not None and request_id in request_ids:
                 violations.append("E_DUPLICATE_REQUEST")
             if request_id is not None:
