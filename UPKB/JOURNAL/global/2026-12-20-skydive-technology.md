@@ -330,3 +330,13 @@ Sources:
 - Corpus integrity: 43 cases, 43 unique IDs. Independent JavaScript implementation-equivalent evaluator matched 43/43 expected violation lists. This is cross-implementation corpus parity, not a Python test execution.
 - Current branch now has 26 trace-conformance unittest methods and 20 durable-store methods. The new trace checker hardening has not been executed in a local Python runtime; GitHub Actions must run actual steps to certify it.
 - Local durable-store evidence remains: 20 tests passed on Python 3.13.5 / SQLite 3.46.1 in a mirrored local copy, followed by five full successful repeat runs (100 further executions). Not byte-identical branch-blob proof and not GitHub CI.
+
+
+## Latest malformed-input hardening / Actions observation — 2026-12-21
+
+- Desktop Operator trace checker now validates event.kind is a string before closed-set membership and validates request_id is a non-empty string before duplicate-ID set membership. Malformed JSON field types fail closed rather than causing an unhandled TypeError.
+- New trace cases DO-042 and DO-043 cover non-string event kind and unhashable request ID. Corpus has 43 unique cases and the independent JavaScript implementation-equivalent evaluator matched 43/43 expected violation lists.
+- Added one Python unittest method for array/object kinds and array/object/integer/boolean/empty request IDs. Current remote trace checker suite has 26 test methods; these Python tests have not been independently run in a local Python runtime.
+- Durable-store local mirror evidence remains: 20 tests passed once plus five repeats (100 further test-case executions) on Python 3.13.5 / SQLite 3.46.1. Not byte-identical branch-blob proof and not GitHub CI.
+- GitHub Actions for latest PR branch head 091923b8766a7c976dfb505b5c2c1c98988d6728: push run 50812935234 (#807), PR run 50812938366 (#808). Both failed before steps executed; jobs 156815443783 and 156815451151 returned steps=null and logs_url=null. Treat as infrastructure NOT_RUN, not source failure or pass.
+- PR #63 remains Draft/Open, unmerged; no production/main/DB migration changed.
