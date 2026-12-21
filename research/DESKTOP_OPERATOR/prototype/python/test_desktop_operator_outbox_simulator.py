@@ -820,5 +820,35 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(after.lease_id, before.lease_id)
         self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), spawn_count)
 
+
+    def test_complete_start_rejects_malformed_request_id_before_mutation(self):
+        for request_id in ("", "   ", None, 17, True):
+            with self.subTest(request_id=request_id):
+                with self.assertRaises(ValueError):
+                    self.supervisor.complete_start(self.intent, request_id)
+        self.assertEqual(self.registry.records, {})
+        self.assertEqual(self.registry.pending_starts, {})
+        self.assertEqual(self.catalog.spawn_count, {})
+
+    def test_matching_lease_id_without_current_owner_cannot_commit(self):
+        lease_id = self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3)
+        self.assertIsInstance(lease_id, str)
+        self.ledger.entries["launch-1"].lease_owner = None
+        receipt = SupervisorReceipt(
+            "launch-1", self.intent.envelope_digest, self.intent.binding_key,
+            "started", self.supervisor.epoch, "worker-test", False, True, False,
+        )
+
+        with self.assertRaises(StaleLease):
+            self.ledger.mark_started(
+                "launch-1", receipt, lease_id=lease_id, now_tick=1
+            )
+        current = self.ledger.get("launch-1")
+        self.assertEqual(current.state, "leased")
+        self.assertEqual(current.lease_id, lease_id)
+        self.assertIsNone(current.worker_identity)
+        self.assertIsNone(current.lease_owner)
+        self.assertEqual(self.catalog.spawn_count, {})
+
 if __name__ == "__main__":
     unittest.main()
