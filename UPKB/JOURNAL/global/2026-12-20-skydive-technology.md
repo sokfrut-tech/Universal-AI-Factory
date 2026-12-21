@@ -868,3 +868,23 @@ Sources:
   - https://developers.openai.com/api/docs/guides/tools-computer-use-integration
   - https://playwright.dev/docs/intro
 - Research-only. No API key, API call, browser session, runtime, dependency, production code, SQL schema or main-branch change.
+
+
+## Playwright MCP distinction and isolation controls — 2026-12-21
+
+- Additional official Playwright documentation review found a separate Playwright MCP server. It is not OpenAI BrowserToolset. Distinction now documented in the comparison report:
+  - Playwright library = browser automation/driver.
+  - OpenAI BrowserToolset = typed Responses SDK helper backed by an application-supplied driver.
+  - Playwright MCP = independent MCP server exposing accessibility snapshots and browser tools.
+- Playwright MCP's default persistent profile preserves login state; it also supports isolated mode and an extension mode that can connect to existing Chrome/Edge tabs. Factory PoC must not use extension mode or the user's live profile; use disposable isolated sessions.
+- Playwright MCP docs explicitly state the server is not a security boundary. Its allow/block origin and secrets options protect against model mistakes, not deliberate attacks. MCP host permissions, OS/container isolation and network policy remain the security boundary.
+- Playwright BrowserContext provides separate cookies and local/session storage. Network routing can enforce request rules, but service workers may bypass context routing; block service workers when routing is part of the security design and enforce network egress outside the browser too.
+- Playwright locator auto-wait checks uniqueness, visibility, stability, event reception, enabled and inert state. This improves action reliability but is not authorization or postcondition proof. Avoid force actions that bypass actionability checks.
+- Updated comparison report with Playwright MCP as a distinct candidate and added source links. Commit: a63af85b8b7ad64f5ba23041706fc06d3820280f.
+- Updated recommendation remains: first research PoC BrowserToolset + Playwright driver, read-only and isolated. Playwright MCP may be evaluated as an alternate MCP backend, but only in isolated mode with host-level security. No code or runtime was implemented.
+- Sources:
+  - https://playwright.dev/docs/getting-started-mcp
+  - https://playwright.dev/docs/browser-contexts
+  - https://playwright.dev/docs/locators
+  - https://playwright.dev/docs/actionability
+  - https://playwright.dev/docs/network
