@@ -94,7 +94,7 @@ Potentially useful for supervised visual testing in Android Studio/emulators, we
 
 ## Decision
 
-**Useful as an optional supervised desktop interaction layer; not a core Factory technology and not currently an integration target.** The most transferable ideas are continuous multimodal state observation, low-latency action/observation loops, interruption priority, real-time safety monitoring and approval gates. Factory should implement these ideas through its own typed, auditable adapter contracts only when an actual need and supported integration surface exist.
+**Skydive is useful as a supervised product/reference, not a core Factory dependency. A separate OpenAI Responses API Computer Use adapter is technically plausible, but should remain deferred until a scoped proof of concept is justified.** The most transferable ideas are low-latency observation/action loops, interruption priority, real-time safety monitoring and approval gates. Factory should implement these through its own typed, auditable adapter contracts.
 
 ## Architecture addendum
 
@@ -105,9 +105,27 @@ See `research/SKYDIVE/SKYDIVE_FACTORY_ADAPTER_BOUNDARY_0.1.md` for the conceptua
 - Product behavior and availability are based on current OpenAI public product/help documentation as of 2026-12-20.
 - Performance figures are vendor-reported.
 - No Skydive runtime was available in this research environment; no hands-on benchmark or integration test was run.
-- No public SDK/API for programmatic embedding was identified in the reviewed sources. This is a bounded documentation finding, not proof that no private or future interface exists.
+- No public Skydive-specific SDK/API for programmatic embedding was identified. A separate public Responses API Computer Use tool is documented; it is not Skydive and requires an application-owned driver/environment. This is a bounded documentation finding, not proof that no private or future Skydive interface exists.
 - No production code, runtime, dependency, database schema or existing PR was modified by this evaluation.
 
 ## Correction note — 2026-12-20
 
 An earlier draft incorrectly generalized that some Skydive actions may continue after mouse/keyboard takeover. The current Help Center instead says takeover pauses Skydive and Stop cancels the current action. The corrected text above replaces that earlier claim. Factory should still distinguish product-level action cancellation from independently verified process termination, since the public guide does not specify a process-supervision contract.
+
+
+## Computer Use API clarification — 2026-12-21
+
+OpenAI's current API documentation describes a public Computer Use integration through the Responses API and SDK helpers. Keep it separate from the Skydive ChatGPT Desktop product.
+
+- The model returns structured computer actions; the application implements the driver, executes allowed operations and returns screenshots. The application owns the environment, session, permissions and cleanup.
+- A BrowserToolset can expose structured browser state and target refs; use it instead of screenshot coordinates where possible. A ComputerToolset is the screenshot/action path.
+- SDK approval callbacks must explicitly approve; per-action before_action checks are available. Approval binds fixed arguments but does not freeze screen/focus, so the driver must revalidate target identity after approval.
+- The SDK does not retry driver actions. Cancellation is cooperative and cannot forcibly stop arbitrary in-flight operations or undo effects. A draining session and uncertain effects require reconciliation before retry.
+- The official native desktop examples use an isolated Linux guest (Docker on x86-64 Linux or VM on Apple silicon). This is not a ready-made native Windows/Android runtime. Other environments require a separately implemented and tested driver.
+- Official safety guidance requires isolation, network/action allowlists, untrusted treatment of screen content, human approval for consequential effects, bounded runs and independent outcome verification.
+- Factory decision: if later approved, prototype first in a disposable Linux guest with one harmless reversible task; compare BrowserToolset/Playwright with ComputerToolset. No API key, API call, dependency or runtime integration was created during this research.
+
+Official API references:
+- https://developers.openai.com/api/docs/guides/tools-computer-use
+- https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
+- https://developers.openai.com/api/docs/guides/tools-computer-use-integration
