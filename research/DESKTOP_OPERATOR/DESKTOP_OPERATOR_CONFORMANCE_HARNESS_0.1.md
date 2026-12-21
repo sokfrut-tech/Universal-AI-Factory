@@ -299,3 +299,17 @@ Current simulator test module: 31 test methods, including complete immutable rec
 - A receipt from a lower epoch cannot overwrite a newer quiescent or reconcile_required state.
 - Added regression scenarios for a stale worker-start receipt after a newer quiescence receipt, and after a newer reconcile_required receipt.
 - Current Fake Supervisor / Outbox Python test module has 31 test methods. This is a source count only; no successful Python runtime/CI result is claimed.
+
+
+## 25. Outbox dispatcher lease fencing
+
+A dispatcher lease is a fencing token. It is not enough to check only that an owner name matches.
+
+- Claim must atomically return the exact lease ID created under the coordinator lock. The dispatcher must carry that ID through supervisor invocation and commit.
+- Every dispatcher result write and lease clear must compare the exact current lease ID. Missing, old, reclaimed or cleared lease IDs are rejected.
+- Commit must include a current logical tick; `now_tick >= lease_expires_tick` rejects the acknowledgement even before another dispatcher reclaims the lease.
+- Reclaiming the same launch creates a new lease ID. A late old `started` receipt or a late `clear_lease` from the previous dispatcher cannot mutate or erase the new owner's state.
+- The stop path may supersede a delivery lease only after the supervisor's launch gate is closed and its stop/unknown receipt is bound to the exact launch. The lease is then invalidated so late dispatch results cannot reopen the attempt.
+- The fake simulator uses an injected completion tick. A real coordinator must use its authoritative monotonic time and storage-side compare-and-set/transaction so lease expiry and state mutation are serialized.
+
+Required regressions: acknowledgement at exact expiry, stale acknowledgement after lease reclamation, stale cleanup after reclamation, and concurrent claims with exactly one returned lease token.
