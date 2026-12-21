@@ -273,4 +273,12 @@ The deterministic simulator is a model-validation layer, not a platform certific
 
 The fake catalog's `absent` result is authoritative only within the model because it persists stable launch markers, including stopped tombstones. A real supervisor must use an authoritative launch registry/OS-visible marker or return unknown. It must not infer never-started from an empty live-PID list.
 
-Current simulator test module: 28 test methods. Not yet executed by a successful CI runner in this checkpoint.
+Current simulator test module: 29 test methods, including complete immutable receipt binding and unique reservation/task-attempt identity. Not yet executed by a successful CI runner in this checkpoint.
+
+
+## 23. Full launch binding and registry-loss receipts
+
+- A launch receipt must bind launch ID, envelope digest and the complete intent tuple: task ID, attempt ID, fencing token, reservation ID and capability digest. Matching only launch ID or one digest is insufficient for this model.
+- The process catalog also stores the full binding tuple. A launch ID cannot be rebound even if a caller reuses the same envelope-digest string while changing task/attempt/reservation metadata.
+- If supervisor-registry metadata is missing, request_stop must inspect the independent process catalog before returning not_spawned. If a live worker exists, it adopts and drains that exact worker. If lookup is unavailable, state remains reconcile_required.
+- The simulator test module now contains 29 methods. This count is source inspection only; no successful Python runner execution is claimed.
