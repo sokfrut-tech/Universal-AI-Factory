@@ -961,3 +961,12 @@ Sources:
 - Contract tests are DESIGNED — NOT EXECUTED. No browser runtime, OpenAI API key, browser session, external network call, dependency, production code, SQL schema, FEX schema, AIFL syntax or main-branch change.
 - Commit adding the contract: `ccae8cd211e836912f7ca21afa0066c0fde7b1d1`.
 - Next gate: compatibility map from this neutral contract to the exact currently documented OpenAI SDK BrowserToolset methods, then a local-only read-only prototype only if separately authorized. Do not start production integration.
+
+
+## Current-head Actions result — 2026-12-21 (BrowserToolset contract)
+
+- Current research commit: `2d936271e2afd6f412cda4b0968c6d4bbf3b8456`.
+- Push workflow lookup returned no runs. Pull-request UPKB validation run #1153 (`50839264291`) completed as failure; job `156906767964` has `steps=null`, no log URL, and the step-summary endpoint returned an empty list.
+- This provides no source-level test result. Classify validation as **NOT_RUN**, not test failure and not pass. It is consistent with the previously observed pre-step runner/initialization failure, but this specific compact job response does not expose a runner ID; do not claim a fresh runner_id=0 observation for this run.
+- No rerun was initiated. The contract remains documentation-only; no Python/browser tests were executed.
+- Branch comparison against main base `301eb46c6b4f6e6c542847eff4283723727cddcb`: 317 commits ahead / 0 behind. PR #63 remains Draft/Open/unmerged.
