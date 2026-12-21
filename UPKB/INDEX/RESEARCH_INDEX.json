@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-20",
+  "updated_at": "2026-12-21",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -759,6 +759,105 @@
         "aifl-corpus-gap-audit",
         "aifl-lexer-local-tests-green",
         "fex-rust-semantic-unverified"
+      ]
+    },
+    {
+      "research_id": "FACTORY-DST-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Factory Deterministic Simulation Testing and durable attempt orchestration",
+      "source": "research/UNHOBBLEX/FACTORY_DST_SPEC_0.1.md",
+      "source_date": "2026-12-21",
+      "project_scope": [
+        "deterministic-simulation-testing",
+        "task-attempt-lifecycle",
+        "resource-reservations",
+        "dispatch-outbox",
+        "worker-supervisor",
+        "crash-recovery",
+        "control-plane-verification"
+      ],
+      "summary": "Research-only DST v0.1 specification for the Factory control plane. Fresh static audit of PR #62 found a committed test calls missing FakeSupervisor.terminate(); current FakeSupervisor conflates never-launched with not-running and can reuse a launch key after worker exit; dispatch state updates lack expected-state CAS and dispatch ignores the transition rowcount; completion is read-then-write; prepare replaces the previous attempt row. Proposed durable launch registry with NEVER_SEEN/STARTING/RUNNING/terminal/UNKNOWN states and request-digest conflicts; immutable attempt history; CAS transitions; one local SQLite transaction for attempt+reservation+dispatch outbox; shared domain transition functions under a deterministic event loop; external-effect cassettes and at-least-once/idempotency/reconciliation. D00-D18 crash/race matrix and layered verification gates are documented. Current main executor is synchronous subprocess.run; asynchronous supervisor is only justified if restart-surviving workers become a real requirement. No runtime implementation or production adoption.",
+      "license": null,
+      "provenance": "Static source review of PR #62 head 9515f1625a61b08d7624a8b8b12048d593d247fc and main-branch Task Ledger/isolated executor snapshots. DST method researched from official FoundationDB, TigerBeetle and SQLite documentation; Martin Fowler DST article published 2026-11-17. Findings are source-level/documentation evidence; no new simulator test execution or production runtime verification is claimed.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "research/UNHOBBLEX/FACTORY_DST_SPEC_0.1.md",
+        "UPKB/JOURNAL/global/2026-12-21-factory-dst-spec.md",
+        "research/UNHOBBLEX/simulator/dispatch_crash_recovery.py",
+        "research/UNHOBBLEX/simulator/test_dispatch_crash_recovery.py",
+        "research/UNHOBBLEX/simulator/durable_reservation_store.py",
+        "factory_runner/task_ledger.py",
+        "factory_runner/isolated_executor.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/62",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50624445585",
+        "https://apple.github.io/foundationdb/testing",
+        "https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md",
+        "https://www.sqlite.org/transactional.html",
+        "https://www.sqlite.org/wal.html",
+        "https://martinfowler.com/articles/deterministic-simulation-testing.html"
+      ],
+      "tags": [
+        "research-only",
+        "deterministic-simulation-testing",
+        "DST",
+        "attempt-history",
+        "CAS",
+        "idempotent-launch",
+        "worker-supervisor",
+        "crash-recovery",
+        "SQLite",
+        "fault-injection",
+        "launch-key-tombstone",
+        "reconcile-required",
+        "no-exactly-once-claim"
+      ],
+      "lifecycle_status": "RESEARCHING",
+      "record_version": "1.0.0",
+      "technology": "Deterministic Simulation Testing and durable task-attempt orchestration",
+      "version": "0.1",
+      "upstream_commit": null,
+      "sources": [
+        {
+          "source_id": "FOUNDATIONDB-SIMULATION",
+          "uri": "https://apple.github.io/foundationdb/testing",
+          "source_type": "official_documentation",
+          "accessed_at": "2026-12-21T13:40:00Z",
+          "published_at": null,
+          "version_ref": "FoundationDB 8.0.1"
+        },
+        {
+          "source_id": "TIGERBEETLE-VOPR",
+          "uri": "https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md",
+          "source_type": "upstream_repository",
+          "accessed_at": "2026-12-21T13:40:00Z",
+          "published_at": null,
+          "version_ref": "main"
+        },
+        {
+          "source_id": "SQLITE-TRANSACTIONAL",
+          "uri": "https://www.sqlite.org/transactional.html",
+          "source_type": "official_documentation",
+          "accessed_at": "2026-12-21T13:40:00Z",
+          "published_at": null,
+          "version_ref": null
+        },
+        {
+          "source_id": "SQLITE-WAL",
+          "uri": "https://www.sqlite.org/wal.html",
+          "source_type": "official_documentation",
+          "accessed_at": "2026-12-21T13:40:00Z",
+          "published_at": null,
+          "version_ref": null
+        },
+        {
+          "source_id": "MARTIN-FOWLER-DST",
+          "uri": "https://martinfowler.com/articles/deterministic-simulation-testing.html",
+          "source_type": "other",
+          "accessed_at": "2026-12-21T13:40:00Z",
+          "published_at": "2026-11-17",
+          "version_ref": null
+        }
       ]
     }
   ],
