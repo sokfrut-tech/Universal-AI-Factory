@@ -225,3 +225,19 @@ The test module now contains 46 methods. These checks exercise snapshot-backed f
 Once the outbox reservation is released, the launch is terminal. A subsequent coordinator `request_stop` returns the existing `released` state without invoking the supervisor or trying to rewrite the terminal record as `worker_not_spawned` or `quiescent`.
 
 The simulator test suite contains 46 methods. This includes an explicit repeated-Stop regression after successful no-spawn reconciliation, side-effect-absence confirmation and reservation release.
+
+
+## 15. Callback-envelope validation before supervisor side effects
+
+`OutboxDispatcher.complete_delivery` validates the callback object before it invokes `FakeSupervisor.complete_start`:
+
+- `now_tick` must be an integer; bool is rejected explicitly.
+- The argument must be a `PendingDelivery`.
+- `pending.launch_id` must match `pending.intent.launch_id`.
+- `pending.request_id` must be the canonical stable request ID for that launch.
+- The current coordinator outbox intent must exactly equal the pending intent.
+- The pending item must carry a non-empty exact outbox lease ID.
+
+A malformed/rebound callback therefore cannot create/adopt a process or mutate supervisor state. After the supervisor callback is invoked, the ledger still checks exact lease ID and expiry at commit time. This is deliberately separate: an already accepted supervisor start may finish after lease expiry, but its stale dispatcher cannot commit coordinator state.
+
+Added three negative tests for bool tick, forged request ID and intent rebinding. Current outbox test module contains 49 methods; none of these new methods has a verified Python/CI pass yet.
