@@ -340,3 +340,18 @@ Required regressions: acknowledgement at exact expiry, stale acknowledgement aft
 - The coordinator must not call the supervisor or attempt to rewrite the terminal outbox state as no-spawn/quiescent.
 - The regression verifies the reservation/outbox state remains released and no additional launch or spawn occurs.
 - Source test inventory remains 46 outbox simulator methods; no Python runtime pass is claimed.
+
+
+## 29. Callback envelope validation before supervisor invocation
+
+Before a delayed callback may call the supervisor, reject:
+- non-integer or boolean commit tick;
+- wrong PendingDelivery type;
+- launch ID inconsistent with its immutable intent;
+- a request ID other than the canonical launch-scoped ID;
+- intent that differs from the coordinator's current immutable outbox intent;
+- missing/empty lease token.
+
+For each invalid callback, assert the supervisor/process catalog has no side effect and the valid pending delivery remains usable. After supervisor invocation, the coordinator still checks exact lease token and expiry atomically at commit. This separates authorization of the already accepted supervisor request from permission for a dispatcher to commit its result.
+
+The outbox simulator source currently contains 49 test methods. This is a source inventory only; Python runtime execution remains unverified.
