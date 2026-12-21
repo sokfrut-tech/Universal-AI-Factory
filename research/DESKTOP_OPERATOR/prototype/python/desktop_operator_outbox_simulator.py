@@ -1,0 +1,572 @@
+"""Deterministic fake supervisor + transactional-outbox lifecycle simulator.
+
+Research-only state model. It never creates or controls real OS processes.
+The ProcessCatalog models a supervisor-visible, stable launch marker. If that
+catalog is unavailable, the model remains uncertain and refuses a new spawn.
+"""
+from __future__ import annotations
+
+import copy
+import threading
+from dataclasses import dataclass, field
+from typing import Literal
+
+
+class SimulatorError(RuntimeError):
+    """Base error for simulator failures."""
+
+
+class LaunchConflict(SimulatorError):
+    """One launch ID was reused with a different immutable envelope."""
+
+
+class AdmissionConflict(SimulatorError):
+    """The task has an unreconciled or unreleased prior attempt."""
+
+
+class StaleSupervisor(SimulatorError):
+    """A superseded supervisor epoch attempted to mutate the registry."""
+
+
+class StaleLaunch(SimulatorError):
+    """An operation attempted to mutate a terminal or mismatched launch."""
+
+
+class UnsafeRelease(SimulatorError):
+    """The reservation is not safe to release."""
+
+
+class SimulatedCrash(RuntimeError):
+    """Deterministic crash injection at a documented boundary."""
+
+
+@dataclass(frozen=True)
+class LaunchIntent:
+    task_id: str
+    attempt_id: str
+    fencing_token: int
+    reservation_id: str
+    launch_id: str
+    envelope_digest: str
+    capability_digest: str
+
+    def __post_init__(self) -> None:
+        for name in ("task_id", "attempt_id", "reservation_id", "launch_id",
+                     "envelope_digest", "capability_digest"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        if isinstance(self.fencing_token, bool) or not isinstance(self.fencing_token, int) or self.fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+
+
+@dataclass
+class CatalogEntry:
+    envelope_digest: str
+    worker_identity: str
+    alive: bool = True
+
+
+class ProcessCatalog:
+    """Fake OS-visible process catalog with a stable launch marker."""
+
+    def __init__(self) -> None:
+        self.entries: dict[str, CatalogEntry] = {}
+        self.spawn_count: dict[str, int] = {}
+        self.available = True
+        self.lock = threading.RLock()
+
+    def lookup(self, launch_id: str, envelope_digest: str) -> tuple[str, str | None]:
+        with self.lock:
+            if not self.available:
+                return "unknown", None
+            entry = self.entries.get(launch_id)
+            if entry is None:
+                return "absent", None
+            if entry.envelope_digest != envelope_digest:
+                return "conflict", entry.worker_identity
+            return ("running" if entry.alive else "stopped"), entry.worker_identity
+
+    def spawn_once(self, launch_id: str, envelope_digest: str) -> str | None:
+        with self.lock:
+            if not self.available:
+                return None
+            entry = self.entries.get(launch_id)
+            if entry is not None:
+                if entry.envelope_digest != envelope_digest:
+                    raise LaunchConflict("launch marker already belongs to another envelope")
+                return entry.worker_identity
+            self.spawn_count[launch_id] = self.spawn_count.get(launch_id, 0) + 1
+            identity = f"fake-worker:{launch_id}:{self.spawn_count[launch_id]}"
+            self.entries[launch_id] = CatalogEntry(envelope_digest, identity, True)
+            return identity
+
+    def terminate(self, launch_id: str, worker_identity: str) -> bool:
+        with self.lock:
+            if not self.available:
+                return False
+            entry = self.entries.get(launch_id)
+            if entry is None or entry.worker_identity != worker_identity:
+                return False
+            entry.alive = False
+            return True
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            return {
+                "entries": copy.deepcopy(self.entries),
+                "spawn_count": dict(self.spawn_count),
+                "available": self.available,
+            }
+
+    @classmethod
+    def restore(cls, snapshot: dict[str, object]) -> "ProcessCatalog":
+        catalog = cls()
+        catalog.entries = copy.deepcopy(snapshot["entries"])
+        catalog.spawn_count = dict(snapshot["spawn_count"])
+        catalog.available = bool(snapshot["available"])
+        return catalog
+
+
+@dataclass
+class SupervisorRecord:
+    envelope_digest: str
+    state: Literal["accepted", "running", "reconcile_required", "worker_not_spawned", "quiescent"]
+    owner_epoch: int
+    worker_identity: str | None = None
+    spawn_gate_closed: bool = False
+    closing_epoch: int | None = None
+
+
+class SupervisorRegistry:
+    """Durable-state stand-in shared by supervisor incarnations."""
+
+    def __init__(self) -> None:
+        self.records: dict[str, SupervisorRecord] = {}
+        self.active_epoch = 0
+        self.lock = threading.RLock()
+
+    def acquire_epoch(self) -> int:
+        with self.lock:
+            self.active_epoch += 1
+            return self.active_epoch
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            return {
+                "records": copy.deepcopy(self.records),
+                "active_epoch": self.active_epoch,
+            }
+
+    @classmethod
+    def restore(cls, snapshot: dict[str, object]) -> "SupervisorRegistry":
+        registry = cls()
+        registry.records = copy.deepcopy(snapshot["records"])
+        registry.active_epoch = int(snapshot["active_epoch"])
+        return registry
+
+
+@dataclass(frozen=True)
+class SupervisorReceipt:
+    launch_id: str
+    envelope_digest: str
+    status: Literal["started", "not_spawned", "quiescent", "unknown"]
+    supervisor_epoch: int
+    worker_identity: str | None
+    spawn_gate_closed: bool
+    no_pending_start_requests: bool
+    process_boundary_empty: bool
+
+
+class FakeSupervisor:
+    """Linearizes start/stop on a per-registry lock and launch-ID gate."""
+
+    def __init__(self, registry: SupervisorRegistry, catalog: ProcessCatalog) -> None:
+        self.registry = registry
+        self.catalog = catalog
+        self.epoch = registry.acquire_epoch()
+
+    def restart(self) -> "FakeSupervisor":
+        return FakeSupervisor(self.registry, self.catalog)
+
+    def _check_epoch(self) -> None:
+        if self.epoch != self.registry.active_epoch:
+            raise StaleSupervisor(
+                f"supervisor epoch {self.epoch} was superseded by {self.registry.active_epoch}"
+            )
+
+    def _receipt(self, intent: LaunchIntent, record: SupervisorRecord,
+                 status: str, empty: bool) -> SupervisorReceipt:
+        return SupervisorReceipt(
+            launch_id=intent.launch_id,
+            envelope_digest=intent.envelope_digest,
+            status=status,  # type: ignore[arg-type]
+            supervisor_epoch=self.epoch,
+            worker_identity=record.worker_identity,
+            spawn_gate_closed=record.spawn_gate_closed,
+            no_pending_start_requests=True,
+            process_boundary_empty=empty,
+        )
+
+    def ensure_started(self, intent: LaunchIntent, crash_at: str | None = None) -> SupervisorReceipt:
+        """Idempotently ensure one worker for an immutable launch ID.
+
+        Crash points:
+        - after_accept_before_spawn
+        - after_process_spawn_before_registry_commit
+        - after_registry_commit_before_ack
+        """
+        allowed = {None, "after_accept_before_spawn",
+                   "after_process_spawn_before_registry_commit",
+                   "after_registry_commit_before_ack"}
+        if crash_at not in allowed:
+            raise ValueError("unknown crash injection point")
+        with self.registry.lock:
+            self._check_epoch()
+            record = self.registry.records.get(intent.launch_id)
+            if record is None:
+                record = SupervisorRecord(intent.envelope_digest, "accepted", self.epoch)
+                self.registry.records[intent.launch_id] = record
+            elif record.envelope_digest != intent.envelope_digest:
+                raise LaunchConflict("launch ID is already bound to another envelope")
+            if record.spawn_gate_closed:
+                status = "not_spawned" if record.state == "worker_not_spawned" else (
+                    "quiescent" if record.state == "quiescent" else "unknown"
+                )
+                return self._receipt(intent, record, status, status in {"not_spawned", "quiescent"})
+            record.owner_epoch = self.epoch
+            if crash_at == "after_accept_before_spawn":
+                raise SimulatedCrash("crash after supervisor accepted launch ID, before process creation")
+
+            catalog_state, catalog_worker = self.catalog.lookup(
+                intent.launch_id, intent.envelope_digest
+            )
+            if catalog_state == "conflict":
+                raise LaunchConflict("OS-visible launch marker has a different envelope digest")
+            if catalog_state == "unknown":
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            if catalog_state == "running":
+                record.worker_identity = catalog_worker
+                record.state = "running"
+                if crash_at == "after_registry_commit_before_ack":
+                    raise SimulatedCrash("crash after worker identity commit, before acknowledgement")
+                return self._receipt(intent, record, "started", False)
+            if catalog_state == "stopped":
+                record.worker_identity = catalog_worker
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+
+            worker_identity = self.catalog.spawn_once(
+                intent.launch_id, intent.envelope_digest
+            )
+            if worker_identity is None:
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            if crash_at == "after_process_spawn_before_registry_commit":
+                raise SimulatedCrash("crash after OS process creation, before supervisor registry commit")
+
+            record.worker_identity = worker_identity
+            record.state = "running"
+            if crash_at == "after_registry_commit_before_ack":
+                raise SimulatedCrash("crash after worker identity commit, before acknowledgement")
+            return self._receipt(intent, record, "started", False)
+
+    def lookup(self, intent: LaunchIntent) -> SupervisorReceipt:
+        with self.registry.lock:
+            self._check_epoch()
+            record = self.registry.records.get(intent.launch_id)
+            if record is None:
+                # A process without a committed launch record cannot be trusted/adopted.
+                return SupervisorReceipt(intent.launch_id, intent.envelope_digest, "unknown",
+                                         self.epoch, None, False, True, False)
+            if record.envelope_digest != intent.envelope_digest:
+                raise LaunchConflict("launch ID is already bound to another envelope")
+            if record.spawn_gate_closed:
+                if record.state == "worker_not_spawned":
+                    return self._receipt(intent, record, "not_spawned", True)
+                if record.state == "quiescent":
+                    return self._receipt(intent, record, "quiescent", True)
+                return self._receipt(intent, record, "unknown", False)
+            catalog_state, worker = self.catalog.lookup(intent.launch_id, intent.envelope_digest)
+            if catalog_state == "unknown":
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            if catalog_state == "conflict":
+                raise LaunchConflict("catalog launch marker digest mismatch")
+            if catalog_state == "running":
+                record.worker_identity = worker
+                record.owner_epoch = self.epoch
+                record.state = "running"
+                return self._receipt(intent, record, "started", False)
+            if catalog_state == "stopped":
+                record.worker_identity = worker
+                record.owner_epoch = self.epoch
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            return self._receipt(intent, record, "unknown", False)
+
+    def request_stop(self, intent: LaunchIntent) -> SupervisorReceipt:
+        """Close the launch gate first, then drain an already-created worker."""
+        with self.registry.lock:
+            self._check_epoch()
+            record = self.registry.records.get(intent.launch_id)
+            if record is None:
+                record = SupervisorRecord(
+                    intent.envelope_digest, "worker_not_spawned", self.epoch,
+                    spawn_gate_closed=True, closing_epoch=self.epoch,
+                )
+                self.registry.records[intent.launch_id] = record
+                return self._receipt(intent, record, "not_spawned", True)
+            if record.envelope_digest != intent.envelope_digest:
+                raise LaunchConflict("launch ID is already bound to another envelope")
+            if record.state == "worker_not_spawned":
+                return self._receipt(intent, record, "not_spawned", True)
+            if record.state == "quiescent":
+                return self._receipt(intent, record, "quiescent", True)
+
+            # This is the linearization point: no later ensure_started can pass the gate.
+            record.spawn_gate_closed = True
+            record.closing_epoch = self.epoch
+            record.owner_epoch = self.epoch
+            catalog_state, worker = self.catalog.lookup(intent.launch_id, intent.envelope_digest)
+            if catalog_state == "unknown":
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            if catalog_state == "conflict":
+                raise LaunchConflict("catalog launch marker digest mismatch")
+            if catalog_state == "absent":
+                if record.worker_identity is None:
+                    record.state = "worker_not_spawned"
+                    return self._receipt(intent, record, "not_spawned", True)
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            if record.worker_identity is not None and record.worker_identity != worker:
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+            record.worker_identity = worker
+            if catalog_state == "running":
+                stopped = self.catalog.terminate(intent.launch_id, worker or "")
+                if not stopped:
+                    record.state = "reconcile_required"
+                    return self._receipt(intent, record, "unknown", False)
+            final_state, final_worker = self.catalog.lookup(intent.launch_id, intent.envelope_digest)
+            if final_state == "stopped" and final_worker == record.worker_identity:
+                record.state = "quiescent"
+                return self._receipt(intent, record, "quiescent", True)
+            record.state = "reconcile_required"
+            return self._receipt(intent, record, "unknown", False)
+
+
+@dataclass
+class OutboxEntry:
+    intent: LaunchIntent
+    state: Literal["pending", "leased", "worker_started", "reconcile_required",
+                   "worker_not_spawned", "quiescent", "released"] = "pending"
+    lease_owner: str | None = None
+    lease_id: str | None = None
+    lease_expires_tick: int = -1
+    delivery_attempts: int = 0
+    worker_identity: str | None = None
+    supervisor_epoch: int | None = None
+    side_effect_outcome: Literal["unknown", "absent", "present"] = "unknown"
+    reservation_state: Literal["held", "released"] = "held"
+    last_receipt: SupervisorReceipt | None = None
+
+
+class OutboxLedger:
+    """Coordinator-side durable-state stand-in with explicit snapshot/restore."""
+
+    def __init__(self) -> None:
+        self.entries: dict[str, OutboxEntry] = {}
+        self.lock = threading.RLock()
+
+    def enqueue(self, intent: LaunchIntent) -> OutboxEntry:
+        with self.lock:
+            existing = self.entries.get(intent.launch_id)
+            if existing is not None:
+                if existing.intent != intent:
+                    raise LaunchConflict("launch ID reused with a changed immutable intent")
+                return copy.deepcopy(existing)
+            previous = [entry for entry in self.entries.values()
+                        if entry.intent.task_id == intent.task_id]
+            if previous:
+                prior = max(previous, key=lambda item: item.intent.fencing_token)
+                if intent.fencing_token <= prior.intent.fencing_token:
+                    raise StaleLaunch("fencing token must increase for a new attempt")
+                if prior.reservation_state != "released" or prior.side_effect_outcome != "absent":
+                    raise AdmissionConflict("previous attempt is not safely released with side-effect absence")
+            entry = OutboxEntry(intent)
+            self.entries[intent.launch_id] = entry
+            return copy.deepcopy(entry)
+
+    def get(self, launch_id: str) -> OutboxEntry:
+        with self.lock:
+            if launch_id not in self.entries:
+                raise KeyError(launch_id)
+            return copy.deepcopy(self.entries[launch_id])
+
+    def claim(self, launch_id: str, owner: str, now_tick: int,
+              lease_ticks: int = 3) -> bool:
+        if not owner or lease_ticks <= 0:
+            raise ValueError("owner must be non-empty and lease_ticks positive")
+        with self.lock:
+            entry = self.entries[launch_id]
+            if entry.state in {"worker_started", "worker_not_spawned", "quiescent", "released"}:
+                return False
+            if entry.lease_owner is not None and now_tick < entry.lease_expires_tick:
+                return False
+            entry.lease_owner = owner
+            entry.lease_id = f"{launch_id}:{owner}:{entry.delivery_attempts + 1}"
+            entry.lease_expires_tick = now_tick + lease_ticks
+            entry.delivery_attempts += 1
+            if entry.state == "pending":
+                entry.state = "leased"
+            return True
+
+    def clear_lease(self, launch_id: str) -> None:
+        with self.lock:
+            entry = self.entries[launch_id]
+            entry.lease_owner = None
+            entry.lease_id = None
+            entry.lease_expires_tick = -1
+            if entry.state == "leased":
+                entry.state = "pending"
+
+    def mark_started(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+        with self.lock:
+            entry = self.entries[launch_id]
+            self._validate_receipt(entry, receipt)
+            if receipt.status != "started" or not receipt.worker_identity:
+                raise StaleLaunch("started receipt must include a worker identity")
+            if entry.state in {"worker_not_spawned", "quiescent", "released"}:
+                raise StaleLaunch("terminal outbox entry cannot become running")
+            if entry.worker_identity is not None and entry.worker_identity != receipt.worker_identity:
+                raise LaunchConflict("coordinator already recorded a different worker identity")
+            entry.worker_identity = receipt.worker_identity
+            entry.supervisor_epoch = receipt.supervisor_epoch
+            entry.last_receipt = receipt
+            entry.state = "worker_started"
+
+    def mark_reconcile_required(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+        with self.lock:
+            entry = self.entries[launch_id]
+            self._validate_receipt(entry, receipt)
+            if entry.state not in {"worker_not_spawned", "quiescent", "released"}:
+                entry.last_receipt = receipt
+                entry.state = "reconcile_required"
+
+    def mark_worker_not_spawned(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+        with self.lock:
+            entry = self.entries[launch_id]
+            self._validate_receipt(entry, receipt)
+            if receipt.status != "not_spawned" or not (
+                receipt.spawn_gate_closed and receipt.no_pending_start_requests
+                and receipt.process_boundary_empty
+            ):
+                raise UnsafeRelease("no-spawn receipt does not prove a closed launch gate and empty process boundary")
+            if entry.worker_identity is not None:
+                raise StaleLaunch("a launch with a recorded worker cannot become no-spawn")
+            if entry.state == "released":
+                raise StaleLaunch("released launch is terminal")
+            entry.last_receipt = receipt
+            entry.supervisor_epoch = receipt.supervisor_epoch
+            entry.state = "worker_not_spawned"
+
+    def mark_quiescent(self, launch_id: str, receipt: SupervisorReceipt) -> None:
+        with self.lock:
+            entry = self.entries[launch_id]
+            self._validate_receipt(entry, receipt)
+            if receipt.status != "quiescent" or not (
+                receipt.spawn_gate_closed and receipt.no_pending_start_requests
+                and receipt.process_boundary_empty
+            ):
+                raise UnsafeRelease("quiescence receipt lacks spawn-gate closure or process-boundary proof")
+            if entry.worker_identity is None or entry.worker_identity != receipt.worker_identity:
+                raise StaleLaunch("quiescence does not identify the coordinator-bound worker")
+            entry.last_receipt = receipt
+            entry.supervisor_epoch = receipt.supervisor_epoch
+            entry.state = "quiescent"
+
+    def reconcile_side_effect(self, launch_id: str, outcome: str) -> None:
+        if outcome not in {"unknown", "absent", "present"}:
+            raise ValueError("outcome must be unknown, absent or present")
+        with self.lock:
+            entry = self.entries[launch_id]
+            if entry.state not in {"worker_not_spawned", "quiescent"}:
+                raise UnsafeRelease("side-effect reconciliation requires closed/empty worker boundary")
+            if entry.side_effect_outcome in {"absent", "present"} and entry.side_effect_outcome != outcome:
+                raise StaleLaunch("a known side-effect outcome cannot be reversed")
+            entry.side_effect_outcome = outcome  # unknown can later become a known result
+
+    def release_reservation(self, launch_id: str, reservation_id: str) -> None:
+        with self.lock:
+            entry = self.entries[launch_id]
+            if entry.intent.reservation_id != reservation_id:
+                raise StaleLaunch("reservation ID does not match launch intent")
+            if entry.reservation_state == "released":
+                raise StaleLaunch("reservation already released")
+            if entry.state not in {"worker_not_spawned", "quiescent"}:
+                raise UnsafeRelease("worker boundary is not closed and empty")
+            if entry.side_effect_outcome not in {"absent", "present"}:
+                raise UnsafeRelease("side-effect outcome is still unknown")
+            entry.reservation_state = "released"
+            entry.state = "released"
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            return {"entries": copy.deepcopy(self.entries)}
+
+    @classmethod
+    def restore(cls, snapshot: dict[str, object]) -> "OutboxLedger":
+        ledger = cls()
+        ledger.entries = copy.deepcopy(snapshot["entries"])
+        return ledger
+
+    @staticmethod
+    def _validate_receipt(entry: OutboxEntry, receipt: SupervisorReceipt) -> None:
+        if receipt.launch_id != entry.intent.launch_id or receipt.envelope_digest != entry.intent.envelope_digest:
+            raise LaunchConflict("supervisor receipt is not bound to this immutable launch intent")
+
+
+class OutboxDispatcher:
+    def __init__(self, ledger: OutboxLedger, supervisor: FakeSupervisor) -> None:
+        self.ledger = ledger
+        self.supervisor = supervisor
+
+    def deliver(self, launch_id: str, owner: str, now_tick: int,
+                lease_ticks: int = 3, crash_at_supervisor: str | None = None,
+                crash_after_supervisor_ack: bool = False) -> str:
+        if not self.ledger.claim(launch_id, owner, now_tick, lease_ticks):
+            return self.ledger.get(launch_id).state
+        intent = self.ledger.get(launch_id).intent
+        receipt = self.supervisor.ensure_started(intent, crash_at=crash_at_supervisor)
+        if crash_after_supervisor_ack:
+            raise SimulatedCrash("coordinator crashed after supervisor acknowledgement, before ledger commit")
+        if receipt.status == "started":
+            self.ledger.mark_started(launch_id, receipt)
+        elif receipt.status == "not_spawned":
+            self.ledger.mark_worker_not_spawned(launch_id, receipt)
+        else:
+            self.ledger.mark_reconcile_required(launch_id, receipt)
+        self.ledger.clear_lease(launch_id)
+        return self.ledger.get(launch_id).state
+
+    def request_stop(self, launch_id: str) -> str:
+        intent = self.ledger.get(launch_id).intent
+        receipt = self.supervisor.request_stop(intent)
+        if receipt.status == "not_spawned":
+            self.ledger.mark_worker_not_spawned(launch_id, receipt)
+        elif receipt.status == "quiescent":
+            current = self.ledger.get(launch_id)
+            if current.worker_identity is None:
+                self.ledger.mark_started(launch_id, SupervisorReceipt(
+                    receipt.launch_id, receipt.envelope_digest, "started",
+                    receipt.supervisor_epoch, receipt.worker_identity,
+                    False, True, False,
+                ))
+            self.ledger.mark_quiescent(launch_id, receipt)
+        else:
+            self.ledger.mark_reconcile_required(launch_id, receipt)
+        self.ledger.clear_lease(launch_id)
+        return self.ledger.get(launch_id).state
