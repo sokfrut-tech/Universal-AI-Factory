@@ -752,3 +752,15 @@ Sources:
 - Source inventory at the inspected head: 60 unique Fake Supervisor/Outbox test methods (test blob `d06c98e57371426118b7cf002099b327c78d69eb`) and 42 unique asynchronous external-effect test methods (test blob `46a37027a5978368fa0de5fdbc75e9988f7844a7`). These are source counts, not pass counts.
 - Exact inspected-head Actions runs #1102 (push, job 156854796382) and #1103 (pull_request, job 156854837431) both completed with `steps=null`; classified runner-startup NOT_RUN. They did not execute py_compile or unittest. No successful current-branch Python runtime or CI pass is claimed.
 - Scope remains research-only: no production code, runtime dependency, main-branch change, DB migration or other PR changed.
+
+
+## Verification checkpoint — 2026-12-21 17:51 Europe/Berlin
+
+- Re-read PR #63 and the live branch after the prior checkpoint. Exact pre-journal HEAD: `5cc9b91f0566e28760044e1fb8e34a3d99540ea0`; PR remains Draft/Open/unmerged, base `main` at `301eb46c6b4f6e6c542847eff4283723727cddcb`.
+- Branch comparison: 295 commits ahead, 0 behind. The branch contains 22 changed files; no main-branch change is present.
+- Recounted current Python test method definitions directly from the four test modules: trace conformance 25; SQLite durable store 20; Fake Supervisor/Outbox 60; asynchronous external-effect reconciliation 42. All method names are unique within each module. These are source inventory counts only, not executed or passing test counts.
+- Deterministic trace corpus remains 43 cases (DO-001–DO-043); independent JavaScript parity was previously checked 43/43 and remains distinct from running the Python tests.
+- Current async-cancellation document remains design-only. It specifies 14 future conformance tests, but no cancellation-command ledger/dispatcher implementation exists; `FakeAsyncProvider.request_cancel()` remains synchronous. No provider API/network operation was performed.
+- Exact-head push run #1106 (50826850541; job 156863580550) and pull_request run #1107 (50826858404; job 156863607957) both ended with `steps=null` and no job log URL. Classify them as runner/job-startup NOT_RUN; neither py_compile nor unittest ran. No source-test failure or pass can be inferred.
+- Corrective documentation action: the PR description had a duplicated inventory row (42 and 40) and stale earlier HEAD/run references. It is being normalized to the exact source inventory and current verification evidence.
+- Scope remains research-only. No production code, runtime dependency, DB migration, main branch or unrelated PR was changed. Do not merge until the Python workflow reaches actual steps and a current-head test result is available.
