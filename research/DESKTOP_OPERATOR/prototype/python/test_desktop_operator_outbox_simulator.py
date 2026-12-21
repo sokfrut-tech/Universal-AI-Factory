@@ -11,6 +11,7 @@ from desktop_operator_outbox_simulator import (
     LaunchIntent,
     OutboxDispatcher,
     OutboxLedger,
+    PendingDelivery,
     ProcessCatalog,
     SimulatedCrash,
     StaleLaunch,
@@ -734,6 +735,45 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertLessEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
         self.assertIn(self.catalog.lookup(self.intent)[0], {"absent", "stopped"})
 
+
+    def test_complete_delivery_rejects_invalid_tick_before_supervisor_side_effect(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
+        self.assertIsNotNone(pending)
+        with self.assertRaises(ValueError):
+            self.dispatcher.complete_delivery(pending, now_tick=True)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        self.assertEqual(self.ledger.get("launch-1").lease_id, pending.lease_id)
+        self.assertEqual(self.dispatcher.complete_delivery(pending, now_tick=0), "worker_started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_complete_delivery_rejects_noncanonical_callback_request_id(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
+        self.assertIsNotNone(pending)
+        forged = PendingDelivery(
+            pending.launch_id, pending.lease_id, "launch-1:start:forged", pending.intent
+        )
+        with self.assertRaises(StaleLaunch):
+            self.dispatcher.complete_delivery(forged, now_tick=0)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        self.assertEqual(self.dispatcher.complete_delivery(pending, now_tick=0), "worker_started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_complete_delivery_rejects_intent_rebinding_before_supervisor_side_effect(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
+        self.assertIsNotNone(pending)
+        rebound = make_intent(
+            launch_id="launch-1", task_id="other-task", attempt_id="other-attempt",
+            fencing_token=91, reservation_id="other-reservation",
+            envelope_digest=self.intent.envelope_digest,
+        )
+        forged = PendingDelivery(
+            pending.launch_id, pending.lease_id, pending.request_id, rebound
+        )
+        with self.assertRaises(LaunchConflict):
+            self.dispatcher.complete_delivery(forged, now_tick=0)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        self.assertEqual(self.dispatcher.complete_delivery(pending, now_tick=0), "worker_started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
     def test_stop_after_reservation_release_is_idempotent_and_terminal(self):
         self.assertEqual(self.dispatcher.request_stop("launch-1"), "worker_not_spawned")
