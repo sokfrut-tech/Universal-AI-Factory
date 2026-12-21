@@ -191,3 +191,14 @@ Current effect-reconciliation test module contains 41 methods. This is a source 
 The coordinator now validates effect_id before dictionary access in receipt application, provider reconciliation and cancellation requests, in addition to registration, get, dispatch, retry and release checks. Malformed arrays, objects, integers, booleans and empty values fail closed with ValueError instead of causing an unhandled TypeError or accidental state lookup.
 
 The test module contains 41 unique methods. This is a source inventory only; no Python runtime pass is claimed.
+
+
+## 16. Submission gate versus provider control plane
+
+The dispatch gate in this model protects effect-producing submit calls. Read-only provider queries and cancellation requests are control-plane operations against an existing operation; they do not create a new effect and do not reopen submission admission.
+
+The fake provider models cancellation synchronously. A production adapter must separately track cancellation command delivery/acknowledgement and reconcile it by provider operation ID after lost responses. A cancellation request or its HTTP acknowledgement is still not terminal cancellation proof. Only an authoritative provider state such as cancelled_verified can satisfy the no-effect terminal condition.
+
+## 17. Current test source inventory
+
+The effect-reconciliation test module contains 41 unique unittest methods. The Fake Supervisor / Outbox test module contains 60. These are source counts only; no successful Python runtime execution is claimed.
