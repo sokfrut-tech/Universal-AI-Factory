@@ -132,3 +132,12 @@ No platform adapter or production executor is included.
 - The test-only child process uses os._exit; this is process-crash simulation, not power-loss or storage hardware fault injection. The race uses threads and separate SQLite connections on one host. No distributed/multi-host guarantee is claimed.
 - Evidence refs remain opaque; trust sets are host-provided strings; there is no real OS process supervisor, signature verification, evidence-object verification, outbox delivery or external side-effect exactly-once guarantee.
 - The latest GitHub runner-startup problem still leaves GitHub CI confirmation pending. A future passing workflow must run the new test suite directly; a job with no steps is NOT_RUN, not PASS.
+
+
+## 14. Reservation-release and strict token follow-up — 2026-12-21
+
+- The trace checker now rejects boolean fencing tokens even when the current integer token is 1. Python's bool/int equality otherwise makes `True == 1`, which could bypass a naive equality-only check.
+- A subsequent attempt is now blocked until the exact current reservation has a valid `reservation_released` event, in addition to the prior attempt's required quiescence and side-effect reconciliation.
+- Added deterministic negative/positive tests for boolean token substitution, admission before reservation release, and admission after exact release.
+- This remains a trace-prototype hardening change. It does not authenticate token issuance or reservation ownership in a production resource manager.
+- GitHub Actions evidence must be checked for the new head; prior runner-startup failures with no executed steps remain NOT_RUN, not PASS.
