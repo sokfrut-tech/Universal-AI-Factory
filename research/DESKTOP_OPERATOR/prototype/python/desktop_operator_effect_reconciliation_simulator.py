@@ -370,6 +370,11 @@ class EffectCoordinator:
         self.records: dict[str, EffectRecord] = {}
         self.lock = threading.RLock()
 
+    @staticmethod
+    def _validate_effect_id(effect_id: object) -> None:
+        if not isinstance(effect_id, str) or not effect_id.strip():
+            raise ValueError("effect_id must be a non-empty string")
+
     def register(self, intent: EffectIntent) -> EffectRecord:
         if not isinstance(intent, EffectIntent):
             raise TypeError("intent must be an EffectIntent")
@@ -387,6 +392,7 @@ class EffectCoordinator:
             return copy.deepcopy(self.records[intent.effect_id])
 
     def get(self, effect_id: str) -> EffectRecord:
+        self._validate_effect_id(effect_id)
         with self.lock:
             return copy.deepcopy(self.records[effect_id])
 
@@ -465,6 +471,7 @@ class EffectCoordinator:
 
     def queue_provider_dispatch(self, effect_id: str, dispatch_id: str) -> EffectRecord:
         """Persist one outbound send request before the network call begins."""
+        self._validate_effect_id(effect_id)
         if not isinstance(dispatch_id, str) or not dispatch_id.strip():
             raise ValueError("dispatch_id must be a non-empty string")
         with self.lock:
@@ -480,6 +487,7 @@ class EffectCoordinator:
 
     def begin_provider_dispatch(self, effect_id: str, dispatch_id: str) -> EffectRecord:
         """Move an already queued request to in-flight; never begin after gate closure."""
+        self._validate_effect_id(effect_id)
         if not isinstance(dispatch_id, str) or not dispatch_id.strip():
             raise ValueError("dispatch_id must be a non-empty string")
         with self.lock:
@@ -495,6 +503,9 @@ class EffectCoordinator:
 
     def complete_provider_dispatch(self, effect_id: str, dispatch_id: str) -> EffectRecord:
         """Record that the local network call ended; provider outcome may still be unknown."""
+        self._validate_effect_id(effect_id)
+        if not isinstance(dispatch_id, str) or not dispatch_id.strip():
+            raise ValueError("dispatch_id must be a non-empty string")
         with self.lock:
             record = self.records[effect_id]
             if dispatch_id not in record.in_flight_dispatch_ids:
@@ -510,6 +521,7 @@ class EffectCoordinator:
         now_tick: int, *, crash_after_accept: bool = False,
     ) -> EffectRecord:
         """Perform one previously queued provider request with explicit in-flight tracking."""
+        self._validate_effect_id(effect_id)
         if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
             raise ValueError("now_tick must be a non-negative integer")
         with self.lock:
@@ -536,6 +548,7 @@ class EffectCoordinator:
     def submit(self, effect_id: str, provider: FakeAsyncProvider, now_tick: int,
                *, crash_after_accept: bool = False) -> EffectRecord:
         """Convenience dispatcher using a stable key-derived local dispatch ID."""
+        self._validate_effect_id(effect_id)
         with self.lock:
             record = self.records[effect_id]
             intent = record.intent
@@ -587,6 +600,7 @@ class EffectCoordinator:
         return self.apply_receipt(effect_id, receipt)
 
     def mark_worker_quiescent(self, effect_id: str) -> EffectRecord:
+        self._validate_effect_id(effect_id)
         with self.lock:
             record = self.records[effect_id]
             record.worker_quiescent = True
@@ -601,6 +615,7 @@ class EffectCoordinator:
     def confirm_provider_dispatch_quiescent(self, effect_id: str,
                                             evidence_ref: str) -> EffectRecord:
         """Close new dispatch admission, cancel queued-unsent work and require in-flight drain."""
+        self._validate_effect_id(effect_id)
         if not isinstance(evidence_ref, str) or not evidence_ref.strip():
             raise ValueError("evidence_ref must be a non-empty string")
         with self.lock:
@@ -622,6 +637,7 @@ class EffectCoordinator:
             return copy.deepcopy(record)
 
     def retry_permitted(self, effect_id: str) -> bool:
+        self._validate_effect_id(effect_id)
         with self.lock:
             record = self.records[effect_id]
             return (
@@ -644,6 +660,7 @@ class EffectCoordinator:
 
     def admit_retry(self, previous_effect_id: str, next_intent: EffectIntent) -> EffectRecord:
         """Register a new attempt only after the prior effect is proven retry-safe."""
+        self._validate_effect_id(previous_effect_id)
         if not isinstance(next_intent, EffectIntent):
             raise TypeError("next_intent must be an EffectIntent")
         with self.lock:
@@ -672,8 +689,8 @@ class EffectCoordinator:
 
     @classmethod
     def restore(cls, snapshot: dict[str, object], *,
-                trusted_provider_ids: set[str] | frozenset[str] = frozenset(),
-                trusted_account_scopes: set[str] | frozenset[str] = frozenset()) -> "EffectCoordinator":
+                trusted_provider_ids: set[str] | frozenset[str],
+                trusted_account_scopes: set[str] | frozenset[str]) -> "EffectCoordinator":
         coordinator = cls(trusted_provider_ids, trusted_account_scopes)
         coordinator.records = copy.deepcopy(snapshot["records"])
         return coordinator
