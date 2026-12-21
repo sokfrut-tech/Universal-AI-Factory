@@ -539,3 +539,13 @@ Sources:
 - The dispatcher now checks the coordinator's current state first. If reservation_state/state is already released, it returns `released` without invoking the supervisor or mutating the launch record.
 - Added regression `test_stop_after_reservation_release_is_idempotent_and_terminal`; the outbox simulator test module now contains 46 methods.
 - This remains simulator-level research. Python runtime/CI execution on the latest source is still pending.
+
+
+## Current branch and terminal Stop checkpoint — 2026-12-21
+
+- Confirmed branch/PR HEAD: `206849aeebbec9cd6a7448663497be8efda8b5dc`; PR #63 remains Draft/Open, unmerged. Branch comparison against `main` baseline `301eb46c6b4f6e6c542847eff4283723727cddcb`: 202 commits ahead, 0 behind, 18 changed files.
+- Current Python test source counts: trace conformance 25 methods, SQLite store 20 methods, Fake Supervisor/Outbox 46 methods. Trace corpus remains 43 unique deterministic scenarios.
+- Added idempotent terminal Stop: once reservation_state is released, OutboxDispatcher.request_stop returns `released` without invoking the supervisor or changing terminal state. Added `test_stop_after_reservation_release_is_idempotent_and_terminal`.
+- Workflow source includes py_compile of the outbox simulator/test file and unittest discovery of all Desktop Operator research Python test modules.
+- Latest push validation run #954 (`50817944637`) was queued at the last lookup. No result or Python execution is yet claimed. Previous Actions runner-startup failures with `steps=null` remain NOT_RUN, not source-test failures or passes.
+- No production code, runtime dependency, main-branch change, DB migration or other PR changed.
