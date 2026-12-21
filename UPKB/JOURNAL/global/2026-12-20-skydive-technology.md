@@ -898,3 +898,11 @@ Sources:
 - This confirms the no-runner condition persists across the latest documentation commits and both push / pull_request event types. It still does not identify the cause. Included compute, payment method, hard-stop budget, and other allocation controls remain unverified candidates.
 - No Python compile or unittest ran; source test status remains **NOT_RUN**, not PASS and not source-code FAIL. No retry was initiated.
 - Current branch at time of observation: 310 commits ahead / 0 behind main, 24 changed files. PR #63 remains Draft/Open/unmerged. The research additions do not alter main or production runtime.
+
+
+## Post-checkpoint current-head Actions result — 2026-12-21 15:47 UTC
+
+- Journal checkpoint commit `27144fc387a6cc6f451eb020189499da4645792d` triggered push run #1139 (`50838023001`) and pull_request run #1140 (`50838036095`).
+- Raw Jobs API: push job `156902402098` and pull_request job `156902449874` both completed as failure with `runner_id=0`, blank `runner_name`, and `steps=[]`.
+- Both event types again failed before any workflow step. Python compile and unittest remain **NOT_RUN**. This repeats the runner-not-assigned signature; root cause remains unconfirmed.
+- No rerun was initiated. Do not spend further attempts until account-owner billing/budget and Actions allocation settings are checked or a run is observed with a real runner.
