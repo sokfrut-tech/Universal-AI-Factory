@@ -241,3 +241,11 @@ The simulator test suite contains 46 methods. This includes an explicit repeated
 A malformed/rebound callback therefore cannot create/adopt a process or mutate supervisor state. After the supervisor callback is invoked, the ledger still checks exact lease ID and expiry at commit time. This is deliberately separate: an already accepted supervisor start may finish after lease expiry, but its stale dispatcher cannot commit coordinator state.
 
 Added three negative tests for bool tick, forged request ID and intent rebinding. Current outbox test module contains 49 methods; none of these new methods has a verified Python/CI pass yet.
+
+
+## 16. Supervisor callback and lease-owner integrity
+
+- `FakeSupervisor.complete_start` rejects empty, whitespace-only and non-string request IDs before it reads or mutates supervisor registry state.
+- The outbox lease validator now rejects a matching lease ID if the corresponding current lease owner is missing. Both owner and exact lease token must still be present at commit/clear time.
+- Added regressions for malformed request IDs (`""`, whitespace, null, integer, boolean) and for a current-looking lease ID with a missing owner.
+- These checks fail before any process-catalog spawn in their negative paths. The current outbox simulator test source contains 53 methods; no successful Python runtime pass is claimed.
