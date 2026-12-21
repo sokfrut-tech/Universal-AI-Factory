@@ -183,4 +183,11 @@ The dispatch_quiescence_evidence_ref remains a test fixture input. It is not aut
 - Provider receipts are runtime type-checked; status must be a string in the closed state set; authoritative must be the literal boolean true.
 - No malformed ID, receipt or snapshot value should be treated as evidence of absent work.
 
-Current effect-reconciliation test module contains 40 methods. This is a source inventory only; no Python runtime pass is claimed.
+Current effect-reconciliation test module contains 41 methods. This is a source inventory only; no Python runtime pass is claimed.
+
+
+## 15. Effect ID validation across public coordinator paths
+
+The coordinator now validates effect_id before dictionary access in receipt application, provider reconciliation and cancellation requests, in addition to registration, get, dispatch, retry and release checks. Malformed arrays, objects, integers, booleans and empty values fail closed with ValueError instead of causing an unhandled TypeError or accidental state lookup.
+
+The test module contains 41 unique methods. This is a source inventory only; no Python runtime pass is claimed.
