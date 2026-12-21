@@ -344,10 +344,13 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
 
     def test_queued_provider_submission_can_finish_after_worker_stop_until_dispatch_gate_closes(self):
         first = self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.queue_provider_dispatch("effect-1", "queued-send-after-worker")
         self.coordinator.mark_worker_quiescent("effect-1")
-        # A previously queued outbound request may still be delivered after
-        # the worker exits. The stable idempotency key ensures no duplicate.
-        second = self.coordinator.submit("effect-1", self.provider, 1)
+        # The dispatch ID was committed before worker exit, so the broker may
+        # finish it afterwards; provider idempotency prevents a second effect.
+        second = self.coordinator.dispatch_queued_provider_request(
+            "effect-1", self.provider, "queued-send-after-worker", 1
+        )
         self.assertEqual(first.operation_id, second.operation_id)
         self.assertEqual(len(self.provider.operations), 1)
         self.assertTrue(second.worker_quiescent)
@@ -390,6 +393,50 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.assertEqual(second.operation_id, self.coordinator.get("effect-1").operation_id)
         self.assertEqual(len(restored.operations), 1)
 
+    def test_dispatch_gate_closes_admission_but_waits_for_inflight_send_to_finish(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.queue_provider_dispatch("effect-1", "slow-send")
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.begin_provider_dispatch("effect-1", "slow-send")
+
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.confirm_provider_dispatch_quiescent(
+                "effect-1", "dispatch-drained://not-yet"
+            )
+        partially_closed = self.coordinator.get("effect-1")
+        self.assertTrue(partially_closed.provider_dispatch_gate_closed)
+        self.assertIn("slow-send", partially_closed.in_flight_dispatch_ids)
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.queue_provider_dispatch("effect-1", "late-send")
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.begin_provider_dispatch("effect-1", "slow-send")
+
+        # The already-started network request may still return a provider ACK.
+        provider_receipt = self.provider.submit(self.intent, 1)
+        self.coordinator.complete_provider_dispatch("effect-1", "slow-send")
+        self.coordinator.apply_receipt("effect-1", provider_receipt)
+        drained = self.coordinator.confirm_provider_dispatch_quiescent(
+            "effect-1", "dispatch-drained://verified-empty"
+        )
+        self.assertFalse(drained.in_flight_dispatch_ids)
+        self.assertTrue(drained.provider_dispatch_gate_closed)
+        self.assertTrue(drained.effect_guard_held)
+        self.coordinator.apply_receipt("effect-1", self.provider.settle_success(self.intent))
+        self.assertFalse(self.coordinator.get("effect-1").effect_guard_held)
+
+    def test_dispatch_gate_cancels_queued_unsent_dispatches(self):
+        self.coordinator.queue_provider_dispatch("effect-1", "unsent-A")
+        self.coordinator.queue_provider_dispatch("effect-1", "unsent-B")
+        self.coordinator.mark_worker_quiescent("effect-1")
+        closed = self.coordinator.confirm_provider_dispatch_quiescent(
+            "effect-1", "dispatch-gate://closed"
+        )
+        self.assertEqual(closed.queued_dispatch_ids, set())
+        self.assertEqual(closed.cancelled_dispatch_ids, {"unsent-A", "unsent-B"})
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.begin_provider_dispatch("effect-1", "unsent-A")
+        self.assertEqual(self.provider.operations, {})
+
     def test_dispatch_gate_cannot_close_before_worker_quiescence(self):
         with self.assertRaises(UnsafeRetry):
             self.coordinator.confirm_provider_dispatch_quiescent(
@@ -400,15 +447,19 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
     def test_not_submitted_snapshot_does_not_release_guard_while_outbound_request_in_flight(self):
         not_submitted = self.provider.query(self.intent, 0)
         self.coordinator.apply_receipt("effect-1", not_submitted)
+        self.coordinator.queue_provider_dispatch("effect-1", "queued-send-1")
         self.coordinator.mark_worker_quiescent("effect-1")
         self.assertTrue(self.coordinator.get("effect-1").effect_guard_held)
         self.assertFalse(self.coordinator.retry_permitted("effect-1"))
 
-        # Simulate a request already queued by the broker before the worker exited.
-        accepted = self.provider.submit(self.intent, 1)
-        updated = self.coordinator.apply_receipt("effect-1", accepted)
-        self.assertEqual(updated.provider_state, "accepted")
-        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://inflight-finished")
+        # A request queued before worker exit may still begin and finish.
+        accepted = self.coordinator.dispatch_queued_provider_request(
+            "effect-1", self.provider, "queued-send-1", 1
+        )
+        self.assertEqual(accepted.provider_state, "accepted")
+        self.coordinator.confirm_provider_dispatch_quiescent(
+            "effect-1", "dispatch-drained://all-sends-finished"
+        )
         self.assertTrue(self.coordinator.get("effect-1").effect_guard_held)
         self.assertFalse(self.coordinator.retry_permitted("effect-1"))
 
