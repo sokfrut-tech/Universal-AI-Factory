@@ -511,5 +511,29 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.ledger.clear_lease("launch-1", lease_id=lease_b, now_tick=3)
         self.assertIsNone(self.ledger.get("launch-1").lease_id)
 
+
+    def test_concurrent_claimers_receive_only_one_exact_lease_token(self):
+        barrier = threading.Barrier(8)
+        results = []
+
+        def contender(index: int) -> None:
+            barrier.wait()
+            results.append(
+                self.ledger.claim("launch-1", f"dispatcher-{index}", 10, lease_ticks=5)
+            )
+
+        threads = [threading.Thread(target=contender, args=(i,)) for i in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        tokens = [token for token in results if token is not None]
+        self.assertEqual(len(tokens), 1)
+        current = self.ledger.get("launch-1")
+        self.assertEqual(current.lease_id, tokens[0])
+        self.assertEqual(current.delivery_attempts, 1)
+
 if __name__ == "__main__":
     unittest.main()
