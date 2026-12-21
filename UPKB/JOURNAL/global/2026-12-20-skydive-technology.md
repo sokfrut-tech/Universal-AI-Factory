@@ -808,3 +808,17 @@ Sources:
 - Updated the evaluation decision: Skydive remains a product/reference, not a Factory dependency; a separate API adapter is technically plausible but deferred pending a justified, isolated proof of concept.
 - Report update commit: 9bb7333747eec289f35206036a6ebf19a125ba5e.
 - Current API details and official references are recorded in the report and adapter-boundary document. No runtime, API request, key, dependency or production code was used.
+
+
+## GitHub Actions runner-startup / billing diagnostic — 2026-12-21
+
+- Exact PR #63 checkpoint before this journal append: `c202b2b015bc9074494af3fc150a88dd56bb1ec4`; 302 commits ahead / 0 behind `main` (`301eb46c6b4f6e6c542847eff4283723727cddcb)); 23 changed files; PR Draft/Open/unmerged.
+- Exact-head push run #1119 (`50827649625`), job `156866350518`, and pull_request run #1120 (`50827655315`), job `156866372387`, both ended with conclusion `failure`, `steps=null`, and no job log URL. No workflow action step, `py_compile`, or `unittest` result is available. Classify as **NOT_RUN**; this is not evidence that the branch tests failed or passed.
+- A single explicit rerun of an earlier failed job did not help: run #1108 attempt 2 also ended before any steps. A separate private research branch in the same repository had the same no-step symptom at run #793 (`50812009532`).
+- Comparator: main's UPKB validation run #440 (`49900601681`) on 2026-12-16 completed successfully through setup, checkout, Python setup, dependency install, UPKB validation, context build, UPKB tests and cleanup.
+- GitHub Status snapshot on 2026-12-21 reports all systems operational, Actions operational, and no incidents reported that day: https://www.githubstatus.com/. This does not rule out an account- or repository-specific restriction.
+- GitHub's official Actions billing documentation says private-repository standard hosted runner usage draws from included compute allowance; usage is blocked after allowance exhaustion when there is no valid payment method. A metered-product budget with "Stop usage when budget limit is reached" can also block further Actions usage: https://docs.github.com/en/billing/concepts/product-billing/github-actions and https://docs.github.com/en/billing/how-tos/set-up-budgets.
+- A public community report with a similar no-runner/no-step symptom exists, but it is anecdotal and does not diagnose this repository: https://github.com/orgs/community/discussions/215971.
+- Available GitHub connector results expose no steps and no logs, but do not expose a runner ID, account billing usage, payment-method state or active budgets. Root cause remains **UNCONFIRMED**. Billing/runner allocation is a plausible diagnostic lead, not a confirmed cause.
+- Next account-owner check: https://github.com/settings/billing → Budgets and alerts. Inspect Actions product/SKU budgets, Stop usage at budget limit, included compute usage and payment method. No billing settings were changed.
+- No workflow YAML, tests, production code, runtime dependency, database migration or main-branch change was made during this diagnostic. Do not weaken CI or merge PR #63 to bypass the runner issue.
