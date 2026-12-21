@@ -437,3 +437,12 @@ Sources:
 - Added a regression test for stale receipt rejection. Current fake outbox simulator test module contains 30 test methods; other current Python test modules contain 25 trace-conformance and 20 durable-store test methods.
 - Current branch head at checkpoint: `bc192a48c3b3221fe18d4030b3f1cccd04809022`.
 - Latest UPKB validation run #877 (`50815509318`) completed before any workflow step executed. Job `156824339199` returned `steps=null` and no log URL. Treat as infrastructure NOT_RUN, not a Python test failure or CI pass.
+
+
+## Supervisor receipt epoch fencing checkpoint — 2026-12-21
+
+- Added/confirmed an epoch monotonicity check in the coordinator outbox receipt validator: receipts need a positive integer supervisor epoch; any receipt older than the highest already accepted epoch is rejected as StaleSupervisor.
+- mark_reconcile_required now persists the receipt's supervisor epoch, so a later stale started receipt cannot overwrite a newer unknown/reconcile state.
+- Added two regression methods: stale receipt after current worker quiescence, and stale receipt after a newer reconcile_required receipt. Current simulator test module has 31 test methods.
+- Latest checked Actions run #875 (50815443533), job 156824120600, completed before executing any workflow steps (steps=null, no log URL). Classify as infrastructure NOT_RUN; no Python test verdict is available.
+- Simulator remains research-only. The fake process catalog models stable launch markers; native platform process discovery/termination is still unimplemented.
