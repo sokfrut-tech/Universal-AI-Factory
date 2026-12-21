@@ -325,7 +325,7 @@ Required regressions: acknowledgement at exact expiry, stale acknowledgement aft
 - After supervisor restart, an old-epoch callback is rejected. A new supervisor epoch may re-adopt or complete the same pending launch request.
 - An expired outbox dispatcher lease fences the old dispatcher's acknowledgement/cleanup but does not erase a start request already accepted by the supervisor. The delayed callback may finish; it cannot commit the expired lease. A new dispatcher reuses the same launch/request ID and adopts the same worker.
 - Supervisor registry snapshots retain pending requests. A restarted supervisor can resume the same stable request ID; duplicate completion adopts the same worker. If the process catalog was unavailable during Stop and later reveals a stopped marker, the cancelled callback adopts the worker identity and completes quiescent reconciliation.
-- Source test inventory: 46 outbox simulator methods. This is a source count, not a Python runtime pass.
+- Source test inventory: 56 outbox simulator methods. This is a source count, not a Python runtime pass.
 
 ## 27. Complete-start versus Stop race
 
@@ -339,7 +339,7 @@ Required regressions: acknowledgement at exact expiry, stale acknowledgement aft
 - After reservation release, repeated `request_stop` is an idempotent read returning `released`.
 - The coordinator must not call the supervisor or attempt to rewrite the terminal outbox state as no-spawn/quiescent.
 - The regression verifies the reservation/outbox state remains released and no additional launch or spawn occurs.
-- Source test inventory remains 46 outbox simulator methods; no Python runtime pass is claimed.
+- Source test inventory remains 56 outbox simulator methods; no Python runtime pass is claimed.
 
 
 ## 29. Callback envelope validation before supervisor invocation
@@ -373,3 +373,11 @@ The outbox simulator source currently contains 55 test methods. This is a source
 - The active lease check now requires an exact lease ID plus a non-empty current owner and a non-negative integer commit tick strictly before expiry.
 - Tests verify the malformed values cannot trigger process-catalog spawn or mutate coordinator state.
 - The outbox simulator source currently contains 55 unique test methods. Source count only; no Python execution PASS is claimed.
+
+
+## 31. Claim owner and stored lease-owner type safety
+
+- `claim` must reject a missing, empty, whitespace-only or non-string launch ID/owner before changing outbox state. Logical tick and lease duration must be proper integers; bool is not an integer credential.
+- A dispatcher commit/clear requires both the exact lease token and a current non-empty string owner. An ID that matches while the owner field is absent, empty, or malformed is not a valid lease.
+- Negative cases assert no lease is created for invalid claim owner values and no worker-start state is committed for invalid stored owner values.
+- Current Fake Supervisor/Outbox test source contains 56 methods. This is a source inventory only; Python execution is still required.
