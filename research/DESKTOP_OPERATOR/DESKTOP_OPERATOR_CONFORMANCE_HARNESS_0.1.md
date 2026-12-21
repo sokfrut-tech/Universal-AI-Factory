@@ -337,7 +337,7 @@ The fake supervisor serializes its model operations with one per-registry lock. 
 - request_stop uses the shared supervisor lock to close spawn_gate and cancel all accepted pending requests before process-catalog reconciliation. This is the start/stop linearization point.
 - Delayed complete_start after the stop gate is closed must not spawn. It rechecks the exact launch marker, adopts/stops any process already created before the gate closed, or remains reconcile_required if lookup is unavailable.
 - The outbox uses begin_delivery / complete_delivery to model a callback arriving after the dispatcher lease was claimed. Every result commit and lease clear is fenced by exact lease ID and commit tick. Stale callbacks may not mutate or clear a replacement dispatcher's lease.
-- The current Fake Supervisor + Outbox test module contains 46 methods, including pending cancellation, stop-before-callback, duplicate callback, supervisor snapshot/restore, supervisor epoch handoff, lease-expiry callback and stale callback after lease reclamation. Source count only; Python execution remains unverified.
+- The current Fake Supervisor + Outbox test module contains 49 methods, including pending cancellation, stop-before-callback, duplicate callback, supervisor snapshot/restore, supervisor epoch handoff, lease-expiry callback and stale callback after lease reclamation. Source count only; Python execution remains unverified.
 
 
 ## 27. Complete-start versus Stop race
@@ -347,7 +347,7 @@ The fake supervisor serializes its model operations with one per-registry lock. 
   - completion commits first, after which Stop finds and drains that worker; or
   - Stop closes the gate first, after which completion sees the cancelled request and cannot spawn.
 - In both schedules the final invariants are: closed spawn gate, no accepted pending starts, process boundary empty, and spawn count no greater than one.
-- The Fake Supervisor / Outbox test module now has 46 methods. This is a source count, not a successful runtime result.
+- The Fake Supervisor / Outbox test module now has 49 methods. This is a source count, not a successful runtime result.
 
 
 ## 28. Completion/Stop concurrent linearization test
@@ -355,7 +355,7 @@ The fake supervisor serializes its model operations with one per-registry lock. 
 - Added direct race between complete_start and request_stop after one pending request was accepted.
 - The supervisor lock serializes process creation against gate closure. Regardless of winner, Stop must return only after the gate is closed and the process boundary is empty; if Stop wins, the later completion cannot spawn.
 - The test also checks accepted-pending count is zero and total worker creation count never exceeds one.
-- Current simulator test source contains 46 methods. This is a source count only; no successful Python runtime/CI pass is claimed.
+- Current simulator test source contains 49 methods. This is a source count only; no successful Python runtime/CI pass is claimed.
 
 
 ## 27. Idempotent Stop after reservation release
@@ -370,4 +370,17 @@ The fake supervisor serializes its model operations with one per-registry lock. 
 - After reservation release, repeated `request_stop` is an idempotent read returning `released`.
 - The coordinator must not call the supervisor or attempt to rewrite the terminal outbox state as no-spawn/quiescent.
 - Test the repeated Stop after exact reservation release and verify the terminal state plus launch count remain unchanged.
-- The current Fake Supervisor + Outbox test module contains 46 methods; source count only, not a Python runtime pass.
+- The current Fake Supervisor + Outbox test module contains 49 methods; source count only, not a Python runtime pass.
+
+
+## 30. Asynchronous callback envelope validation
+
+- Before complete_delivery calls the supervisor, it validates:
+  - logical completion tick is an integer and not bool;
+  - pending launch ID matches the embedded immutable LaunchIntent;
+  - request ID matches the canonical launch-scoped request;
+  - current coordinator outbox contains that exact immutable intent;
+  - lease ID is non-empty.
+- Ledger mutation still performs the stronger exact lease ID and expiry check after the supervisor receipt returns. A late callback can help reconcile an already-authorized same launch request, but cannot commit using a stale/reclaimed lease.
+- Regression tests confirm invalid tick, changed request ID and rebound intent are rejected before the fake catalog creates a worker.
+- Current outbox simulator test source contains 49 methods. Source count only; no Python runtime pass is claimed.
