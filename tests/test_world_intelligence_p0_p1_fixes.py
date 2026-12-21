@@ -1308,6 +1308,49 @@ with patch("os.link", side_effect=pause_before_publish):
             self.assertTrue(rec_store.verify_integrity()[0])
             rec_store.close()
 
+    def test_p0_b_standalone_world_stores_fail_closed_on_upkb_sql_core_database(self) -> None:
+        cases = (
+            (WorldKnowledgeStore, {"world_assertions", "world_events"}),
+            (DualGraphMemory, {"asset_nodes", "exploration_edges"}),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for index, (store_type, legacy_tables) in enumerate(cases):
+                with self.subTest(store=store_type.__name__):
+                    db_path = root / f"upkb-core-{index}.sqlite"
+                    connection = sqlite3.connect(db_path)
+                    try:
+                        connection.executescript(
+                            """
+                            CREATE TABLE projects(project_id TEXT PRIMARY KEY);
+                            CREATE TABLE schema_migrations(
+                                version TEXT PRIMARY KEY,
+                                applied_at TEXT NOT NULL,
+                                checksum_sha256 TEXT NOT NULL
+                            );
+                            """
+                        )
+                    finally:
+                        connection.close()
+
+                    with self.assertRaisesRegex(
+                        RuntimeError,
+                        "cannot share an UPKB SQL Core database",
+                    ):
+                        store_type(db_path=db_path)
+
+                    connection = sqlite3.connect(db_path)
+                    try:
+                        existing = {
+                            str(row[0])
+                            for row in connection.execute(
+                                "SELECT name FROM sqlite_master WHERE type='table'"
+                            )
+                        }
+                        self.assertTrue(legacy_tables.isdisjoint(existing))
+                    finally:
+                        connection.close()
+
     def test_p0_b_real_pr60_migration_runner_plus_pr61_0006_integration(self) -> None:
         pr60_root_value = os.environ.get("UPKB_SQL_CORE_ROOT")
         if not pr60_root_value:
