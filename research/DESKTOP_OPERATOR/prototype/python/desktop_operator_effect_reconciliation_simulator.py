@@ -245,6 +245,8 @@ class FakeAsyncProvider:
                 raise ProviderConflict("cannot complete an operation that was never accepted")
             if operation.status == "cancelled_verified":
                 raise ProviderConflict("provider already confirmed cancellation as terminal")
+            if operation.status == "failed_terminal":
+                raise ProviderConflict("provider already reported terminal failure")
             if operation.status != "succeeded":
                 operation.status = "succeeded"
                 operation.effect_occurred = True
@@ -281,6 +283,10 @@ class FakeAsyncProvider:
             if operation is None:
                 raise ProviderConflict("cannot fail an operation that was never accepted")
             if operation.status in {"succeeded", "cancelled_verified"}:
+                return self._receipt(operation)
+            if operation.status == "failed_terminal":
+                if operation.effect_occurred != effect_occurred or operation.retry_safe != (retry_safe and not effect_occurred):
+                    raise ProviderConflict("terminal failure outcome cannot be rewritten")
                 return self._receipt(operation)
             operation.status = "failed_terminal"
             operation.effect_occurred = effect_occurred
@@ -337,16 +343,22 @@ class EffectCoordinator:
         "not_submitted", "cancelled_verified", "failed_terminal"
     }
 
-    def __init__(self, trusted_provider_ids: set[str] | frozenset[str] = frozenset(),
-                 trusted_account_scopes: set[str] | frozenset[str] = frozenset()) -> None:
+    def __init__(self, trusted_provider_ids: set[str] | frozenset[str],
+                 trusted_account_scopes: set[str] | frozenset[str]) -> None:
         self.trusted_provider_ids = frozenset(trusted_provider_ids)
         self.trusted_account_scopes = frozenset(trusted_account_scopes)
+        if not self.trusted_provider_ids or not self.trusted_account_scopes:
+            raise ValueError("non-empty trusted provider IDs and account scopes are required")
         self.records: dict[str, EffectRecord] = {}
         self.lock = threading.RLock()
 
     def register(self, intent: EffectIntent) -> EffectRecord:
         if not isinstance(intent, EffectIntent):
             raise TypeError("intent must be an EffectIntent")
+        if intent.provider_id not in self.trusted_provider_ids:
+            raise ProviderConflict("effect intent provider is not trusted")
+        if intent.account_scope not in self.trusted_account_scopes:
+            raise ProviderConflict("effect intent account scope is not trusted")
         with self.lock:
             existing = self.records.get(intent.effect_id)
             if existing is not None:
@@ -393,15 +405,25 @@ class EffectCoordinator:
         else:
             if not isinstance(receipt.operation_id, str) or not receipt.operation_id:
                 raise InvalidProviderReceipt("submitted provider state must include operation_id")
-        if receipt.status == "succeeded" and not receipt.effect_occurred:
-            raise InvalidProviderReceipt("succeeded receipt must report effect_occurred=true")
-        if receipt.effect_occurred and receipt.retry_safe:
-            raise InvalidProviderReceipt("effect_occurred cannot be retry_safe")
+        if receipt.status in {"accepted", "pending", "cancel_requested"}:
+            if receipt.effect_occurred or receipt.retry_safe:
+                raise InvalidProviderReceipt("non-terminal provider state cannot prove effect completion or retry safety")
+        if receipt.status == "succeeded" and (not receipt.effect_occurred or receipt.retry_safe):
+            raise InvalidProviderReceipt("succeeded receipt must report an occurred, non-retryable effect")
+        if receipt.status == "cancelled_verified" and (receipt.effect_occurred or not receipt.retry_safe):
+            raise InvalidProviderReceipt("cancelled_verified must prove no effect and safe retry")
+        if receipt.status == "failed_terminal" and receipt.effect_occurred and receipt.retry_safe:
+            raise InvalidProviderReceipt("a failed operation with an occurred effect cannot be retry_safe")
 
         if receipt.revision < record.provider_revision:
             raise StaleProviderReceipt("provider revision is older than the last accepted receipt")
         if receipt.revision == record.provider_revision:
             if record.last_receipt == receipt:
+                # A repeated authoritative query can clear a temporary local
+                # reconcile_required overlay without changing provider revision.
+                record.state = receipt.status
+                if record.worker_quiescent and receipt.status in self.TERMINAL_PROVIDER_STATES:
+                    record.effect_guard_held = False
                 return
             raise StaleProviderReceipt("same provider revision was reused with different receipt content")
 
@@ -486,6 +508,30 @@ class EffectCoordinator:
             raise UnsafeRetry(
                 "retry requires worker quiescence and authoritative provider proof of no effect"
             )
+
+    def admit_retry(self, previous_effect_id: str, next_intent: EffectIntent) -> EffectRecord:
+        """Register a new attempt only after the prior effect is proven retry-safe."""
+        if not isinstance(next_intent, EffectIntent):
+            raise TypeError("next_intent must be an EffectIntent")
+        with self.lock:
+            previous = self.records[previous_effect_id]
+            if not self.retry_permitted(previous_effect_id):
+                raise UnsafeRetry(
+                    "prior attempt has unresolved, occurred or non-retryable provider effect"
+                )
+            if next_intent.task_id != previous.intent.task_id:
+                raise ProviderConflict("retry intent must belong to the same task")
+            if next_intent.provider_id != previous.intent.provider_id or next_intent.account_scope != previous.intent.account_scope:
+                raise ProviderConflict("retry must retain the trusted provider and account scope")
+            if next_intent.attempt_id == previous.intent.attempt_id:
+                raise ProviderConflict("retry requires a new attempt ID")
+            if next_intent.fencing_token <= previous.intent.fencing_token:
+                raise ProviderConflict("retry fencing token must increase")
+            if next_intent.effect_id == previous_effect_id:
+                raise ProviderConflict("retry requires a new effect ID")
+            if next_intent.idempotency_key == previous.intent.idempotency_key:
+                raise ProviderConflict("retry requires a new provider idempotency key after terminal no-effect proof")
+            return self.register(next_intent)
 
     def snapshot(self) -> dict[str, object]:
         with self.lock:
