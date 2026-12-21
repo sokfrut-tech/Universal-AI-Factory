@@ -135,7 +135,7 @@ Before every mutating dispatch the host/driver MUST:
 5. Resolve the target ref again in the current document.
 6. Confirm role, accessible name, visibility, enabled state and uniqueness.
 7. Re-evaluate the operation's precondition and policy.
-8. Verify approval is unexpired, one-time, and bound to the exact action digest.
+8. Atomically consume the single-use approval nonce in the coordinator/ledger with a compare-and-set bound to the exact action digest and action ID. Concurrent duplicate dispatches MUST NOT both consume the same approval; a checked but unconsumed nonce is not authorization.
 9. Dispatch once; do not silently retarget or substitute a similar element.
 10. Return a correlated action receipt and a new observation where available.
 
@@ -152,6 +152,7 @@ The driver MUST:
 - re-check every navigation and redirect destination;
 - constrain popups/new tabs to the session and allowlist;
 - prevent access to loopback, link-local, private, metadata and host-control networks unless a specific isolated test profile explicitly requires them;
+- resolve and check every A/AAAA destination at connection time against the effective egress policy; reject prohibited address ranges, DNS rebinding, and proxy/fallback paths that bypass the policy;
 - enforce outbound network policy outside the browser as well as in browser callbacks;
 - disable service workers when request interception is relied on for policy enforcement;
 - deny downloads and uploads in v0.1;
@@ -196,22 +197,26 @@ Classify effects as:
 - `destructive_or_irreversible`;
 - `unknown`.
 
-Unknown effects are treated as non-idempotent and denied unless an explicit host-reviewed policy defines their handling.
+Unknown effects are treated as non-idempotent and denied unless an explicit host-reviewed policy defines their handling. In particular, every `navigate` action is classified as `unknown` / potentially effectful by default: HTTP GET semantics alone do not prove that a route is side-effect-free. Reclassification requires an exact host-reviewed route policy and remains bound to the approval and precondition.
 
 ## 9. Lifecycle, cancellation and reconciliation
 
-Suggested session/action states:
+Suggested session states:
 
-`created → observing → proposal_pending → approval_pending → dispatch_authorized → action_running → action_returned → postcondition_pending → succeeded`
+`created → active → draining → session_quiescent → closed`
 
-Alternative states:
+Each action has a separate per-action lifecycle:
+
+`proposed → approval_pending → dispatch_authorized → action_running → action_returned → postcondition_pending → succeeded`
+
+Per-action terminal or exception outcomes:
 - `rejected`: policy/approval/precondition denied before dispatch;
-- `cancel_requested`: coordinator has requested cancellation;
-- `draining`: driver is stopping admission and waiting for in-flight calls;
-- `session_quiescent`: no local driver/browser action remains in flight;
-- `reconcile_required`: dispatch outcome or external effect is uncertain;
 - `failed_known`: known failure with no unresolved side effect;
-- `cancelled_verified`: cancellation and absence of forbidden side effect are independently established.
+- `cancel_requested`: coordinator has requested cancellation; this is nonterminal;
+- `cancelled_verified`: cancellation and absence of forbidden side effect are independently established;
+- `reconcile_required`: dispatch outcome or external effect is uncertain.
+
+Session and action states are separate dimensions. A quiescent browser session does not automatically make every action terminal, and a session can be locally quiescent while an external effect remains `reconcile_required`.
 
 These states are not interchangeable. In particular:
 - cancellation request is not cancellation completion;
@@ -227,7 +232,7 @@ On cancellation, close the dispatch gate first, stop admitting new actions, sign
 Every operation returns a correlated result:
 - task/attempt/fencing/session/action IDs;
 - operation and backend/driver versions;
-- status: `ok`, `rejected`, `stale`, `cancelled`, `failed_known`, `unknown`;
+- status: `ok`, `rejected`, `stale`, `cancel_requested`, `cancelled_verified`, `failed_known`, `reconcile_required`, `unknown`;
 - start/end timestamps and duration;
 - observation sequence before/after;
 - bounded result payload or receipt;
@@ -254,8 +259,11 @@ The adapter reports observations; it does not authoritatively declare business s
 A verifier must check the intended postcondition through the strongest available independent source:
 1. application API/database or authoritative service receipt;
 2. application-owned test interface or state endpoint;
-3. fresh DOM/page state for local-only reversible PoC;
-4. screenshot only as supplementary evidence.
+3. a separate fixture-service state endpoint or test interface;
+4. fresh DOM/page state only as a weaker local observation when no independent endpoint exists; it MUST NOT certify server-side or external effects;
+5. screenshot only as supplementary evidence.
+
+The verifier MUST be a separate component and decision path from the model and UI adapter. It must not treat an adapter's self-reported `ok` result as proof of the postcondition.
 
 The verifier binds expected state to task/attempt and checks that the result was produced after the action. It must distinguish unchanged state, partial effect, delayed effect, duplicate effect and conflicting state. Only the coordinator/ledger may commit task success.
 
@@ -280,6 +288,7 @@ The verifier binds expected state to task/attempt and checks that the result was
 - target replaced after approval is rejected;
 - focus change cannot redirect typing;
 - approval nonce replay, expiry, altered arguments and wrong tab are rejected;
+- concurrent duplicate dispatches cannot both consume one approval nonce;
 - no coordinate fallback after semantic ref failure.
 
 ### Navigation and network
@@ -287,7 +296,9 @@ The verifier binds expected state to task/attempt and checks that the result was
 - redirect and popup to denied origin rejected;
 - loopback/private/link-local/metadata egress blocked;
 - service-worker route bypass is contained by external network policy;
-- unbounded page script/resource requests cannot escape the network sandbox.
+- DNS rebinding and a hostname resolving to a prohibited address are rejected at connection time;
+- unbounded page script/resource requests cannot escape the network sandbox;
+- an HTTP GET navigation with a potentially state-changing route is treated as unknown/effectful unless explicitly classified by host policy.
 
 ### Effects, cancellation and recovery
 - stop before dispatch produces no action;
@@ -296,7 +307,9 @@ The verifier binds expected state to task/attempt and checks that the result was
 - stale worker/attempt cannot mutate session after fencing changes;
 - driver crash and browser crash preserve uncertainty;
 - external/unknown action is not retried until authoritative terminal evidence;
-- browser quiescence does not falsely imply remote effect terminal.
+- browser quiescence does not falsely imply remote effect terminal;
+- cancel_requested is never reported as cancelled_verified;
+- DOM-only change cannot certify an external server-side effect.
 
 ### Verification and resource bounds
 - click without effect never yields success;
