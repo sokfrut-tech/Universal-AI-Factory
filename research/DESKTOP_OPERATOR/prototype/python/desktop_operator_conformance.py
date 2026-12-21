@@ -42,6 +42,7 @@ def evaluate_trace(
     bound_supervisor_id: str | None = None
     bound_worker_identity: str | None = None
     reservation_released = False
+    task_succeeded = False
 
     for index, event in enumerate(events):
         if not isinstance(event, Mapping):
@@ -113,6 +114,7 @@ def evaluate_trace(
                 bound_supervisor_id = None
                 bound_worker_identity = None
                 reservation_released = False
+                task_succeeded = False
             elif current_attempt is None:
                 current_attempt = attempt
                 current_fencing_token = token
@@ -138,6 +140,12 @@ def evaluate_trace(
                 violations.append("E_STALE_FENCING_TOKEN")
                 # A stale fence must not mutate current-attempt state.
                 continue
+        if task_succeeded and kind != "reservation_released":
+            violations.append("E_EVENT_AFTER_TASK_SUCCESS")
+            continue
+        if reservation_released and kind in {"worker_started", "action_dispatched", "retry_dispatched"}:
+            violations.append("E_ACTION_AFTER_RESERVATION_RELEASE")
+            continue
         if kind == "worker_started":
             supervisor_id = event.get("supervisor_id")
             worker_identity = event.get("worker_identity")
@@ -214,6 +222,9 @@ def evaluate_trace(
                 verifier_passed = False
                 verifier_after_dispatch = dispatched
         elif kind == "reservation_released":
+            if reservation_released:
+                violations.append("E_DUPLICATE_RESERVATION_RELEASE")
+                continue
             if event.get("reservation_id") != current_reservation_id:
                 violations.append("E_RESERVATION_ID_MISMATCH")
             if not quiescent or not side_effect_reconciled:
@@ -223,6 +234,8 @@ def evaluate_trace(
         elif kind == "task_succeeded":
             if not dispatched or not verifier_passed or not verifier_after_dispatch:
                 violations.append("E_SUCCESS_WITHOUT_VERIFIER")
+            else:
+                task_succeeded = True
         elif kind == "capability_expanded_by_observation":
             violations.append("E_OBSERVATION_CHANGED_CAPABILITY")
         elif kind == "ambiguous_target_dispatched":
