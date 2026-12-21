@@ -268,6 +268,19 @@ class TraceConformanceTests(unittest.TestCase):
                          ["E_DUPLICATE_RESERVATION_RELEASE"])
 
 
+    def test_malformed_kind_and_request_id_types_fail_closed(self):
+        self.assertEqual(evaluate_trace([{"kind": []}]), ["E_UNKNOWN_EVENT"])
+        self.assertEqual(evaluate_trace([{"kind": {}}]), ["E_UNKNOWN_EVENT"])
+        admitted = {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1101,
+                    "reservation_id": "res-a1"}
+        base = {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1101,
+                "idempotency_class": "read_only", "target_unique": True,
+                "in_scope": True, "approval_valid": True}
+        for invalid_request_id in ([], {}, 7, True, ""):
+            with self.subTest(request_id=invalid_request_id):
+                event = dict(base, request_id=invalid_request_id)
+                self.assertEqual(evaluate_trace([admitted, event]), ["E_INVALID_REQUEST_ID"])
+
     def test_side_effect_absence_requires_quiescence_first(self):
         trace = [
             {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1004, "reservation_id": "res-a1"},
