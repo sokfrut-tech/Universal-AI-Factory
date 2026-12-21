@@ -628,7 +628,14 @@ class OutboxDispatcher:
         receipt = self.supervisor.ensure_started(intent, crash_at=crash_at_supervisor)
         if crash_after_supervisor_ack:
             raise SimulatedCrash("coordinator crashed after supervisor acknowledgement, before ledger commit")
-        commit_tick = now_tick if completion_tick is None else completion_tick
+        if completion_tick is None:
+            commit_tick = now_tick
+        else:
+            if isinstance(completion_tick, bool) or not isinstance(completion_tick, int):
+                raise ValueError("completion_tick must be an integer")
+            if completion_tick < now_tick:
+                raise ValueError("completion_tick cannot precede the claim tick")
+            commit_tick = completion_tick
         if receipt.status == "started":
             self.ledger.mark_started(launch_id, receipt, lease_id=lease_id, now_tick=commit_tick)
         elif receipt.status == "not_spawned":
