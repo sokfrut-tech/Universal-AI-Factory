@@ -340,6 +340,8 @@ class EffectRecord:
     last_receipt: ProviderReceipt | None = None
     worker_quiescent: bool = False
     worker_resources_held: bool = True
+    provider_dispatch_gate_closed: bool = False
+    dispatch_quiescence_evidence_ref: str | None = None
     effect_guard_held: bool = True
     effect_occurred: bool | None = None
     retry_safe: bool = False
@@ -434,7 +436,10 @@ class EffectCoordinator:
                 # A repeated authoritative query can clear a temporary local
                 # reconcile_required overlay without changing provider revision.
                 record.state = receipt.status
-                if record.worker_quiescent and receipt.status in self.TERMINAL_PROVIDER_STATES:
+                if (
+                    record.worker_quiescent and record.provider_dispatch_gate_closed
+                    and receipt.status in self.TERMINAL_PROVIDER_STATES
+                ):
                     record.effect_guard_held = False
                 return
             raise StaleProviderReceipt("same provider revision was reused with different receipt content")
@@ -446,19 +451,23 @@ class EffectCoordinator:
         record.effect_occurred = receipt.effect_occurred
         record.retry_safe = receipt.retry_safe
         record.state = receipt.status
-        if record.worker_quiescent and receipt.status in self.TERMINAL_PROVIDER_STATES:
+        if (
+            record.worker_quiescent and record.provider_dispatch_gate_closed
+            and receipt.status in self.TERMINAL_PROVIDER_STATES
+        ):
             record.effect_guard_held = False
 
     def submit(self, effect_id: str, provider: FakeAsyncProvider, now_tick: int,
                *, crash_after_accept: bool = False) -> EffectRecord:
         with self.lock:
             record = self.records[effect_id]
-            if record.worker_quiescent:
-                raise UnsafeRetry(
-                    "a quiescent worker cannot submit a new provider operation; query the existing idempotency key"
-                )
-            if record.state in self.TERMINAL_PROVIDER_STATES:
+            if record.provider_dispatch_gate_closed:
+                raise UnsafeRetry("provider dispatch gate is closed; no new outbound request may be sent")
+            if record.provider_state in {"succeeded", "failed_terminal", "cancelled_verified"}:
                 return copy.deepcopy(record)
+            # The worker may already be quiescent while a previously queued
+            # outbox request is still in flight. The outbound dispatcher may
+            # complete that same idempotency-key delivery until its gate closes.
             record.state = "submission_uncertain"
             intent = record.intent
         receipt = provider.submit(intent, now_tick, crash_after_accept=crash_after_accept)
@@ -503,6 +512,28 @@ class EffectCoordinator:
             record = self.records[effect_id]
             record.worker_quiescent = True
             record.worker_resources_held = False
+            if (
+                record.provider_dispatch_gate_closed
+                and record.provider_state in self.TERMINAL_PROVIDER_STATES
+            ):
+                record.effect_guard_held = False
+            return copy.deepcopy(record)
+
+    def confirm_provider_dispatch_quiescent(self, effect_id: str,
+                                            evidence_ref: str) -> EffectRecord:
+        """Close the outbound submission gate after the broker proves no sends are in flight."""
+        if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+            raise ValueError("evidence_ref must be a non-empty string")
+        with self.lock:
+            record = self.records[effect_id]
+            if not record.worker_quiescent:
+                raise UnsafeRetry("provider dispatch gate cannot close before local worker quiescence")
+            if record.provider_dispatch_gate_closed:
+                if record.dispatch_quiescence_evidence_ref != evidence_ref:
+                    raise ProviderConflict("dispatch-gate closure evidence cannot be rebound")
+                return copy.deepcopy(record)
+            record.provider_dispatch_gate_closed = True
+            record.dispatch_quiescence_evidence_ref = evidence_ref
             if record.provider_state in self.TERMINAL_PROVIDER_STATES:
                 record.effect_guard_held = False
             return copy.deepcopy(record)
@@ -512,6 +543,7 @@ class EffectCoordinator:
             record = self.records[effect_id]
             return (
                 record.worker_quiescent
+                and record.provider_dispatch_gate_closed
                 and not record.worker_resources_held
                 and not record.effect_guard_held
                 and record.provider_state in self.RETRYABLE_PROVIDER_STATES
