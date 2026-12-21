@@ -568,3 +568,14 @@ Sources:
 - Push run #971 (`50818317164`), job `156833997216`, and pull_request run #972 (`50818324329`), job `156834024092`, both completed with failure before any steps ran (`steps=null`, no logs). Classification: runner-startup NOT_RUN. They did not execute py_compile or unittest.
 - The current Python test modules have not produced a successful runtime/CI result. The 43/43 independent JavaScript corpus parity is earlier cross-implementation consistency evidence only, not Python execution.
 - No production code, runtime dependency, main-branch change, DB migration or other PR changed.
+
+
+## Current 49-test callback validation checkpoint — 2026-12-21
+
+- Verified branch/PR head before this journal update: `7c668e895a71e657ff9978e5b83d33f0eab3bd05`. PR #63 remains Draft/Open/unmerged; branch comparison against main `301eb46c6b4f6e6c542847eff4283723727cddcb`: 217 ahead, 0 behind, 18 changed files.
+- Current test source inventory: 25 trace-conformance methods, 20 SQLite durable-store methods, 49 Fake Supervisor/Outbox methods. Deterministic corpus: 43 cases with 43 unique IDs. Earlier independent JavaScript parity was 43/43; it is not Python execution.
+- New callback-envelope negative tests ensure bool/non-integer tick, wrong callback type, forged/non-canonical request ID, mismatched launch ID/intent and missing lease ID are rejected before supervisor completion/process side effect.
+- Terminal Stop after reservation release is idempotent and does not invoke supervisor or rewrite terminal state.
+- Workflow source includes py_compile of the outbox implementation/test and unittest discovery across the research prototype directory.
+- Latest exact-head Actions runs #975 (`50818515862`, push) and #976 (`50818529079`, pull_request) were queued at inspection. No result or Python execution is yet claimed. Previous runs #971/#972 completed before steps (`steps=null`), classified NOT_RUN.
+- No production code, runtime dependency, main-branch change, DB migration or other PR changed.
