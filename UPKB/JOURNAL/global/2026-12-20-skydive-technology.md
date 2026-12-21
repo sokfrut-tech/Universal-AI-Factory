@@ -613,3 +613,16 @@ Sources:
 - Tightened lease commit/clear validation: stored lease ID must be a non-empty string matching the supplied token, and the current owner must also be a non-empty string. Missing/empty/non-string owners fail closed even when a lease ID matches.
 - Expanded the lease-owner regression across null, empty, whitespace and non-string owner values; added a separate invalid-claim-owner regression. The outbox simulator test source now contains 56 methods.
 - These are source-level regressions only. The latest actual Actions attempts continue to fail before workflow steps; no Python test verdict is inferred.
+
+
+## Current 56-test lease validation checkpoint — 2026-12-21
+
+- Confirmed source branch/PR HEAD before this journal update: `4e3051064c38f145718a8ae0a00e0ac120d0034c`; PR #63 remains Draft/Open/unmerged. Base `main` is `301eb46c6b4f6e6c542847eff4283723727cddcb`; branch comparison is 235 ahead, 0 behind, 18 changed files.
+- Current test source inventory: 25 trace-conformance methods; 20 SQLite durable-store methods; 56 Fake Supervisor/Outbox methods; 43 unique deterministic trace cases.
+- `OutboxLedger.claim` now requires a non-empty string launch ID and owner, with valid integer tick and positive integer lease duration. Lease commit/clear requires the exact non-empty token plus a current non-empty string owner.
+- Expanded regressions cover missing/empty/whitespace/non-string stored lease owners and invalid claim owner values. Invalid input leaves the outbox state unmodified.
+- Callback validation before supervisor invocation covers PendingDelivery type, nested LaunchIntent type, launch ID, canonical request ID, exact current immutable intent, lease token and logical tick.
+- Workflow source explicitly compiles the outbox simulator/tests and unittest discovery includes the Desktop Operator prototype suite.
+- Latest exact-head Actions runs #1004 (`50819428294`), job `156837799782`, and #1005 (`50819433458`), job `156837817152`, both completed with failure before any steps ran (`steps=null`, no logs). They are runner-startup NOT_RUN, not source-test failures or passes.
+- No successful Python execution of the current trace/SQLite/outbox suite is claimed. Independent JavaScript corpus parity 43/43 is not Python execution.
+- No production code, runtime dependency, main-branch change, DB migration or other PR changed.
