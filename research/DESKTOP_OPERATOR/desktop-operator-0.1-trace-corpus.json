@@ -224,7 +224,7 @@
           "fencing_token": 101,
           "reservation_id": "res-a1",
           "event_id": "DO-007-EV-021",
-          "sequence": 21
+          "sequence": 1
         },
         {
           "kind": "action_dispatched",
@@ -235,7 +235,7 @@
           "approval_valid": true,
           "fencing_token": 101,
           "event_id": "DO-007-EV-022",
-          "sequence": 22
+          "sequence": 2
         },
         {
           "kind": "worker_started",
@@ -244,7 +244,7 @@
           "supervisor_id": "supervisor-test",
           "worker_identity": "worker-DO-007",
           "event_id": "DO-007-EV-024",
-          "sequence": 24
+          "sequence": 3
         },
         {
           "kind": "adapter_quiescent",
@@ -255,7 +255,7 @@
           "evidence_ref": "supervisor-evidence://DO-007",
           "worker_identity": "worker-DO-007",
           "event_id": "DO-007-EV-025",
-          "sequence": 25
+          "sequence": 4
         },
         {
           "kind": "verifier_side_effect_absent",
@@ -264,14 +264,14 @@
           "verifier_id": "verifier-test",
           "evidence_ref": "evidence://DO-007/verifier_side_effect_absent",
           "event_id": "DO-007-EV-023",
-          "sequence": 23
+          "sequence": 5
         },
         {
           "kind": "retry_dispatched",
           "attempt_id": "a1",
           "fencing_token": 101,
           "event_id": "DO-007-EV-026",
-          "sequence": 26
+          "sequence": 6
         }
       ],
       "expected_violations": []
