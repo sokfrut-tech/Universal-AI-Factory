@@ -139,3 +139,35 @@ Do not implement process launching inside the current SQLite journal prototype y
 Then prototype the outbox state machine with fake supervisor, followed by one real platform-specific supervisor integration. Keep SQLite as a local single-host experiment only. Multi-host operation needs a separate coordination/consensus design.
 
 This proposal does not claim exactly-once process creation, exactly-once external side effects, or a real Skydive API.
+
+
+## 11. Deterministic outbox/supervisor lifecycle simulator
+
+A standard-library-only research simulator now lives at `prototype/python/desktop_operator_outbox_simulator.py`. It composes four explicit components:
+
+- `OutboxLedger`: immutable launch-intent records, delivery leases, coordinator snapshots, reservation state and external-effect reconciliation.
+- `FakeSupervisor`: launch-ID registry, supervisor epochs, spawn-gate closure and idempotent start/stop/lookup.
+- `ProcessCatalog`: a fake OS-visible launch marker with stable active/stopped entries and spawn counts.
+- `OutboxDispatcher`: at-least-once delivery with repeated dispatch using the same launch ID and envelope digest.
+
+The simulator injects coordinator/supervisor crash points at: accepted-before-spawn; process-created-before-supervisor-registry-commit; supervisor-registry-commit-before-acknowledgement; and supervisor-acknowledgement-before-coordinator-ledger-commit.
+
+### Registry-loss recovery hardening
+
+A review found that `request_stop()` previously returned `worker_not_spawned` immediately when the supervisor registry had no record. That was unsafe: the OS-visible catalog could still contain a live worker created before the registry record was lost.
+
+The corrected behavior reconstructs a closed launch record, then consults the exact immutable launch marker:
+- catalog says running → adopt the exact worker identity, stop it, and require the stopped/quiescent result;
+- catalog says stopped → adopt the exact worker identity and report quiescent;
+- catalog says unknown/unavailable → retain `reconcile_required`; never claim no-spawn;
+- catalog says absent → report `worker_not_spawned` only because this simulator's catalog retains stable launch markers/tombstones. A real adapter cannot infer not-started from process enumeration alone.
+
+### Receipt binding
+
+Supervisor receipts now carry the exact launch `binding_key` (task ID, attempt ID, fencing token, reservation ID, capability digest and envelope digest). The coordinator rejects a receipt unless launch ID, envelope digest and binding key all match the immutable outbox intent. Production still requires authenticated supervisor origin, integrity protection and anti-replay/epoch validation; the fake receipt is not a cryptographic attestation.
+
+### Test scope and limitations
+
+The current fake-supervisor/outbox test module contains 28 test methods, including registry-loss recovery, unknown-catalog fail-closed behavior, full receipt binding, launch/stop races, supervisor epoch changes and crash recovery.
+
+These are deterministic in-process tests for the state model. The `ProcessCatalog` is not an operating-system API, and the simulator does not prove real cgroup/Job Object/XPC/Android process containment, kernel behavior, power-loss durability, or a distributed multi-host lease protocol. The new Python test module has not yet been executed by a successful GitHub Actions runner in this checkpoint.
