@@ -368,6 +368,20 @@ class OutboxSimulatorTests(unittest.TestCase):
         with self.assertRaises(StaleLaunch):
             self.ledger.release_reservation("launch-1", "wrong-reservation")
 
+    def test_stale_supervisor_epoch_receipt_cannot_mutate_newer_outbox_state(self):
+        started = self.supervisor.ensure_started(self.intent)
+        self.ledger.mark_started("launch-1", started)
+        old_epoch = self.supervisor.epoch
+        newer = self.supervisor.restart()
+        stopped = newer.request_stop(self.intent)
+        self.ledger.mark_quiescent("launch-1", stopped)
+        forged_old = SupervisorReceipt(
+            "launch-1", self.intent.envelope_digest, self.intent.binding_key, "started",
+            old_epoch, started.worker_identity, False, True, False,
+        )
+        with self.assertRaises(StaleSupervisor):
+            self.ledger.mark_started("launch-1", forged_old)
+
     def test_invalid_quiescence_receipt_cannot_close_worker_boundary(self):
         self.assertEqual(self.dispatcher.deliver("launch-1", "dispatcher-A", 0), "worker_started")
         bad = SupervisorReceipt(
