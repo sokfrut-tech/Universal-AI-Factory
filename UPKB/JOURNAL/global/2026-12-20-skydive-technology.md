@@ -303,3 +303,10 @@ Sources:
 - The trace checker now rejects premature side-effect evidence as `E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE`. Updated DO-007, DO-019 and DO-023 and added DO-041. Existing valid checks now follow quiescence.
 - The current durable-store test file contains 20 test methods; the new ordering regression has not yet been executed in a Python runtime. The previous locally reported 19-test suite is historical evidence only.
 - Residual limitation: remote/asynchronous providers may complete an already accepted operation after a local worker exits. Production reconciliation must query the authoritative provider by a stable operation/idempotency ID; worker quiescence alone cannot prove remote non-completion.
+
+
+## Latest Actions runner observation — 2026-12-21
+
+- UPKB validation run 50812058581 (run #794), for branch head `887ff9cb9814170f3f5ac096602ef5156e556a58`, completed with failure before any steps ran.
+- Job 156812427266 returned `steps=null` and no job log URL. This is infrastructure NOT_RUN; no Python source-level result is available.
+- Current branch checkpoint: 41 deterministic corpus cases; independent JavaScript parity 41/41. Latest Python trace/store tests remain unverified.
