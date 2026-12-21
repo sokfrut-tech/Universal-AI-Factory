@@ -936,3 +936,16 @@ Sources:
   - https://github.com/orgs/community/discussions/215971
   - https://github.com/orgs/community/discussions/214304
 - No account setting, payment method, workflow, runtime or test code was changed. No additional CI rerun was triggered.
+
+
+## Check-run annotation and repository owner-scope diagnostic — 2026-12-21
+
+- GitHub repository metadata confirms `sokfrut-tech/Universal-AI-Factory` is private and its owner is a personal user account (`sokfrut-tech`, owner type `User`), not an organization. Billing diagnostics should therefore be opened from the owner account's personal billing page: https://github.com/settings/billing.
+- Commit `d072011200c2daeb7d752c5d9843e38426a038ca` has two failed Check Runs (push job `156902858451`, PR job `156902903009`); each reports `output.annotations_count=1` and an annotations URL. The later code/doc head `5491888e444f93a4973e6f6b2ad6730dfdbf9595` likewise has one annotation each for push job `156904870240` and PR job `156904910987`.
+- The GitHub connector can read commit check-run metadata and exact `details_url`, but its approved endpoint allowlist rejects the Check Run annotations endpoint. The workflow job logs endpoint returns HTTP 404 `BlobNotFound` for these no-runner jobs. Therefore annotation text remains **NOT_READ**; do not infer its content from the count alone.
+- Exact job pages for manual annotation inspection:
+  - https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50838726645/job/156904870240
+  - https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50838737958/job/156904910987
+- A Dec 19 GitHub Community reply on Discussion #215971 recommends inspecting failed-run annotations first, then checking billing budgets/payment. It suggests a minimal public-repository echo workflow as a diagnostic: standard hosted runners on public repositories are free, so public success paired with private failure would strengthen (but not absolutely prove) a billing restriction hypothesis. This is community advice, not a GitHub-confirmed fix. No public repository or workflow was created because that would expose a new public artifact and was not authorized.
+- Account-owner diagnostic path is confirmed as personal account scope. Inspect account-wide included compute / billing-cycle reset, payment method, Actions product budget, any applicable repository/product budget and the hard-stop option. Current GitHub docs also say any applicable exhausted hard-stop budget blocks metered usage; personal user-level budgets always enforce a hard stop.
+- No account setting, payment method, existing workflow, runtime or test code was changed. No rerun or public diagnostic was initiated.
