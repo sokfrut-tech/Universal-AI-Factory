@@ -353,3 +353,14 @@ Sources:
 - Added section 13 to the Desktop Operator contract and section 20 to its conformance harness. No native supervisor implementation, process launch, production integration or new runtime dependency was added.
 - Sources reviewed 2026-12-21: Linux kernel cgroup v2 and man-pages pidfd/clone3; freedesktop systemd.kill/scope; Microsoft Job Objects, AssignProcessToJobObject, CREATE_SUSPENDED, job accounting and completion-port notifications; Apple XPC/background process documentation; Android process lifecycle, Process.killProcess and WorkManager docs.
 - Decision: first viable native profiles are Linux cgroup v2/systemd and Windows Job Objects. macOS remains helper-registry based unless stronger platform proof is demonstrated; Android remains a separate sandbox-limited profile. Reservation release must require local OS quiescence plus independent external-side-effect reconciliation.
+
+
+## Native OS supervisor profile and 43-case verification — 2026-12-21
+
+- Added `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`: official documentation comparison for Linux cgroup v2/pidfd/systemd, Windows Job Objects, macOS XPC/launchd and Android app sandbox/WorkManager.
+- Platform conclusions: Linux cgroup v2 with `cgroup.kill` plus `cgroup.events populated=0` is the strongest Linux subtree proof; pidfd only tracks one process. Windows Job Objects need breakaway disabled and suspended-create → assign → resume; `TerminateJobObject` is only a termination request, with active-process-zero evidence required. macOS uses launchd/XPC-managed helpers and a strict child registry; public docs reviewed do not establish a general recursive process-tree handle. Android remains app-sandbox-scoped; WorkManager is a persistent scheduler, not a process-tree containment API.
+- Added section 13 to the Desktop Operator contract and section 20 to the conformance harness. No native supervisor or process-launch implementation was added.
+- Current corpus has 43 unique cases (DO-001–DO-043). An independent JavaScript evaluator matched all 43/43 expected violation lists, including malformed-input cases DO-042 and DO-043. This is cross-implementation parity only.
+- Current branch Python test files: 25 trace-conformance methods and 20 durable-store methods. Local durable-store mirror evidence is 20 tests plus five repeat runs; trace-conformance Python runtime remains unverified.
+- Latest observed Actions run #815 (`50813194953`) ended before any steps ran. Job `156816363135` returned `steps=null`, `logs_url=null`. Treat as runner-startup NOT_RUN, not a source-level failure or pass.
+- Decision unchanged: native supervisor support stays research-only; no main/production changes and no PR merge until real platform tests and executed Python validation exist.
