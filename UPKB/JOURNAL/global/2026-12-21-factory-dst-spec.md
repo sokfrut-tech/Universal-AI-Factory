@@ -55,3 +55,13 @@ No production executor, main, SQL Core PR #60, World Intelligence PR #61, Task L
 - `launch_key` is per worker attempt and remains stable only while recovering that same attempt. Its supervisor tombstone/terminal record must outlive the full recovery/replay horizon; missing history means `UNKNOWN`, never `NEVER_SEEN`.
 - External-effect idempotency key is per logical side effect and must remain stable across retries/attempts of that same effect. It must not be derived from `attempt_id` or `launch_key`.
 - A launch request digest must bind the worker payload, capability/implementation version and relevant effect/resource contract. Reusing the same launch key with a different digest is a conflict.
+
+
+## UPKB validation attempts after index updates — 2026-12-21
+
+The following push-triggered UPKB validation runs were observed on the research branch:
+- [50811598185](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50811598185) for index commit `690970d8d9209d960fbca48d7436998d00e30e7b`
+- [50811808839](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50811808839) for index commit `df890c059007b81c20b68b3d26e5686829dc815d`
+- [50811832444](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/50811832444) for current HEAD `9405da36d7b69f636f216e37175bb8b56cd246a9`
+
+All three runs ended with failure, but their sole `validate` job has `steps=null`; fetching each job log returns `BlobNotFound`. Therefore the failure cannot be attributed to index/schema/content checks. Both updated index files were successfully parsed as JSON and the expected records were read back, but full UPKB schema validation remains unverified. No retry was initiated because the available evidence points to missing job records/logs rather than a source-level diagnostic.
