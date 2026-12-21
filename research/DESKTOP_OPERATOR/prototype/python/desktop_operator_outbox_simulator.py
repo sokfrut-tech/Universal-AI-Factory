@@ -405,6 +405,12 @@ class OutboxLedger:
                 if existing.intent != intent:
                     raise LaunchConflict("launch ID reused with a changed immutable intent")
                 return copy.deepcopy(existing)
+            if any(entry.intent.reservation_id == intent.reservation_id
+                   for entry in self.entries.values()):
+                raise LaunchConflict("reservation ID is already bound to another launch")
+            if any((entry.intent.task_id, entry.intent.attempt_id) ==
+                   (intent.task_id, intent.attempt_id) for entry in self.entries.values()):
+                raise LaunchConflict("task/attempt pair is already bound to another launch")
             previous = [entry for entry in self.entries.values()
                         if entry.intent.task_id == intent.task_id]
             if previous:
