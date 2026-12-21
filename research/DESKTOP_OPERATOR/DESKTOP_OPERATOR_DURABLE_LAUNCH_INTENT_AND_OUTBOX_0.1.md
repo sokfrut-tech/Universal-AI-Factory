@@ -225,3 +225,10 @@ The test module now contains 44 methods. These checks exercise snapshot-backed f
 Once the outbox reservation has been released, the launch is terminal. A repeated coordinator Stop returns the existing `released` state without invoking the supervisor or rewriting the terminal outbox record. This prevents a cleanup retry from attempting to move an already released attempt back to `worker_not_spawned` or `quiescent`.
 
 The regression test verifies that the state and reservation remain released and that no additional worker spawn occurs. The outbox simulator now contains 46 test methods.
+
+
+## 14. Terminal Stop idempotency
+
+Once the outbox reservation is released, the launch is terminal. A subsequent coordinator `request_stop` returns the existing `released` state without invoking the supervisor or trying to rewrite the terminal record as `worker_not_spawned` or `quiescent`.
+
+The simulator test suite contains 46 methods. This includes an explicit repeated-Stop regression after successful no-spawn reconciliation, side-effect-absence confirmation and reservation release.
