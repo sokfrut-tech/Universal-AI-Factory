@@ -369,6 +369,6 @@ Sources:
 ## Actions status after native supervisor documentation — 2026-12-21
 
 - UPKB validation run #815 (`50813194953`) for the 43-case trace/doc checkpoint failed before any step executed; job `156816363135` returned `steps=null` and no log URL. Classify as runner-startup NOT_RUN.
-- Run #818 (`50813371565`) was queued for the subsequent documentation-updated branch head at the latest lookup; its job `156816975834` was also still queued with no steps. No source-level result yet.
+- Run #818 (`50813371565`) completed with failure before any steps ran. Job `156816975834` returned `steps=null` and `logs_url=null`; classify as runner-startup NOT_RUN, not a source-level failure or pass.
 - Current code counts confirmed from branch blobs: 25 trace-conformance test methods, 20 durable-store test methods. Trace corpus: 43 unique cases; independent JavaScript parity 43/43.
 - Current GitHub CI still has no executed trace-checker Python test result. Local durable-store mirror result remains as reported above, not GitHub CI.
