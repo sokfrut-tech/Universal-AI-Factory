@@ -742,6 +742,8 @@ class OutboxLedger:
 
     @staticmethod
     def _validate_receipt(entry: OutboxEntry, receipt: SupervisorReceipt) -> None:
+        if not isinstance(receipt, SupervisorReceipt):
+            raise TypeError("receipt must be a SupervisorReceipt")
         if (
             receipt.launch_id != entry.intent.launch_id
             or receipt.envelope_digest != entry.intent.envelope_digest
@@ -787,6 +789,12 @@ class OutboxDispatcher:
             raise ValueError("now_tick must be an integer")
         if not isinstance(pending, PendingDelivery):
             raise TypeError("pending must be a PendingDelivery")
+        if not isinstance(pending.intent, LaunchIntent):
+            raise TypeError("pending.intent must be a LaunchIntent")
+        if not isinstance(pending.launch_id, str) or not pending.launch_id.strip():
+            raise ValueError("pending.launch_id must be a non-empty string")
+        if not isinstance(pending.request_id, str) or not pending.request_id.strip():
+            raise ValueError("pending.request_id must be a non-empty string")
         if pending.launch_id != pending.intent.launch_id:
             raise LaunchConflict("pending delivery launch ID does not match immutable intent")
         if pending.request_id != f"{pending.launch_id}:start:v1":
