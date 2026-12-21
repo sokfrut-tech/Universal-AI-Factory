@@ -240,7 +240,7 @@ The simulator test suite contains 46 methods. This includes an explicit repeated
 
 A malformed/rebound callback therefore cannot create/adopt a process or mutate supervisor state. After the supervisor callback is invoked, the ledger still checks exact lease ID and expiry at commit time. This is deliberately separate: an already accepted supervisor start may finish after lease expiry, but its stale dispatcher cannot commit coordinator state.
 
-Added three negative tests for bool tick, forged request ID and intent rebinding. Current outbox test module contains 49 methods; none of these new methods has a verified Python/CI pass yet.
+Added three negative tests for bool tick, forged request ID and intent rebinding. Current outbox test module contains 56 methods; none of these new methods has a verified Python/CI pass yet.
 
 
 ## 16. Supervisor callback and lease-owner integrity
@@ -249,3 +249,11 @@ Added three negative tests for bool tick, forged request ID and intent rebinding
 - The outbox lease validator now rejects a matching lease ID if the corresponding current lease owner is missing. Both owner and exact lease token must still be present at commit/clear time.
 - Added regressions for malformed request IDs (`""`, whitespace, null, integer, boolean) and for a current-looking lease ID with a missing owner.
 - These checks fail before any process-catalog spawn in their negative paths. The current outbox simulator test source contains 53 methods; no successful Python runtime pass is claimed.
+
+
+## 17. Runtime validation for claim owner and stored lease owner
+
+- `OutboxLedger.claim` now validates `launch_id` and `owner` as non-empty strings, and validates logical tick and lease duration before touching state.
+- Commit/clear validation requires both a non-empty stored lease ID and a non-empty string lease owner. A matching lease token alone is insufficient if owner state is missing, empty or malformed.
+- Regression tests cover invalid owner values (null, empty/whitespace and non-string), and corrupted stored owner values (null, empty/whitespace and non-string). Invalid claims leave the outbox pending and do not create a lease; invalid stored owners cannot commit `worker_started`.
+- Current outbox test module contains 56 methods. This remains source coverage only, not a Python runtime pass.
