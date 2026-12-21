@@ -182,3 +182,12 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - Supervisor API concept: ensure_started / lookup / cancel / wait_quiescent / inspect_launch. The supervisor must deduplicate by launch_id + immutable envelope digest and support process lookup/adoption after restart.
 - Identified the unresolved supervisor crash window between OS process creation and durable supervisor-registry write. If no stable OS-visible launch marker or authoritative query exists, state remains reconcile_required; never issue a speculative second spawn.
 - The proposal deliberately does not claim exactly-once OS process creation or exactly-once external side effects. Implementation is deferred until platform identity, supervisor epochs, process containment and launch deduplication are specified.
+
+
+## 17. Side-effect reconciliation must follow quiescence
+
+- A verifier's `side_effect_absent` or `side_effect_present` event is valid only after the trusted supervisor has confirmed quiescence of the exact bound worker.
+- A negative check made while the worker is still active is a stale snapshot: the worker could perform the side effect after the check.
+- Such evidence is rejected as `E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE` and cannot authorize retry or reservation release.
+- An absent-side-effect check is still only as authoritative as its verifier/source. For asynchronous external systems, the verifier must reconcile the provider operation by stable operation/idempotency ID after worker quiescence; local process termination alone does not prove the remote side effect cannot complete later.
+- Updated DO-007 to verify absence after quiescence; DO-019 and DO-023 now explicitly reject early evidence; added DO-041 and a focused unit test.
