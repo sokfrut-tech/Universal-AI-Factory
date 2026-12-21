@@ -125,6 +125,7 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
     def test_remote_success_after_worker_exit_is_terminal_and_blocks_retry(self):
         self.coordinator.submit("effect-1", self.provider, 0)
         self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://success")
         success = self.provider.settle_success(self.intent)
         state = self.coordinator.apply_receipt("effect-1", success)
         self.assertEqual(state.state, "succeeded")
@@ -146,6 +147,7 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.coordinator.submit("effect-1", self.provider, 0)
         self.coordinator.request_cancel("effect-1", self.provider)
         self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://cancel")
         cancelled = self.provider.settle_cancelled(self.intent)
         state = self.coordinator.apply_receipt("effect-1", cancelled)
         self.assertEqual(state.state, "cancelled_verified")
@@ -193,6 +195,10 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.assertTrue(state.effect_guard_held)
         self.assertFalse(self.coordinator.retry_permitted("effect-1"))
         self.coordinator.mark_worker_quiescent("effect-1")
+        still_guarded = self.coordinator.get("effect-1")
+        self.assertTrue(still_guarded.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://failed-no-effect")
         self.assertFalse(self.coordinator.get("effect-1").effect_guard_held)
         self.assertTrue(self.coordinator.retry_permitted("effect-1"))
 
@@ -203,6 +209,7 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         )
         self.coordinator.apply_receipt("effect-1", failed)
         self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://failed-with-effect")
         state = self.coordinator.get("effect-1")
         self.assertTrue(state.effect_occurred)
         self.assertFalse(state.effect_guard_held)
@@ -222,6 +229,8 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.assertTrue(state.effect_guard_held)
         self.assertFalse(self.coordinator.retry_permitted("effect-1"))
         self.coordinator.mark_worker_quiescent("effect-1")
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://not-submitted")
         self.assertTrue(self.coordinator.retry_permitted("effect-1"))
 
     def test_weakly_consistent_absence_never_becomes_not_submitted(self):
@@ -333,11 +342,19 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         with self.assertRaises(ProviderConflict):
             self.provider.submit(altered, 1)
 
-    def test_new_provider_submission_is_blocked_after_worker_quiescence(self):
-        self.coordinator.submit("effect-1", self.provider, 0)
+    def test_queued_provider_submission_can_finish_after_worker_stop_until_dispatch_gate_closes(self):
+        first = self.coordinator.submit("effect-1", self.provider, 0)
         self.coordinator.mark_worker_quiescent("effect-1")
+        # A previously queued outbound request may still be delivered after
+        # the worker exits. The stable idempotency key ensures no duplicate.
+        second = self.coordinator.submit("effect-1", self.provider, 1)
+        self.assertEqual(first.operation_id, second.operation_id)
+        self.assertEqual(len(self.provider.operations), 1)
+        self.assertTrue(second.worker_quiescent)
+        self.assertTrue(second.effect_guard_held)
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://queued")
         with self.assertRaises(UnsafeRetry):
-            self.coordinator.submit("effect-1", self.provider, 1)
+            self.coordinator.submit("effect-1", self.provider, 2)
         self.assertEqual(len(self.provider.operations), 1)
 
     def test_retry_admission_requires_new_attempt_fence_effect_and_idempotency_key(self):
@@ -347,6 +364,7 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         )
         self.coordinator.apply_receipt("effect-1", failed)
         self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://retry")
         next_intent = make_intent(
             attempt_id="attempt-2", fencing_token=2,
             effect_id="effect-2", idempotency_key="idem-2",
@@ -371,6 +389,44 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         second = restored.submit(self.intent, 1)
         self.assertEqual(second.operation_id, self.coordinator.get("effect-1").operation_id)
         self.assertEqual(len(restored.operations), 1)
+
+    def test_dispatch_gate_cannot_close_before_worker_quiescence(self):
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.confirm_provider_dispatch_quiescent(
+                "effect-1", "dispatch-drained://too-early"
+            )
+        self.assertFalse(self.coordinator.get("effect-1").provider_dispatch_gate_closed)
+
+    def test_not_submitted_snapshot_does_not_release_guard_while_outbound_request_in_flight(self):
+        not_submitted = self.provider.query(self.intent, 0)
+        self.coordinator.apply_receipt("effect-1", not_submitted)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.assertTrue(self.coordinator.get("effect-1").effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+        # Simulate a request already queued by the broker before the worker exited.
+        accepted = self.provider.submit(self.intent, 1)
+        updated = self.coordinator.apply_receipt("effect-1", accepted)
+        self.assertEqual(updated.provider_state, "accepted")
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://inflight-finished")
+        self.assertTrue(self.coordinator.get("effect-1").effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+        self.coordinator.apply_receipt("effect-1", self.provider.settle_success(self.intent))
+        final = self.coordinator.get("effect-1")
+        self.assertEqual(final.provider_state, "succeeded")
+        self.assertFalse(final.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+    def test_dispatch_gate_evidence_is_required_and_cannot_be_rebound(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        with self.assertRaises(ValueError):
+            self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "")
+        self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://one")
+        with self.assertRaises(ProviderConflict):
+            self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://different")
+        self.assertTrue(self.coordinator.get("effect-1").provider_dispatch_gate_closed)
 
     def test_effect_coordinator_snapshot_restore_preserves_separate_holds(self):
         self.coordinator.submit("effect-1", self.provider, 0)
