@@ -293,3 +293,13 @@ Sources:
 - The OS spawn-before-supervisor-registry-commit interval remains the hardest gap. Without stable OS-visible launch marker or authoritative enumeration, correct behavior is reconcile_required, not a second spawn.
 - Implementation deliberately deferred: first define platform-specific process identity/containment, launch ID deduplication, supervisor epoch/fencing and cancellation/quiescence proofs.
 - No process launch API or outbox table was added to the SQLite prototype yet. No production changes.
+
+
+## Side-effect evidence ordering audit — 2026-12-21
+
+- Review of the durable SQLite coordinator found that a trusted verifier could record `side_effect_outcome=absent` while the worker was still live. The worker could then perform the side effect before it became quiescent, while the stale absent result remained stored and could authorize retry after release.
+- The SQLite store now requires verified quiescence (including supervisor-confirmed no-spawn recovery) before accepting any `absent/present/unknown` side-effect reconciliation. A known result cannot be silently changed to its opposite.
+- Reordered durable-store fixtures so quiescence precedes effect reconciliation; added a regression test that confirms pre-quiescence evidence is rejected and leaves the outcome unknown.
+- The trace checker now rejects premature side-effect evidence as `E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE`. Updated DO-007, DO-019 and DO-023 and added DO-041. Existing valid checks now follow quiescence.
+- The current durable-store test file contains 20 test methods; the new ordering regression has not yet been executed in a Python runtime. The previous locally reported 19-test suite is historical evidence only.
+- Residual limitation: remote/asynchronous providers may complete an already accepted operation after a local worker exits. Production reconciliation must query the authoritative provider by a stable operation/idempotency ID; worker quiescence alone cannot prove remote non-completion.
