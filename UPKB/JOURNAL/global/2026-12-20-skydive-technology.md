@@ -714,3 +714,11 @@ Sources:
 - Latest checked PR #63 head before this journal append: 31a032526f5abe8df98e3b675a753376f4292f04. UPKB validation run #1088 (50823826210), job 156853026736, completed before any workflow step (steps=null, no log URL). Treat as runner-startup NOT_RUN; neither py_compile nor unittest ran.
 - Workflow source includes both effect simulator files in py_compile; unittest discovery covers the Desktop Operator prototype directory.
 - No current Python runtime pass or overall CI PASS claimed. No real provider/network operations or production changes.
+
+
+## Cancellation control plane after dispatch-gate closure — 2026-12-21
+
+- Added a test showing request_cancel remains available after effect-producing submit admission has been closed and dispatches drained.
+- The cancellation command does not reopen submission gate or create a new effect-producing queued/in-flight dispatch.
+- cancel_requested remains unresolved and retains effect_guard_held. Only provider-confirmed cancelled_verified clears the guard, assuming worker quiescence and dispatch-gate conditions are already met.
+- Effect reconciliation test source now contains 42 unique methods. Source count only; no Python runtime PASS.
