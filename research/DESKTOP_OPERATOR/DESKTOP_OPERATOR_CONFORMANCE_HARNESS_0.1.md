@@ -444,3 +444,11 @@ The outbox simulator source currently contains 60 test methods. This is a source
 - Restore requires explicit provider and account trust allowlists (no empty default trust).
 - Provider receipt type, closed status vocabulary and literal authoritative boolean are checked fail-closed.
 - Current effect reconciliation test source contains 40 methods. This is a source count only, not a Python runtime pass.
+
+
+## 38. Effect ID fail-closed validation across APIs
+
+- Public effect-coordinator operations that index records now validate effect_id as a non-empty string before lookup: get, apply_receipt, reconcile, request_cancel, queue/begin/complete dispatch, submit, worker quiescence, dispatch-gate closure and retry checks.
+- Malformed list/object/integer/boolean/empty IDs are rejected with controlled ValueError, not an unhandled TypeError from dict lookup.
+- Added a regression covering receipt, query and cancellation paths and asserting the valid record/provider operation remain unchanged.
+- Current effect reconciliation test source contains 41 methods. Source count only; no Python runtime pass is claimed.
