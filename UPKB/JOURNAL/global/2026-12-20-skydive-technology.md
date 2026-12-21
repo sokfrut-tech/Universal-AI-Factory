@@ -466,3 +466,16 @@ Sources:
 - They did not execute py_compile or Python unittest. Classification is runner-startup NOT_RUN, not source-test failure or pass.
 - Source branch head at the time: `24e8f056ed7081c36fd1503c5450684d97625a8f`. PR #63 remains Draft/Open/unmerged.
 - Lease-fencing code and tests are committed; runtime verification remains pending until a runner executes the workflow.
+
+
+## Asynchronous start-request and delayed-callback hardening — 2026-12-21
+
+- Extended FakeSupervisor with a two-phase API: `begin_start(intent, request_id)` durably records an accepted launch request; `complete_start(intent, request_id)` performs/adopts process creation later.
+- Supervisor receipts now indicate whether any accepted start requests remain pending. A pending request prevents a quiescence/no-pending claim.
+- `request_stop` closes the per-launch spawn gate and marks every accepted pending request cancelled before it inspects/drains the process catalog. A delayed callback after stop cannot spawn; unavailable catalog remains unknown/reconcile_required.
+- Same request ID + same immutable intent is idempotent; distinct request IDs are tracked separately and all are cancelled by stop. Duplicate completion adopts the same worker identity.
+- A supervisor restart rejects callbacks from the old epoch but lets the new epoch complete/adopt the durable pending request.
+- Important distinction: expiry of an outbox dispatcher lease fences that dispatcher's coordinator write, but does not retroactively revoke a launch request already accepted by the supervisor. That callback may finish the one authorized launch; the stale lease cannot commit or clear a replacement lease. Cancellation requires closing the supervisor spawn gate and cancelling pending requests.
+- Added seven async-start regressions plus one begin/stop race regression. The outbox simulator test module now has 42 methods.
+- Current validation run #919 (`50817025972`), job `156829568067`, failed before steps ran (`steps=null`, no logs). This is runner-startup NOT_RUN; no Python tests were executed.
+- Research-only: no real OS process, native supervisor or production database worker was launched.
