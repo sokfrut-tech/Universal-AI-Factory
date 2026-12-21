@@ -428,3 +428,12 @@ Sources:
 - Current test module count is 29 methods. It covers duplicate at-least-once delivery, coordinator/supervisor crash windows, stale supervisor epochs, stop/start race, supervisor-registry loss with and without process-catalog availability, complete receipt binding, side-effect gates and reservation identity.
 - Python execution is not confirmed. Latest recorded Actions #861/#862 ended before steps (steps=null/no logs); no source-level test verdict is inferred from those runs.
 - The simulator's ProcessCatalog is a deterministic model of a durable OS-visible launch marker, not a real OS process API. No native process was started or terminated.
+
+
+## Supervisor receipt binding and epoch fencing — 2026-12-21
+
+- Extended `SupervisorReceipt` to carry the complete immutable launch `binding_key` (task, attempt, fencing token, reservation, capability digest and envelope digest). The outbox ledger rejects receipts whose full binding differs, even when launch ID and envelope digest match.
+- Added monotonic supervisor epoch validation: the ledger stores the newest accepted epoch, including when moving to `reconcile_required`, and rejects receipts from older supervisor incarnations. This prevents a delayed old `started` acknowledgement from overwriting a newer uncertainty state.
+- Added a regression test for stale receipt rejection. Current fake outbox simulator test module contains 30 test methods; other current Python test modules contain 25 trace-conformance and 20 durable-store test methods.
+- Current branch head at checkpoint: `bc192a48c3b3221fe18d4030b3f1cccd04809022`.
+- Latest UPKB validation run #877 (`50815509318`) completed before any workflow step executed. Job `156824339199` returned `steps=null` and no log URL. Treat as infrastructure NOT_RUN, not a Python test failure or CI pass.
