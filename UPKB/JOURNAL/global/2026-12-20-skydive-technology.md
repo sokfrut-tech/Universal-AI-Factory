@@ -1010,3 +1010,12 @@ Sources:
 - Source links:
   - https://github.com/openai/openai-python/blob/main/docs/browser.md
   - https://github.com/openai/openai-python/blob/main/src/openai/lib/browser.py
+
+
+## Actions result after SDK-source journal update — 2026-12-21 16:01 UTC
+
+- Push run #1161 (`50840799198`) and pull_request run #1162 (`50840814675`) targeted journal commit `c58fea2ca060f7f210f6392bc638748deacecb95`.
+- Raw Jobs API for push job `156912125566` and pull_request job `156912177188`: both completed as failure with `runner_id=0`, blank `runner_name`, labels [`ubuntu-latest`] and `steps=[]`.
+- Neither job executed checkout, setup-python, py_compile, or unittest. Validation remains **NOT_RUN**, not source-test failure or pass. This reproduces the no-hosted-runner-assigned signature on both event types.
+- No rerun was initiated; no workflow changes were made. Current root cause remains **UNCONFIRMED** pending account-owner billing/budget inspection and direct annotation review.
+- Current pre-journal head was `c58fea2ca060f7f210f6392bc638748deacecb95`, 323 commits ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remains Draft/Open/unmerged.
