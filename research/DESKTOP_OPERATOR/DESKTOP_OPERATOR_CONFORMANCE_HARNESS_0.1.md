@@ -355,3 +355,11 @@ Before a delayed callback may call the supervisor, reject:
 For each invalid callback, assert the supervisor/process catalog has no side effect and the valid pending delivery remains usable. After supervisor invocation, the coordinator still checks exact lease token and expiry atomically at commit. This separates authorization of the already accepted supervisor request from permission for a dispatcher to commit its result.
 
 The outbox simulator source currently contains 49 test methods. This is a source inventory only; Python runtime execution remains unverified.
+
+
+## 30. Supervisor callback and lease-owner integrity
+
+- `complete_start` must reject empty, whitespace-only and non-string request IDs before mutating registry state or consulting/spawning from the process catalog.
+- A dispatcher-originated ledger write must have both the exact current lease ID and a non-empty current lease owner. Matching a stale token while owner state is missing is still invalid.
+- Negative tests verify malformed request IDs leave registry, pending-request map and process catalog unchanged; missing current lease owner prevents the coordinator state from committing.
+- The Fake Supervisor/Outbox test module contains 53 methods by source inspection. This is not a Python runtime pass.
