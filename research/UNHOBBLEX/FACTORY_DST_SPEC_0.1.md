@@ -161,6 +161,11 @@ The idempotent operation is conceptually `create_or_get(launch_key, request_dige
 
 This launch contract prevents duplicate process creation only if the real supervisor can implement it durably. It does **not** make an external side effect exactly-once. External operations still need capability-level idempotency/deduplication or an explicit uncertain-result reconciliation path.
 
+**Key scopes must not be conflated:**
+- `launch_key` identifies one worker launch for one attempt. Reuse it for recovery of that same attempt; allocate a new launch key for a new attempt. The supervisor's terminal launch record/tombstone must outlive the maximum retry, coordinator-recovery, backup-restore and replay horizon. If a record has expired or been lost, the answer is UNKNOWN, not NEVER_SEEN.
+- An external-effect idempotency key identifies one logical side effect, not one worker process. When the same logical effect is retried in a later attempt, its effect key must remain stable so the provider can deduplicate it. A different logical effect gets a different key. Do not derive the effect key from the attempt number or launch key.
+- The canonical request digest for a launch must cover the worker payload, capability/implementation version, and relevant resource/effect contract. Same launch key with a different digest is a conflict. The canonical encoding itself remains undecided pending FEX JCS/CBOR research.
+
 ## 6. Transaction and persistence boundary
 
 For the research prototype, use one local SQLite database file for operational attempt state, reservations, and dispatch outbox. Do not use the current pair of independent SQLite files as if they were one transaction.
