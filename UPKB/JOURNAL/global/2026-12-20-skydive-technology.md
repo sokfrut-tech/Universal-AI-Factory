@@ -503,3 +503,11 @@ Sources:
 - Workflow source was inspected: py_compile names both desktop_operator_outbox_simulator.py and test_desktop_operator_outbox_simulator.py; unittest discovery runs all test_*.py modules in research/DESKTOP_OPERATOR/prototype/python.
 - Current outbox simulator test module contains 44 methods. Ten async/fencing-focused methods were added above the previous 34-method suite. No successful Python runtime execution is claimed.
 - No production code, runtime dependency, main branch, database schema or other PR changed.
+
+
+## Complete-start / Stop linearization race — 2026-12-21
+
+- Added one more deterministic concurrency test racing the delayed complete_start callback against request_stop.
+- The expected two possible serialized outcomes are explicitly covered: start completion wins, then Stop drains the worker; or Stop wins, cancels the accepted request, and the callback cannot spawn after the gate closes.
+- Both schedules must end with spawn_gate_closed, no accepted pending start requests, process_boundary_empty and no more than one worker ever created for the launch ID.
+- Fake Supervisor + Outbox test module now has 45 methods. This is a source count only; no Python runtime pass is claimed.
