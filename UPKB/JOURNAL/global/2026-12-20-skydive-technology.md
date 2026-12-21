@@ -310,3 +310,13 @@ Sources:
 - UPKB validation run 50812058581 (run #794), for branch head `887ff9cb9814170f3f5ac096602ef5156e556a58`, completed with failure before any steps ran.
 - Job 156812427266 returned `steps=null` and no job log URL. This is infrastructure NOT_RUN; no Python source-level result is available.
 - Current branch checkpoint: 41 deterministic corpus cases; independent JavaScript parity 41/41. Latest Python trace/store tests remain unverified.
+
+
+## Verification update after side-effect ordering fix — 2026-12-21
+
+- Mirrored the latest branch's quiescence-before-side-effect-evidence rule into the local recovery-store test copy. Premature absent/present evidence is rejected before changing the attempt's durable side-effect outcome.
+- The updated local suite passed py_compile and all 20 unittest cases on Python 3.13.5 / SQLite 3.46.1. Five further full runs passed (100 additional case executions).
+- The local copy uses the same current guard and corresponding 20 test scenarios; it was not verified byte-for-byte identical to the latest remote branch blobs. Do not call this a GitHub CI pass.
+- Re-ran an independent JavaScript implementation-equivalent evaluator against the current 41-case trace corpus: 41/41 expected violation lists matched. This is corpus parity only, not a Python trace-checker run.
+- Important safety order: worker quiescence (or trusted no-spawn proof) must precede side-effect reconciliation; only then may a known outcome support reservation release. A remote asynchronous provider still requires authoritative operation-state reconciliation.
+- Latest observed Actions run 50812058581 / job 156812427266 ended with steps=null and no job log URL. Treat as infrastructure NOT_RUN. Python GitHub CI remains unverified.
