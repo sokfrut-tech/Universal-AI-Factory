@@ -66,6 +66,17 @@ class OutboxSimulatorTests(unittest.TestCase):
         with self.assertRaises(LaunchConflict):
             self.supervisor.ensure_started(other)
 
+    def test_same_launch_digest_cannot_rebind_task_attempt_or_reservation(self):
+        self.assertEqual(self.supervisor.ensure_started(self.intent).status, "started")
+        rebound = make_intent(
+            launch_id="launch-1", task_id="other-task", attempt_id="other-attempt",
+            fencing_token=99, reservation_id="other-reservation",
+            envelope_digest=self.intent.envelope_digest,
+        )
+        with self.assertRaises(LaunchConflict):
+            self.supervisor.ensure_started(rebound)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
     def test_coordinator_restart_after_outbox_commit_before_delivery(self):
         restored_ledger = OutboxLedger.restore(self.ledger.snapshot())
         restored_registry = SupervisorRegistry.restore(self.registry.snapshot())
