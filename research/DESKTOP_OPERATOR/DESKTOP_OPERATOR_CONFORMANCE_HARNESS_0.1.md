@@ -354,7 +354,7 @@ Before a delayed callback may call the supervisor, reject:
 
 For each invalid callback, assert the supervisor/process catalog has no side effect and the valid pending delivery remains usable. After supervisor invocation, the coordinator still checks exact lease token and expiry atomically at commit. This separates authorization of the already accepted supervisor request from permission for a dispatcher to commit its result.
 
-The outbox simulator source currently contains 55 test methods. This is a source inventory only; Python runtime execution remains unverified.
+The outbox simulator source currently contains 57 test methods. This is a source inventory only; Python runtime execution remains unverified.
 
 
 ## 30. Supervisor callback and lease-owner integrity
@@ -362,7 +362,7 @@ The outbox simulator source currently contains 55 test methods. This is a source
 - `complete_start` must reject empty, whitespace-only and non-string request IDs before mutating registry state or consulting/spawning from the process catalog.
 - A dispatcher-originated ledger write must have both the exact current lease ID and a non-empty current lease owner. Matching a stale token while owner state is missing is still invalid.
 - Negative tests verify malformed request IDs leave registry, pending-request map and process catalog unchanged; missing current lease owner prevents the coordinator state from committing.
-- The Fake Supervisor/Outbox test module contains 55 methods by source inspection. This is not a Python runtime pass.
+- The Fake Supervisor/Outbox test module contains 57 methods by source inspection. This is not a Python runtime pass.
 
 
 ## 31. Nested callback and lease-owner type integrity
@@ -380,4 +380,13 @@ The outbox simulator source currently contains 55 test methods. This is a source
 - `claim` must reject a missing, empty, whitespace-only or non-string launch ID/owner before changing outbox state. Logical tick and lease duration must be proper integers; bool is not an integer credential.
 - A dispatcher commit/clear requires both the exact lease token and a current non-empty string owner. An ID that matches while the owner field is absent, empty, or malformed is not a valid lease.
 - Negative cases assert no lease is created for invalid claim owner values and no worker-start state is committed for invalid stored owner values.
-- Current Fake Supervisor/Outbox test source contains 56 methods. This is a source inventory only; Python execution is still required.
+- Current Fake Supervisor/Outbox test source contains 57 methods. This is a source inventory only; Python execution is still required.
+
+
+## 32. Partial supervisor record loss and pending-start visibility
+
+- The supervisor registry can have a partial restore where the primary launch record is absent but pending-start metadata survives.
+- lookup must not hardcode no_pending_start_requests=true in this case. It returns unknown, reports pending work accurately, and cannot certify a no-spawn or quiescence receipt.
+- Stop reconstructs the immutable launch record, closes the gate, cancels the surviving pending request and reconciles the process catalog before returning a terminal receipt.
+- Added regression test covers lookup after record loss, Stop cancellation, late callback and zero worker creation.
+- Current outbox simulator source contains 57 methods. Source count only; no Python runtime execution claimed.
