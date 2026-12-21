@@ -371,11 +371,11 @@ class OutboxSimulatorTests(unittest.TestCase):
 
     def test_stale_supervisor_epoch_receipt_cannot_mutate_newer_outbox_state(self):
         started = self.supervisor.ensure_started(self.intent)
-        self.ledger.mark_started("launch-1", started)
+        self.ledger.mark_started("launch-1", started, force=True)
         old_epoch = self.supervisor.epoch
         newer = self.supervisor.restart()
         stopped = newer.request_stop(self.intent)
-        self.ledger.mark_quiescent("launch-1", stopped)
+        self.ledger.mark_quiescent("launch-1", stopped, force=True)
         forged_old = SupervisorReceipt(
             "launch-1", self.intent.envelope_digest, self.intent.binding_key, "started",
             old_epoch, started.worker_identity, False, True, False,
@@ -391,7 +391,7 @@ class OutboxSimulatorTests(unittest.TestCase):
             False, True, True,
         )
         with self.assertRaises(UnsafeRelease):
-            self.ledger.mark_quiescent("launch-1", bad)
+            self.ledger.mark_quiescent("launch-1", bad, force=True)
 
 
 
@@ -449,7 +449,7 @@ class OutboxSimulatorTests(unittest.TestCase):
             "launch-1", self.intent.envelope_digest, self.intent.binding_key, "unknown",
             current_supervisor.epoch, None, True, True, False,
         )
-        self.ledger.mark_reconcile_required("launch-1", current_receipt)
+        self.ledger.mark_reconcile_required("launch-1", current_receipt, force=True)
         stale_started = SupervisorReceipt(
             "launch-1", self.intent.envelope_digest, self.intent.binding_key, "started",
             old_epoch, "worker-from-old-epoch", False, True, False,
