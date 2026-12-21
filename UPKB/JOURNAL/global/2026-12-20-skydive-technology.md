@@ -822,3 +822,13 @@ Sources:
 - Available GitHub connector results expose no steps and no logs, but do not expose a runner ID, account billing usage, payment-method state or active budgets. Root cause remains **UNCONFIRMED**. Billing/runner allocation is a plausible diagnostic lead, not a confirmed cause.
 - Next account-owner check: https://github.com/settings/billing → Budgets and alerts. Inspect Actions product/SKU budgets, Stop usage at budget limit, included compute usage and payment method. No billing settings were changed.
 - No workflow YAML, tests, production code, runtime dependency, database migration or main-branch change was made during this diagnostic. Do not weaken CI or merge PR #63 to bypass the runner issue.
+
+
+## Runner assignment evidence — 2026-12-21
+
+- Inspected the raw GitHub Actions Jobs REST payload for current-head push run #1124 (job `156867360717`): `runner_id=0`, `runner_name=""`, labels `["ubuntu-latest"]`, `steps=[]`, started/completed timestamps within six seconds, and no job log URL. This is direct evidence that a GitHub-hosted runner was not assigned; it is not evidence that the workflow's Python code failed.
+- Compared against successful main run #440 (job `153786197844`): nonzero runner ID `1000022932`, runner name `GitHub Actions 1000022932`, and 11 visible job steps ending in success.
+- The connector's compact job wrapper omitted runner identity; the raw allowed Actions jobs endpoint exposed it. Root cause is still **UNCONFIRMED**. Candidate checks remain account included compute allowance, valid payment method and hard-stop Actions product/SKU budgets; none of those account settings are visible to this integration.
+- The status snapshot continues to show Actions operational with no Dec 21 incident. Account-specific hosted-runner allocation restrictions remain possible.
+- Current verified trace corpus structure: `version=0.1`, `status=research_fixture_only`, `cases=43` (DO-001–DO-043).
+- No test step ran for run #1124; source inventory counts remain non-execution evidence only.
