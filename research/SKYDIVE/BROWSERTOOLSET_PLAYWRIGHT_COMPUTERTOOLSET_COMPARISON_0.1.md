@@ -51,13 +51,27 @@ Structured reads can return visible text and elements with stable-in-session ref
 
 Refs are not durable identities. The driver must revalidate a ref against the current page before acting and invalidate refs/scopes when tab, document, generation or visibility changes. Approval binds the proposed arguments but does not freeze the page or focus during human review.
 
-### 2.2 Playwright
+### 2.2 Playwright and Playwright MCP
 
 Playwright provides the actual browser control surface used by the official BrowserToolset examples. It can implement the driver methods and verify postconditions through the browser's page state.
 
 Playwright is not itself an OpenAI policy gate. If an application exposes arbitrary Playwright or page-evaluate code to a model, the model may gain broad access to page privileges, local session state, and any reachable origin. A Factory adapter should expose a narrow typed driver, not a raw Playwright object.
 
-### 2.3 ComputerToolset
+#
+
+Playwright also publishes an independent **Playwright MCP server**. It is not the OpenAI BrowserToolset and not the Responses API helper. It exposes browser operations to any compatible MCP client using accessibility snapshots and element refs. This is a fourth integration option worth distinguishing:
+- BrowserToolset: OpenAI SDK helper and typed tool contract; application implements the driver.
+- Playwright MCP: standalone MCP server that supplies its own browser tools; the Factory connects to it as an MCP client.
+- Playwright library: lower-level driver used to implement either a custom BrowserToolset driver or a custom application tool surface.
+
+Playwright MCP supports persistent profile mode by default, isolated mode with a fresh profile, and extension mode that can connect to existing Chrome/Edge tabs. For Factory research, do not use extension mode or the user's existing browser profile. Prefer isolated disposable contexts. Playwright's own documentation explicitly says the MCP server is not a security boundary; origin/secrets options guard against model mistakes, not deliberate attacks. The MCP client/host permissions and OS/container isolation remain the real security boundary.
+
+Playwright BrowserContext isolation gives separate cookies and local/session storage for independent sessions. Network routing can enforce request allowlists, but service workers may bypass context routing; block service workers when request interception is part of the security design and enforce network restrictions outside the browser too.
+
+Playwright locators such as getByRole/getByLabel and auto-waiting check uniqueness, visibility, stability, event reception, enabled state and inertness before actions. This can improve resilience over raw coordinates, but it does not replace host authorization, exact target approval or postcondition verification. Avoid force actions that bypass actionability checks.
+
+
+## 2.3 ComputerToolset
 
 The native computer helper accepts ordered actions such as click, double-click, drag, keypress, move, scroll, type, wait and screenshot. It executes permitted driver methods in order and captures a final screenshot. It does not retry driver actions.
 
@@ -78,16 +92,16 @@ However, this is a larger authority surface than a fixed BrowserToolset member l
 
 ## 3. Comparative matrix
 
-| Criterion | BrowserToolset + Playwright | ComputerToolset | Code execution + Playwright |
+| Criterion | BrowserToolset + Playwright | Playwright MCP | ComputerToolset | Code execution + Playwright |
 |---|---|---|---|
-| Observation | Text + structured controls + tab state; optional images | Screenshots | DOM/accessibility/page state and screenshots, as code chooses |
+| Observation | Text + structured controls + tab state; optional images | Accessibility snapshots + element refs | Screenshots | DOM/accessibility/page state and screenshots, as code chooses |
 | Targeting | Driver-issued refs and semantic labels | Screen coordinates | Playwright locators/selectors chosen by code |
-| Model tool surface | Fixed selected members | Fixed computer actions | Usually a code-execution function with broad expressiveness |
+| Model tool surface | Fixed selected members | MCP tool server; server config controls capabilities | Fixed computer actions | Usually a code-execution function with broad expressiveness |
 | Layout sensitivity | Lower for semantic refs; still requires freshness checks | High | Lower with robust locators; still subject to DOM changes |
 | Non-DOM UI | No | Yes, if inside controlled desktop | No, unless combined with desktop control |
 | Approval | Per method and URL policy | Pending safety checks and optional per-action callback | Application must authorize code/tool invocation and constrain runtime |
 | Verification | Page state and application postconditions | Screenshot plus independent verifier | Page state, file/API checks |
-| Main risks | Prompt injection, stale refs, excessive page data, unsafe driver exposure | Coordinate drift, focus errors, screenshot data exposure | Arbitrary code, sandbox escape surface, broad network/session privileges |
+| Main risks | Prompt injection, stale refs, excessive page data, unsafe driver exposure | MCP server is not a security boundary; persistent profile default; existing-browser extension mode | Coordinate drift, focus errors, screenshot data exposure | Arbitrary code, sandbox escape surface, broad network/session privileges |
 | Best use | Web forms, admin panels, browser-based workflows | Canvas, remote desktop, visual-only controls | Complex browser flows where bounded code materially simplifies execution |
 
 No generic latency, accuracy or cost winner is asserted. Those require same-task measurements under the same model, browser, page and environment.
@@ -97,6 +111,7 @@ No generic latency, accuracy or cost winner is asserted. Those require same-task
 Keep the existing Desktop Operator contract as the common coordinator-facing boundary. Add distinct backend adapters rather than teaching FEX or AIFL about a particular vendor SDK:
 
 - `browser.structured.v1`: BrowserToolset-like typed page/controls adapter.
+- `browser.mcp.v1`: optional isolated Playwright MCP server adapter, with explicit host-side MCP allowlist and a fresh isolated profile.
 - `desktop.visual.v1`: ComputerToolset-like screenshot/action adapter.
 - `browser.scripted.v1`: constrained code-execution adapter, only if justified.
 
@@ -247,5 +262,9 @@ Current official documentation says the OpenAI SDK BrowserToolset/ComputerToolse
 - OpenAI browser and desktop driver reference: https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
 - OpenAI computer-use integration recipes: https://developers.openai.com/api/docs/guides/tools-computer-use-integration
 - Playwright documentation: https://playwright.dev/docs/intro
+- Playwright MCP: https://playwright.dev/docs/getting-started-mcp
+- Playwright isolation: https://playwright.dev/docs/browser-contexts
+- Playwright locator/actionability: https://playwright.dev/docs/locators and https://playwright.dev/docs/actionability
+- Playwright network routing: https://playwright.dev/docs/network
 
 Documentation review only. No API key, API call, browser session, runtime, dependency, production code, SQL schema or main-branch change was created or modified by this assessment.
