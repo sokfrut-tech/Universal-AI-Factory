@@ -593,6 +593,25 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertTrue(completed.no_pending_start_requests)
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_multiple_pending_start_callbacks_keep_no_pending_false_until_all_complete(self):
+        request_a = "launch-1:start:A"
+        request_b = "launch-1:start:B"
+        self.assertTrue(self.supervisor.begin_start(self.intent, request_a).accepted)
+        self.assertTrue(self.supervisor.begin_start(self.intent, request_b).accepted)
+        self.assertFalse(self.supervisor.lookup(self.intent).no_pending_start_requests)
+
+        first = self.supervisor.complete_start(self.intent, request_a)
+        self.assertEqual(first.status, "started")
+        self.assertFalse(first.no_pending_start_requests)
+        identity = first.worker_identity
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+        second = self.supervisor.complete_start(self.intent, request_b)
+        self.assertEqual(second.status, "started")
+        self.assertTrue(second.no_pending_start_requests)
+        self.assertEqual(second.worker_identity, identity)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
     def test_stop_cancels_all_distinct_pending_start_requests(self):
         self.assertTrue(self.supervisor.begin_start(self.intent, "request-A").accepted)
         self.assertTrue(self.supervisor.begin_start(self.intent, "request-B").accepted)
