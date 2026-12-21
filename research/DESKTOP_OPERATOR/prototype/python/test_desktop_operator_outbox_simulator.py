@@ -751,21 +751,38 @@ class OutboxSimulatorTests(unittest.TestCase):
     def test_outbox_commit_rejects_lease_without_matching_owner(self):
         lease_id = self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=5)
         self.assertIsInstance(lease_id, str)
-        receipt = self.supervisor.ensure_started(self.intent)
-        self.ledger.entries["launch-1"].lease_owner = None
-        with self.assertRaises(StaleLease):
-            self.ledger.mark_started(
-                "launch-1", receipt, lease_id=lease_id, now_tick=1
-            )
-        self.assertEqual(self.ledger.get("launch-1").state, "leased")
-        replacement = self.ledger.claim("launch-1", "dispatcher-B", 1, lease_ticks=5)
-        self.assertIsInstance(replacement, str)
-        self.assertNotEqual(replacement, lease_id)
+        receipt = SupervisorReceipt(
+            "launch-1", self.intent.envelope_digest, self.intent.binding_key,
+            "started", self.supervisor.epoch, "worker-test", False, True, False,
+        )
+        entry = self.ledger.entries["launch-1"]
+        for invalid_owner in (None, "", "   ", 7, False):
+            with self.subTest(owner=invalid_owner):
+                entry.lease_owner = invalid_owner
+                with self.assertRaises(StaleLease):
+                    self.ledger.mark_started(
+                        "launch-1", receipt, lease_id=lease_id, now_tick=1
+                    )
+                self.assertEqual(entry.state, "leased")
+                self.assertEqual(entry.lease_id, lease_id)
+                self.assertIsNone(entry.worker_identity)
+        entry.lease_owner = "dispatcher-A"
         self.ledger.mark_started(
-            "launch-1", receipt, lease_id=replacement, now_tick=2
+            "launch-1", receipt, lease_id=lease_id, now_tick=2
         )
         self.assertEqual(self.ledger.get("launch-1").state, "worker_started")
-        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+
+    def test_claim_requires_non_empty_string_owner(self):
+        for invalid_owner in (None, "", "   ", 0, 7, False):
+            with self.subTest(owner=invalid_owner):
+                with self.assertRaises(ValueError):
+                    self.ledger.claim("launch-1", invalid_owner, 0, lease_ticks=3)
+                entry = self.ledger.get("launch-1")
+                self.assertEqual(entry.state, "pending")
+                self.assertIsNone(entry.lease_id)
+                self.assertIsNone(entry.lease_owner)
+
 
     def test_complete_delivery_rejects_wrong_nested_intent_type_without_side_effect(self):
         pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
