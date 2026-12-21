@@ -324,6 +324,7 @@ class FakeSupervisor:
             record = self.registry.records.get(intent.launch_id)
             if record is None or record.binding_key != intent.binding_key:
                 raise StaleLaunch("launch intent has no matching supervisor record")
+            record.owner_epoch = self.epoch
             key = (intent.launch_id, request_id)
             pending = self.registry.pending_starts.get(key)
 
@@ -356,7 +357,11 @@ class FakeSupervisor:
                         record.state = "reconcile_required"
                         return self._receipt(intent, record, "unknown", False)
                     catalog_state, worker = self.catalog.lookup(intent)
-                if catalog_state == "stopped" and worker == record.worker_identity and worker is not None:
+                if catalog_state == "stopped" and worker is not None:
+                    if record.worker_identity is not None and record.worker_identity != worker:
+                        record.state = "reconcile_required"
+                        return self._receipt(intent, record, "unknown", False)
+                    record.worker_identity = worker
                     record.state = "quiescent"
                     return self._receipt(intent, record, "quiescent", True)
                 if catalog_state == "absent" and record.worker_identity is None:
