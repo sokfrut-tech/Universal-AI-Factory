@@ -256,3 +256,21 @@ This is an integration/fault-injection requirement, not currently represented by
 - On macOS, test helper registry recovery after XPC service crash/restart; untracked children force reconcile_required.
 - On Android, test WorkManager `KEEP` for an existing pending unique-work chain and a separate durable tombstone after work history is pruned.
 - In every profile, missing OS metadata is NOT_STARTED only when the supervisor proves the launch could not have occurred; otherwise it is reconcile_required and cannot be retried automatically.
+
+
+## 22. Outbox and supervisor simulator requirements
+
+The deterministic simulator is a model-validation layer, not a platform certification. Its Python suite covers:
+- same launch ID / same immutable intent idempotently maps to one worker;
+- changed task/attempt/fencing/reservation/capability binding is rejected;
+- coordinator and supervisor crash windows are replayed without duplicate spawn;
+- OS-visible launch marker re-adoption after supervisor-registry loss;
+- request_stop with lost registry must inspect the exact process catalog and cannot assume no-spawn;
+- unavailable process catalog yields unknown/reconcile_required and retains the reservation;
+- full binding-key correlation on supervisor receipts;
+- spawn-gate stop/start races and old supervisor epochs;
+- reservation release only after quiescence plus known side-effect outcome.
+
+The fake catalog's `absent` result is authoritative only within the model because it persists stable launch markers, including stopped tombstones. A real supervisor must use an authoritative launch registry/OS-visible marker or return unknown. It must not infer never-started from an empty live-PID list.
+
+Current simulator test module: 28 test methods. Not yet executed by a successful CI runner in this checkpoint.
