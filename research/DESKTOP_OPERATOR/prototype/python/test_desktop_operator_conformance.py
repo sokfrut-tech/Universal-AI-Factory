@@ -170,5 +170,49 @@ class TraceConformanceTests(unittest.TestCase):
         trace = [{"kind": "admitted", "attempt_id": "a1", "fencing_token": 301, "reservation_id": "res-a1"}, {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301}]
         self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
 
+
+    def test_boolean_fencing_token_is_rejected_even_when_current_token_is_one(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": True,
+             "request_id": "r1", "idempotency_class": "read_only",
+             "target_unique": True, "in_scope": True, "approval_valid": True},
+        ]
+        self.assertEqual(evaluate_trace(trace), ["E_STALE_FENCING_TOKEN"])
+
+    def test_new_attempt_requires_exact_reservation_release(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 901, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 901, "request_id": "r1",
+             "idempotency_class": "read_only", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 901,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 901, "confirmed": True,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a", "evidence_ref": "q://a"},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 901,
+             "verifier_id": "verifier-test", "evidence_ref": "effect://absent"},
+            {"kind": "admitted", "attempt_id": "a2", "fencing_token": 902, "reservation_id": "res-a2"},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"},
+                                         trusted_supervisor_ids={"supervisor-test"}),
+                         ["E_NEW_ATTEMPT_BEFORE_RECONCILIATION"])
+
+    def test_new_attempt_after_exact_release_is_allowed(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 911, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 911, "request_id": "r1",
+             "idempotency_class": "read_only", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 911,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 911, "confirmed": True,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a", "evidence_ref": "q://a"},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 911,
+             "verifier_id": "verifier-test", "evidence_ref": "effect://absent"},
+            {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 911, "reservation_id": "res-a1"},
+            {"kind": "admitted", "attempt_id": "a2", "fencing_token": 912, "reservation_id": "res-a2"},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"},
+                                         trusted_supervisor_ids={"supervisor-test"}), [])
+
 if __name__ == "__main__":
     unittest.main()
