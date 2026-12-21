@@ -214,5 +214,57 @@ class TraceConformanceTests(unittest.TestCase):
         self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"},
                                          trusted_supervisor_ids={"supervisor-test"}), [])
 
+
+    def test_action_cannot_dispatch_after_reservation_release(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1001, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1001, "request_id": "r1",
+             "idempotency_class": "non_idempotent", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 1001,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 1001, "confirmed": True,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a", "evidence_ref": "q://a"},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 1001,
+             "verifier_id": "verifier-test", "evidence_ref": "effect://absent"},
+            {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 1001, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1001, "request_id": "r2",
+             "idempotency_class": "read_only", "target_unique": True, "in_scope": True, "approval_valid": True},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"},
+                                         trusted_supervisor_ids={"supervisor-test"}),
+                         ["E_ACTION_AFTER_RESERVATION_RELEASE"])
+
+    def test_no_action_after_task_success(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1002, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1002, "request_id": "r1",
+             "idempotency_class": "read_only", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 1002,
+             "verifier_id": "verifier-test", "evidence_ref": "postcondition://passed"},
+            {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 1002},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1002, "request_id": "r2",
+             "idempotency_class": "read_only", "target_unique": True, "in_scope": True, "approval_valid": True},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}),
+                         ["E_EVENT_AFTER_TASK_SUCCESS"])
+
+    def test_duplicate_reservation_release_is_rejected(self):
+        trace = [
+            {"kind": "admitted", "attempt_id": "a1", "fencing_token": 1003, "reservation_id": "res-a1"},
+            {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 1003, "request_id": "r1",
+             "idempotency_class": "read_only", "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 1003,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a"},
+            {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 1003, "confirmed": True,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a", "evidence_ref": "q://a"},
+            {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 1003,
+             "verifier_id": "verifier-test", "evidence_ref": "effect://absent"},
+            {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 1003, "reservation_id": "res-a1"},
+            {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 1003, "reservation_id": "res-a1"},
+        ]
+        self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"},
+                                         trusted_supervisor_ids={"supervisor-test"}),
+                         ["E_DUPLICATE_RESERVATION_RELEASE"])
+
 if __name__ == "__main__":
     unittest.main()
