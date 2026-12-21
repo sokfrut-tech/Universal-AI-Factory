@@ -832,7 +832,12 @@ class OutboxDispatcher:
         )
 
     def request_stop(self, launch_id: str) -> str:
-        intent = self.ledger.get(launch_id).intent
+        current = self.ledger.get(launch_id)
+        if current.state == "released" or current.reservation_state == "released":
+            # A released launch is terminal. Repeated Stop is an idempotent
+            # read and must not ask the supervisor to rewrite terminal state.
+            return "released"
+        intent = current.intent
         receipt = self.supervisor.request_stop(intent)
         if receipt.status == "not_spawned":
             self.ledger.mark_worker_not_spawned(launch_id, receipt, force=True)
