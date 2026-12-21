@@ -251,3 +251,15 @@ Sources:
 - Local verification on Python 3.13.5 / SQLite 3.46.1: py_compile passed; 17 unittest cases passed, then passed five additional consecutive runs (85 additional test-case executions).
 - Remaining trust gap: worker_not_spawned still relies on the host-provided supervisor identity/evidence reference; no native OS process query or cryptographic evidence verification exists. A supervisor's statement is not a process API.
 - Latest GitHub Actions runner issue remains separate from local tests; CI must execute the durable-store suite before a CI pass can be claimed.
+
+
+## Desktop Operator terminal-state hardening — 2026-12-21
+
+- Adversarial review found the trace evaluator still accepted new action dispatches after exact reservation release and after a valid task_succeeded event; repeated reservation release was also accepted.
+- Added fail-closed guards:
+  - reservation release closes the attempt to further worker starts, actions and retries;
+  - accepted task_succeeded makes the attempt terminal (a pending reservation release may still be recorded once);
+  - duplicate reservation release is rejected.
+- Added three focused Python tests and corpus cases DO-038–DO-040. The corpus now contains 40 cases.
+- Research-only changes on branch research/skydive-computer-use-2026-12-20. No production execution code, database schema, main branch or other PR changed.
+- Verification status: source edits and corpus updates are committed to the branch; Python runtime execution remains unverified because GitHub Actions runner startup has repeatedly failed before executing steps. A new successful job is required before claiming test pass.
