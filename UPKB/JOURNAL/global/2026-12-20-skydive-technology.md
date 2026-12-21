@@ -417,5 +417,14 @@ Sources:
 - Static audit found a P0 fail-closed defect: when supervisor registry metadata was missing, `request_stop()` previously returned `worker_not_spawned` without inspecting the OS-visible process catalog. That could hide a live worker. The method now reconstructs the closed launch record, checks the exact launch marker and adopts/stops a running worker; unavailable catalog returns unknown/reconcile_required.
 - The model explicitly treats `ProcessCatalog.absent` as authoritative only because it retains stable per-launch markers/tombstones. A real platform adapter must not infer "never started" from a live PID scan; absent OS metadata defaults to reconcile_required unless a durable launch marker proves no start occurred.
 - Hardened `SupervisorReceipt` with the full immutable `binding_key` (task, attempt, fencing token, reservation, capability digest and envelope digest). Outbox receipt validation now rejects any mismatch, not just launch ID/envelope digest.
-- The current outbox simulator test file contains 28 test methods. The Python runtime suite has not been executed successfully in this checkpoint; GitHub Actions jobs #861 and #862 both completed without executing steps (`steps=null`, no logs).
+- The current outbox simulator test file contains 29 test methods. The Python runtime suite has not been executed successfully in this checkpoint; GitHub Actions jobs #861 and #862 both completed without executing steps (`steps=null`, no logs).
 - No real OS worker process was created or terminated. The simulator is in-process research code and is not a production supervisor, not multi-host consensus, and not proof of kernel-level containment.
+
+
+## Outbox simulator full-binding test-count checkpoint — 2026-12-21
+
+- Re-inspected the current branch blobs after the full-intent-binding update. The fake supervisor, process catalog and SupervisorReceipt bind the same immutable tuple: task, attempt, fencing token, reservation, capability digest and envelope digest.
+- Outbox enqueue enforces unique reservation IDs and unique task/attempt pairs, in addition to monotonic fencing and prior-attempt release/side-effect-absence gates.
+- Current test module count is 29 methods. It covers duplicate at-least-once delivery, coordinator/supervisor crash windows, stale supervisor epochs, stop/start race, supervisor-registry loss with and without process-catalog availability, complete receipt binding, side-effect gates and reservation identity.
+- Python execution is not confirmed. Latest recorded Actions #861/#862 ended before steps (steps=null/no logs); no source-level test verdict is inferred from those runs.
+- The simulator's ProcessCatalog is a deterministic model of a durable OS-visible launch marker, not a real OS process API. No native process was started or terminated.
