@@ -101,22 +101,21 @@ def action_fingerprint(action_repr: str) -> str:
     return hashlib.sha256(action_repr.strip().encode("utf-8")).hexdigest()[:24]
 
 
-def _reject_upkb_sql_core_database(db_path: str | Path, *, runtime_name: str) -> None:
+def _reject_upkb_sql_core_connection(
+    connection: sqlite3.Connection,
+    *,
+    runtime_name: str,
+) -> None:
     """Keep standalone W0-W4 stores from creating legacy tables inside UPKB SQL Core."""
-    candidate = Path(db_path)
-    if not candidate.is_file():
-        return
-    connection = sqlite3.connect(candidate, timeout=5.0)
-    try:
-        has_migration_journal = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
-        ).fetchone()
-    finally:
-        connection.close()
-    if has_migration_journal is not None:
+    core_marker = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('projects', 'schema_migrations') "
+        "ORDER BY name LIMIT 1"
+    ).fetchone()
+    if core_marker is not None:
         raise RuntimeError(
-            f"{runtime_name} uses a standalone SQLite schema and cannot share an UPKB SQL Core database; "
-            "use a dedicated world-memory database or a project-scoped SQL adapter"
+            f"{runtime_name} uses a standalone SQLite schema and cannot share an UPKB SQL Core database "
+            f"(found core table {core_marker[0]!r}); use a dedicated world-memory database "
+            "or a project-scoped SQL adapter"
         )
 
 
@@ -196,7 +195,6 @@ class WorldKnowledgeStore:
         self._mem_conn: sqlite3.Connection | None = None
         if not self._is_memory:
             Path(self._db_target).parent.mkdir(parents=True, exist_ok=True)
-            _reject_upkb_sql_core_database(self._db_target, runtime_name="WorldKnowledgeStore")
         else:
             self._mem_conn = sqlite3.connect(":memory:", isolation_level=None)
             self._mem_conn.row_factory = sqlite3.Row
@@ -260,6 +258,7 @@ class WorldKnowledgeStore:
             finally:
                 conn.close()
         with self._session(write=True) as conn:
+            _reject_upkb_sql_core_connection(conn, runtime_name="WorldKnowledgeStore")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute(
                 """
@@ -1313,7 +1312,6 @@ class DualGraphMemory:
         self._mem_conn: sqlite3.Connection | None = None
         if not self._is_memory:
             Path(self._db_target).parent.mkdir(parents=True, exist_ok=True)
-            _reject_upkb_sql_core_database(self._db_target, runtime_name="DualGraphMemory")
         else:
             self._mem_conn = sqlite3.connect(":memory:", isolation_level=None)
             self._mem_conn.row_factory = sqlite3.Row
@@ -1375,6 +1373,7 @@ class DualGraphMemory:
             finally:
                 conn.close()
         with self._session(write=True) as conn:
+            _reject_upkb_sql_core_connection(conn, runtime_name="DualGraphMemory")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS asset_nodes (
