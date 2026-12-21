@@ -511,3 +511,13 @@ Sources:
 - The expected two possible serialized outcomes are explicitly covered: start completion wins, then Stop drains the worker; or Stop wins, cancels the accepted request, and the callback cannot spawn after the gate closes.
 - Both schedules must end with spawn_gate_closed, no accepted pending start requests, process_boundary_empty and no more than one worker ever created for the launch ID.
 - Fake Supervisor + Outbox test module now has 45 methods. This is a source count only; no Python runtime pass is claimed.
+
+
+## Latest PR #63 validation checkpoint — 2026-12-21
+
+- Confirmed current branch and PR HEAD: `c1dd8f50487a9873855f5f11b3ec00af9d400229`. PR #63 remains Draft/Open, unmerged; the branch is 188 commits ahead and 0 behind `main` at baseline `301eb46c6b4f6e6c542847eff4283723727cddcb`.
+- Current source counts: trace conformance 25 methods; durable SQLite store 20 methods; Fake Supervisor/Outbox 44 methods; deterministic trace corpus 43 unique cases.
+- The outbox simulator now includes two extra recovery regressions beyond the 42-method checkpoint: pending-start persistence through supervisor-registry snapshot/restore, and adoption of a stopped process marker by a delayed cancelled callback after catalog recovery.
+- Latest GitHub Actions for this exact head: push run #932 (`50817563780`), job `156831428061`; pull_request run #933 (`50817572458`), job `156831452077`. Both failed before any steps ran (`steps=null`, no job logs). Classify as runner-startup NOT_RUN, not source-test failure or pass.
+- Workflow source explicitly compiles the outbox simulator/test file and unittest discovery includes all three Desktop Operator Python test modules. No Python runtime pass is claimed for the exact current branch HEAD.
+- Research-only: no production code, runtime dependency, main-branch change, DB migration or other PR modified.
