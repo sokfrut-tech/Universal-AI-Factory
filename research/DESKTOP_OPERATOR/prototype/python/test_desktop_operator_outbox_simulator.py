@@ -261,6 +261,33 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertTrue(receipt.spawn_gate_closed)
         self.assertEqual(catalog_copy.spawn_count.get("launch-1", 0), 0)
 
+    def test_registry_loss_does_not_hide_live_process_from_stop_recovery(self):
+        started = self.supervisor.ensure_started(self.intent)
+        self.assertEqual(started.status, "started")
+        # Simulate supervisor registry loss while the OS-visible marker survives.
+        lost_registry = SupervisorRegistry()
+        recovering_supervisor = FakeSupervisor(lost_registry, self.catalog)
+        recovering_dispatcher = OutboxDispatcher(self.ledger, recovering_supervisor)
+        self.assertEqual(recovering_dispatcher.request_stop("launch-1"), "quiescent")
+        entry = self.ledger.get("launch-1")
+        self.assertEqual(entry.worker_identity, started.worker_identity)
+        self.assertEqual(entry.state, "quiescent")
+        self.assertFalse(self.catalog.entries["launch-1"].alive)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_registry_loss_with_unavailable_process_catalog_stays_uncertain(self):
+        self.supervisor.ensure_started(self.intent)
+        lost_registry = SupervisorRegistry()
+        recovering_supervisor = FakeSupervisor(lost_registry, self.catalog)
+        recovering_dispatcher = OutboxDispatcher(self.ledger, recovering_supervisor)
+        self.catalog.available = False
+        self.assertEqual(recovering_dispatcher.request_stop("launch-1"), "reconcile_required")
+        self.assertEqual(self.ledger.get("launch-1").reservation_state, "held")
+        self.catalog.available = True
+        self.assertEqual(recovering_dispatcher.request_stop("launch-1"), "quiescent")
+        self.assertFalse(self.catalog.entries["launch-1"].alive)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
     def test_expired_outbox_lease_retries_same_launch_id(self):
         self.assertTrue(self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=3))
         self.assertFalse(self.ledger.claim("launch-1", "dispatcher-B", 2, lease_ticks=3))
