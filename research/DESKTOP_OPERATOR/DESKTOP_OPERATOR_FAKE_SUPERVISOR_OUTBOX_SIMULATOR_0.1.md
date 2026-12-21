@@ -173,14 +173,14 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - Added a two-thread race between complete_start (the delayed callback that may create/adopt the worker) and request_stop (the operation that closes the spawn gate).
 - Both operations serialize under the same supervisor registry lock. If completion wins, Stop must discover and drain that exact worker. If Stop wins, completion must observe cancellation/closed gate and must not spawn.
 - The postcondition is identical for both schedules: gate closed, no accepted pending start requests, process boundary empty, and at most one worker ever created for the launch ID.
-- Current Python test module contains 57 test methods. This is source inspection only; runtime/CI execution remains unverified.
+- Current Python test module contains 58 test methods. This is source inspection only; runtime/CI execution remains unverified.
 
 
 ## 15. Final async race coverage checkpoint
 
 - Added a direct concurrency race between complete_start (the delayed callback that may spawn/adopt) and request_stop (the gate-closing operation). The shared supervisor lock guarantees one of two safe orders: start completes and Stop drains that exact worker, or Stop cancels the pending request and completion cannot spawn.
 - The final state is required to have a closed spawn gate, no accepted pending start requests, an empty process boundary and at most one worker created for the launch ID.
-- Current test module contains 57 test methods. This is a source count, not a local Python execution result.
+- Current test module contains 58 test methods. This is a source count, not a local Python execution result.
 
 
 ## 16. Idempotent Stop after reservation release
@@ -188,14 +188,14 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - OutboxDispatcher.request_stop now reads the coordinator entry first. If the reservation or launch state is already released, it returns released without invoking the supervisor.
 - This prevents a second Stop from trying to write worker_not_spawned/quiescent onto an already terminal coordinator record.
 - Regression confirms the reservation state, outbox state and spawn count remain unchanged on repeated Stop.
-- Current outbox test module contains 57 methods. Source count only; no Python runtime pass is claimed.
+- Current outbox test module contains 58 methods. Source count only; no Python runtime pass is claimed.
 
 
 ## 17. Callback envelope validation
 
 - complete_delivery validates the callback before invoking complete_start: current logical tick must be an integer (bool rejected), PendingDelivery must bind launch ID to its immutable intent, request ID must match the launch-scoped canonical start request, and the callback must carry a non-empty lease ID.
 - This prevents malformed time values, a rebound intent or a forged request ID from triggering a supervisor completion side effect.
-- Added three focused tests for invalid tick, noncanonical request ID and intent rebinding. Current outbox test module contains 57 methods; source count only, not a Python runtime pass.
+- Added three focused tests for invalid tick, noncanonical request ID and intent rebinding. Current outbox test module contains 58 methods; source count only, not a Python runtime pass.
 
 
 ## 18. Malformed async callback and lease-owner guards
@@ -205,7 +205,7 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - OutboxLedger._validate_receipt rejects objects that are not SupervisorReceipt before reading fields.
 - The lease validator requires both the exact active lease ID and a non-empty current lease owner, plus a non-negative integer commit tick before expiry.
 - Added negative tests for malformed request IDs, non-LaunchIntent pending payload, non-receipt values and a stale matching lease ID with missing owner.
-- Current test source contains 55 unique methods. This is a source inventory only; no Python runtime pass is claimed.
+- Current test source contains 58 unique methods. This is a source inventory only; no Python runtime pass is claimed.
 
 
 ## 19. Partial supervisor registry loss with pending request
@@ -214,4 +214,11 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - If the record is absent but an accepted pending request survives in a partial snapshot, lookup returns unknown with no_pending_start_requests=false and process_boundary_empty=false; it cannot be mistaken for quiescence.
 - A subsequent Stop reconstructs the launch record, cancels the surviving pending request and reconciles the process catalog. The delayed completion then observes the closed gate and cannot spawn.
 - Added a regression covering record loss with surviving pending-start metadata, lookup truthfulness, Stop cancellation and late callback.
-- Current outbox test source contains 57 unique methods. Source inventory only; no Python runtime pass is claimed.
+- Current outbox test source contains 58 unique methods. Source inventory only; no Python runtime pass is claimed.
+
+
+## 20. Negative logical tick must be rejected before supervisor completion
+
+- complete_delivery now rejects negative now_tick values before calling FakeSupervisor.complete_start. The ledger's later commit-time check is retained as a second boundary.
+- Regression proves a negative tick creates no worker, leaves the current lease intact, and a subsequent valid tick can complete the same pending delivery exactly once.
+- Current test source contains 58 unique methods. This is a source inventory only; no Python runtime pass is claimed.
