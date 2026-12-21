@@ -516,6 +516,20 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         self.assertEqual(self.coordinator.get("effect-1").queued_dispatch_ids, set())
         self.assertEqual(self.coordinator.get("effect-1").in_flight_dispatch_ids, set())
 
+    def test_effect_id_type_is_validated_on_receipt_query_and_cancel_paths(self):
+        accepted = self.coordinator.submit("effect-1", self.provider, 0)
+        self.assertEqual(accepted.provider_state, "accepted")
+        for malformed in ([], {}, 1, True, ""):
+            with self.subTest(effect_id=malformed):
+                with self.assertRaises(ValueError):
+                    self.coordinator.apply_receipt(malformed, accepted.last_receipt)
+                with self.assertRaises(ValueError):
+                    self.coordinator.reconcile(malformed, self.provider, 1)
+                with self.assertRaises(ValueError):
+                    self.coordinator.request_cancel(malformed, self.provider)
+        self.assertEqual(self.coordinator.get("effect-1").provider_state, "accepted")
+        self.assertEqual(self.provider.operations and len(self.provider.operations), 1)
+
     def test_effect_id_type_is_validated_before_dictionary_lookup(self):
         for malformed in ([], {}, 1, True, ""):
             with self.subTest(effect_id=malformed):
