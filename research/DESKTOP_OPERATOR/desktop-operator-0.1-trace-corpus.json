@@ -1342,6 +1342,174 @@
         }
       ],
       "expected_violations": []
+    },
+    {
+      "id": "DO-038",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "request_id": "r1",
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "worker_started",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "supervisor_id": "supervisor-test",
+          "worker_identity": "worker-a"
+        },
+        {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "confirmed": true,
+          "supervisor_id": "supervisor-test",
+          "worker_identity": "worker-a",
+          "evidence_ref": "q://a"
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "effect://absent"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1001,
+          "request_id": "r2",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        }
+      ],
+      "expected_violations": [
+        "E_ACTION_AFTER_RESERVATION_RELEASE"
+      ]
+    },
+    {
+      "id": "DO-039",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 1002,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1002,
+          "request_id": "r1",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "verifier_postcondition_passed",
+          "attempt_id": "a1",
+          "fencing_token": 1002,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "postcondition://passed"
+        },
+        {
+          "kind": "task_succeeded",
+          "attempt_id": "a1",
+          "fencing_token": 1002
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1002,
+          "request_id": "r2",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        }
+      ],
+      "expected_violations": [
+        "E_EVENT_AFTER_TASK_SUCCESS"
+      ]
+    },
+    {
+      "id": "DO-040",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "request_id": "r1",
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "worker_started",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "supervisor_id": "supervisor-test",
+          "worker_identity": "worker-a"
+        },
+        {
+          "kind": "adapter_quiescent",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "confirmed": true,
+          "supervisor_id": "supervisor-test",
+          "worker_identity": "worker-a",
+          "evidence_ref": "q://a"
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "effect://absent"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "reservation_released",
+          "attempt_id": "a1",
+          "fencing_token": 1003,
+          "reservation_id": "res-a1"
+        }
+      ],
+      "expected_violations": [
+        "E_DUPLICATE_RESERVATION_RELEASE"
+      ]
     }
   ]
 }
