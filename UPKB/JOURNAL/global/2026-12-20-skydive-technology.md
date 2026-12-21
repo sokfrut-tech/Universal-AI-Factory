@@ -888,3 +888,13 @@ Sources:
   - https://playwright.dev/docs/locators
   - https://playwright.dev/docs/actionability
   - https://playwright.dev/docs/network
+
+
+## Latest Actions runner assignment confirmation — 2026-12-21 15:34 UTC
+
+- After the Playwright / BrowserToolset research commits, current branch head `744db7c4d2c34373abd6b97ffb1bbee09d2628de` triggered push run #1137 (`50835440222`) and pull_request run #1138 (`50835447621`).
+- Raw Actions Jobs REST payloads: push job `156893390085` and pull_request job `156893419453` both completed as failure with `runner_id=0`, blank `runner_name`, and `steps=[]`.
+- Nearby PR attempts #1135 and #1136 on preceding commits show the same signature (jobs `156893281195` and `156893371640`).
+- This confirms the no-runner condition persists across the latest documentation commits and both push / pull_request event types. It still does not identify the cause. Included compute, payment method, hard-stop budget, and other allocation controls remain unverified candidates.
+- No Python compile or unittest ran; source test status remains **NOT_RUN**, not PASS and not source-code FAIL. No retry was initiated.
+- Current branch at time of observation: 310 commits ahead / 0 behind main, 24 changed files. PR #63 remains Draft/Open/unmerged. The research additions do not alter main or production runtime.
