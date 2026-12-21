@@ -239,3 +239,15 @@ Sources:
 - Job 156807883582 returned `steps=null`; no runner step output was available.
 - Classification: infrastructure/startup NOT_RUN. This is not a Python test failure and not a pass.
 - The new 37-case corpus and three added unit tests remain unverified by GitHub Actions until a runner executes the validation steps.
+
+
+## Pre-spawn crash recovery and journal-integrity hardening — 2026-12-21
+
+- Added a dedicated recovery path for the crash window after reservation/admission commit but before the worker process is launched.
+- New method/event: confirm_worker_never_started / worker_not_spawned. It requires the exact attempt/fencing token, a host-trusted supervisor ID, supervisor epoch and evidence reference. It is allowed only while the attempt is still admitted and no worker identity has been recorded.
+- Any later worker_started for that same attempt is rejected. Reservation release still requires a separate known side-effect result; a new attempt requires confirmed side-effect absence.
+- Added SQLite immutable-event update/delete triggers. The write path verifies the materialized-state digest, event count, last sequence and tail hash against journal_head before accepting another write; store open performs full journal integrity validation.
+- Added tests for no-worker-spawn recovery after reopening the DB, late worker-start rejection, immutable-event guard, and prevention of a tampered materialized state being absorbed by the next append.
+- Local verification on Python 3.13.5 / SQLite 3.46.1: py_compile passed; 17 unittest cases passed, then passed five additional consecutive runs (85 additional test-case executions).
+- Remaining trust gap: worker_not_spawned still relies on the host-provided supervisor identity/evidence reference; no native OS process query or cryptographic evidence verification exists. A supervisor's statement is not a process API.
+- Latest GitHub Actions runner issue remains separate from local tests; CI must execute the durable-store suite before a CI pass can be claimed.
