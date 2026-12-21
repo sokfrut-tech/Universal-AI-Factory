@@ -736,6 +736,37 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertIn(self.catalog.lookup(self.intent)[0], {"absent", "stopped"})
 
 
+    def test_complete_start_rejects_malformed_request_id_before_state_lookup(self):
+        accepted = self.supervisor.begin_start(self.intent, "launch-1:start:v1")
+        self.assertTrue(accepted.accepted)
+        for malformed in ([], {}, 0, False, ""):
+            with self.subTest(request_id=malformed):
+                with self.assertRaises(ValueError):
+                    self.supervisor.complete_start(self.intent, malformed)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        valid = self.supervisor.complete_start(self.intent, "launch-1:start:v1")
+        self.assertEqual(valid.status, "started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_outbox_commit_rejects_lease_without_matching_owner(self):
+        lease_id = self.ledger.claim("launch-1", "dispatcher-A", 0, lease_ticks=5)
+        self.assertIsInstance(lease_id, str)
+        receipt = self.supervisor.ensure_started(self.intent)
+        self.ledger.entries["launch-1"].lease_owner = None
+        with self.assertRaises(StaleLease):
+            self.ledger.mark_started(
+                "launch-1", receipt, lease_id=lease_id, now_tick=1
+            )
+        self.assertEqual(self.ledger.get("launch-1").state, "leased")
+        replacement = self.ledger.claim("launch-1", "dispatcher-B", 1, lease_ticks=5)
+        self.assertIsInstance(replacement, str)
+        self.assertNotEqual(replacement, lease_id)
+        self.ledger.mark_started(
+            "launch-1", receipt, lease_id=replacement, now_tick=2
+        )
+        self.assertEqual(self.ledger.get("launch-1").state, "worker_started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
     def test_complete_delivery_rejects_invalid_tick_before_supervisor_side_effect(self):
         pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
         self.assertIsNotNone(pending)
