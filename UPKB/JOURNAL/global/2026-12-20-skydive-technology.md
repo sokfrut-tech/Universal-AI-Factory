@@ -916,3 +916,23 @@ Sources:
 - This comparison rules against a problem uniquely tied to PR #63's specific branch configuration: a second research branch in the same repository shows the same failure signature. The last known successful main run was Dec 16, five days before the current no-runner attempts; no newer main run is present in the returned run history. This does **not** prove an account-wide or billing cause.
 - Strongest supported diagnosis: GitHub Actions hosted-runner assignment is currently unavailable for the affected private research-branch runs; the precise cause (billing allowance/payment/budget, repository/account allocation, queue/service behavior or another control) remains **UNCONFIRMED**.
 - No new run or rerun was triggered. Python py_compile and unittest remain **NOT_RUN** for current research branch.
+
+
+## Updated GitHub billing model and external symptom comparison — 2026-12-21
+
+- Rechecked the current official GitHub Actions billing documentation. The current model is monetary included compute, not a fixed monthly minute quota. Current plan table lists $12/month for GitHub Free and Free for organizations, $18 for Pro/Team, and $300 for Enterprise Cloud. Do not rely on older 2,000/3,000-minute summaries when diagnosing this account.
+- Standard GitHub-hosted runner usage for private/internal repositories draws from the same included compute pool as cloud sandbox compute and memory; eligible larger runners can also draw from it on Team/Enterprise Cloud. No eligible usage type has priority. Usage is charged to the repository owner, not the workflow trigger identity.
+- GitHub documents that when included compute is exhausted and no valid payment method is on file, additional usage is blocked.
+- GitHub's current budget documentation explicitly says any exhausted applicable budget with "Stop usage when budget limit is reached" blocks additional metered usage. A reached product-level Actions hard-stop budget can block all GitHub-hosted runners until the billing cycle resets or the budget is increased, even when a separate SKU-level budget has unused room. Overlapping repository/account/product/SKU budgets should therefore be inspected, not just one Actions budget row.
+- External symptom corroboration (community reports, not official diagnoses):
+  - GitHub Community Discussion #215971, opened Dec 19, 2026, describes multiple private repositories under one personal account failing before steps with runner_id=0, empty runner name and no logs. It was still unanswered on the page retrieved.
+  - Discussion #214304, opened Nov 29, 2026, reports Ubuntu and Windows private-repo jobs failing before any step with the same runner metadata; GitHub Actions bot submitted product feedback, with no confirmed technical cause in the retrieved discussion.
+  - These independent reports show the symptom is not unique to this project, but do not prove a shared GitHub incident, billing restriction, or common root cause.
+- Current diagnostic ranking (unconfirmed): (1) included compute exhaustion combined with no valid payment method; (2) a product/account/repository hard-stop budget or overlapping budget scope; (3) an account/repository runner allocation restriction; (4) GitHub-side provisioning/queue incident. No account billing page or settings were accessible to this investigation.
+- Account-owner check remains: https://github.com/settings/billing → Budgets and alerts. Inspect included compute spend and billing cycle reset, payment method validity, all Actions product/SKU budgets, scope (account/repository), and Stop usage when budget limit is reached. Also check any shared cloud sandbox compute/memory consumption because it draws from the same compute pool.
+- Official sources:
+  - https://docs.github.com/en/billing/concepts/product-billing/github-actions
+  - https://docs.github.com/en/billing/how-tos/set-up-budgets
+  - https://github.com/orgs/community/discussions/215971
+  - https://github.com/orgs/community/discussions/214304
+- No account setting, payment method, workflow, runtime or test code was changed. No additional CI rerun was triggered.
