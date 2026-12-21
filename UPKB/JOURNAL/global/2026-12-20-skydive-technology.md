@@ -587,3 +587,10 @@ Sources:
 - The two preceding exact-checkpoint runs #975 (`50818515862`), job `156833997216`, and #976 (`50818529079`), job `156834024092`, have now also been confirmed as failure before steps (`steps=null`, no logs).
 - Classification for all three: infrastructure runner-startup NOT_RUN. None executed py_compile or unittest. No source-level Python test result is available.
 - Latest source inventory remains 25 trace-conformance, 20 SQLite store, 49 outbox simulator test methods; trace corpus 43 unique cases.
+
+
+## Supervisor request-ID and lease-owner validation — 2026-12-21
+
+- Latest code review confirmed the supervisor rejects empty/whitespace/non-string request IDs before changing registry state; the outbox lease validator requires both the exact lease token and a current non-empty lease owner.
+- Added two regression methods: malformed callback request IDs leave registry/pending-start/process-catalog state untouched; missing lease owner blocks a matching-token `worker_started` write.
+- Current outbox test source now contains 53 methods; source inventory only. The current Python test suite has not been successfully executed by Actions or an exact branch-matched local runtime.
