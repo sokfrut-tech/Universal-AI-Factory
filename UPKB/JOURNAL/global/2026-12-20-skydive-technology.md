@@ -320,3 +320,13 @@ Sources:
 - Re-ran an independent JavaScript implementation-equivalent evaluator against the current 41-case trace corpus: 41/41 expected violation lists matched. This is corpus parity only, not a Python trace-checker run.
 - Important safety order: worker quiescence (or trusted no-spawn proof) must precede side-effect reconciliation; only then may a known outcome support reservation release. A remote asynchronous provider still requires authoritative operation-state reconciliation.
 - Latest observed Actions run 50812058581 / job 156812427266 ended with steps=null and no job log URL. Treat as infrastructure NOT_RUN. Python GitHub CI remains unverified.
+
+
+## Malformed trace input hardening — 2026-12-21
+
+- Static adversarial review identified TypeError crash paths in the trace checker: a JSON array/object used as event kind can fail set membership; an array/object request_id can fail set membership in duplicate detection.
+- Updated the checker to type-check event.kind as string before allowlist lookup. A supplied request_id must be a non-empty string; malformed values are rejected as E_INVALID_REQUEST_ID before action-dispatch state mutates.
+- Added DO-042 (malformed event kind) and DO-043 (unhashable request ID); added one focused Python test method covering list/object kinds and list/object/integer/boolean/empty request IDs.
+- Corpus integrity: 43 cases, 43 unique IDs. Independent JavaScript implementation-equivalent evaluator matched 43/43 expected violation lists. This is cross-implementation corpus parity, not a Python test execution.
+- Current branch now has 26 trace-conformance unittest methods and 20 durable-store methods. The new trace checker hardening has not been executed in a local Python runtime; GitHub Actions must run actual steps to certify it.
+- Local durable-store evidence remains: 20 tests passed on Python 3.13.5 / SQLite 3.46.1 in a mirrored local copy, followed by five full successful repeat runs (100 further executions). Not byte-identical branch-blob proof and not GitHub CI.
