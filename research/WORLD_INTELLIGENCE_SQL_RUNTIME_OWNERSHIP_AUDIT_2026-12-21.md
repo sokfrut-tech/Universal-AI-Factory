@@ -97,6 +97,19 @@ Make project identity mandatory at the runtime boundary. Update store APIs, repo
 
 Do not let the runtime classes silently create fallback schemas with the same table names.
 
+## Fail-closed prevention added in PR #61
+
+PR #61 now adds `_reject_upkb_sql_core_connection()` in `scientific_center/world_intelligence.py`.
+
+- Both `WorldKnowledgeStore._init_db()` and `DualGraphMemory._init_db()` call the guard after acquiring their write transaction and before creating any standalone tables.
+- The guard rejects a database containing the SQL Core marker tables `projects` or `schema_migrations`, with a clear `RuntimeError` directing callers to a dedicated world-memory database or a project-scoped SQL adapter.
+- The check occurs within `BEGIN IMMEDIATE`, so a concurrent migration cannot create the marker tables after the check but before the legacy table DDL in the same store initialization transaction.
+- A regression test creates a minimal SQL Core-marked database and verifies both runtime constructors fail closed without creating their legacy table names.
+- This is a prevention guard, not a repair/migration for databases already polluted by legacy W0/W4 tables. Such a database still needs an explicit, reviewed recovery/rename/migration before `0006` can be applied.
+- A legacy standalone DB with no `projects` or `schema_migrations` marker cannot be identified as a future SQL Core database. Do not reuse the same database path for the standalone runtime and SQL Core bootstrap; retain separate database paths until an explicit adapter is implemented.
+
+The new source/test changes are present at PR #61 head `0b037200416b9333fa1070fc327010db0ee6d636`. Their GitHub CI runs failed before any steps were recorded; the regression test has not yet been executed by CI.
+
 ## Required acceptance tests before Option B can be called complete
 
 1. Apply the real PR #60 migrations `0001–0005`, followed by PR #61 migration `0006`, using the actual migration runner.
