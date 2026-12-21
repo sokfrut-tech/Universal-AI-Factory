@@ -676,3 +676,21 @@ Sources:
 - When that delayed complete_delivery arrives, the supervisor can only return the terminal state because the launch gate is closed; the coordinator rejects the invalidated old lease as StaleLease.
 - The released reservation and outbox state remain unchanged, and the process catalog spawn count remains zero.
 - Current outbox test module contains 60 unique methods. No Python runtime/Actions PASS is claimed.
+
+
+## Remote effect dispatch queue/in-flight model — 2026-12-21
+
+- Added explicit local outbound dispatch state to EffectRecord:
+  - queued_dispatch_ids;
+  - in_flight_dispatch_ids;
+  - completed_dispatch_ids;
+  - cancelled_dispatch_ids.
+- Added queue_provider_dispatch, begin_provider_dispatch, complete_provider_dispatch and dispatch_queued_provider_request.
+- A queued request may be delivered after local worker quiescence because it was accepted by the outbound broker before the worker exited. No new queue entry may be created after worker quiescence.
+- Closing the provider dispatch gate is monotonic: unsent queued entries are moved to cancelled; new queue/begin calls are rejected. The gate-close method raises UnsafeRetry while any in-flight provider call remains, and can be called again after those calls complete.
+- A terminal provider receipt cannot release effect_guard_held while queued or in-flight IDs remain. retry_permitted independently checks worker quiescence, gate closure, empty queued/in-flight sets, terminal provider status, effect_occurred=false and retry_safe=true.
+- Added tests for queue delivery after worker exit, unsent queued cancellation, close-gate while in-flight, terminal receipt while one call remains in-flight, and restoring an in-flight set from coordinator snapshot.
+- Added malformed effect/dispatch ID guards and made EffectCoordinator.restore require explicit trusted provider/account allowlists.
+- Current effect-reconciliation test module contains 40 methods; Fake Supervisor/Outbox suite contains 60. These are source counts only; no local Python execution or CI PASS is claimed.
+- Updated UPKB validation workflow to py_compile both effect simulator files. The existing unittest discovery includes all test_*.py modules in the Desktop Operator prototype directory.
+- Key limitation: dispatch_quiescence_evidence_ref is an opaque string in the simulator, not authenticated broker evidence; a real outbound adapter must durably track queued/in-flight requests and prove gate closure/drain.
