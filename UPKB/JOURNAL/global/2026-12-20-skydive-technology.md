@@ -702,3 +702,15 @@ Sources:
 - Malformed list/object/integer/boolean/empty effect IDs now fail closed before record lookup or provider operation.
 - Added one regression covering the receipt, query and cancel APIs and checking no valid provider state is altered.
 - Current effect reconciliation test module contains 41 methods; this is a source count only, not a Python test PASS.
+
+
+## Effect-coordinator public ID guards / test inventory / CI — 2026-12-21
+
+- Final source inventory at this checkpoint: 41 unique effect-reconciliation tests and 60 Fake Supervisor/Outbox tests.
+- Added effect_id validation before record lookup in apply_receipt, reconcile and request_cancel. Existing guards cover register/get/submit, worker quiescence, dispatch queue/begin/complete/gate close, retry query and retry admission.
+- New effect source has explicit outbound queue/in-flight/completed/cancelled sets. Confirming dispatch quiescence closes the gate, cancels unsent queued IDs, rejects while in-flight IDs remain, and requires a further confirmation after those calls drain.
+- Effect guard remains held until local worker quiescence + closed submission gate + zero queued/in-flight sends + authoritative provider terminal receipt. Retry adds effect_occurred=false, retry_safe=true, new attempt/fence/effect ID/idempotency key.
+- Provider cancel/query are control-plane operations separate from effect-producing submission gate. Fake cancellation is synchronous; production must separately track cancel requests and reconcile lost cancellation acknowledgements by provider operation ID. cancel_requested is never enough to retry.
+- Latest checked PR #63 head before this journal append: 31a032526f5abe8df98e3b675a753376f4292f04. UPKB validation run #1088 (50823826210), job 156853026736, completed before any workflow step (steps=null, no log URL). Treat as runner-startup NOT_RUN; neither py_compile nor unittest ran.
+- Workflow source includes both effect simulator files in py_compile; unittest discovery covers the Desktop Operator prototype directory.
+- No current Python runtime pass or overall CI PASS claimed. No real provider/network operations or production changes.
