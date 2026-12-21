@@ -949,3 +949,15 @@ Sources:
 - A Dec 19 GitHub Community reply on Discussion #215971 recommends inspecting failed-run annotations first, then checking billing budgets/payment. It suggests a minimal public-repository echo workflow as a diagnostic: standard hosted runners on public repositories are free, so public success paired with private failure would strengthen (but not absolutely prove) a billing restriction hypothesis. This is community advice, not a GitHub-confirmed fix. No public repository or workflow was created because that would expose a new public artifact and was not authorized.
 - Account-owner diagnostic path is confirmed as personal account scope. Inspect account-wide included compute / billing-cycle reset, payment method, Actions product budget, any applicable repository/product budget and the hard-stop option. Current GitHub docs also say any applicable exhausted hard-stop budget blocks metered usage; personal user-level budgets always enforce a hard stop.
 - No account setting, payment method, existing workflow, runtime or test code was changed. No rerun or public diagnostic was initiated.
+
+
+## BrowserToolset Adapter Contract v0.1 — 2026-12-21
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_ADAPTER_CONTRACT_0.1.md` (design-only).
+- Defines a vendor-neutral session/observation/action/result envelope; host-owned capability profile; closed read-only baseline; later reversible-action profile; explicit excluded operations; origin/network controls; target-ref freshness and approval binding; data/resource budgets; cancellation/reconciliation lifecycle; error taxonomy; independent verification; and a future conformance test plan.
+- Explicitly prohibits raw Playwright/CDP handles, arbitrary script/evaluate, implicit-focus typing, personal browser profiles, unrestricted file transfer and cookie/storage exposure in v0.1.
+- Requires target re-resolution against current tab/document generation immediately before dispatch; stale, ambiguous, replaced or changed targets fail closed. Approval is bound to the exact action digest and does not freeze page state.
+- Separates cancellation request, driver draining, local browser quiescence, remote effect terminality and verifier success. Unknown post-dispatch outcomes remain reconcile_required; no blind retry.
+- Contract tests are DESIGNED — NOT EXECUTED. No browser runtime, OpenAI API key, browser session, external network call, dependency, production code, SQL schema, FEX schema, AIFL syntax or main-branch change.
+- Commit adding the contract: `ccae8cd211e836912f7ca21afa0066c0fde7b1d1`.
+- Next gate: compatibility map from this neutral contract to the exact currently documented OpenAI SDK BrowserToolset methods, then a local-only read-only prototype only if separately authorized. Do not start production integration.
