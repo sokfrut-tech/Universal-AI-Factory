@@ -41,6 +41,7 @@ def evaluate_trace(
     envelope_mode: bool | None = None
     bound_supervisor_id: str | None = None
     bound_worker_identity: str | None = None
+    reservation_released = False
 
     for index, event in enumerate(events):
         if not isinstance(event, Mapping):
@@ -97,7 +98,7 @@ def evaluate_trace(
                 violations.append("E_INVALID_RESERVATION_ID")
                 continue
             if current_attempt is not None and attempt != current_attempt:
-                if dispatched and (not quiescent or not side_effect_reconciled):
+                if not reservation_released or (dispatched and (not quiescent or not side_effect_reconciled)):
                     violations.append("E_NEW_ATTEMPT_BEFORE_RECONCILIATION")
                     continue
                 current_attempt = attempt
@@ -111,6 +112,7 @@ def evaluate_trace(
                 verifier_after_dispatch = False
                 bound_supervisor_id = None
                 bound_worker_identity = None
+                reservation_released = False
             elif current_attempt is None:
                 current_attempt = attempt
                 current_fencing_token = token
@@ -131,7 +133,8 @@ def evaluate_trace(
                 violations.append("E_STALE_ATTEMPT")
                 # A stale event must not mutate current-attempt state.
                 continue
-            if event.get("fencing_token") != current_fencing_token:
+            event_token = event.get("fencing_token")
+            if isinstance(event_token, bool) or not isinstance(event_token, int) or event_token != current_fencing_token:
                 violations.append("E_STALE_FENCING_TOKEN")
                 # A stale fence must not mutate current-attempt state.
                 continue
@@ -215,6 +218,8 @@ def evaluate_trace(
                 violations.append("E_RESERVATION_ID_MISMATCH")
             if not quiescent or not side_effect_reconciled:
                 violations.append("E_UNSAFE_RESERVATION_RELEASE")
+            elif event.get("reservation_id") == current_reservation_id:
+                reservation_released = True
         elif kind == "task_succeeded":
             if not dispatched or not verifier_passed or not verifier_after_dispatch:
                 violations.append("E_SUCCESS_WITHOUT_VERIFIER")
