@@ -579,3 +579,11 @@ Sources:
 - Workflow source includes py_compile of the outbox implementation/test and unittest discovery across the research prototype directory.
 - Latest exact-head Actions runs #975 (`50818515862`, push) and #976 (`50818529079`, pull_request) were queued at inspection. No result or Python execution is yet claimed. Previous runs #971/#972 completed before steps (`steps=null`), classified NOT_RUN.
 - No production code, runtime dependency, main-branch change, DB migration or other PR changed.
+
+
+## Actions runner result for callback-validation checkpoint — 2026-12-21
+
+- For branch HEAD `21f19ce4242927429eb03ff9b016e6293c07f2b9`, UPKB validation push run #977 (`50818609173`), job `156834991594`, completed with failure before any steps ran (`steps=null`, no job log URL).
+- The two preceding exact-checkpoint runs #975 (`50818515862`), job `156833997216`, and #976 (`50818529079`), job `156834024092`, have now also been confirmed as failure before steps (`steps=null`, no logs).
+- Classification for all three: infrastructure runner-startup NOT_RUN. None executed py_compile or unittest. No source-level Python test result is available.
+- Latest source inventory remains 25 trace-conformance, 20 SQLite store, 49 outbox simulator test methods; trace corpus 43 unique cases.
