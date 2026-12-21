@@ -209,7 +209,7 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - The checker now verifies that kind is a string before checking the closed event allowlist. Non-string or empty request_id values fail closed with E_INVALID_REQUEST_ID before dispatch state is changed.
 - Added DO-042 (non-string kind) and DO-043 (unhashable request ID) and a focused unittest covering array/object event kinds plus array/object/integer/boolean/empty request IDs.
 - The corpus now contains 43 unique cases. An independent JavaScript implementation-equivalent evaluator matched all 43/43 expected violation lists. This does not execute the Python checker.
-- The branch now contains 26 trace-conformance test methods and 20 durable-store test methods. The new trace type-safety regression has not been run in a Python runtime or successful GitHub Actions job.
+- The branch currently contains 25 trace-conformance test methods and 20 durable-store test methods. The new trace type-safety regression has not been run in a Python runtime or successful GitHub Actions job.
 
 
 ## 20. Native supervisor platform profiles
