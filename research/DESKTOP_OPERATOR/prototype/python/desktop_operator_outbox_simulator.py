@@ -469,12 +469,10 @@ class OutboxLedger:
                         now_tick: int | None, force: bool = False) -> None:
         if force:
             return
-        if entry.lease_id is None:
-            if lease_id is not None:
-                raise StaleLease("lease has already been cleared or superseded")
-            return
-        if not isinstance(lease_id, str) or lease_id != entry.lease_id:
-            raise StaleLease("dispatcher does not own the current lease")
+        if not isinstance(lease_id, str) or not lease_id:
+            raise StaleLease("coordinator write requires an explicit lease ID or forced supervisor transition")
+        if entry.lease_id is None or lease_id != entry.lease_id:
+            raise StaleLease("lease has already been cleared or superseded")
         if now_tick is not None:
             if isinstance(now_tick, bool) or not isinstance(now_tick, int):
                 raise ValueError("now_tick must be an integer")
