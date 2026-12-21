@@ -425,3 +425,22 @@ The outbox simulator source currently contains 60 test methods. This is a source
 - The spawn gate is terminal for that launch ID. The late supervisor callback may observe the terminal no-spawn receipt, but its old dispatcher lease has been invalidated and must not mutate the released coordinator state.
 - Regression requires StaleLease, unchanged released state/reservation, same invalidated lease value and zero process-catalog spawn.
 - The current Fake Supervisor / Outbox test source contains 60 methods. Source inventory only; no Python runtime pass claimed.
+
+
+## 36. External provider dispatch gate: queued/in-flight/completed
+
+- The coordinator explicitly tracks queued_dispatch_ids, in_flight_dispatch_ids, completed_dispatch_ids and cancelled_dispatch_ids per remote effect.
+- A dispatch is durably queued before it can move in-flight. Worker quiescence does not cancel already queued work: those requests may still be sent after worker stop while the gate is open.
+- No new queue entry is accepted after worker quiescence. Existing queued entries must either begin while the gate is open or be cancelled when the gate closes.
+- Closing the provider dispatch gate is monotonic. Unsent queued IDs are cancelled. Existing in-flight network calls may finish, but the coordinator must not certify dispatch quiescence while any remain.
+- A terminal provider receipt arriving while a local dispatch is still in-flight does not release the external-effect guard. The in-flight call must return/drain, then the dispatch gate can be confirmed empty.
+- Snapshot/restore preserves dispatch queues and in-flight IDs. An in-flight ID after coordinator restart keeps the effect guard held until the restored dispatcher reconciles/completes it.
+- Retry requires worker quiescence + closed dispatch gate + empty queue/in-flight collections + authoritative terminal provider receipt + no effect + retry_safe.
+- The model's dispatch-drain evidence reference is opaque and unauthenticated. Real adoption needs a durable outbound broker/dispatcher ledger and proof that no accepted send remains pending.
+
+## 37. Effect reconciliation simulator input validation
+
+- Added runtime checks for effect_id and dispatch_id before map/set operations.
+- Restore requires explicit provider and account trust allowlists (no empty default trust).
+- Provider receipt type, closed status vocabulary and literal authoritative boolean are checked fail-closed.
+- Current effect reconciliation test source contains 40 methods. This is a source count only, not a Python runtime pass.
