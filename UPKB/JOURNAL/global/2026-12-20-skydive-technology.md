@@ -635,3 +635,12 @@ Sources:
 - Current outbox test source inventory: 57 unique methods; latest source blob was counted directly. No Python runtime pass is claimed.
 - Latest observed Actions runs #1004 (50819428294), job 156837799782, and #1005 (50819433458), job 156837817152, both ended before executing steps (steps=null, no logs). Treat as runner-startup NOT_RUN.
 - Research-only scope unchanged; no production/main/DB migration changes.
+
+
+## Partial supervisor registry loss with pending start — 2026-12-21
+
+- Added `test_lookup_reports_pending_when_launch_record_is_missing`. It accepts a pending start, removes the per-launch SupervisorRecord while retaining the pending-start registry, and verifies lookup returns unknown with `no_pending_start_requests=false` and `process_boundary_empty=false`.
+- Stop reconstructs the immutable binding, closes the launch gate, cancels the surviving pending request, and returns not_spawned after the process catalog confirms absence. Late completion remains terminal and cannot spawn.
+- Current outbox simulator source now contains 57 test methods. Current test-module inventory at this checkpoint: trace 25, SQLite store 20, outbox 57; corpus 43 unique deterministic cases.
+- UPKB validation push run #991 (`50819011036`), job `156836361961`, and pull_request run #992 (`50819024378`), job `156836407130`, both completed before any steps ran (`steps=null`, no logs). Classification: runner-startup NOT_RUN; neither executed Python tests.
+- No production code, runtime dependency, main-branch change, DB migration or other PR changed.
