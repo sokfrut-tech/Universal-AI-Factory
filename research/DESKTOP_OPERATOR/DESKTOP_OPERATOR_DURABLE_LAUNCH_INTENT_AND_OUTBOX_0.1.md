@@ -257,3 +257,14 @@ Added three negative tests for bool tick, forged request ID and intent rebinding
 - Commit/clear validation requires both a non-empty stored lease ID and a non-empty string lease owner. A matching lease token alone is insufficient if owner state is missing, empty or malformed.
 - Regression tests cover invalid owner values (null, empty/whitespace and non-string), and corrupted stored owner values (null, empty/whitespace and non-string). Invalid claims leave the outbox pending and do not create a lease; invalid stored owners cannot commit `worker_started`.
 - Current outbox test module contains 56 methods. This remains source coverage only, not a Python runtime pass.
+
+
+## 18. Partial supervisor-registry loss with accepted pending start
+
+The fake supervisor now exercises the case where the durable pending-start record survives but the per-launch SupervisorRecord is missing.
+
+- `lookup(intent)` returns `unknown`, reports `no_pending_start_requests=false`, and does not claim an empty process boundary while an accepted pending request still exists.
+- `request_stop(intent)` reconstructs the immutable launch binding, closes the spawn gate, and cancels that surviving pending request before checking the ProcessCatalog.
+- If the catalog proves no worker was started, Stop can return `not_spawned`; a late completion callback then remains terminal and cannot spawn.
+- The regression asserts no process was created throughout the missing-record/Stop/late-callback sequence.
+- Current outbox simulator test source contains 57 methods. This is source inventory only.
