@@ -118,3 +118,17 @@ No platform adapter or production executor is included.
 - Exact redelivery of the same event ID, sequence and complete payload is idempotently ignored. Reusing an event ID with a changed payload yields `E_EVENT_ID_CONFLICT`; reusing a sequence for a different event yields `E_EVENT_SEQUENCE_CONFLICT`; a new event with a non-increasing sequence yields `E_EVENT_SEQUENCE_ORDER`.
 - `worker_started` binds a trusted supervisor ID to a non-empty worker identity for the active attempt. A later quiescence assertion must match both values; otherwise it cannot establish quiescence (`E_SUPERVISOR_WORKER_MISMATCH`). A second, conflicting binding is rejected (`E_WORKER_IDENTITY_REBIND`).
 - These checks are deterministic trace semantics only. They do not prove that the worker identity is an OS-authenticated PID/handle/pidfd/job object, that a supervisor actually terminated the process tree, or that the event log is durably committed. Production needs authenticated supervisor epochs, platform-native process identity and durable append/CAS semantics.
+
+
+## 13. Durable journal and crash-recovery prototype
+
+- Added prototype/python/desktop_operator_durable_store.py and its standard-library test module.
+- State transitions and event-journal appends are committed in one SQLite BEGIN IMMEDIATE transaction. WAL mode and synchronous=FULL are configured; this is not a physical power-loss guarantee.
+- The journal uses canonical JSON, unique event IDs, monotonic sequence, payload SHA-256, hash chaining and a materialized-state digest. Integrity checks detect payload edits, event-tail deletion and direct edits to the materialized attempt/reservation tables.
+- A separately retained head receipt can detect a rewrite of the entire local database. Without that external anchor, the local hash chain is not a signature or tamper-proof ledger.
+- New retry admission requires the previous attempt to be released, quiescent and independently reconciled as having no side effect. A known-present side effect can release worker resources after quiescence but blocks retry. Unknown outcome blocks release.
+- The test suite verifies reopen, abrupt child-process exit before commit, abrupt exit after commit before acknowledgement, idempotent replay, concurrent duplicate admissions, release/admission race serialization, supervisor/worker identity binding and tamper detection.
+- Locally verified with Python 3.13.5 / SQLite 3.46.1: 15 unittest cases passed; five repeat runs also passed (75 further case executions).
+- The test-only child process uses os._exit; this is process-crash simulation, not power-loss or storage hardware fault injection. The race uses threads and separate SQLite connections on one host. No distributed/multi-host guarantee is claimed.
+- Evidence refs remain opaque; trust sets are host-provided strings; there is no real OS process supervisor, signature verification, evidence-object verification, outbox delivery or external side-effect exactly-once guarantee.
+- The latest GitHub runner-startup problem still leaves GitHub CI confirmation pending. A future passing workflow must run the new test suite directly; a job with no steps is NOT_RUN, not PASS.
