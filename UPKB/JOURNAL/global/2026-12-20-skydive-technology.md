@@ -531,3 +531,11 @@ Sources:
 - UPKB validation push run #939 (50817719681), job 156831959618, completed before any steps executed (steps=null, no logs). Treat as runner-startup NOT_RUN, not a source-level failure or pass.
 - Pull_request run #940 (50817725236), job 156831986472, remained queued at last inspection; no test result yet.
 - Workflow source inspection confirms the outbox simulator and test module are included in py_compile and unittest discovery. Python test execution remains unverified.
+
+
+## Terminal Stop idempotency — 2026-12-21
+
+- Static lifecycle review found that calling OutboxDispatcher.request_stop again after reservation release could ask the supervisor for a terminal receipt and then try to write worker_not_spawned/quiescent into an already released outbox entry.
+- The dispatcher now checks the coordinator's current state first. If reservation_state/state is already released, it returns `released` without invoking the supervisor or mutating the launch record.
+- Added regression `test_stop_after_reservation_release_is_idempotent_and_terminal`; the outbox simulator test module now contains 46 methods.
+- This remains simulator-level research. Python runtime/CI execution on the latest source is still pending.
