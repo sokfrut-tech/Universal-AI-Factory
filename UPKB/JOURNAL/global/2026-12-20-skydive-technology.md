@@ -839,3 +839,11 @@ Sources:
 - Push run #1127 (`50828160083`) targeted the journal checkpoint head `79aafd32329a9cad6b06047082630f60f766e528`. Raw Actions Jobs REST payload for job `156868162797` again reports `runner_id=0`, blank `runner_name`, `steps=[]`, no logs; job ended as failure before workflow execution.
 - Matching pull_request run #1128 (`50828169575`) was queued at the time of this entry; no Python result was available.
 - This repeats the same no-hosted-runner-assigned signature already observed in #1124. The Python validation code still has no pass/fail verdict because the runner did not execute it.
+
+
+## Push / pull-request runner assignment confirmation — 2026-12-21
+
+- On the current journal head `7bf65a5b779f69ae20f1eae62521e7a3bce88cea`, push run #1129 (`50828268414`) and pull_request run #1130 (`50828276617`) both completed as failures before workflow steps.
+- Raw Jobs API payloads show push job `156868539168` and pull_request job `156868566393` each had `runner_id=0`, blank `runner_name`, `labels=["ubuntu-latest"]`, and `steps=[]`.
+- Thus both event types reproduce the same hosted-runner-not-assigned signature. This confirms no runner was assigned for these attempts; it does not identify whether the account's billing allowance/payment/budget, GitHub service routing, or another allocation control caused it.
+- No Python source test was run. Do not count these workflow failures as source-test failures.
