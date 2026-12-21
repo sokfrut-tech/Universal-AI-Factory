@@ -144,4 +144,12 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - The supervisor registry and fake OS-visible process catalog store that binding. Reusing the same launch ID and envelope-digest string while changing task/attempt/fence/reservation/capability identity is rejected as a conflict.
 - Supervisor receipts carry the same binding tuple. The coordinator checks the full tuple before accepting started, no-spawn or quiescence evidence.
 - request_stop after loss of supervisor-registry metadata consults the independent process catalog before returning not_spawned. A found live worker is adopted and drained. If the catalog is unavailable, the result stays unknown and the reservation remains held.
-- The current Python test module contains 29 deterministic test methods, including full receipt binding, reservation/attempt uniqueness and registry-loss recovery. Tests are specified but not yet confirmed by a successful Python runtime/CI execution.
+- The current Python test module contains 31 deterministic test methods, including full receipt binding, reservation/attempt uniqueness and registry-loss recovery. Tests are specified but not yet confirmed by a successful Python runtime/CI execution.
+
+
+## 12. Supervisor receipt epoch fencing
+
+- The coordinator-side outbox records the highest accepted supervisor epoch for each launch.
+- A receipt from an older epoch cannot overwrite a newer worker/reconciliation state, even when its launch ID and immutable intent binding are otherwise correct.
+- Added deterministic tests for both stale started receipts after quiescence and stale started receipts after a newer reconcile_required state.
+- The current simulator test module contains 31 methods. Python execution remains unverified until a runner executes the workflow steps.
