@@ -141,3 +141,6 @@ No platform adapter or production executor is included.
 - Added deterministic negative/positive tests for boolean token substitution, admission before reservation release, and admission after exact release.
 - This remains a trace-prototype hardening change. It does not authenticate token issuance or reservation ownership in a production resource manager.
 - GitHub Actions evidence must be checked for the new head; prior runner-startup failures with no executed steps remain NOT_RUN, not PASS.
+
+
+Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitution), DO-036 (new attempt before exact reservation release), and DO-037 (new attempt after exact release). The corpus now contains 37 deterministic cases.
