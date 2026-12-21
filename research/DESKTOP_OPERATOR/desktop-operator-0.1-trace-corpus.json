@@ -1543,6 +1543,41 @@
       "expected_violations": [
         "E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE"
       ]
+    },
+    {
+      "id": "DO-042",
+      "events": [
+        {
+          "kind": []
+        }
+      ],
+      "expected_violations": [
+        "E_UNKNOWN_EVENT"
+      ]
+    },
+    {
+      "id": "DO-043",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 1101,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1101,
+          "request_id": [],
+          "idempotency_class": "read_only",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        }
+      ],
+      "expected_violations": [
+        "E_INVALID_REQUEST_ID"
+      ]
     }
   ]
 }
