@@ -1517,5 +1517,105 @@ with patch("os.link", side_effect=pause_before_publish):
         self.assertFalse(verify_bytes(pub, b"tampered", sig))
 
 
+    def test_p0_b_upkb_bridge_rejects_cross_project_research_id_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "upkb.sqlite"
+            world_path = Path(tmp) / "world.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                now = "2026-12-21T00:00:00Z"
+                for project_id in ("PROJECT-A", "PROJECT-B"):
+                    conn.execute(
+                        "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                        (project_id, project_id, now, now),
+                    )
+                conn.execute(
+                    "INSERT INTO research(research_id, project_id, title, question, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    ("RES-COLLISION", "PROJECT-A", "Existing research", "Existing question", now, now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_path)
+            assertion = store.record(
+                subject="isolation",
+                predicate="boundary",
+                object_value="must_hold",
+                layer="technological",
+                status="observed",
+                raw_evidence="cross_project_collision_regression",
+            )
+            bridge = UPKBSQLBridge(db_path, allowed_projects=frozenset({"PROJECT-B"}))
+
+            with self.assertRaisesRegex(PermissionError, "research_project_mismatch"):
+                bridge.export_store_to_upkb(
+                    store,
+                    project_id="PROJECT-B",
+                    research_id="RES-COLLISION",
+                )
+
+            conn = sqlite3.connect(db_path)
+            try:
+                self.assertEqual(
+                    conn.execute(
+                        "SELECT project_id FROM research WHERE research_id = ?",
+                        ("RES-COLLISION",),
+                    ).fetchone()[0],
+                    "PROJECT-A",
+                )
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 0)
+            finally:
+                conn.close()
+                store.close()
+
+    def test_p0_b_upkb_bridge_rejects_invalid_world_store_before_target_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "upkb.sqlite"
+            world_path = Path(tmp) / "world.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                now = "2026-12-21T00:00:00Z"
+                conn.execute(
+                    "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    ("PROJECT-A", "PROJECT-A", now, now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_path)
+            store.record(
+                subject="integrity",
+                predicate="gate",
+                object_value="required",
+                layer="technological",
+                status="observed",
+                raw_evidence="integrity_gate_regression",
+            )
+            bridge = UPKBSQLBridge(db_path, allowed_projects=frozenset({"PROJECT-A"}))
+
+            with patch.object(store, "verify_integrity", return_value=(False, "tampered_assertion_row:test")):
+                with self.assertRaisesRegex(ValueError, "world_store_integrity_failed"):
+                    bridge.export_store_to_upkb(
+                        store,
+                        project_id="PROJECT-A",
+                        research_id="RES-INTEGRITY",
+                    )
+
+            conn = sqlite3.connect(db_path)
+            try:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM research").fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 0)
+            finally:
+                conn.close()
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
