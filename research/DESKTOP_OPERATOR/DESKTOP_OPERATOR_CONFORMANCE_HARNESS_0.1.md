@@ -144,3 +144,13 @@ No platform adapter or production executor is included.
 
 
 Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitution), DO-036 (new attempt before exact reservation release), and DO-037 (new attempt after exact release). The corpus now contains 37 deterministic cases.
+
+
+## 14. Pre-spawn crash recovery and journal immutability
+
+- A reservation can be committed before the worker process is successfully created. If the coordinator crashes in this window, the attempt must not be retried merely because there is no worker_started row.
+- The prototype adds worker_not_spawned: a host-trusted supervisor binds a no-spawn assertion to the exact task/attempt/fencing token and supervisor epoch. This is accepted only while the attempt remains admitted and no worker identity has been recorded.
+- After worker_not_spawned, a late worker_started for the same attempt is rejected. Reservation release still requires a separate known side-effect outcome; retry requires that outcome to be absent.
+- Event rows use SQLite update/delete triggers as a defense against accidental mutation. The write path checks that materialized state, event count and latest event still agree with the committed journal head; database open performs full hash-chain verification.
+- These are local research safeguards. A supervisor's no-spawn evidence is not authenticated by the prototype, and no real worker spawn/termination process API is connected.
+- Updated durable-store tests cover restart in the pre-spawn window and late worker rejection. Local Python 3.13.5 / SQLite 3.46.1 verification: 17 unittest cases passed; five further full runs passed (85 additional test-case executions).
