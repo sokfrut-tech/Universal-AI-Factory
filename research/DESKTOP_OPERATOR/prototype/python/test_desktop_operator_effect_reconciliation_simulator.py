@@ -504,6 +504,64 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
             self.coordinator.confirm_provider_dispatch_quiescent("effect-1", "dispatch-drained://different")
         self.assertTrue(self.coordinator.get("effect-1").provider_dispatch_gate_closed)
 
+    def test_dispatch_identifier_types_fail_closed_without_mutating_queue(self):
+        for malformed in ([], {}, 1, True, ""):
+            with self.subTest(dispatch_id=malformed):
+                with self.assertRaises(ValueError):
+                    self.coordinator.queue_provider_dispatch("effect-1", malformed)
+                with self.assertRaises(ValueError):
+                    self.coordinator.begin_provider_dispatch("effect-1", malformed)
+                with self.assertRaises(ValueError):
+                    self.coordinator.complete_provider_dispatch("effect-1", malformed)
+        self.assertEqual(self.coordinator.get("effect-1").queued_dispatch_ids, set())
+        self.assertEqual(self.coordinator.get("effect-1").in_flight_dispatch_ids, set())
+
+    def test_effect_id_type_is_validated_before_dictionary_lookup(self):
+        for malformed in ([], {}, 1, True, ""):
+            with self.subTest(effect_id=malformed):
+                with self.assertRaises(ValueError):
+                    self.coordinator.queue_provider_dispatch(malformed, "dispatch")
+                with self.assertRaises(ValueError):
+                    self.coordinator.retry_permitted(malformed)
+        self.assertEqual(self.coordinator.get("effect-1").state, "intent_registered")
+
+    def test_inflight_dispatch_survives_coordinator_snapshot_restore(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.queue_provider_dispatch("effect-1", "dispatch-survives-restart")
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.coordinator.begin_provider_dispatch("effect-1", "dispatch-survives-restart")
+        restored = EffectCoordinator.restore(
+            self.coordinator.snapshot(),
+            trusted_provider_ids={"provider-A"},
+            trusted_account_scopes={"account-A"},
+        )
+        with self.assertRaises(UnsafeRetry):
+            restored.confirm_provider_dispatch_quiescent(
+                "effect-1", "dispatch-drain://still-inflight"
+            )
+        state = restored.get("effect-1")
+        self.assertTrue(state.provider_dispatch_gate_closed)
+        self.assertEqual(state.in_flight_dispatch_ids, {"dispatch-survives-restart"})
+        restored.complete_provider_dispatch("effect-1", "dispatch-survives-restart")
+        drained = restored.confirm_provider_dispatch_quiescent(
+            "effect-1", "dispatch-drain://after-recovery"
+        )
+        self.assertEqual(drained.in_flight_dispatch_ids, set())
+        self.assertTrue(drained.provider_dispatch_gate_closed)
+
+    def test_restore_requires_explicit_trusted_provider_and_account_allowlists(self):
+        snapshot = self.coordinator.snapshot()
+        with self.assertRaises(TypeError):
+            EffectCoordinator.restore(snapshot)
+        with self.assertRaises(ValueError):
+            EffectCoordinator.restore(
+                snapshot, trusted_provider_ids=set(), trusted_account_scopes={"account-A"}
+            )
+        with self.assertRaises(ValueError):
+            EffectCoordinator.restore(
+                snapshot, trusted_provider_ids={"provider-A"}, trusted_account_scopes=set()
+            )
+
     def test_effect_coordinator_snapshot_restore_preserves_separate_holds(self):
         self.coordinator.submit("effect-1", self.provider, 0)
         self.coordinator.mark_worker_quiescent("effect-1")
