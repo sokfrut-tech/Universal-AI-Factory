@@ -1,0 +1,138 @@
+# Desktop Operator Fake Supervisor + Outbox Simulator — 0.1
+
+Date: 2026-12-21  
+Status: deterministic research simulator; no native process control and no production adoption.
+
+## 1. Goal
+
+Exercise the launch-intent/outbox contract across coordinator and supervisor restart, duplicate delivery, lost acknowledgements, stop/start races, supervisor epoch changes and loss of supervisor metadata while a process still exists.
+
+The simulator is intentionally separate from the SQLite coordinator prototype. It is an executable model of the protocol state transitions, not an OS process launcher.
+
+## 2. Components
+
+### Coordinator outbox ledger
+
+Stores an immutable LaunchIntent, dispatch lease, delivery attempt count, worker identity, supervisor epoch, launch state, side-effect reconciliation and reservation state.
+
+Snapshot/restore models durable state surviving a coordinator restart. It is an in-memory test stand-in; the separate SQLite prototype covers local database transaction/reopen behavior.
+
+### FakeSupervisor + SupervisorRegistry
+
+The supervisor registry stores launch ID, immutable intent binding, owner epoch, worker identity, launch-gate state and terminal/reconciliation state. A new supervisor incarnation acquires a strictly newer epoch. Every mutating request from an older incarnation is rejected as StaleSupervisor.
+
+The same registry lock serializes ensure_started and request_stop. This lock is the simulator's linearization point for a launch ID.
+
+### ProcessCatalog
+
+Models an independent OS-visible process catalog keyed by a stable launch marker. The marker is the unique launch ID plus the full immutable intent binding (task, attempt, fencing token, reservation, capability digest and envelope digest).
+
+Its spawn_once operation is idempotent for that marker. This deliberately models the prerequisite that a real platform adapter must establish: an authoritative, stable way to discover/adopt a process after supervisor restart. It does NOT prove that Windows, Linux, macOS or Android can provide this exact behavior without platform-specific work.
+
+If the process catalog is unavailable, the result is unknown. The simulator never interprets unknown as absent and never spawns while it cannot query the catalog.
+
+## 3. Launch lifecycle
+
+1. Coordinator enqueue commits one intent and held reservation in its model.
+2. Dispatcher obtains a bounded lease and sends ensure_started with the same launch ID and immutable intent.
+3. Supervisor creates or resumes an accepted launch record, checks the process catalog, adopts an existing matching worker or creates one once.
+4. Coordinator records the returned worker identity. If the acknowledgement is lost, the next delivery reuses the same launch ID and adopts the same worker.
+5. request_stop closes the spawn gate while holding the same supervisor lock used by ensure_started.
+6. If start won first, the supervisor finds and drains that worker. If stop won first, it records a terminal no-spawn tombstone. A later delivery cannot reopen the same launch ID.
+7. If evidence is unavailable, the state remains reconcile_required and the reservation remains held.
+8. Only after a closed/empty process boundary may the verifier reconcile side effects. Reservation release requires a known result. A new attempt requires prior release plus side-effect absence.
+
+## 4. Deterministic crash points
+
+The FakeSupervisor can terminate at three boundaries:
+
+- after_accept_before_spawn: supervisor acceptance is durable in the registry, but no process exists yet;
+- after_process_spawn_before_registry_commit: the process catalog has the worker, while the supervisor registry still says accepted;
+- after_registry_commit_before_ack: supervisor registry and process catalog agree, but the coordinator has not received the acknowledgement.
+
+Recovery expectation:
+
+| Crash point | Restart lookup | Safe action |
+|---|---|---|
+| Accepted, before spawn | authoritative catalog says absent | Resume the same launch ID; never allocate a new one |
+| Process exists, registry missing worker identity | catalog finds exact launch marker and intent binding | Adopt existing worker; do not spawn again |
+| Registry committed, acknowledgement lost | registry/catalog return existing worker | Return same worker identity and receipt |
+| Catalog unavailable | unknown | Keep reservation, enter reconcile_required, do not spawn |
+| Stop committed before delayed dispatch | closed no-spawn tombstone | Reject delayed launch permanently |
+| Start committed before stop | worker exists | Close gate, stop exact worker, prove boundary empty |
+
+## 5. Spawn-gate semantics
+
+The launch gate is monotonic for one launch ID:
+- open → closed;
+- never closed → open again.
+
+Both start and stop are linearized under one supervisor-owned lock in this simulator. If start wins, exactly one fake worker may exist and stop drains it. If stop wins, no worker may be created later for that launch ID.
+
+A new operation requires a new attempt, higher fencing token, new reservation and new launch ID, after the previous reservation has been released and side-effect absence verified.
+
+A quiescence receipt is accepted only when it binds the launch ID and envelope digest, identifies the exact worker (where a worker existed), records spawn_gate_closed, reports no pending accepted start requests and reports the modeled process boundary empty.
+
+The simulator's no_pending_start_requests=true follows from its synchronous, lock-serialized methods. A real asynchronous supervisor must implement and prove this property rather than copying the constant.
+
+## 6. Supervisor registry loss
+
+The simulator includes the case where the supervisor registry is missing but the independent process catalog still contains a live process. request_stop reconstructs a closed record, queries the process catalog, adopts and stops the exact worker. It does not infer no-spawn from a missing registry row.
+
+If the catalog is unavailable during this recovery, the result remains reconcile_required and reservation held. The same stop request may be retried after authoritative lookup becomes available.
+
+This is important because supervisor metadata loss and OS process existence are independent failure domains.
+
+## 7. Outbox lease semantics
+
+- Delivery is at-least-once.
+- A lease prevents concurrent dispatch ownership while valid.
+- Lease expiry only permits another dispatcher to retry the same launch ID.
+- Lease expiry does not cancel an accepted request, prove worker absence, establish quiescence or release a reservation.
+- A retry uses the immutable original intent. A changed envelope or altered task/attempt/fence/reservation under the same launch ID fails with LaunchConflict.
+
+## 8. Scenario tests
+
+The Python test module contains deterministic tests for:
+- repeated delivery and same-worker adoption;
+- launch-ID digest conflict and full intent-field rebinding;
+- coordinator restart before dispatch;
+- supervisor crash at accept-before-spawn, spawn-before-registry and registry-before-ack;
+- coordinator crash after supervisor acknowledgement;
+- unavailable process catalog before and after a worker exists;
+- stop-before-start and start-before-stop;
+- concurrent start/stop linearization;
+- stale supervisor epoch rejection;
+- persisted stop-gate recovery after supervisor restart;
+- outbox lease expiry and same-ID retry;
+- stop reconciliation after supervisor registry loss, including unavailable process catalog;
+- reservation release gates, known/unknown side effects and next-attempt admission;
+- wrong reservation and incomplete quiescence receipts.
+
+## 9. Boundaries and limitations
+
+This simulator does not:
+- create or terminate real OS processes;
+- prove native process-tree containment or descendant termination;
+- implement an OS-visible stable launch marker;
+- implement a real durable supervisor registry or durable SQLite outbox;
+- test power loss, filesystem flush guarantees, multi-host partitions or distributed consensus;
+- authenticate supervisor identities/epochs or cryptographically verify receipts;
+- query external asynchronous providers or prove exactly-once side effects;
+- integrate with Skydive or any desktop/mobile UI backend.
+
+The simulator makes the stable process-catalog marker an explicit assumption. If a real platform cannot authoritatively discover a process after a lost spawn acknowledgement, it must return unknown/reconcile_required and retain the reservation. It must not issue a speculative second spawn.
+
+## 10. Decision and next gate
+
+Use this simulator as a protocol test model and executable specification. Do not connect it to production or translate it directly into a native worker launcher.
+
+Next adoption gate:
+1. Implement a real platform supervisor registry that durably deduplicates launch IDs.
+2. Define stable OS process/containment identity for one platform.
+3. Prove discovery/adoption after supervisor restart and spawn acknowledgement loss.
+4. Prove stop/start gate monotonicity and no late spawn after stop.
+5. Add fault injection around actual OS process creation, registry commit and termination.
+6. Reconcile remote provider effects by authoritative operation ID after local worker quiescence.
+
+The fake simulator's passing tests, when run, are necessary protocol evidence but never sufficient to certify a real platform supervisor.
