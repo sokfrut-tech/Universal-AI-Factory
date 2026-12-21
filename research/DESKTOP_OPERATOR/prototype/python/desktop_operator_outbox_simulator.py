@@ -316,6 +316,8 @@ class FakeSupervisor:
     def complete_start(self, intent: LaunchIntent, request_id: str,
                        crash_at: str | None = None) -> SupervisorReceipt:
         """Complete a previously accepted start after an arbitrary delay/callback."""
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id must be a non-empty string")
         allowed = {None, "after_process_spawn_before_registry_commit", "after_registry_commit_before_ack"}
         if crash_at not in allowed:
             raise ValueError("unknown completion crash point")
@@ -611,7 +613,7 @@ class OutboxLedger:
             return
         if not isinstance(lease_id, str) or not lease_id:
             raise StaleLease("coordinator write requires an explicit lease ID or forced supervisor transition")
-        if entry.lease_id is None or lease_id != entry.lease_id:
+        if entry.lease_id is None or lease_id != entry.lease_id or entry.lease_owner is None:
             raise StaleLease("lease has already been cleared or superseded")
         if now_tick is None:
             raise StaleLease("dispatcher acknowledgement must supply its commit tick")
