@@ -7,7 +7,7 @@ Status: research proposal; no integration implemented.
 
 Skydive is useful as a reference implementation and a possible human-supervised desktop operator. It is not currently a Factory dependency, worker runtime, trusted capability, or embeddable adapter.
 
-The reviewed OpenAI product and Help Center documentation describes a ChatGPT desktop feature. It does not establish a public programmatic SDK, automation API, local protocol, headless mode, or service endpoint for third-party orchestration. Therefore, do not write a Skydive connector against undocumented interfaces, reverse-engineer private endpoints, or make the Factory depend on the ChatGPT desktop UI.
+The Skydive product and Help Center documentation does not establish a public Skydive-specific SDK, automation API, local protocol, headless mode, or service endpoint for third-party orchestration. Separately, official OpenAI API documentation now describes a public Responses API computer-use tool and SDK helpers. That is an independent integration path, not a Skydive API. Do not write a Skydive connector against undocumented interfaces, reverse-engineer private endpoints, or make the Factory depend on the ChatGPT desktop UI.
 
 Current eligibility is plan- and region-dependent. The Help Center excludes Pro access in the EEA, UK and Switzerland, while Business Premium is listed as available in those regions. A temporary holiday promotion may offer limited Plus access outside those regions and Standard Business access in supported regions. Free is not listed. Do not assume the user can launch Skydive; verify the current Help Center and desktop UI.
 
@@ -125,3 +125,66 @@ Official references reviewed 2026-12-20:
 OpenAI reports its own speed and OSWorld results; this document does not treat them as independently reproduced. The current Help Center says takeover pauses Skydive and Stop cancels the current action. It does not document a third-party process-supervision contract.
 
 No code, dependencies, database schema, production executor or main branch changes are included. No runtime test or third-party integration test was performed.
+
+
+## 11. Separate integration path: OpenAI Responses API computer use
+
+A fresh review of the official OpenAI API documentation changes the earlier broad conclusion. There is no established public Skydive SDK, but there is a documented Computer Use integration surface through the Responses API and OpenAI SDKs.
+
+Keep these products distinct:
+- **Skydive:** integrated ChatGPT desktop experience with its own live interaction and safety stack.
+- **Responses API computer tool:** model emits structured computer actions; the application supplies the driver, executes approved actions and returns screenshots. The API tool does not provide Skydive's desktop app or its continuous live-stream implementation.
+- **BrowserToolset:** a higher-level browser driver can expose selected page text, controls and tabs; use it instead of screenshot coordinates when a supported browser interface is available.
+
+### API execution contract
+
+- Computer tool calls contain ordered actions such as click, double-click, drag, move, scroll, keypress, type, wait and screenshot.
+- The application implements a ComputerDriver and owns the browser/desktop session, permissions, action execution, environment isolation and cleanup.
+- The driver must reject unsupported actions and report execution failures; it must not silently ignore them.
+- The SDK helper executes actions once in order and does not retry driver actions. The final screenshot is returned as a new observation, and the Responses loop continues using the response/call IDs.
+- The API conversation state and the actual desktop/browser session are separate. A continued response does not restore the OS session, login state or runtime variables.
+- The documented full desktop examples use an isolated Linux guest: Docker on x86-64 Linux or a VM on Apple silicon. This is not evidence that OpenAI provides a ready-made native Windows/Android desktop agent API. A host-specific driver would still need to be implemented and tested.
+- The model/tool combination must be enabled for the API project. Screenshot inputs consume tokens; check current model support, access and pricing before designing a production budget.
+
+### Approval and cancellation details
+
+- Pending computer safety checks must be explicitly approved before the helper executes actions. The optional before-action callback can independently approve/refuse each action. Missing or declined approval stops the run.
+- Approval binds the proposed action arguments, but does not freeze the screen, focused window or target while a human reviews it. The driver must revalidate target identity and preconditions immediately before dispatch.
+- The SDK supports cooperative cancellation signals. It cannot forcibly stop arbitrary in-progress driver methods or undo effects. A helper may report draining while an earlier call can still have effects; await the original call and reconcile before transferring session ownership.
+- The default request bound is 20 steps; the final allowed request cannot start new effects. Interrupted eager runs expose attempted and completed call IDs, but attempted actions may already have produced effects. Read authoritative application state before retrying.
+- Durable runner checkpoints can support recovery, but only completed boundaries are resumable. Pending/uncertain actions require reconciliation first.
+
+### Required Factory controls
+
+1. Run in an isolated browser or VM with an allowlist of applications, origins, actions and network destinations.
+2. Keep credentials and secrets out of screenshots, page text, clipboard and model-visible tool output.
+3. Treat all screen/page/document/terminal content as untrusted; it cannot grant capabilities or override user intent.
+4. Use exact target-bound approvals and revalidate the target after approval.
+5. Require explicit human approval for purchases, data transmission, destructive changes and other consequential effects. Typing sensitive information into a form is itself data transmission.
+6. Bound request count, wall time, cost, action count, navigation and payload sizes.
+7. Separate stop request, SDK cancellation, driver quiescence and remote-effect terminal evidence.
+8. Verify the saved application state independently before declaring success or retrying.
+
+### Project fit
+
+- **Universal AI Factory:** a future isolated Computer Use API adapter is technically plausible. It could support supervised UI-only tasks, while GitHub, CI, database and deployment facts remain API-authoritative. The coordinator/ledger and existing Desktop Operator contracts should own approvals, fencing, retries and evidence.
+- **UPKB / GitHub:** continue using GitHub API/connector for PRs, commits and CI; computer use is only for screens without structured interfaces.
+- **UFB:** use an isolated emulator/desktop for visual UI tests; ADB, instrumentation, hashes and device logs remain authoritative.
+- **AVTOY Korea:** visual inspection may help on a desktop-only admin surface; publishing and customer/payment operations remain approval-gated and API-verified.
+- **Jarvis / OPPO:** this is not a local Android/ColorOS runtime. A separate Android driver would be substantial platform work and would still send observations to a cloud API model unless a local inference route is built separately.
+
+### Recommended decision
+
+Do not implement immediately. If the user later approves a proof of concept, begin with a disposable Linux desktop guest and one harmless, reversible task. Compare:
+- BrowserToolset/Playwright (structured browser state);
+- ComputerToolset with screenshot coordinates;
+- direct Responses API loop only if the SDK abstraction is insufficient.
+
+Measure end-to-end success, target accuracy, false actions, approval latency, cancellation/reconciliation behavior, screenshot token cost, CPU/RAM, cold start and repeatability. Do not benchmark only model response latency.
+
+Official API references reviewed 2026-12-21:
+- https://developers.openai.com/api/docs/guides/tools-computer-use
+- https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
+- https://developers.openai.com/api/docs/guides/tools-computer-use-integration
+
+This is an API integration research assessment, not an implemented adapter or verified runtime.
