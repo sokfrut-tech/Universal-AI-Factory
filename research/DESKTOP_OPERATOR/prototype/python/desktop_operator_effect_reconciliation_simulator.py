@@ -568,6 +568,7 @@ class EffectCoordinator:
         )
 
     def apply_receipt(self, effect_id: str, receipt: ProviderReceipt) -> EffectRecord:
+        self._validate_effect_id(effect_id)
         with self.lock:
             record = self.records[effect_id]
             self._apply_receipt_locked(record, receipt)
@@ -575,6 +576,7 @@ class EffectCoordinator:
 
     def reconcile(self, effect_id: str, provider: FakeAsyncProvider,
                   now_tick: int) -> EffectRecord:
+        self._validate_effect_id(effect_id)
         with self.lock:
             intent = self.records[effect_id].intent
         receipt = provider.query(intent, now_tick)
@@ -588,6 +590,7 @@ class EffectCoordinator:
 
     def request_cancel(self, effect_id: str,
                        provider: FakeAsyncProvider) -> EffectRecord:
+        self._validate_effect_id(effect_id)
         with self.lock:
             intent = self.records[effect_id].intent
         receipt = provider.request_cancel(intent)
