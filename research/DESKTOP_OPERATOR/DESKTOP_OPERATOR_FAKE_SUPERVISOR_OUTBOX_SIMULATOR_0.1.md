@@ -173,14 +173,14 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - Added a two-thread race between complete_start (the delayed callback that may create/adopt the worker) and request_stop (the operation that closes the spawn gate).
 - Both operations serialize under the same supervisor registry lock. If completion wins, Stop must discover and drain that exact worker. If Stop wins, completion must observe cancellation/closed gate and must not spawn.
 - The postcondition is identical for both schedules: gate closed, no accepted pending start requests, process boundary empty, and at most one worker ever created for the launch ID.
-- Current Python test module contains 46 test methods. This is source inspection only; runtime/CI execution remains unverified.
+- Current Python test module contains 49 test methods. This is source inspection only; runtime/CI execution remains unverified.
 
 
 ## 15. Final async race coverage checkpoint
 
 - Added a direct concurrency race between complete_start (the delayed callback that may spawn/adopt) and request_stop (the gate-closing operation). The shared supervisor lock guarantees one of two safe orders: start completes and Stop drains that exact worker, or Stop cancels the pending request and completion cannot spawn.
 - The final state is required to have a closed spawn gate, no accepted pending start requests, an empty process boundary and at most one worker created for the launch ID.
-- Current test module contains 46 test methods. This is a source count, not a local Python execution result.
+- Current test module contains 49 test methods. This is a source count, not a local Python execution result.
 
 
 ## 16. Idempotent Stop after reservation release
@@ -188,4 +188,11 @@ The fake simulator's passing tests, when run, are necessary protocol evidence bu
 - OutboxDispatcher.request_stop now reads the coordinator entry first. If the reservation or launch state is already released, it returns released without invoking the supervisor.
 - This prevents a second Stop from trying to write worker_not_spawned/quiescent onto an already terminal coordinator record.
 - Regression confirms the reservation state, outbox state and spawn count remain unchanged on repeated Stop.
-- Current outbox test module contains 46 methods. Source count only; no Python runtime pass is claimed.
+- Current outbox test module contains 49 methods. Source count only; no Python runtime pass is claimed.
+
+
+## 17. Callback envelope validation
+
+- complete_delivery validates the callback before invoking complete_start: current logical tick must be an integer (bool rejected), PendingDelivery must bind launch ID to its immutable intent, request ID must match the launch-scoped canonical start request, and the callback must carry a non-empty lease ID.
+- This prevents malformed time values, a rebound intent or a forged request ID from triggering a supervisor completion side effect.
+- Added three focused tests for invalid tick, noncanonical request ID and intent rebinding. Current outbox test module contains 49 methods; source count only, not a Python runtime pass.
