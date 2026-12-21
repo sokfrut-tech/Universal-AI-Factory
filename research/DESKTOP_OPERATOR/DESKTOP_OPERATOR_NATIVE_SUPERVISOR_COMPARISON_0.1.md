@@ -270,3 +270,24 @@ This comparison is based on public platform documentation, not local implementat
 - Android Developers: Process lifecycle — https://developer.android.com/guide/components/activities/process-lifecycle
 - Android Developers: Process.killProcess — https://developer.android.com/reference/android/os/Process#killProcess(int)
 - Android Developers: WorkManager/persistent work — https://developer.android.com/develop/background-work/background-tasks/persistent
+
+
+## 11. Spawn-gate closure and stop/start race
+
+OS containment is necessary but does not replace coordinator/supervisor serialization. The supervisor must close the logical launch gate for the exact `launch_id` before it begins termination:
+
+1. Atomically move the launch record from `running/start_pending` to `stop_requested` and increment the supervisor epoch.
+2. Reject any new `ensure_started` or child-spawn request for that launch ID after this transition. An exact duplicate request received before the stop transition returns the already-known worker; it must never create a second worker.
+3. Prevent scheduled retries, service restarts or process brokers from resurrecting the same attempt while stop is in progress.
+4. Stop the already-admitted containment boundary and wait for its platform-specific empty proof.
+5. Keep the launch gate closed permanently for that attempt. A later retry requires a new attempt, fencing token and launch ID after reservation release and side-effect reconciliation.
+
+Quiescence evidence should include `spawn_gate_closed=true`, the closing supervisor epoch, the stop request ID, and proof that no accepted start request remains unresolved. For tracked-child platforms, the supervisor's child registry must be sealed before it begins draining. For OS-managed boundaries, all in-flight descendants must remain inside the job/cgroup/service while termination completes.
+
+The linearization rule is simple: if `ensure_started` wins the supervisor transaction first, the supervisor records exactly one worker and the subsequent stop must drain it. If `request_stop` wins first, `ensure_started` is rejected and no worker may be created. After restart, the supervisor must recover this closed state from its durable registry; it must not infer that a missing process record permits a fresh spawn.
+
+Additional fault-injection tests:
+- Race `ensure_started` against `request_stop` repeatedly; exactly one linearized outcome is allowed.
+- Crash after stop state commits but before OS termination; restart must continue stopping, not launch.
+- Replay `ensure_started` after quiescence for the old launch ID; it must return terminal state/reject, never create a process.
+- Race a scheduled retry, Windows process broker, macOS helper callback or Android WorkManager retry against gate closure; no work may be resurrected for the stopped attempt.
