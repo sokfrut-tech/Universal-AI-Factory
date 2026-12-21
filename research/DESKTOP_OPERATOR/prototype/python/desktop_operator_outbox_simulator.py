@@ -434,22 +434,27 @@ class OutboxLedger:
             return copy.deepcopy(self.entries[launch_id])
 
     def claim(self, launch_id: str, owner: str, now_tick: int,
-              lease_ticks: int = 3) -> bool:
+              lease_ticks: int = 3) -> str | None:
+        """Atomically claim and return the exact fencing lease ID, or None."""
         if not owner or lease_ticks <= 0:
             raise ValueError("owner must be non-empty and lease_ticks positive")
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int):
+            raise ValueError("now_tick must be an integer")
+        if isinstance(lease_ticks, bool) or not isinstance(lease_ticks, int):
+            raise ValueError("lease_ticks must be an integer")
         with self.lock:
             entry = self.entries[launch_id]
             if entry.state in {"worker_started", "worker_not_spawned", "quiescent", "released"}:
-                return False
+                return None
             if entry.lease_owner is not None and now_tick < entry.lease_expires_tick:
-                return False
+                return None
             entry.lease_owner = owner
             entry.lease_id = f"{launch_id}:{owner}:{entry.delivery_attempts + 1}"
             entry.lease_expires_tick = now_tick + lease_ticks
             entry.delivery_attempts += 1
             if entry.state == "pending":
                 entry.state = "leased"
-            return True
+            return entry.lease_id
 
     @staticmethod
     def _clear_lease_entry(entry: OutboxEntry) -> None:
@@ -618,13 +623,10 @@ class OutboxDispatcher:
                 lease_ticks: int = 3, crash_at_supervisor: str | None = None,
                 crash_after_supervisor_ack: bool = False,
                 completion_tick: int | None = None) -> str:
-        if not self.ledger.claim(launch_id, owner, now_tick, lease_ticks):
-            return self.ledger.get(launch_id).state
-        claimed = self.ledger.get(launch_id)
-        lease_id = claimed.lease_id
+        lease_id = self.ledger.claim(launch_id, owner, now_tick, lease_ticks)
         if lease_id is None:
-            raise StaleLease("successful claim did not create a lease ID")
-        intent = claimed.intent
+            return self.ledger.get(launch_id).state
+        intent = self.ledger.get(launch_id).intent
         receipt = self.supervisor.ensure_started(intent, crash_at=crash_at_supervisor)
         if crash_after_supervisor_ack:
             raise SimulatedCrash("coordinator crashed after supervisor acknowledgement, before ledger commit")
