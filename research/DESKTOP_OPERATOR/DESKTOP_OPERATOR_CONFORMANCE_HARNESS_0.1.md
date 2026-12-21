@@ -201,3 +201,12 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - For remote asynchronous providers, worker quiescence is not sufficient. The verifier must query the authoritative provider using a stable operation/idempotency ID and account for delayed completion.
 - The latest corpus has 41 unique cases, DO-001 through DO-041. Independent JavaScript implementation-equivalent evaluation matched 41/41 expected violation lists; this does not execute the Python checker.
 - Local recovery-store verification on Python 3.13.5 / SQLite 3.46.1: py_compile passed; 20 unit tests passed, then five full repeat runs passed (100 further case executions). This was a local copy with equivalent current rules/tests, not byte-for-byte execution of the latest GitHub branch files.
+
+
+## 19. Malformed event input type safety
+
+- The trace checker must not assume JSON event fields are hashable strings. A malformed event kind such as an array/object can raise TypeError during set membership; a list/dict request_id can raise TypeError during duplicate-ID set membership.
+- The checker now verifies that kind is a string before checking the closed event allowlist. Non-string or empty request_id values fail closed with E_INVALID_REQUEST_ID before dispatch state is changed.
+- Added DO-042 (non-string kind) and DO-043 (unhashable request ID) and a focused unittest covering array/object event kinds plus array/object/integer/boolean/empty request IDs.
+- The corpus now contains 43 unique cases. An independent JavaScript implementation-equivalent evaluator matched all 43/43 expected violation lists. This does not execute the Python checker.
+- The branch now contains 26 trace-conformance test methods and 20 durable-store test methods. The new trace type-safety regression has not been run in a Python runtime or successful GitHub Actions job.
