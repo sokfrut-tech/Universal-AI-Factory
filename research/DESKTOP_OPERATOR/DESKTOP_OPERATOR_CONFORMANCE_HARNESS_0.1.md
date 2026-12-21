@@ -273,7 +273,7 @@ The deterministic simulator is a model-validation layer, not a platform certific
 
 The fake catalog's `absent` result is authoritative only within the model because it persists stable launch markers, including stopped tombstones. A real supervisor must use an authoritative launch registry/OS-visible marker or return unknown. It must not infer never-started from an empty live-PID list.
 
-Current simulator test module: 29 test methods, including complete immutable receipt binding and unique reservation/task-attempt identity. Not yet executed by a successful CI runner in this checkpoint.
+Current simulator test module: 31 test methods, including complete immutable receipt binding and unique reservation/task-attempt identity. Not yet executed by a successful CI runner in this checkpoint.
 
 
 ## 23. Full launch binding and registry-loss receipts
@@ -291,3 +291,11 @@ Current simulator test module: 29 test methods, including complete immutable rec
 - Recording a new `reconcile_required` receipt must also advance the remembered supervisor epoch; it is not merely an informational state.
 - A delayed old `started` acknowledgement must not overwrite a newer epoch's `reconcile_required` state.
 - This prototype check assumes host-authenticated, monotonic epochs. Production must authenticate the supervisor identity and persist epoch allocation against rollback/replay.
+
+
+## 24. Supervisor epoch fencing on receipts
+
+- Supervisor epoch is part of every receipt. The coordinator stores the highest accepted epoch for the launch.
+- A receipt from a lower epoch cannot overwrite a newer quiescent or reconcile_required state.
+- Added regression scenarios for a stale worker-start receipt after a newer quiescence receipt, and after a newer reconcile_required receipt.
+- Current Fake Supervisor / Outbox Python test module has 31 test methods. This is a source count only; no successful Python runtime/CI result is claimed.
