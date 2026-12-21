@@ -446,3 +446,15 @@ Sources:
 - Added two regression methods: stale receipt after current worker quiescence, and stale receipt after a newer reconcile_required receipt. Current simulator test module has 31 test methods.
 - Latest checked Actions run #875 (50815443533), job 156824120600, completed before executing any workflow steps (steps=null, no log URL). Classify as infrastructure NOT_RUN; no Python test verdict is available.
 - Simulator remains research-only. The fake process catalog models stable launch markers; native platform process discovery/termination is still unimplemented.
+
+
+## Outbox dispatcher lease fencing — 2026-12-21
+
+- Adversarial review found that OutboxDispatcher committed supervisor receipts without presenting the exact outbox lease. After a lease expired and another dispatcher reclaimed the item, a delayed first dispatcher could still mark its receipt and call clear_lease, potentially erasing the new owner's lease.
+- The ledger now issues the exact lease ID atomically from `claim()`; it is returned directly to the dispatcher rather than fetched in a separate read.
+- All dispatcher-originated state updates and cleanup require that exact active lease ID and a commit tick before lease expiry. Missing, stale, superseded or expired lease credentials are rejected as `StaleLease`.
+- The supervisor stop path remains a separate forced transition after gate closure and receipt validation; it invalidates any in-flight dispatcher lease so late acknowledgements cannot reopen the state.
+- Added tests for acknowledgement at exact expiry, stale acknowledgement after a replacement claim, stale cleanup that must not clear the new lease, and eight simultaneous claimers with exactly one lease token.
+- The outbox simulator now has 34 test methods. The workflow explicitly py-compiles the outbox simulator and test module; unittest discovery already includes both.
+- This remains an in-process model. Production requires authoritative lease time and transactional compare-and-set on the persisted coordinator, not merely the Python lock. No real process, queue, database backend or production worker integration was added.
+- Latest Python runtime execution is still unverified; GitHub Actions runner-startup failures with `steps=null` remain NOT_RUN, not source-test results.
