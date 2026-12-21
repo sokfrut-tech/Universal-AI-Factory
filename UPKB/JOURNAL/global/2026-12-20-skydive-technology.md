@@ -231,3 +231,11 @@ Sources:
 
 - Extended the versioned trace corpus from 34 to 37 cases: DO-035 rejects boolean token substitution; DO-036 rejects a new attempt before exact reservation release; DO-037 accepts a new attempt after exact reservation release.
 - The three corresponding unit-level checks are also present in the Python test module. GitHub Actions currently reports runner startup failures with no executed steps, so execution remains unverified remotely.
+
+
+## Latest Actions check — 2026-12-21
+
+- UPKB validation run 50810733864 (run #746), associated with the latest PR #63 head at the time, completed with failure before any steps executed.
+- Job 156807883582 returned `steps=null`; no runner step output was available.
+- Classification: infrastructure/startup NOT_RUN. This is not a Python test failure and not a pass.
+- The new 37-case corpus and three added unit tests remain unverified by GitHub Actions until a runner executes the validation steps.
