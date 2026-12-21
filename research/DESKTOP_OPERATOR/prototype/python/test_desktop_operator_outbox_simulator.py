@@ -426,5 +426,25 @@ class OutboxSimulatorTests(unittest.TestCase):
         with self.assertRaises(LaunchConflict):
             self.ledger.mark_started("launch-1", forged)
 
+
+    def test_stale_supervisor_receipt_cannot_overwrite_newer_reconcile_state(self):
+        old_epoch = self.supervisor.epoch
+        current_supervisor = self.supervisor.restart()
+        current_receipt = SupervisorReceipt(
+            "launch-1", self.intent.envelope_digest, self.intent.binding_key, "unknown",
+            current_supervisor.epoch, None, True, True, False,
+        )
+        self.ledger.mark_reconcile_required("launch-1", current_receipt)
+        stale_started = SupervisorReceipt(
+            "launch-1", self.intent.envelope_digest, self.intent.binding_key, "started",
+            old_epoch, "worker-from-old-epoch", False, True, False,
+        )
+
+        with self.assertRaises(StaleSupervisor):
+            self.ledger.mark_started("launch-1", stale_started)
+        current = self.ledger.get("launch-1")
+        self.assertEqual(current.state, "reconcile_required")
+        self.assertEqual(current.supervisor_epoch, current_supervisor.epoch)
+
 if __name__ == "__main__":
     unittest.main()
