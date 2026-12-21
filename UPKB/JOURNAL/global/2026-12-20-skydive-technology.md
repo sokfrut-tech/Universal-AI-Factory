@@ -782,3 +782,20 @@ Sources:
   - https://deploymentsafety.openai.com/gpt-6-1-terra/skydive
   - https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows
 
+
+
+## Critical API discovery — 2026-12-21
+
+- Important correction to the earlier integration assessment: no public Skydive-specific SDK/API was established, but official OpenAI documentation does provide a separate **Responses API Computer Use tool** and SDK helpers. Do not conflate this API with Skydive's ChatGPT Desktop product or claim that Skydive itself is embeddable.
+- Official API docs: https://developers.openai.com/api/docs/guides/tools-computer-use
+- Driver reference: https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
+- Integration recipes: https://developers.openai.com/api/docs/guides/tools-computer-use-integration
+- Computer Use API model emits ordered structured actions (click, double-click, drag, move, scroll, keypress, type, wait, screenshot). The application implements ComputerDriver, executes only permitted actions and returns a screenshot via the matching call ID. The application owns the environment, session, permissions and cleanup.
+- BrowserToolset is a separate higher-level path for structured browser state, page text, controls and tabs; prefer it over coordinate screenshots when available. API docs recommend code execution for GPT-6 Astra and retain native computer actions as an alternative. Model/tool access must be checked for the API project.
+- SDK helper details that matter for Factory: action methods execute once in order and are not retried; max_steps defaults to 20 and the last allowed request cannot start new effects; approval callbacks must explicitly return true; before-action checks can gate each action; approval binds fixed action args but does not freeze screen/focus; driver must revalidate target after approval.
+- Cancellation is cooperative. The helper can be draining while a prior call may still have effects; SDK cannot force-stop arbitrary in-flight driver methods or undo effects. Attempted calls may already have side effects. Pending/uncertain operations require authoritative reconciliation before retry. Durable runner checkpoints resume only from completed boundaries.
+- OpenAI's full desktop examples use an isolated Linux guest (Docker on x86-64 Linux, VM on Apple silicon). This is not a ready-made native Windows/Android agent. A separate platform driver and test matrix are required for other environments.
+- Official safety guidance requires isolated browser/VM, allowlisted sites/actions, untrusted treatment of screen content, human confirmation for consequential actions (including sensitive data transmission), bounded runs and independent outcome checks. Screenshot content sent to the API is transmitted to OpenAI; store=false is not a blanket statement that all data retention is impossible. Review current data controls.
+- Updated research/SKYDIVE/SKYDIVE_FACTORY_ADAPTER_BOUNDARY_0.1.md with a separate Computer Use API section and corrected distinction. Commit: e4df93822b335b7eef50a97e3beaa0e9637298f4.
+- Practical Factory decision: API adapter is technically plausible, but defer implementation. First prototype should use a disposable Linux desktop guest and one harmless reversible task; compare BrowserToolset/Playwright against ComputerToolset, with coordinator-led approval, target revalidation, bounded actions, cancellation reconciliation and independent postcondition verification. No host desktop or Android/ColorOS access is assumed.
+- No API key, API call, runtime integration, dependency or production change was created or performed. This is documentation research only.
