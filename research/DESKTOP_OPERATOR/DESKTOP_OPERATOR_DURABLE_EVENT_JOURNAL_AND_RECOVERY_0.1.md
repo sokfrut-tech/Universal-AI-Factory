@@ -107,3 +107,25 @@ Not implemented or proven:
 - proof that a trusted supervisor's worker_not_spawned assertion is truthful or that a delayed spawn cannot occur outside the enforced adapter protocol.
 
 Decision: useful as a bounded recovery reference and test fixture. It is not ready to replace Factory's ledger/coordinator or to own real worker processes.
+
+
+## 8. Side-effect verification ordering
+
+The store now rejects `record_side_effect_reconciliation` until the attempt has a verified quiescence record. This applies both to a real worker and to the `worker_not_spawned` recovery path, where the supervisor has confirmed that no worker was launched.
+
+Why this order matters:
+
+1. A verifier checks that an external side effect is absent.
+2. The worker is still running and may perform the side effect after the check.
+3. The coordinator later observes quiescence and could incorrectly treat the old absence result as current, release the reservation and admit a retry.
+
+The pre-quiescence result is therefore not accepted into durable state. The worker must first be confirmed quiescent; only then can the trusted verifier record `absent`, `present` or `unknown`. Unknown still blocks release. A later authoritative absence result can resolve unknown; a known outcome cannot be silently changed to its opposite.
+
+The same order is enforced in the trace checker: premature `verifier_side_effect_absent/present` events receive `E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE`.
+
+This closes a stale-evidence window in the local coordinator model, but it does not prove that a remote asynchronous provider cannot complete an already accepted request after the worker exits. A production verifier must query the authoritative provider using a stable operation or idempotency identifier and account for delayed completion.
+
+Regression coverage:
+- SQLite: reject side-effect evidence before quiescence; accept it after quiescence.
+- Trace: reject premature side-effect evidence; retain the valid post-quiescence path.
+- Corpus: DO-007 reordered; DO-019 and DO-023 updated; DO-041 added.
