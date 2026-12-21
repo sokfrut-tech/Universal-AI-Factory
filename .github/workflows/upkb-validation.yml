@@ -38,5 +38,7 @@ jobs:
           research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_durable_store.py
           research/DESKTOP_OPERATOR/prototype/python/desktop_operator_outbox_simulator.py
           research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_outbox_simulator.py
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_effect_reconciliation_simulator.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_effect_reconciliation_simulator.py
       - name: Run Desktop Operator research contracts
         run: python -m unittest discover -s research/DESKTOP_OPERATOR/prototype/python -p "test_*.py" -v
