@@ -862,6 +862,26 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), spawn_count)
 
 
+    def test_lookup_reports_pending_when_launch_record_is_missing(self):
+        accepted = self.supervisor.begin_start(self.intent, "launch-1:start:v1")
+        self.assertTrue(accepted.accepted)
+        del self.registry.records["launch-1"]
+
+        receipt = self.supervisor.lookup(self.intent)
+        self.assertEqual(receipt.status, "unknown")
+        self.assertFalse(receipt.no_pending_start_requests)
+        self.assertFalse(receipt.process_boundary_empty)
+        self.assertEqual(self.catalog.spawn_count, {})
+
+        # Stop must still find and cancel the surviving pending request.
+        stopped = self.supervisor.request_stop(self.intent)
+        self.assertEqual(stopped.status, "not_spawned")
+        self.assertTrue(stopped.spawn_gate_closed)
+        self.assertTrue(stopped.no_pending_start_requests)
+        late = self.supervisor.complete_start(self.intent, "launch-1:start:v1")
+        self.assertEqual(late.status, "not_spawned")
+        self.assertEqual(self.catalog.spawn_count, {})
+
     def test_complete_start_rejects_malformed_request_id_before_mutation(self):
         for request_id in ("", "   ", None, 17, True):
             with self.subTest(request_id=request_id):
