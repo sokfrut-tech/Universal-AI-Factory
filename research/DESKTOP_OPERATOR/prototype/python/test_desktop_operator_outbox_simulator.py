@@ -357,7 +357,7 @@ class OutboxSimulatorTests(unittest.TestCase):
     def test_invalid_quiescence_receipt_cannot_close_worker_boundary(self):
         self.assertEqual(self.dispatcher.deliver("launch-1", "dispatcher-A", 0), "worker_started")
         bad = SupervisorReceipt(
-            "launch-1", self.intent.envelope_digest, "quiescent",
+            "launch-1", self.intent.envelope_digest, self.intent.binding_key, "quiescent",
             self.supervisor.epoch, self.ledger.get("launch-1").worker_identity,
             False, True, True,
         )
@@ -396,6 +396,21 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertFalse(receipt.process_boundary_empty)
         self.assertEqual(recovered_supervisor.lookup(self.intent).status, "unknown")
         self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+
+
+    def test_supervisor_receipt_must_match_full_immutable_launch_binding(self):
+        wrong_binding = (
+            "other-task", self.intent.attempt_id, self.intent.fencing_token,
+            self.intent.reservation_id, self.intent.capability_digest,
+            self.intent.envelope_digest,
+        )
+        forged = SupervisorReceipt(
+            "launch-1", self.intent.envelope_digest, wrong_binding, "started",
+            self.supervisor.epoch, "fake-worker:launch-1:1",
+            False, True, False,
+        )
+        with self.assertRaises(LaunchConflict):
+            self.ledger.mark_started("launch-1", forged)
 
 if __name__ == "__main__":
     unittest.main()
