@@ -876,6 +876,23 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(self.dispatcher.complete_delivery(pending, now_tick=0), "worker_started")
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_late_delivery_callback_after_reservation_release_is_terminal(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
+        self.assertIsNotNone(pending)
+        self.assertEqual(self.dispatcher.request_stop("launch-1"), "worker_not_spawned")
+        self.ledger.reconcile_side_effect("launch-1", "absent")
+        self.ledger.release_reservation("launch-1", "reservation-1")
+        before = self.ledger.get("launch-1")
+
+        with self.assertRaises(StaleLease):
+            self.dispatcher.complete_delivery(pending, now_tick=0)
+
+        after = self.ledger.get("launch-1")
+        self.assertEqual(after.state, "released")
+        self.assertEqual(after.reservation_state, "released")
+        self.assertEqual(after.lease_id, before.lease_id)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+
     def test_stop_after_reservation_release_is_idempotent_and_terminal(self):
         self.assertEqual(self.dispatcher.request_stop("launch-1"), "worker_not_spawned")
         self.ledger.reconcile_side_effect("launch-1", "absent")
