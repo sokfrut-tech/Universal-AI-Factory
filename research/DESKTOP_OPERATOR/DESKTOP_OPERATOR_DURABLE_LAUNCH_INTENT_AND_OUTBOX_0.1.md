@@ -168,6 +168,11 @@ Supervisor receipts now carry the exact launch `binding_key` (task ID, attempt I
 
 ### Test scope and limitations
 
-The current fake-supervisor/outbox test module contains 28 test methods, including registry-loss recovery, unknown-catalog fail-closed behavior, full receipt binding, launch/stop races, supervisor epoch changes and crash recovery.
+The current fake-supervisor/outbox test module contains 30 test methods, including registry-loss recovery, unknown-catalog fail-closed behavior, full receipt binding, launch/stop races, supervisor epoch changes and crash recovery.
 
 These are deterministic in-process tests for the state model. The `ProcessCatalog` is not an operating-system API, and the simulator does not prove real cgroup/Job Object/XPC/Android process containment, kernel behavior, power-loss durability, or a distributed multi-host lease protocol. The new Python test module has not yet been executed by a successful GitHub Actions runner in this checkpoint.
+
+
+### Supervisor epoch fencing
+
+The outbox ledger stores the latest accepted supervisor epoch from every accepted receipt, including `reconcile_required`. A later receipt with a lower epoch is rejected as stale and cannot overwrite a newer uncertainty or terminal state. A supervisor restart therefore fences late acknowledgements from the previous incarnation. This is a local monotonic check over host-supplied epoch values; production must authenticate the supervisor and persist/allocate epochs in an authoritative store.
