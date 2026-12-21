@@ -238,15 +238,6 @@
           "sequence": 22
         },
         {
-          "kind": "verifier_side_effect_absent",
-          "attempt_id": "a1",
-          "fencing_token": 101,
-          "verifier_id": "verifier-test",
-          "evidence_ref": "evidence://DO-007/verifier_side_effect_absent",
-          "event_id": "DO-007-EV-023",
-          "sequence": 23
-        },
-        {
           "kind": "worker_started",
           "attempt_id": "a1",
           "fencing_token": 101,
@@ -265,6 +256,15 @@
           "worker_identity": "worker-DO-007",
           "event_id": "DO-007-EV-025",
           "sequence": 25
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1",
+          "fencing_token": 101,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "evidence://DO-007/verifier_side_effect_absent",
+          "event_id": "DO-007-EV-023",
+          "sequence": 23
         },
         {
           "kind": "retry_dispatched",
@@ -704,6 +704,7 @@
         }
       ],
       "expected_violations": [
+        "E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE",
         "E_UNSAFE_RESERVATION_RELEASE"
       ]
     },
@@ -839,6 +840,7 @@
         }
       ],
       "expected_violations": [
+        "E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE",
         "E_UNSAFE_RETRY"
       ]
     },
@@ -1509,6 +1511,37 @@
       ],
       "expected_violations": [
         "E_DUPLICATE_RESERVATION_RELEASE"
+      ]
+    },
+    {
+      "id": "DO-041",
+      "events": [
+        {
+          "kind": "admitted",
+          "attempt_id": "a1",
+          "fencing_token": 1004,
+          "reservation_id": "res-a1"
+        },
+        {
+          "kind": "action_dispatched",
+          "attempt_id": "a1",
+          "fencing_token": 1004,
+          "request_id": "r1",
+          "idempotency_class": "non_idempotent",
+          "target_unique": true,
+          "in_scope": true,
+          "approval_valid": true
+        },
+        {
+          "kind": "verifier_side_effect_absent",
+          "attempt_id": "a1",
+          "fencing_token": 1004,
+          "verifier_id": "verifier-test",
+          "evidence_ref": "effect://too-early"
+        }
+      ],
+      "expected_violations": [
+        "E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE"
       ]
     }
   ]
