@@ -230,7 +230,7 @@ class FakeAsyncProvider:
                     intent.idempotency_key, intent.request_digest, None, 0,
                     "not_submitted", False, True, True,
                 )
-            if operation.status in {"succeeded", "failed_terminal", "cancelled_verified"}:
+            if operation.status in {"succeeded", "failed_terminal", "cancelled_verified", "cancel_requested"}:
                 return self._receipt(operation)
             operation.status = "cancel_requested"
             operation.retry_safe = False
@@ -390,11 +390,11 @@ class EffectCoordinator:
             raise ProviderConflict("provider account scope is not in the host trust set")
         if isinstance(receipt.revision, bool) or not isinstance(receipt.revision, int) or receipt.revision < 0:
             raise InvalidProviderReceipt("provider revision must be a non-negative integer")
-        if not receipt.authoritative:
-            raise InvalidProviderReceipt("non-authoritative provider receipt cannot change effect state")
+        if receipt.authoritative is not True:
+            raise InvalidProviderReceipt("provider receipt must carry authoritative=true")
         if not isinstance(receipt.effect_occurred, bool) or not isinstance(receipt.retry_safe, bool):
             raise InvalidProviderReceipt("provider receipt effect flags must be booleans")
-        if receipt.status not in {
+        if not isinstance(receipt.status, str) or receipt.status not in {
             "not_submitted", "accepted", "pending", "cancel_requested",
             "succeeded", "failed_terminal", "cancelled_verified",
         }:
