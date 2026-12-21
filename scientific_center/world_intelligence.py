@@ -101,6 +101,25 @@ def action_fingerprint(action_repr: str) -> str:
     return hashlib.sha256(action_repr.strip().encode("utf-8")).hexdigest()[:24]
 
 
+def _reject_upkb_sql_core_database(db_path: str | Path, *, runtime_name: str) -> None:
+    """Keep standalone W0-W4 stores from creating legacy tables inside UPKB SQL Core."""
+    candidate = Path(db_path)
+    if not candidate.is_file():
+        return
+    connection = sqlite3.connect(candidate, timeout=5.0)
+    try:
+        has_migration_journal = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone()
+    finally:
+        connection.close()
+    if has_migration_journal is not None:
+        raise RuntimeError(
+            f"{runtime_name} uses a standalone SQLite schema and cannot share an UPKB SQL Core database; "
+            "use a dedicated world-memory database or a project-scoped SQL adapter"
+        )
+
+
 # =============================================================================
 # W0 + W3: EPISTEMIC WORLD KNOWLEDGE STORE (PERSISTENT, VERSIONED, HASH-CHAINED)
 # =============================================================================
@@ -177,6 +196,7 @@ class WorldKnowledgeStore:
         self._mem_conn: sqlite3.Connection | None = None
         if not self._is_memory:
             Path(self._db_target).parent.mkdir(parents=True, exist_ok=True)
+            _reject_upkb_sql_core_database(self._db_target, runtime_name="WorldKnowledgeStore")
         else:
             self._mem_conn = sqlite3.connect(":memory:", isolation_level=None)
             self._mem_conn.row_factory = sqlite3.Row
@@ -1293,6 +1313,7 @@ class DualGraphMemory:
         self._mem_conn: sqlite3.Connection | None = None
         if not self._is_memory:
             Path(self._db_target).parent.mkdir(parents=True, exist_ok=True)
+            _reject_upkb_sql_core_database(self._db_target, runtime_name="DualGraphMemory")
         else:
             self._mem_conn = sqlite3.connect(":memory:", isolation_level=None)
             self._mem_conn.row_factory = sqlite3.Row
