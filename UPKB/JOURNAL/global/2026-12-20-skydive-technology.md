@@ -737,3 +737,18 @@ Sources:
 - Validation workflow includes both effect simulator files in py_compile and unittest discovery covers the full Desktop Operator prototype directory.
 - UPKB validation push run #1100 (50824181224), job 156854252055, and pull_request run #1101 (50824189843), job 156854282775, both completed before any steps executed (steps=null, no logs). Treat as runner-startup NOT_RUN, not source-test failures or passes.
 - No current Python runtime pass and no overall CI PASS are claimed. No real provider/network operations, payments, publication, customer data or production integration performed.
+
+
+## Asynchronous cancellation control-plane design — 2026-12-21
+
+- Added research artifact: `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_ASYNC_CANCEL_CONTROL_PLANE_0.1.md`.
+- Current synchronous boundary identified in source: `FakeAsyncProvider.request_cancel()` changes the remote operation to `cancel_requested` and returns an operation receipt in one synchronous call. The model does not yet persist a separate local cancellation-command intent, stable cancel-command ID, queued/in-flight delivery state or lost-ack recovery.
+- Designed a separate cancellation-command state machine and immutable envelope bound to provider/account, effect/attempt, operation ID, idempotency key and request digest. Retries reuse one persisted `cancel_id`; rebinding is a conflict.
+- Kept local command delivery state distinct from provider operation state. `acknowledged` means command accepted only; it is not `cancelled_verified`, no-effect proof or permission to release the external-effect guard.
+- Specified separate effect-submit and cancellation-control gates; cancellation remains permitted after submit-gate closure, while queued/in-flight cancel commands must be drained or reconciled before terminal release/retry.
+- Added crash/race matrix for accept-before-ACK loss, coordinator restart, stale dispatcher lease, provider success/cancel race, provider outage and eventual-consistency uncertainty.
+- Required 14 future conformance tests are marked DESIGNED — NOT EXECUTED. No simulator implementation was changed, and no provider API/network operation occurred.
+- Exact pre-design branch checkpoint: PR #63 head `f89719fbdafbf204609c82591818364c5a52978f`, Draft/Open/unmerged. The new design artifact was committed separately as `ac9c364fb1b8f49e64f37e56e15a882dc6049f76`.
+- Source inventory at the inspected head: 60 unique Fake Supervisor/Outbox test methods (test blob `d06c98e57371426118b7cf002099b327c78d69eb`) and 42 unique asynchronous external-effect test methods (test blob `46a37027a5978368fa0de5fdbc75e9988f7844a7`). These are source counts, not pass counts.
+- Exact inspected-head Actions runs #1102 (push, job 156854796382) and #1103 (pull_request, job 156854837431) both completed with `steps=null`; classified runner-startup NOT_RUN. They did not execute py_compile or unittest. No successful current-branch Python runtime or CI pass is claimed.
+- Scope remains research-only: no production code, runtime dependency, main-branch change, DB migration or other PR changed.
