@@ -460,3 +460,12 @@ The outbox simulator source currently contains 60 test methods. This is a source
 - The provider dispatch gate protects effect-producing submit requests. Provider query and cancellation requests are control-plane operations for an existing operation and do not reopen the submission gate.
 - The fake cancellation call is synchronous. Production must separately persist/correlate cancellation requests and reconcile lost acknowledgements by provider operation ID. A cancel request or HTTP 2xx is not terminal cancellation proof.
 - Final no-effect proof still requires authoritative provider terminal state, closed submission gate and empty local queued/in-flight effect dispatches.
+
+
+## 40. Cancellation remains available as a control-plane action
+
+- Closing the effect-producing submit gate must not prevent a cancellation command against an already known provider operation.
+- request_cancel is a control-plane operation: it does not enqueue a new effect-producing dispatch and does not reopen the submission gate.
+- The resulting cancel_requested state is unresolved; effect guard remains held. Only authoritative cancelled_verified (or another provider terminal outcome) can release it, subject to the already closed/drained submission gate.
+- Regression checks that submit remains blocked, cancellation is still issued, gate remains closed and the effect guard remains held until verified cancellation.
+- Current effect reconciliation test source contains 42 methods. Source count only, not a runtime test pass.
