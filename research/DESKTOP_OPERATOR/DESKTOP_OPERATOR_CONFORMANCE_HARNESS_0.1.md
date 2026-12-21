@@ -452,3 +452,11 @@ The outbox simulator source currently contains 60 test methods. This is a source
 - Malformed list/object/integer/boolean/empty IDs are rejected with controlled ValueError, not an unhandled TypeError from dict lookup.
 - Added a regression covering receipt, query and cancellation paths and asserting the valid record/provider operation remain unchanged.
 - Current effect reconciliation test source contains 41 methods. Source count only; no Python runtime pass is claimed.
+
+
+## 39. External-effect test inventory and control-plane boundary
+
+- Current effect reconciliation test module has 41 methods; Fake Supervisor / Outbox remains 60. Source counts only, not pass counts.
+- The provider dispatch gate protects effect-producing submit requests. Provider query and cancellation requests are control-plane operations for an existing operation and do not reopen the submission gate.
+- The fake cancellation call is synchronous. Production must separately persist/correlate cancellation requests and reconcile lost acknowledgements by provider operation ID. A cancel request or HTTP 2xx is not terminal cancellation proof.
+- Final no-effect proof still requires authoritative provider terminal state, closed submission gate and empty local queued/in-flight effect dispatches.
