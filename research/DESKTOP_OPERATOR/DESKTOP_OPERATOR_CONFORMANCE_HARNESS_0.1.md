@@ -338,3 +338,13 @@ The fake supervisor serializes its model operations with one per-registry lock. 
 - Delayed complete_start after the stop gate is closed must not spawn. It rechecks the exact launch marker, adopts/stops any process already created before the gate closed, or remains reconcile_required if lookup is unavailable.
 - The outbox uses begin_delivery / complete_delivery to model a callback arriving after the dispatcher lease was claimed. Every result commit and lease clear is fenced by exact lease ID and commit tick. Stale callbacks may not mutate or clear a replacement dispatcher's lease.
 - The current Fake Supervisor + Outbox test module contains 44 methods, including pending cancellation, stop-before-callback, duplicate callback, supervisor snapshot/restore, supervisor epoch handoff, lease-expiry callback and stale callback after lease reclamation. Source count only; Python execution remains unverified.
+
+
+## 27. Complete-start versus Stop race
+
+- The critical asynchronous race is between complete_start (the callback that may call spawn_once) and request_stop (the operation that closes the launch gate).
+- The test runs both calls concurrently. Because both use the same supervisor registry lock, either:
+  - completion commits first, after which Stop finds and drains that worker; or
+  - Stop closes the gate first, after which completion sees the cancelled request and cannot spawn.
+- In both schedules the final invariants are: closed spawn gate, no accepted pending starts, process boundary empty, and spawn count no greater than one.
+- The Fake Supervisor / Outbox test module now has 45 methods. This is a source count, not a successful runtime result.
