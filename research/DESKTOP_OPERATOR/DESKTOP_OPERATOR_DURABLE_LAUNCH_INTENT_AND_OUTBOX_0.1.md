@@ -191,7 +191,7 @@ The simulator now treats an outbox lease as a fencing token, not just an owner l
 
 Regression cases include an acknowledgement arriving exactly at expiry, stale acknowledgement after a second dispatcher reclaims the same launch, stale lease cleanup, and eight concurrent claimers producing exactly one active lease token.
 
-The outbox simulator test module now contains 34 test methods. These changes remain research-only; no real queue, database lock, OS worker or distributed lease service is implemented.
+The outbox simulator test module now contains 46 test methods. These changes remain research-only; no real queue, database lock, OS worker or distributed lease service is implemented.
 
 
 ## 13. Asynchronous start acceptance and delayed callbacks
@@ -207,7 +207,7 @@ The fake supervisor now separates durable acceptance of a launch request from th
 
 **Important lease semantics:** expiry of an outbox dispatcher lease fences that dispatcher's coordinator write; it does not retroactively revoke a start request that the supervisor already accepted. Such an authorized callback may still finish, but its stale lease token cannot commit the receipt or clear a newer lease. A new dispatcher reuses the same launch/request ID and adopts the same worker. To cancel an accepted request, the coordinator must execute the supervisor stop path, which closes the spawn gate and cancels pending starts.
 
-The outbox simulator test module now contains 44 methods, including pending-start visibility, stop-before-callback, delayed callback after stop, multiple pending IDs, supervisor restart, duplicate callback adoption, and expired-lease callback fencing. This remains an in-process model, not an actual asynchronous OS process launcher.
+The outbox simulator test module now contains 46 methods, including pending-start visibility, stop-before-callback, delayed callback after stop, multiple pending IDs, supervisor restart, duplicate callback adoption, and expired-lease callback fencing. This remains an in-process model, not an actual asynchronous OS process launcher.
 
 
 ### Snapshot recovery and stopped-worker callback adoption
@@ -217,14 +217,7 @@ Two additional recovery regressions close adjacent restart windows:
 - A pending accepted request survives `SupervisorRegistry.snapshot()/restore()`. The new supervisor epoch completes that same request ID and uses the restored ProcessCatalog to create/adopt exactly one worker.
 - If Stop occurred while the ProcessCatalog was temporarily unavailable, a later cancelled callback can query the catalog again. When the stable launch marker reports an already-stopped worker, the supervisor adopts its identity and returns quiescent rather than remaining unresolved or creating another worker.
 
-The test module now contains 44 methods. These checks exercise snapshot-backed fake state only; they do not certify OS process persistence or native supervisor recovery.
-
-
-### Terminal Stop idempotency
-
-Once the outbox reservation has been released, the launch is terminal. A repeated coordinator Stop returns the existing `released` state without invoking the supervisor or rewriting the terminal outbox record. This prevents a cleanup retry from attempting to move an already released attempt back to `worker_not_spawned` or `quiescent`.
-
-The regression test verifies that the state and reservation remain released and that no additional worker spawn occurs. The outbox simulator now contains 46 test methods.
+The test module now contains 46 methods. These checks exercise snapshot-backed fake state only; they do not certify OS process persistence or native supervisor recovery.
 
 
 ## 14. Terminal Stop idempotency
