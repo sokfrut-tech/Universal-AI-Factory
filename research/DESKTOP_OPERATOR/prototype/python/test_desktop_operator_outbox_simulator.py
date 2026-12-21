@@ -535,5 +535,133 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertEqual(current.lease_id, tokens[0])
         self.assertEqual(current.delivery_attempts, 1)
 
+    def test_pending_start_request_is_not_reported_as_quiescent(self):
+        accepted = self.supervisor.begin_start(self.intent, "request-pending")
+        self.assertTrue(accepted.accepted)
+        unresolved = self.supervisor.lookup(self.intent)
+        self.assertFalse(unresolved.no_pending_start_requests)
+        self.assertFalse(unresolved.process_boundary_empty)
+        receipt = self.supervisor.complete_start(self.intent, "request-pending")
+        self.assertEqual(receipt.status, "started")
+        self.assertTrue(receipt.no_pending_start_requests)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_stop_cancels_pending_start_and_late_callback_cannot_spawn(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0)
+        self.assertIsNotNone(pending)
+        accepted = self.supervisor.lookup(self.intent)
+        self.assertFalse(accepted.no_pending_start_requests)
+
+        self.assertEqual(self.dispatcher.request_stop("launch-1"), "worker_not_spawned")
+        terminal = self.supervisor.lookup(self.intent)
+        self.assertTrue(terminal.spawn_gate_closed)
+        self.assertTrue(terminal.no_pending_start_requests)
+        self.assertTrue(terminal.process_boundary_empty)
+
+        with self.assertRaises(StaleLease):
+            self.dispatcher.complete_delivery(pending, now_tick=0)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        self.assertEqual(self.ledger.get("launch-1").state, "worker_not_spawned")
+
+    def test_old_dispatcher_callback_cannot_mutate_or_clear_reclaimed_lease(self):
+        first = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0, lease_ticks=2)
+        second = self.dispatcher.begin_delivery("launch-1", "dispatcher-B", 2, lease_ticks=3)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first.lease_id, second.lease_id)
+
+        with self.assertRaises(StaleLease):
+            self.dispatcher.complete_delivery(first, now_tick=2)
+        still_owned = self.ledger.get("launch-1")
+        self.assertEqual(still_owned.lease_id, second.lease_id)
+        self.assertEqual(still_owned.lease_owner, "dispatcher-B")
+        self.assertEqual(still_owned.state, "leased")
+
+        self.assertEqual(self.dispatcher.complete_delivery(second, now_tick=2), "worker_started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_supervisor_restart_can_complete_pending_request_but_old_epoch_cannot(self):
+        request_id = "launch-1:start:v1"
+        accepted = self.supervisor.begin_start(self.intent, request_id)
+        self.assertTrue(accepted.accepted)
+        new_supervisor = self.supervisor.restart()
+        with self.assertRaises(StaleSupervisor):
+            self.supervisor.complete_start(self.intent, request_id)
+        completed = new_supervisor.complete_start(self.intent, request_id)
+        self.assertEqual(completed.status, "started")
+        self.assertTrue(completed.no_pending_start_requests)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_stop_cancels_all_distinct_pending_start_requests(self):
+        self.assertTrue(self.supervisor.begin_start(self.intent, "request-A").accepted)
+        self.assertTrue(self.supervisor.begin_start(self.intent, "request-B").accepted)
+        before_stop = self.supervisor.lookup(self.intent)
+        self.assertFalse(before_stop.no_pending_start_requests)
+
+        stopped = self.supervisor.request_stop(self.intent)
+        self.assertEqual(stopped.status, "not_spawned")
+        self.assertTrue(stopped.no_pending_start_requests)
+        first = self.supervisor.complete_start(self.intent, "request-A")
+        second = self.supervisor.complete_start(self.intent, "request-B")
+        self.assertEqual(first.status, "not_spawned")
+        self.assertEqual(second.status, "not_spawned")
+        self.assertTrue(second.no_pending_start_requests)
+        self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+
+    def test_duplicate_async_start_callback_adopts_same_worker(self):
+        request_id = "launch-1:start:v1"
+        self.assertTrue(self.supervisor.begin_start(self.intent, request_id).accepted)
+        self.assertTrue(self.supervisor.begin_start(self.intent, request_id).accepted)
+        first = self.supervisor.complete_start(self.intent, request_id)
+        second = self.supervisor.complete_start(self.intent, request_id)
+        self.assertEqual(first.status, "started")
+        self.assertEqual(second.status, "started")
+        self.assertEqual(first.worker_identity, second.worker_identity)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_expired_callback_may_finish_authorized_start_but_cannot_commit_stale_lease(self):
+        pending = self.dispatcher.begin_delivery("launch-1", "dispatcher-A", 0, lease_ticks=2)
+        self.assertIsNotNone(pending)
+        with self.assertRaises(StaleLease):
+            self.dispatcher.complete_delivery(pending, now_tick=2)
+        state_after_stale_callback = self.ledger.get("launch-1")
+        self.assertEqual(state_after_stale_callback.state, "leased")
+        self.assertEqual(state_after_stale_callback.lease_id, pending.lease_id)
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+        retry = self.dispatcher.begin_delivery("launch-1", "dispatcher-B", 2, lease_ticks=3)
+        self.assertIsNotNone(retry)
+        self.assertNotEqual(retry.lease_id, pending.lease_id)
+        self.assertEqual(self.dispatcher.complete_delivery(retry, now_tick=2), "worker_started")
+        self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
+
+    def test_racing_async_begin_and_stop_never_spawns_after_gate_closes(self):
+        barrier = threading.Barrier(2)
+        outcomes = {}
+
+        def begin():
+            barrier.wait()
+            outcomes["begin"] = self.supervisor.begin_start(
+                self.intent, "launch-1:start:v1"
+            )
+
+        def stop():
+            barrier.wait()
+            outcomes["stop"] = self.supervisor.request_stop(self.intent)
+
+        threads = [threading.Thread(target=begin), threading.Thread(target=stop)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertIn(outcomes["stop"].status, {"not_spawned", "quiescent"})
+        late = self.supervisor.complete_start(self.intent, "launch-1:start:v1")
+        self.assertIn(late.status, {"not_spawned", "quiescent"})
+        self.assertTrue(late.spawn_gate_closed)
+        self.assertTrue(late.no_pending_start_requests)
+        self.assertLessEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
+        self.assertIn(self.catalog.lookup(self.intent)[0], {"absent", "stopped"})
+
 if __name__ == "__main__":
     unittest.main()
