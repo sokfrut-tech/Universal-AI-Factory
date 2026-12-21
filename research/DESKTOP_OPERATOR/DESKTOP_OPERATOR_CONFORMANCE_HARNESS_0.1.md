@@ -313,3 +313,16 @@ A dispatcher lease is a fencing token. It is not enough to check only that an ow
 - The fake simulator uses an injected completion tick. A real coordinator must use its authoritative monotonic time and storage-side compare-and-set/transaction so lease expiry and state mutation are serialized.
 
 Required regressions: acknowledgement at exact expiry, stale acknowledgement after lease reclamation, stale cleanup after reclamation, and concurrent claims with exactly one returned lease token.
+
+
+## 26. Asynchronous start request and delayed callback conformance
+
+- Distinguish an accepted start request from a started worker. While any accepted request remains pending, receipts must set `no_pending_start_requests=false`; a process-boundary-empty observation cannot be treated as final quiescence.
+- The same launch/request ID and immutable binding may be delivered repeatedly. Completion must adopt the same worker identity and never create a second worker.
+- `request_stop` closes the launch-ID spawn gate and cancels all accepted pending start requests before it reports no-spawn or quiescence.
+- A late callback after stop may reconcile catalog state, but it must not start a process. If the catalog is unavailable, remain `reconcile_required`.
+- After supervisor restart, an old-epoch callback is rejected. A new supervisor epoch may re-adopt or complete the same pending launch request.
+- An expired outbox dispatcher lease fences the old dispatcher's acknowledgement/cleanup but does not erase a start request already accepted by the supervisor. The delayed callback may finish; it cannot commit the expired lease. A new dispatcher reuses the same launch/request ID and adopts the same worker.
+- Added deterministic tests for pending-state visibility, stop-before-callback, delayed callback after stop, stale lease after callback, restart, duplicate callbacks, multiple pending request IDs and begin/stop race.
+
+The fake supervisor serializes its model operations with one per-registry lock. A production supervisor must implement the equivalent atomic launch gate, durable pending-request state, accepted-request cancellation and native process containment. These tests are model-level only.
