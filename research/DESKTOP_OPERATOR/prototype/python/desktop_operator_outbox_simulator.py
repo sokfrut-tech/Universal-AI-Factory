@@ -186,6 +186,7 @@ class SupervisorRegistry:
 class SupervisorReceipt:
     launch_id: str
     envelope_digest: str
+    binding_key: tuple[str, str, int, str, str, str]
     status: Literal["started", "not_spawned", "quiescent", "unknown"]
     supervisor_epoch: int
     worker_identity: str | None
@@ -216,6 +217,7 @@ class FakeSupervisor:
         return SupervisorReceipt(
             launch_id=intent.launch_id,
             envelope_digest=intent.envelope_digest,
+            binding_key=intent.binding_key,
             status=status,  # type: ignore[arg-type]
             supervisor_epoch=self.epoch,
             worker_identity=record.worker_identity,
@@ -290,8 +292,10 @@ class FakeSupervisor:
             record = self.registry.records.get(intent.launch_id)
             if record is None:
                 # A process without a committed launch record cannot be trusted/adopted.
-                return SupervisorReceipt(intent.launch_id, intent.envelope_digest, "unknown",
-                                         self.epoch, None, False, True, False)
+                return SupervisorReceipt(
+                    intent.launch_id, intent.envelope_digest, intent.binding_key, "unknown",
+                    self.epoch, None, False, True, False,
+                )
             if record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
                 raise LaunchConflict("launch ID is already bound to another immutable intent")
             if record.spawn_gate_closed:
@@ -538,8 +542,12 @@ class OutboxLedger:
 
     @staticmethod
     def _validate_receipt(entry: OutboxEntry, receipt: SupervisorReceipt) -> None:
-        if receipt.launch_id != entry.intent.launch_id or receipt.envelope_digest != entry.intent.envelope_digest:
-            raise LaunchConflict("supervisor receipt is not bound to this immutable launch intent")
+        if (
+            receipt.launch_id != entry.intent.launch_id
+            or receipt.envelope_digest != entry.intent.envelope_digest
+            or receipt.binding_key != entry.intent.binding_key
+        ):
+            raise LaunchConflict("supervisor receipt is not bound to this exact immutable launch intent")
 
 
 class OutboxDispatcher:
@@ -564,7 +572,7 @@ class OutboxDispatcher:
             current = self.ledger.get(launch_id)
             if current.worker_identity is None:
                 self.ledger.mark_started(launch_id, SupervisorReceipt(
-                    receipt.launch_id, receipt.envelope_digest, "started",
+                    receipt.launch_id, receipt.envelope_digest, receipt.binding_key, "started",
                     receipt.supervisor_epoch, receipt.worker_identity,
                     False, True, False,
                 ))
@@ -583,7 +591,7 @@ class OutboxDispatcher:
             current = self.ledger.get(launch_id)
             if current.worker_identity is None:
                 self.ledger.mark_started(launch_id, SupervisorReceipt(
-                    receipt.launch_id, receipt.envelope_digest, "started",
+                    receipt.launch_id, receipt.envelope_digest, receipt.binding_key, "started",
                     receipt.supervisor_epoch, receipt.worker_identity,
                     False, True, False,
                 ))
