@@ -390,3 +390,13 @@ The outbox simulator source currently contains 57 test methods. This is a source
 - Stop reconstructs the immutable launch record, closes the gate, cancels the surviving pending request and reconciles the process catalog before returning a terminal receipt.
 - Added regression test covers lookup after record loss, Stop cancellation, late callback and zero worker creation.
 - Current outbox simulator source contains 57 methods. Source count only; no Python runtime execution claimed.
+
+
+## 32. Partial supervisor registry loss with pending-start survival
+
+- Simulate loss of the per-launch SupervisorRecord while its durable pending-start request remains.
+- Lookup must return unknown, report `no_pending_start_requests=false`, and must not claim the process boundary is empty.
+- Stop must reconstruct the exact immutable binding, close the spawn gate and cancel the surviving pending request before process-catalog reconciliation.
+- If the catalog confirms absence, Stop may return not_spawned. A late callback must remain terminal and must not spawn.
+- The test verifies the process catalog spawn count remains zero across lookup, Stop and delayed completion.
+- The Fake Supervisor/Outbox test source currently contains 57 methods; this is source coverage only, not a Python runtime pass.
