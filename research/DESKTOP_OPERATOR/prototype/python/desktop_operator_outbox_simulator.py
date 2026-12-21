@@ -793,6 +793,8 @@ class OutboxDispatcher:
         """Complete a delayed supervisor callback and fence its coordinator write."""
         if isinstance(now_tick, bool) or not isinstance(now_tick, int):
             raise ValueError("now_tick must be an integer")
+        if now_tick < 0:
+            raise ValueError("now_tick must be non-negative")
         if not isinstance(pending, PendingDelivery):
             raise TypeError("pending must be a PendingDelivery")
         if not isinstance(pending.intent, LaunchIntent):
