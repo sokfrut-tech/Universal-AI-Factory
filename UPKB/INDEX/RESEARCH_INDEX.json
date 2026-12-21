@@ -776,7 +776,7 @@
         "crash-recovery",
         "control-plane-verification"
       ],
-      "summary": "Research-only DST v0.1 specification for the Factory control plane. Fresh static audit of PR #62 found a committed test calls missing FakeSupervisor.terminate(); current FakeSupervisor conflates never-launched with not-running and can reuse a launch key after worker exit; dispatch state updates lack expected-state CAS and dispatch ignores the transition rowcount; completion is read-then-write; prepare replaces the previous attempt row. Proposed durable launch registry with NEVER_SEEN/STARTING/RUNNING/terminal/UNKNOWN states and request-digest conflicts; immutable attempt history; CAS transitions; one local SQLite transaction for attempt+reservation+dispatch outbox; shared domain transition functions under a deterministic event loop; external-effect cassettes and at-least-once/idempotency/reconciliation. D00-D18 crash/race matrix and layered verification gates are documented. Current main executor is synchronous subprocess.run; asynchronous supervisor is only justified if restart-surviving workers become a real requirement. No runtime implementation or production adoption.",
+      "summary": "Research-only DST v0.1 specification for the Factory control plane. Fresh static audit of PR #62 found a committed test calls missing FakeSupervisor.terminate(); current FakeSupervisor conflates never-launched with not-running and can reuse a launch key after worker exit; dispatch state updates lack expected-state CAS and dispatch ignores the transition rowcount; completion is read-then-write; prepare replaces the previous attempt row. Proposed durable launch registry with NEVER_SEEN/STARTING/RUNNING/terminal/UNKNOWN states and request-digest conflicts; immutable attempt history; CAS transitions; one local SQLite transaction for attempt+reservation+dispatch outbox; shared domain transition functions under a deterministic event loop; external-effect cassettes and at-least-once/idempotency/reconciliation. D00-D18 crash/race matrix and layered verification gates are documented. Current main executor is synchronous subprocess.run; asynchronous supervisor is only justified if restart-surviving workers become a real requirement. No runtime implementation or production adoption. Follow-up clarification: launch-key tombstone retention across recovery/replay horizons is distinct from a stable logical-effect idempotency key that must survive retries across attempts; request-digest conflicts are required.",
       "license": null,
       "provenance": "Static source review of PR #62 head 9515f1625a61b08d7624a8b8b12048d593d247fc and main-branch Task Ledger/isolated executor snapshots. DST method researched from official FoundationDB, TigerBeetle and SQLite documentation; Martin Fowler DST article published 2026-11-17. Findings are source-level/documentation evidence; no new simulator test execution or production runtime verification is claimed.",
       "adoption_status": "under-review",
@@ -795,7 +795,8 @@
         "https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md",
         "https://www.sqlite.org/transactional.html",
         "https://www.sqlite.org/wal.html",
-        "https://martinfowler.com/articles/deterministic-simulation-testing.html"
+        "https://martinfowler.com/articles/deterministic-simulation-testing.html",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/1bac80e72b84d5f8ce659f800f7e78d107df32ff"
       ],
       "tags": [
         "research-only",
@@ -858,7 +859,8 @@
           "published_at": "2026-11-17",
           "version_ref": null
         }
-      ]
+      ],
+      "updated_at": "2026-12-21"
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
