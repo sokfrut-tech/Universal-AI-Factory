@@ -171,6 +171,35 @@ class DurableStoreTests(unittest.TestCase):
                                             supervisor_id="supervisor-B", supervisor_epoch=8,
                                             worker_identity="pid:510:start:8", evidence_ref="stopped-B", event_id="q-B")
 
+    def test_recovery_after_reservation_commit_but_before_worker_spawn(self):
+        self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=42,
+                                 reservation_id="res-42", cpu_slots=1, memory_bytes=10, event_id="admit-42")
+        reopened = make_store(self.db)
+        self.assertEqual(reopened.snapshot("task")["reservations"][0]["state"], "held")
+        reopened.confirm_worker_never_started(task_id="task", attempt_id="a1", fencing_token=42,
+                                              supervisor_id="supervisor-A", supervisor_epoch=9,
+                                              evidence_ref="supervisor-confirms-not-launched", event_id="not-spawned")
+        reopened.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=42,
+                                                   outcome="absent", verifier_id="verifier-A",
+                                                   evidence_ref="no-effect", event_id="effect-absent")
+        reopened.release_reservation(task_id="task", attempt_id="a1", fencing_token=42,
+                                     reservation_id="res-42", event_id="release-42")
+        reopened.admit_attempt(task_id="task", attempt_id="a2", fencing_token=43,
+                               reservation_id="res-43", cpu_slots=1, memory_bytes=10, event_id="admit-43")
+        self.assertEqual(reopened.snapshot("task")["reservations"][-1]["state"], "held")
+
+    def test_late_worker_start_is_rejected_after_no_spawn_confirmation(self):
+        self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=44,
+                                 reservation_id="res-44", cpu_slots=1, memory_bytes=10, event_id="admit-44")
+        self.store.confirm_worker_never_started(task_id="task", attempt_id="a1", fencing_token=44,
+                                                 supervisor_id="supervisor-A", supervisor_epoch=10,
+                                                 evidence_ref="not-launched", event_id="not-spawned-44")
+        with self.assertRaises(StaleAttempt):
+            self.store.record_worker_started(task_id="task", attempt_id="a1", fencing_token=44,
+                                             supervisor_id="supervisor-A", supervisor_epoch=10,
+                                             worker_identity="late-pid:44", evidence_ref="late-start",
+                                             event_id="late-worker")
+
     def test_release_requires_quiescence_side_effect_and_exact_reservation(self):
         self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=17,
                                  reservation_id="res-17", cpu_slots=1, memory_bytes=10, event_id="admit")
@@ -313,6 +342,9 @@ store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=32, reservati
         self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=33,
                                  reservation_id="res-33", cpu_slots=1, memory_bytes=1, event_id="evt-33")
         with sqlite3.connect(self.db) as conn:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE events SET payload_json='{}' WHERE sequence=1")
+            conn.execute("DROP TRIGGER events_immutable_update")
             conn.execute("UPDATE events SET payload_json='{}' WHERE sequence=1")
         with self.assertRaises(JournalIntegrityError):
             self.store.verify_integrity()
@@ -332,6 +364,10 @@ store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=32, reservati
             conn.execute("UPDATE reservations SET memory_bytes=999 WHERE reservation_id='res-35'")
         with self.assertRaises(JournalIntegrityError):
             state_store.verify_integrity()
+        with self.assertRaises(JournalIntegrityError):
+            state_store.admit_attempt(task_id="another-task", attempt_id="a2", fencing_token=36,
+                                      reservation_id="res-36", cpu_slots=1, memory_bytes=1,
+                                      event_id="evt-36")
 
 
 if __name__ == "__main__":
