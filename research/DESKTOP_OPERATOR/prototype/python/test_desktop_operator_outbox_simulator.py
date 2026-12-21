@@ -674,6 +674,38 @@ class OutboxSimulatorTests(unittest.TestCase):
         self.assertTrue(recovered.process_boundary_empty)
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_racing_async_completion_and_stop_always_closes_process_boundary(self):
+        request_id = "launch-1:start:v1"
+        self.assertTrue(self.supervisor.begin_start(self.intent, request_id).accepted)
+        barrier = threading.Barrier(2)
+        outcomes = {}
+
+        def complete():
+            barrier.wait()
+            outcomes["complete"] = self.supervisor.complete_start(self.intent, request_id)
+
+        def stop():
+            barrier.wait()
+            outcomes["stop"] = self.supervisor.request_stop(self.intent)
+
+        threads = [threading.Thread(target=complete), threading.Thread(target=stop)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+
+        self.assertIn(outcomes["stop"].status, {"not_spawned", "quiescent"})
+        final = self.supervisor.complete_start(self.intent, request_id)
+        self.assertIn(final.status, {"not_spawned", "quiescent"})
+        self.assertTrue(final.spawn_gate_closed)
+        self.assertTrue(final.no_pending_start_requests)
+        self.assertTrue(final.process_boundary_empty)
+        self.assertLessEqual(self.catalog.spawn_count.get("launch-1", 0), 1)
+        self.assertIn(self.catalog.lookup(self.intent)[0], {"absent", "stopped"})
+        self.assertTrue(self.registry.records["launch-1"].spawn_gate_closed)
+        self.assertFalse(self.supervisor._pending_for_launch("launch-1"))
+
     def test_racing_async_begin_and_stop_never_spawns_after_gate_closes(self):
         barrier = threading.Barrier(2)
         outcomes = {}
