@@ -153,7 +153,7 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         verified = self.provider.settle_cancelled(self.intent)
         final = self.coordinator.apply_receipt("effect-1", verified)
         self.assertEqual(final.provider_state, "cancelled_verified")
-        self.assertFalse(final.provider_dispatch_gate_closed is False)
+        self.assertTrue(final.provider_dispatch_gate_closed)
         self.assertFalse(final.effect_guard_held)
         self.assertTrue(self.coordinator.retry_permitted("effect-1"))
 
