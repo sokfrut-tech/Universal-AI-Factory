@@ -15,7 +15,8 @@ Each state-changing operation uses a new SQLite connection and BEGIN IMMEDIATE. 
 - the materialized attempt/reservation state transition;
 - the immutable event row;
 - the event sequence and hash-chain head;
-- the resulting materialized-state digest in the journal head.
+- the resulting materialized-state digest in the journal head;
+- an immutability trigger for event rows and a pre-write check that the current materialized state/head still agree.
 
 A transaction commits all of these or none. SQLite is configured for WAL mode and synchronous=FULL; actual durability still depends on the OS, filesystem, storage device, controller and their flush guarantees.
 
@@ -38,7 +39,8 @@ The materialized-state digest covers ordered rows from task_fences, attempts and
 - canonical payload encoding and event envelope agreement;
 - payload digests and complete hash chain;
 - journal-head sequence/hash;
-- current materialized state against the last committed state digest.
+- current materialized state against the last committed state digest;
+- pre-write checks for state/head mismatch, event count mismatch and tail/head mismatch.
 
 An external head receipt (sequence, event_hash, state_digest) can be retained separately and supplied during verification. Without an out-of-band anchor, an attacker with write access to the whole database could rewrite the events, materialized tables and local head consistently. The hash chain is tamper-evident against partial/accidental edits, not a signature or a tamper-proof ledger.
 
@@ -54,6 +56,7 @@ Evidence references are opaque identifiers. The prototype does not fetch or hash
 - Unknown keeps the reservation held; later trusted evidence may refine unknown to a known outcome.
 - A new attempt is admitted only after the prior reservation is released and side-effect absence is established.
 - If the side effect is present, worker resources can be released after quiescence, but automatic retry of the same task is blocked.
+- If admission committed but no worker was spawned, a trusted supervisor can record worker_not_spawned for the exact attempt. A later worker_started is rejected. An independent side-effect-absence result is still required before reservation release and retry.
 
 The trusted identity sets are supplied by the host. This prototype does not establish how the host loads or protects them.
 
@@ -65,6 +68,8 @@ The test suite includes:
 - abrupt child-process exit immediately after commit but before the caller receives acknowledgement: state and event survive, and replay with the same event ID returns the original sequence without duplication;
 - concurrent duplicate admissions using separate SQLite connections;
 - concurrent old-reservation release versus new-attempt admission;
+- restart after admission but before worker launch, supervisor-confirmed no-spawn recovery, and rejection of a late worker start;
+- immutable-event triggers and refusal to absorb a materialized-state edit into a later event;
 - worker identity/supervisor epoch mismatches and two independent supervisors bound to different tasks;
 - unknown/present/absent side-effect transitions;
 - hash-chain, tail-deletion and materialized-state tampering checks.
@@ -80,8 +85,8 @@ Standard library only. No desktop automation packages, external services or new 
 
 Verification performed locally on Python 3.13.5 / SQLite 3.46.1:
 - py_compile of the implementation and test module — passed.
-- unittest — 15 tests passed.
-- Repeated the 15-test suite five additional fresh runs — all passed (75 further test-case executions).
+- unittest — 17 tests passed.
+- Repeated the 17-test suite five additional fresh runs — all passed (85 further test-case executions).
 
 GitHub Actions has not yet independently confirmed these tests. The repository's recent workflow jobs have failed before executing steps (runner startup returned no steps); such runs are not source-test results.
 
@@ -95,6 +100,7 @@ Not implemented or proven:
 - power-loss/storage-controller fault injection and filesystem guarantees;
 - signatures, trusted key rotation/revocation, evidence-object hashing and external head-anchor management;
 - capacity limits across tasks, CPU/memory overcommit policy, deadlines, cancellation propagation and quota arbitration;
-- database migration/backup/restore/compaction policy and long-running journal performance.
+- database migration/backup/restore/compaction policy and long-running journal performance;
+- proof that a trusted supervisor's worker_not_spawned assertion is truthful or that a delayed spawn cannot occur outside the enforced adapter protocol.
 
 Decision: useful as a bounded recovery reference and test fixture. It is not ready to replace Factory's ledger/coordinator or to own real worker processes.
