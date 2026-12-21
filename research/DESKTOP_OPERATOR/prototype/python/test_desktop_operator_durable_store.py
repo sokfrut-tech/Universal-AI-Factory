@@ -43,16 +43,16 @@ def prepare_reconciled_attempt(store: SQLiteCoordinatorStore, suffix: str = "1")
         worker_identity=f"pid:{100 + int(suffix)}:start:555", evidence_ref=f"worker-evidence-{suffix}",
         event_id=f"worker-{suffix}",
     )
-    store.record_side_effect_reconciliation(
-        task_id="task", attempt_id=f"attempt-{suffix}", fencing_token=int(suffix),
-        outcome="absent", verifier_id="verifier-A", evidence_ref=f"effect-evidence-{suffix}",
-        event_id=f"effect-{suffix}",
-    )
     store.confirm_worker_quiescent(
         task_id="task", attempt_id=f"attempt-{suffix}", fencing_token=int(suffix),
         supervisor_id="supervisor-A", supervisor_epoch=7,
         worker_identity=f"pid:{100 + int(suffix)}:start:555", evidence_ref=f"quiescent-evidence-{suffix}",
         event_id=f"quiescent-{suffix}",
+    )
+    store.record_side_effect_reconciliation(
+        task_id="task", attempt_id=f"attempt-{suffix}", fencing_token=int(suffix),
+        outcome="absent", verifier_id="verifier-A", evidence_ref=f"effect-evidence-{suffix}",
+        event_id=f"effect-{suffix}",
     )
 
 
@@ -134,12 +134,12 @@ class DurableStoreTests(unittest.TestCase):
         self.store.record_worker_started(task_id="task", attempt_id="a1", fencing_token=16,
                                           supervisor_id="supervisor-A", supervisor_epoch=1,
                                           worker_identity="pid:16:start:1", evidence_ref="worker", event_id="worker")
-        self.store.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=16,
-                                                     outcome="unknown", verifier_id="verifier-A",
-                                                     evidence_ref="unknown", event_id="unknown")
         self.store.confirm_worker_quiescent(task_id="task", attempt_id="a1", fencing_token=16,
                                             supervisor_id="supervisor-A", supervisor_epoch=1,
                                             worker_identity="pid:16:start:1", evidence_ref="stopped", event_id="q")
+        self.store.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=16,
+                                                     outcome="unknown", verifier_id="verifier-A",
+                                                     evidence_ref="unknown", event_id="unknown")
         with self.assertRaises(UnsafeRelease):
             self.store.release_reservation(task_id="task", attempt_id="a1", fencing_token=16,
                                            reservation_id="res-16", event_id="release-too-early")
@@ -298,12 +298,12 @@ class DurableStoreTests(unittest.TestCase):
         self.store.record_worker_started(task_id="task", attempt_id="a1", fencing_token=20,
                                          supervisor_id="supervisor-A", supervisor_epoch=1,
                                          worker_identity="pid:20:start:1", evidence_ref="worker", event_id="worker")
-        self.store.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=20,
-                                                     outcome="present", verifier_id="verifier-A",
-                                                     evidence_ref="effect-present", event_id="effect")
         self.store.confirm_worker_quiescent(task_id="task", attempt_id="a1", fencing_token=20,
                                             supervisor_id="supervisor-A", supervisor_epoch=1,
                                             worker_identity="pid:20:start:1", evidence_ref="stopped", event_id="q")
+        self.store.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=20,
+                                                     outcome="present", verifier_id="verifier-A",
+                                                     evidence_ref="effect-present", event_id="effect")
         self.store.release_reservation(task_id="task", attempt_id="a1", fencing_token=20,
                                        reservation_id="res-20", event_id="release")
         with self.assertRaises(AdmissionConflict):
@@ -436,6 +436,26 @@ store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=32, reservati
                                       reservation_id="res-36", cpu_slots=1, memory_bytes=1,
                                       event_id="evt-36")
 
+
+
+    def test_side_effect_reconciliation_before_quiescence_is_rejected(self):
+        self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=24,
+                                 reservation_id="res-24", cpu_slots=1, memory_bytes=10, event_id="admit")
+        self.store.record_worker_started(task_id="task", attempt_id="a1", fencing_token=24,
+                                          supervisor_id="supervisor-A", supervisor_epoch=1,
+                                          worker_identity="pid:24:start:1", evidence_ref="worker", event_id="worker")
+        with self.assertRaises(UnsafeRelease):
+            self.store.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=24,
+                                                         outcome="absent", verifier_id="verifier-A",
+                                                         evidence_ref="too-early", event_id="effect-early")
+        self.assertEqual(self.store.snapshot("task")["attempts"][0]["side_effect_outcome"], "unknown")
+        self.store.confirm_worker_quiescent(task_id="task", attempt_id="a1", fencing_token=24,
+                                            supervisor_id="supervisor-A", supervisor_epoch=1,
+                                            worker_identity="pid:24:start:1", evidence_ref="stopped", event_id="q")
+        self.store.record_side_effect_reconciliation(task_id="task", attempt_id="a1", fencing_token=24,
+                                                     outcome="absent", verifier_id="verifier-A",
+                                                     evidence_ref="after-quiescence", event_id="effect-after")
+        self.assertEqual(self.store.snapshot("task")["attempts"][0]["side_effect_outcome"], "absent")
 
 if __name__ == "__main__":
     unittest.main()
