@@ -3,6 +3,7 @@
 Date: 2026-12-21  
 Status: RESEARCH_MAP_ONLY / NOT_IMPLEMENTED / NOT_RUNTIME_VERIFIED  
 Maps: `BROWSERTOOLSET_ADAPTER_CONTRACT_0.1.md` to the currently published OpenAI Responses SDK BrowserToolset driver documentation.  
+Source snapshot checked 2026-12-21: OpenAI Python SDK `docs/browser.md` blob `e6ed115eda4167fa967fb9d384c37273cc03d8d2`; implementation `src/openai/lib/browser.py` blob `6b7688938b7c5d94196f21511296ca21889955ab` (both from the moving `main` branch, not an installed/pinned package version).
 Scope: research branch PR #63.
 
 ## 1. Decision and boundary
@@ -13,9 +14,9 @@ This map is a compatibility guide, not an implementation. SDK method names and a
 
 ## 2. Contract-to-SDK method map
 
-| Factory contract operation | OpenAI SDK member | Compatibility / adapter rule |
+| Factory contract operation | OpenAI SDK member / wire name | Compatibility / adapter rule |
 |---|---|---|
-| `list_tabs` | `list_tabs` derived from `state()` | Do not implement a driver method named `list_tabs`. Implement `state()` with stable, session-owned tab IDs and bounded/sanitized title + URL metadata. Expose the derived member only when the profile needs it. |
+| `list_tabs` | `list_tabs` (wire name `browser_list_tabs`), derived from `state()` | Do not implement a driver method named `list_tabs`. Implement `state()` with stable, session-owned tab IDs and bounded/sanitized title + URL metadata. Expose the derived member only when the profile needs it. |
 | `read_page` | `read_page(filter, tab_id)` | Direct mapping. Use `filter="interactive"` for a narrow first read unless the task needs the broader `all` view. |
 | `get_page_text` | `get_page_text(tab_id)` | Direct read-only mapping; structured result must contain an empty `elements` array. |
 | `find` | `find(query, tab_id)` | Direct read-only mapping. Refs returned from a read are valid only in the current session/tab/document generation and must be re-resolved before a mutation. |
@@ -33,7 +34,11 @@ The SDK also accepts `tab_id=null` for most methods to target the active tab. Th
 
 ### 3.1 Driver state
 
-The driver implements `state()`. Current documentation describes a `tabs` array with `id`, `title`, `url`, and `active`. IDs must be unique; when tabs exist, exactly one is active. The SDK derives `list_tabs` from this state and returns current state after ordinary operations, including failures.
+The driver implements `state()`. Current documentation describes a `tabs` array with `id`, `title`, `url`, and `active`. IDs must be unique; when tabs exist, exactly one is active. The SDK derives the wire tool `browser_list_tabs` from this state and returns current state after ordinary operations, including failures. Driver methods are exposed using wire names `browser_<member>` (for example `browser_read_page`, `browser_click`); the member names in `members` omit that prefix.
+
+The SDK optionally accepts `BrowserObservationV1` alongside tabs: `version`, monotonic `sequence`, `dropped_changes`, `title_truncated`, and a bounded ordered `changes` list (tab opened/closed/switched, navigation refused, dialog dismissed, download). This does **not** supply the Factory contract's `session_id`, `task_id`, `attempt_id`, fencing token, policy digest, observation timestamp/freshness deadline, per-document generation, or action/approval digest. Those are host/driver envelope fields and must be maintained outside the SDK state report.
+
+URL projection has two modes. With observation metadata, SDK accepts only HTTP(S) or `about:blank`, projects HTTP(S) values to canonical origins, strips credentials/path/query/fragment, truncates titles at 1,024 UTF-8 bytes and constrains tab IDs to 128 bytes; it does not cap tab count. Without observation metadata, it preserves `about:blank`, projects HTTP(S) to origin and reports only the scheme for other URL schemes (e.g. `data:`, `file:`) under a 2,048-byte limit. Factory must still apply its stricter origin and egress policy; these projection rules are not network authorization.
 
 Factory requirements stricter than the SDK defaults:
 
@@ -62,7 +67,7 @@ The SDK accepts a `null`/`None` read result to provide only updated state; an em
 
 ## 4. Method selection and read-only PoC
 
-The SDK's `members` argument is the primary method allowlist. It exposes only selected, implemented methods, uses a fixed SDK tool order, and rejects disabled calls before reading state or requesting consent. `additionalMembers`/`additional_members` is a separate opt-in path and MUST NOT be combined with `members`.
+The SDK's `members` argument is the primary method allowlist. It exposes only selected, implemented methods, uses a fixed SDK tool order, and rejects disabled calls before reading state or requesting consent. Pass an explicit `members=[...]` list in Factory v0.1; do not omit it. If omitted, the SDK exposes its broad default member set (including navigation, click/type, key, scroll, select, hover, screenshot/zoom and tab management where implemented). `additional_members` is a different mechanism: it adds opt-in members to the defaults and is not a restrictive allowlist. `additional_members` MUST NOT be combined with `members`.
 
 Recommended first PoC configuration:
 
@@ -115,7 +120,7 @@ Do not add methods through `additionalMembers` as an implementation convenience.
 
 The SDK does not implement the Factory contract by itself. The application-owned driver/coordinator still must provide:
 
-1. Session isolation, task/attempt/fencing binding and explicit tab ownership.
+1. Session isolation, task/attempt/fencing binding and explicit tab ownership; the SDK `BrowserState` / `BrowserObservationV1` types do not provide Factory task, attempt, fencing, time-freshness or per-document generation identifiers.
 2. Current-generation target refs, post-approval revalidation and ambiguity rejection.
 3. Atomic single-use approval nonce consumption and deterministic host policy.
 4. DNS/IP-aware network egress enforcement outside browser callbacks.
@@ -146,4 +151,5 @@ Status remains RESEARCH_MAP_ONLY / NOT_IMPLEMENTED / NOT_RUNTIME_VERIFIED.
 - OpenAI API — Browser and desktop drivers: https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers
 - OpenAI API — Computer use: https://developers.openai.com/api/docs/guides/tools-computer-use
 - OpenAI Python SDK browser driver documentation (source reference): https://github.com/openai/openai-python/blob/main/docs/browser.md
+- OpenAI Python SDK BrowserToolset implementation (source snapshot checked 2026-12-21): https://github.com/openai/openai-python/blob/main/src/openai/lib/browser.py
 - Playwright browser contexts, locators, actionability and network routing: https://playwright.dev/docs/browser-contexts ; https://playwright.dev/docs/locators ; https://playwright.dev/docs/actionability ; https://playwright.dev/docs/network
