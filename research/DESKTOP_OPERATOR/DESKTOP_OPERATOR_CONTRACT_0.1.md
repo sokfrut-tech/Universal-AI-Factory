@@ -220,3 +220,31 @@ Open questions for a future backend:
 - Which postconditions can be verified without trusting the same UI channel?
 
 No runtime integration, platform test, performance benchmark or production change is included in this proposal.
+
+
+## 13. Native process supervisor boundary (research addendum)
+
+A Desktop Operator adapter that launches or delegates to a worker must use a separate host-controlled process supervisor. The UI adapter must not claim process quiescence based only on its own cancellation acknowledgement.
+
+The supervisor owns:
+- a durable, immutable `launch_id` bound to task/attempt/fencing/reservation and the launch-envelope digest;
+- an OS-specific containment reference (Job Object, cgroup/unit, launchd/XPC service identity, or Android app-owned worker identity);
+- the process-instance identity (opaque OS handle or PID plus instance/start evidence; never PID alone);
+- a monotonic supervisor epoch and authenticated supervisor identity;
+- stop-request ID, OS termination observation and quiescence evidence reference.
+
+Platform profile differences are intentional and must not be erased:
+- Linux: dedicated cgroup v2 subtree; cgroup-wide stop; require `cgroup.events populated=0`. pidfd is useful for root-process identity but does not prove the subtree is empty.
+- Windows: Job Object with breakaway disabled; create suspended, assign to job, then resume; stop job and wait for active-process-zero / queried active count zero.
+- macOS: launchd/XPC-managed helper with an explicit registry of every child it starts; an invalid XPC connection alone is not proof that descendants exited.
+- Android: app-sandbox-scoped process/worker profile; WorkManager is a persistent scheduler, not a generic process-tree containment API.
+
+Required supervisor protocol: `ensure_started(launch_id, envelope_digest)`, `lookup(launch_id)`, `request_stop(launch_id, stop_id)`, `wait_quiescent(launch_id)`, and `inspect(launch_id)`. Every operation is fenced by the exact attempt and reservation.
+
+The coordinator must commit launch intent/outbox state before dispatch. All retries reuse the same launch ID and envelope digest. If a crash occurs between OS process creation and durable supervisor-registry write, the supervisor must re-adopt through an OS-visible marker or authoritative query. If it cannot prove the process state, it must return `reconcile_required`, never start a second worker speculatively.
+
+`reservation_released` requires both:
+1. platform-specific proof that the exact execution boundary is empty/quiescent; and
+2. independent reconciliation of the external side effect by stable operation/idempotency ID.
+
+Full platform comparison and source links: `research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_NATIVE_SUPERVISOR_COMPARISON_0.1.md`. This is a research contract extension, not a production interface or implementation.
