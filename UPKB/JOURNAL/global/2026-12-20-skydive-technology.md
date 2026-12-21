@@ -906,3 +906,13 @@ Sources:
 - Raw Jobs API: push job `156902402098` and pull_request job `156902449874` both completed as failure with `runner_id=0`, blank `runner_name`, and `steps=[]`.
 - Both event types again failed before any workflow step. Python compile and unittest remain **NOT_RUN**. This repeats the runner-not-assigned signature; root cause remains unconfirmed.
 - No rerun was initiated. Do not spend further attempts until account-owner billing/budget and Actions allocation settings are checked or a run is observed with a real runner.
+
+
+## Runner availability cross-branch comparison — 2026-12-21 15:48 UTC
+
+- Current-head PR #63 push run #1141 (`50838152195`), job `156902858451`, and pull_request run #1142 (`50838164276`), job `156902903009`, both completed with `runner_id=0`, blank `runner_name`, and `steps=[]`.
+- Comparator on main: successful run #440 (`49900601681`), job `153786197844`, assigned runner `1000022932` and completed 11 visible job steps successfully on 2026-12-16.
+- Comparator on another private research branch: run #793 (`50812009532`), job `156812263303`, also had `runner_id=0`, blank runner name and `steps=[]` on 2026-12-21.
+- This comparison rules against a problem uniquely tied to PR #63's specific branch configuration: a second research branch in the same repository shows the same failure signature. The last known successful main run was Dec 16, five days before the current no-runner attempts; no newer main run is present in the returned run history. This does **not** prove an account-wide or billing cause.
+- Strongest supported diagnosis: GitHub Actions hosted-runner assignment is currently unavailable for the affected private research-branch runs; the precise cause (billing allowance/payment/budget, repository/account allocation, queue/service behavior or another control) remains **UNCONFIRMED**.
+- No new run or rerun was triggered. Python py_compile and unittest remain **NOT_RUN** for current research branch.
