@@ -1,0 +1,377 @@
+"""Tests for remote asynchronous effect reconciliation and separate resource holds."""
+from __future__ import annotations
+
+import unittest
+
+from desktop_operator_effect_reconciliation_simulator import (
+    EffectCoordinator,
+    EffectIntent,
+    FakeAsyncProvider,
+    InvalidProviderReceipt,
+    ProviderConflict,
+    ProviderCrash,
+    ProviderReceipt,
+    StaleProviderReceipt,
+    UnsafeRetry,
+)
+
+
+def make_intent(
+    *, provider_id="provider-A", account_scope="account-A",
+    task_id="task-1", attempt_id="attempt-1", fencing_token=1,
+    effect_id="effect-1", idempotency_key="idem-1",
+    request_digest="sha256:request-v1",
+):
+    return EffectIntent(
+        provider_id=provider_id,
+        account_scope=account_scope,
+        task_id=task_id,
+        attempt_id=attempt_id,
+        fencing_token=fencing_token,
+        effect_id=effect_id,
+        idempotency_key=idempotency_key,
+        request_digest=request_digest,
+    )
+
+
+def make_coordinator():
+    return EffectCoordinator(
+        trusted_provider_ids={"provider-A"},
+        trusted_account_scopes={"account-A"},
+    )
+
+
+class RemoteEffectReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.intent = make_intent()
+        self.provider = FakeAsyncProvider("provider-A", "account-A")
+        self.coordinator = make_coordinator()
+        self.coordinator.register(self.intent)
+
+    def test_submit_deduplicates_same_idempotency_key_and_intent(self):
+        first = self.coordinator.submit("effect-1", self.provider, 0)
+        second = self.coordinator.submit("effect-1", self.provider, 1)
+        self.assertEqual(first.operation_id, second.operation_id)
+        self.assertEqual(first.provider_revision, second.provider_revision)
+        self.assertEqual(len(self.provider.operations), 1)
+        self.assertEqual(second.provider_state, "accepted")
+
+    def test_lost_provider_ack_is_reconciled_without_duplicate_submission(self):
+        with self.assertRaises(ProviderCrash):
+            self.coordinator.submit("effect-1", self.provider, 0, crash_after_accept=True)
+        uncertain = self.coordinator.get("effect-1")
+        self.assertEqual(uncertain.state, "submission_uncertain")
+        self.assertEqual(len(self.provider.operations), 1)
+
+        recovered = self.coordinator.reconcile("effect-1", self.provider, 0)
+        self.assertEqual(recovered.provider_state, "accepted")
+        self.assertIsNotNone(recovered.operation_id)
+        self.assertEqual(len(self.provider.operations), 1)
+
+    def test_duplicate_submit_after_lost_ack_returns_same_operation(self):
+        with self.assertRaises(ProviderCrash):
+            self.coordinator.submit("effect-1", self.provider, 0, crash_after_accept=True)
+        retry = self.coordinator.submit("effect-1", self.provider, 1)
+        self.assertEqual(retry.provider_state, "accepted")
+        self.assertEqual(len(self.provider.operations), 1)
+
+    def test_provider_visibility_lag_is_unknown_not_proof_of_no_submission(self):
+        provider = FakeAsyncProvider(
+            "provider-A", "account-A", visibility_delay_ticks=10
+        )
+        coordinator = make_coordinator()
+        coordinator.register(self.intent)
+        with self.assertRaises(ProviderCrash):
+            coordinator.submit("effect-1", provider, 0, crash_after_accept=True)
+
+        hidden = coordinator.reconcile("effect-1", provider, 0)
+        self.assertEqual(hidden.state, "reconcile_required")
+        self.assertTrue(hidden.effect_guard_held)
+        self.assertEqual(hidden.provider_state, None)
+
+        quiescent = coordinator.mark_worker_quiescent("effect-1")
+        self.assertFalse(quiescent.worker_resources_held)
+        self.assertTrue(quiescent.effect_guard_held)
+        self.assertFalse(coordinator.retry_permitted("effect-1"))
+
+        visible = coordinator.reconcile("effect-1", provider, 10)
+        self.assertEqual(visible.provider_state, "accepted")
+        self.assertTrue(visible.effect_guard_held)
+        self.assertFalse(coordinator.retry_permitted("effect-1"))
+
+    def test_worker_resource_can_release_while_remote_effect_guard_stays_held(self):
+        pending = self.coordinator.submit("effect-1", self.provider, 0)
+        self.assertEqual(pending.provider_state, "accepted")
+        state = self.coordinator.mark_worker_quiescent("effect-1")
+        self.assertFalse(state.worker_resources_held)
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.require_retry_permitted("effect-1")
+
+    def test_remote_success_after_worker_exit_is_terminal_and_blocks_retry(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        success = self.provider.settle_success(self.intent)
+        state = self.coordinator.apply_receipt("effect-1", success)
+        self.assertEqual(state.state, "succeeded")
+        self.assertTrue(state.effect_occurred)
+        self.assertFalse(state.worker_resources_held)
+        self.assertFalse(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+    def test_cancel_requested_is_not_cancelled_verified(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        cancel = self.coordinator.request_cancel("effect-1", self.provider)
+        self.assertEqual(cancel.provider_state, "cancel_requested")
+        self.coordinator.mark_worker_quiescent("effect-1")
+        state = self.coordinator.get("effect-1")
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+    def test_verified_cancellation_releases_effect_guard_and_allows_new_attempt(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.request_cancel("effect-1", self.provider)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        cancelled = self.provider.settle_cancelled(self.intent)
+        state = self.coordinator.apply_receipt("effect-1", cancelled)
+        self.assertEqual(state.state, "cancelled_verified")
+        self.assertFalse(state.effect_occurred)
+        self.assertFalse(state.effect_guard_held)
+        self.assertTrue(self.coordinator.retry_permitted("effect-1"))
+
+        next_intent = make_intent(
+            attempt_id="attempt-2", fencing_token=2,
+            effect_id="effect-2", idempotency_key="idem-2",
+            request_digest="sha256:request-v2",
+        )
+        admitted = self.coordinator.admit_retry("effect-1", next_intent)
+        self.assertEqual(admitted.state, "intent_registered")
+        self.assertEqual(admitted.intent.fencing_token, 2)
+
+    def test_success_wins_cancel_race_and_cannot_be_rewritten_as_cancelled(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.request_cancel("effect-1", self.provider)
+        success = self.provider.settle_success(self.intent)
+        accepted = self.coordinator.apply_receipt("effect-1", success)
+        self.assertEqual(accepted.provider_state, "succeeded")
+        cancellation = self.provider.settle_cancelled(self.intent)
+        final = self.coordinator.apply_receipt("effect-1", cancellation)
+        self.assertEqual(final.provider_state, "succeeded")
+        self.assertTrue(final.effect_occurred)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+    def test_verified_cancel_wins_and_later_success_is_rejected(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.request_cancel("effect-1", self.provider)
+        cancelled = self.provider.settle_cancelled(self.intent)
+        self.coordinator.apply_receipt("effect-1", cancelled)
+        with self.assertRaises(ProviderConflict):
+            self.provider.settle_success(self.intent)
+        self.assertEqual(self.coordinator.get("effect-1").provider_state, "cancelled_verified")
+
+    def test_terminal_failure_without_effect_can_be_retry_safe(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        failed = self.provider.settle_failure(
+            self.intent, effect_occurred=False, retry_safe=True
+        )
+        state = self.coordinator.apply_receipt("effect-1", failed)
+        self.assertEqual(state.provider_state, "failed_terminal")
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.assertFalse(self.coordinator.get("effect-1").effect_guard_held)
+        self.assertTrue(self.coordinator.retry_permitted("effect-1"))
+
+    def test_terminal_failure_with_effect_blocks_retry(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        failed = self.provider.settle_failure(
+            self.intent, effect_occurred=True, retry_safe=False
+        )
+        self.coordinator.apply_receipt("effect-1", failed)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        state = self.coordinator.get("effect-1")
+        self.assertTrue(state.effect_occurred)
+        self.assertFalse(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.admit_retry(
+                "effect-1",
+                make_intent(attempt_id="attempt-2", fencing_token=2,
+                            effect_id="effect-2", idempotency_key="idem-2"),
+            )
+
+    def test_strongly_consistent_not_submitted_is_retry_safe_only_after_quiescence(self):
+        receipt = self.provider.query(self.intent, 0)
+        self.assertIsNotNone(receipt)
+        state = self.coordinator.apply_receipt("effect-1", receipt)
+        self.assertEqual(state.provider_state, "not_submitted")
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+        self.coordinator.mark_worker_quiescent("effect-1")
+        self.assertTrue(self.coordinator.retry_permitted("effect-1"))
+
+    def test_weakly_consistent_absence_never_becomes_not_submitted(self):
+        weak = FakeAsyncProvider(
+            "provider-A", "account-A", strongly_consistent_lookup=False
+        )
+        coordinator = make_coordinator()
+        coordinator.register(self.intent)
+        self.assertEqual(coordinator.reconcile("effect-1", weak, 0).state, "reconcile_required")
+        coordinator.mark_worker_quiescent("effect-1")
+        state = coordinator.get("effect-1")
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(coordinator.retry_permitted("effect-1"))
+
+    def test_repeated_cancel_request_is_idempotent_and_does_not_increment_revision(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        first = self.coordinator.request_cancel("effect-1", self.provider)
+        second = self.coordinator.request_cancel("effect-1", self.provider)
+        self.assertEqual(first.provider_revision, second.provider_revision)
+        self.assertEqual(first.provider_state, "cancel_requested")
+        self.assertEqual(second.provider_state, "cancel_requested")
+
+    def test_unavailable_provider_keeps_effect_guard_after_worker_quiescence(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.provider.available = False
+        state = self.coordinator.reconcile("effect-1", self.provider, 1)
+        self.assertEqual(state.state, "reconcile_required")
+        self.coordinator.mark_worker_quiescent("effect-1")
+        state = self.coordinator.get("effect-1")
+        self.assertFalse(state.worker_resources_held)
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(self.coordinator.retry_permitted("effect-1"))
+
+    def test_old_provider_revision_cannot_rewrite_pending_as_not_submitted(self):
+        accepted = self.coordinator.submit("effect-1", self.provider, 0)
+        stale = ProviderReceipt(
+            "provider-A", "account-A", "effect-1", "idem-1",
+            "sha256:request-v1", None, 0, "not_submitted", False, True, True,
+        )
+        with self.assertRaises(StaleProviderReceipt):
+            self.coordinator.apply_receipt("effect-1", stale)
+        self.assertEqual(self.coordinator.get("effect-1").provider_revision,
+                         accepted.provider_revision)
+        self.assertEqual(self.coordinator.get("effect-1").provider_state, "accepted")
+
+    def test_same_revision_with_different_content_is_rejected(self):
+        accepted = self.coordinator.submit("effect-1", self.provider, 0)
+        forged = ProviderReceipt(
+            "provider-A", "account-A", "effect-1", "idem-1",
+            "sha256:request-v1", accepted.operation_id, accepted.provider_revision,
+            "cancel_requested", False, False, True,
+        )
+        with self.assertRaises(StaleProviderReceipt):
+            self.coordinator.apply_receipt("effect-1", forged)
+
+    def test_duplicate_authoritative_receipt_clears_temporary_reconcile_overlay(self):
+        accepted = self.coordinator.submit("effect-1", self.provider, 0)
+        with self.coordinator.lock:
+            self.coordinator.records["effect-1"].state = "reconcile_required"
+        recovered = self.coordinator.apply_receipt("effect-1", accepted.last_receipt)
+        self.assertEqual(recovered.state, "accepted")
+        self.assertEqual(recovered.provider_revision, accepted.provider_revision)
+
+    def test_untrusted_provider_and_account_scope_are_rejected_at_registration(self):
+        with self.assertRaises(ProviderConflict):
+            self.coordinator.register(make_intent(provider_id="provider-B"))
+        with self.assertRaises(ProviderConflict):
+            self.coordinator.register(make_intent(account_scope="account-B"))
+
+    def test_tampered_provider_account_scope_is_rejected_in_receipt(self):
+        accepted = self.coordinator.submit("effect-1", self.provider, 0)
+        receipt = ProviderReceipt(
+            accepted.last_receipt.provider_id, "account-B",
+            accepted.last_receipt.effect_id, accepted.last_receipt.idempotency_key,
+            accepted.last_receipt.request_digest, accepted.operation_id,
+            accepted.provider_revision, "accepted", False, False, True,
+        )
+        with self.assertRaises(ProviderConflict):
+            self.coordinator.apply_receipt("effect-1", receipt)
+
+    def test_malformed_provider_status_type_fails_closed(self):
+        forged = ProviderReceipt(
+            "provider-A", "account-A", "effect-1", "idem-1",
+            "sha256:request-v1", "op-1", 1, [], False, False, True,
+        )
+        with self.assertRaises(InvalidProviderReceipt):
+            self.coordinator.apply_receipt("effect-1", forged)
+
+    def test_non_authoritative_receipt_cannot_change_effect_state(self):
+        forged = ProviderReceipt(
+            "provider-A", "account-A", "effect-1", "idem-1",
+            "sha256:request-v1", None, 0, "not_submitted", False, True, False,
+        )
+        with self.assertRaises(InvalidProviderReceipt):
+            self.coordinator.apply_receipt("effect-1", forged)
+        self.assertEqual(self.coordinator.get("effect-1").state, "intent_registered")
+
+    def test_nonterminal_provider_state_cannot_claim_retry_safety(self):
+        forged = ProviderReceipt(
+            "provider-A", "account-A", "effect-1", "idem-1",
+            "sha256:request-v1", "op-1", 1, "pending", False, True, True,
+        )
+        with self.assertRaises(InvalidProviderReceipt):
+            self.coordinator.apply_receipt("effect-1", forged)
+
+    def test_idempotency_key_reuse_with_changed_digest_is_rejected(self):
+        self.provider.submit(self.intent, 0)
+        altered = make_intent(request_digest="sha256:altered")
+        with self.assertRaises(ProviderConflict):
+            self.provider.submit(altered, 1)
+
+    def test_new_provider_submission_is_blocked_after_worker_quiescence(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        with self.assertRaises(UnsafeRetry):
+            self.coordinator.submit("effect-1", self.provider, 1)
+        self.assertEqual(len(self.provider.operations), 1)
+
+    def test_retry_admission_requires_new_attempt_fence_effect_and_idempotency_key(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        failed = self.provider.settle_failure(
+            self.intent, effect_occurred=False, retry_safe=True
+        )
+        self.coordinator.apply_receipt("effect-1", failed)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        next_intent = make_intent(
+            attempt_id="attempt-2", fencing_token=2,
+            effect_id="effect-2", idempotency_key="idem-2",
+            request_digest="sha256:request-v2",
+        )
+        admitted = self.coordinator.admit_retry("effect-1", next_intent)
+        self.assertEqual(admitted.intent.binding_key, next_intent.binding_key)
+        with self.assertRaises(ProviderConflict):
+            self.coordinator.admit_retry("effect-1", make_intent(
+                attempt_id="attempt-2", fencing_token=2,
+                effect_id="effect-1", idempotency_key="idem-2",
+            ))
+        with self.assertRaises(ProviderConflict):
+            self.coordinator.admit_retry("effect-1", make_intent(
+                attempt_id="attempt-2", fencing_token=1,
+                effect_id="effect-3", idempotency_key="idem-3",
+            ))
+
+    def test_provider_registry_snapshot_restore_preserves_idempotency_mapping(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        restored = FakeAsyncProvider.restore(self.provider.snapshot())
+        second = restored.submit(self.intent, 1)
+        self.assertEqual(second.operation_id, self.coordinator.get("effect-1").operation_id)
+        self.assertEqual(len(restored.operations), 1)
+
+    def test_effect_coordinator_snapshot_restore_preserves_separate_holds(self):
+        self.coordinator.submit("effect-1", self.provider, 0)
+        self.coordinator.mark_worker_quiescent("effect-1")
+        restored = EffectCoordinator.restore(
+            self.coordinator.snapshot(),
+            trusted_provider_ids={"provider-A"},
+            trusted_account_scopes={"account-A"},
+        )
+        state = restored.get("effect-1")
+        self.assertFalse(state.worker_resources_held)
+        self.assertTrue(state.effect_guard_held)
+        self.assertFalse(restored.retry_permitted("effect-1"))
+
+
+if __name__ == "__main__":
+    unittest.main()
