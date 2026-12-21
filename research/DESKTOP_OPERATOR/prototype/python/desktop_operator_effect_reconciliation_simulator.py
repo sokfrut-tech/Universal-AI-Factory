@@ -1,0 +1,500 @@
+"""Research-only model of remote asynchronous side-effect reconciliation.
+
+This simulator separates local worker resource release from the idempotency /
+effect guard retained while a remote provider operation is unresolved.
+It does not call a real provider or certify provider semantics.
+"""
+from __future__ import annotations
+
+import copy
+import threading
+from dataclasses import dataclass
+from typing import Literal
+
+
+class EffectError(RuntimeError):
+    """Base error for remote effect reconciliation."""
+
+
+class ProviderConflict(EffectError):
+    """Provider idempotency key or operation identity conflicts."""
+
+
+class ProviderUnavailable(EffectError):
+    """Provider cannot currently provide an authoritative answer."""
+
+
+class ProviderCrash(EffectError):
+    """Injected loss of provider acknowledgement after accepting a request."""
+
+
+class StaleProviderReceipt(EffectError):
+    """A provider receipt is older than or conflicts with the accepted revision."""
+
+
+class UnsafeRetry(EffectError):
+    """Retry is unsafe while a remote effect may still occur or has occurred."""
+
+
+class InvalidProviderReceipt(EffectError):
+    """Receipt does not satisfy the provider adapter contract."""
+
+
+@dataclass(frozen=True)
+class EffectIntent:
+    provider_id: str
+    account_scope: str
+    task_id: str
+    attempt_id: str
+    fencing_token: int
+    effect_id: str
+    idempotency_key: str
+    request_digest: str
+
+    def __post_init__(self) -> None:
+        for name in (
+            "provider_id", "account_scope", "task_id", "attempt_id",
+            "effect_id", "idempotency_key", "request_digest",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        if (
+            isinstance(self.fencing_token, bool)
+            or not isinstance(self.fencing_token, int)
+            or self.fencing_token <= 0
+        ):
+            raise ValueError("fencing_token must be a positive integer")
+
+    @property
+    def binding_key(self) -> tuple[str, str, str, str, int, str, str, str]:
+        return (
+            self.provider_id, self.account_scope, self.task_id, self.attempt_id,
+            self.fencing_token, self.effect_id, self.idempotency_key,
+            self.request_digest,
+        )
+
+
+@dataclass(frozen=True)
+class ProviderReceipt:
+    provider_id: str
+    account_scope: str
+    effect_id: str
+    idempotency_key: str
+    request_digest: str
+    operation_id: str | None
+    revision: int
+    status: Literal[
+        "not_submitted", "accepted", "pending", "cancel_requested",
+        "succeeded", "failed_terminal", "cancelled_verified",
+    ]
+    effect_occurred: bool
+    retry_safe: bool
+    authoritative: bool
+
+
+@dataclass
+class ProviderOperation:
+    intent: EffectIntent
+    operation_id: str
+    accepted_tick: int
+    visible_tick: int
+    revision: int = 1
+    status: Literal[
+        "accepted", "pending", "cancel_requested",
+        "succeeded", "failed_terminal", "cancelled_verified",
+    ] = "accepted"
+    effect_occurred: bool = False
+    retry_safe: bool = False
+
+
+class FakeAsyncProvider:
+    """Fake provider with idempotency-key deduplication and delayed visibility."""
+
+    def __init__(
+        self,
+        provider_id: str = "provider-A",
+        account_scope: str = "account-A",
+        *,
+        strongly_consistent_lookup: bool = True,
+        visibility_delay_ticks: int = 0,
+    ) -> None:
+        if not provider_id.strip() or not account_scope.strip():
+            raise ValueError("provider identity and account scope must be non-empty")
+        if isinstance(visibility_delay_ticks, bool) or not isinstance(visibility_delay_ticks, int) or visibility_delay_ticks < 0:
+            raise ValueError("visibility_delay_ticks must be a non-negative integer")
+        self.provider_id = provider_id
+        self.account_scope = account_scope
+        self.strongly_consistent_lookup = strongly_consistent_lookup
+        self.visibility_delay_ticks = visibility_delay_ticks
+        self.available = True
+        self.operations: dict[tuple[str, str, str], ProviderOperation] = {}
+        self.lock = threading.RLock()
+
+    def _key(self, intent: EffectIntent) -> tuple[str, str, str]:
+        return (intent.provider_id, intent.account_scope, intent.idempotency_key)
+
+    def _validate_intent(self, intent: EffectIntent) -> None:
+        if not isinstance(intent, EffectIntent):
+            raise TypeError("intent must be an EffectIntent")
+        if intent.provider_id != self.provider_id or intent.account_scope != self.account_scope:
+            raise ProviderConflict("intent provider/account scope does not match this adapter")
+
+    @staticmethod
+    def _receipt(operation: ProviderOperation) -> ProviderReceipt:
+        return ProviderReceipt(
+            provider_id=operation.intent.provider_id,
+            account_scope=operation.intent.account_scope,
+            effect_id=operation.intent.effect_id,
+            idempotency_key=operation.intent.idempotency_key,
+            request_digest=operation.intent.request_digest,
+            operation_id=operation.operation_id,
+            revision=operation.revision,
+            status=operation.status,
+            effect_occurred=operation.effect_occurred,
+            retry_safe=operation.retry_safe,
+            authoritative=True,
+        )
+
+    def submit(
+        self, intent: EffectIntent, now_tick: int, *,
+        crash_after_accept: bool = False,
+    ) -> ProviderReceipt | None:
+        self._validate_intent(intent)
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
+            raise ValueError("now_tick must be a non-negative integer")
+        with self.lock:
+            if not self.available:
+                return None
+            key = self._key(intent)
+            existing = self.operations.get(key)
+            if existing is not None:
+                if existing.intent.binding_key != intent.binding_key:
+                    raise ProviderConflict("idempotency key already belongs to a different effect intent")
+                return self._receipt(existing)
+
+            operation_id = (
+                f"{self.provider_id}:{self.account_scope}:{intent.idempotency_key}"
+            )
+            operation = ProviderOperation(
+                intent=intent,
+                operation_id=operation_id,
+                accepted_tick=now_tick,
+                visible_tick=now_tick + self.visibility_delay_ticks,
+            )
+            self.operations[key] = operation
+            if crash_after_accept:
+                raise ProviderCrash("provider accepted operation but acknowledgement was lost")
+            return self._receipt(operation)
+
+    def query(self, intent: EffectIntent, now_tick: int) -> ProviderReceipt | None:
+        self._validate_intent(intent)
+        if isinstance(now_tick, bool) or not isinstance(now_tick, int) or now_tick < 0:
+            raise ValueError("now_tick must be a non-negative integer")
+        with self.lock:
+            if not self.available:
+                return None
+            operation = self.operations.get(self._key(intent))
+            if operation is None:
+                if not self.strongly_consistent_lookup:
+                    return None
+                return ProviderReceipt(
+                    provider_id=intent.provider_id,
+                    account_scope=intent.account_scope,
+                    effect_id=intent.effect_id,
+                    idempotency_key=intent.idempotency_key,
+                    request_digest=intent.request_digest,
+                    operation_id=None,
+                    revision=0,
+                    status="not_submitted",
+                    effect_occurred=False,
+                    retry_safe=True,
+                    authoritative=True,
+                )
+            if now_tick < operation.visible_tick:
+                # Eventual-consistency "not found" is unknown, never proof of absence.
+                return None
+            return self._receipt(operation)
+
+    def request_cancel(self, intent: EffectIntent) -> ProviderReceipt | None:
+        self._validate_intent(intent)
+        with self.lock:
+            if not self.available:
+                return None
+            operation = self.operations.get(self._key(intent))
+            if operation is None:
+                if not self.strongly_consistent_lookup:
+                    return None
+                return ProviderReceipt(
+                    intent.provider_id, intent.account_scope, intent.effect_id,
+                    intent.idempotency_key, intent.request_digest, None, 0,
+                    "not_submitted", False, True, True,
+                )
+            if operation.status in {"succeeded", "failed_terminal", "cancelled_verified"}:
+                return self._receipt(operation)
+            operation.status = "cancel_requested"
+            operation.retry_safe = False
+            operation.revision += 1
+            return self._receipt(operation)
+
+    def settle_success(self, intent: EffectIntent) -> ProviderReceipt:
+        self._validate_intent(intent)
+        with self.lock:
+            operation = self.operations.get(self._key(intent))
+            if operation is None:
+                raise ProviderConflict("cannot complete an operation that was never accepted")
+            if operation.status == "cancelled_verified":
+                raise ProviderConflict("provider already confirmed cancellation as terminal")
+            if operation.status != "succeeded":
+                operation.status = "succeeded"
+                operation.effect_occurred = True
+                operation.retry_safe = False
+                operation.revision += 1
+            return self._receipt(operation)
+
+    def settle_cancelled(self, intent: EffectIntent) -> ProviderReceipt:
+        self._validate_intent(intent)
+        with self.lock:
+            operation = self.operations.get(self._key(intent))
+            if operation is None:
+                raise ProviderConflict("cannot cancel an operation that was never accepted")
+            if operation.status == "succeeded":
+                return self._receipt(operation)
+            if operation.status not in {"cancel_requested", "cancelled_verified"}:
+                raise ProviderConflict("cancellation was not requested")
+            if operation.status != "cancelled_verified":
+                operation.status = "cancelled_verified"
+                operation.effect_occurred = False
+                operation.retry_safe = True
+                operation.revision += 1
+            return self._receipt(operation)
+
+    def settle_failure(self, intent: EffectIntent, *, effect_occurred: bool,
+                       retry_safe: bool) -> ProviderReceipt:
+        self._validate_intent(intent)
+        if not isinstance(effect_occurred, bool) or not isinstance(retry_safe, bool):
+            raise ValueError("effect_occurred and retry_safe must be booleans")
+        if effect_occurred and retry_safe:
+            raise ValueError("an effect that occurred cannot be marked retry_safe")
+        with self.lock:
+            operation = self.operations.get(self._key(intent))
+            if operation is None:
+                raise ProviderConflict("cannot fail an operation that was never accepted")
+            if operation.status in {"succeeded", "cancelled_verified"}:
+                return self._receipt(operation)
+            operation.status = "failed_terminal"
+            operation.effect_occurred = effect_occurred
+            operation.retry_safe = retry_safe and not effect_occurred
+            operation.revision += 1
+            return self._receipt(operation)
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            return {
+                "provider_id": self.provider_id,
+                "account_scope": self.account_scope,
+                "strongly_consistent_lookup": self.strongly_consistent_lookup,
+                "visibility_delay_ticks": self.visibility_delay_ticks,
+                "available": self.available,
+                "operations": copy.deepcopy(self.operations),
+            }
+
+    @classmethod
+    def restore(cls, snapshot: dict[str, object]) -> "FakeAsyncProvider":
+        provider = cls(
+            str(snapshot["provider_id"]),
+            str(snapshot["account_scope"]),
+            strongly_consistent_lookup=bool(snapshot["strongly_consistent_lookup"]),
+            visibility_delay_ticks=int(snapshot["visibility_delay_ticks"]),
+        )
+        provider.available = bool(snapshot["available"])
+        provider.operations = copy.deepcopy(snapshot["operations"])
+        return provider
+
+
+@dataclass
+class EffectRecord:
+    intent: EffectIntent
+    state: str = "intent_registered"
+    provider_state: str | None = None
+    operation_id: str | None = None
+    provider_revision: int = -1
+    last_receipt: ProviderReceipt | None = None
+    worker_quiescent: bool = False
+    worker_resources_held: bool = True
+    effect_guard_held: bool = True
+    effect_occurred: bool | None = None
+    retry_safe: bool = False
+
+
+class EffectCoordinator:
+    """Coordinator model with separate local-resource and remote-effect holds."""
+
+    TERMINAL_PROVIDER_STATES = {
+        "not_submitted", "succeeded", "failed_terminal", "cancelled_verified"
+    }
+    RETRYABLE_PROVIDER_STATES = {
+        "not_submitted", "cancelled_verified", "failed_terminal"
+    }
+
+    def __init__(self, trusted_provider_ids: set[str] | frozenset[str] = frozenset(),
+                 trusted_account_scopes: set[str] | frozenset[str] = frozenset()) -> None:
+        self.trusted_provider_ids = frozenset(trusted_provider_ids)
+        self.trusted_account_scopes = frozenset(trusted_account_scopes)
+        self.records: dict[str, EffectRecord] = {}
+        self.lock = threading.RLock()
+
+    def register(self, intent: EffectIntent) -> EffectRecord:
+        if not isinstance(intent, EffectIntent):
+            raise TypeError("intent must be an EffectIntent")
+        with self.lock:
+            existing = self.records.get(intent.effect_id)
+            if existing is not None:
+                if existing.intent.binding_key != intent.binding_key:
+                    raise ProviderConflict("effect ID is already bound to another immutable intent")
+                return copy.deepcopy(existing)
+            self.records[intent.effect_id] = EffectRecord(intent)
+            return copy.deepcopy(self.records[intent.effect_id])
+
+    def get(self, effect_id: str) -> EffectRecord:
+        with self.lock:
+            return copy.deepcopy(self.records[effect_id])
+
+    def _apply_receipt_locked(self, record: EffectRecord, receipt: ProviderReceipt) -> None:
+        if not isinstance(receipt, ProviderReceipt):
+            raise TypeError("receipt must be a ProviderReceipt")
+        intent = record.intent
+        if (
+            receipt.provider_id != intent.provider_id
+            or receipt.account_scope != intent.account_scope
+            or receipt.effect_id != intent.effect_id
+            or receipt.idempotency_key != intent.idempotency_key
+            or receipt.request_digest != intent.request_digest
+        ):
+            raise ProviderConflict("provider receipt does not match the immutable effect intent")
+        if self.trusted_provider_ids and receipt.provider_id not in self.trusted_provider_ids:
+            raise ProviderConflict("provider identity is not in the host trust set")
+        if self.trusted_account_scopes and receipt.account_scope not in self.trusted_account_scopes:
+            raise ProviderConflict("provider account scope is not in the host trust set")
+        if isinstance(receipt.revision, bool) or not isinstance(receipt.revision, int) or receipt.revision < 0:
+            raise InvalidProviderReceipt("provider revision must be a non-negative integer")
+        if not receipt.authoritative:
+            raise InvalidProviderReceipt("non-authoritative provider receipt cannot change effect state")
+        if not isinstance(receipt.effect_occurred, bool) or not isinstance(receipt.retry_safe, bool):
+            raise InvalidProviderReceipt("provider receipt effect flags must be booleans")
+        if receipt.status not in {
+            "not_submitted", "accepted", "pending", "cancel_requested",
+            "succeeded", "failed_terminal", "cancelled_verified",
+        }:
+            raise InvalidProviderReceipt("unknown provider state")
+        if receipt.status == "not_submitted":
+            if receipt.operation_id is not None or receipt.effect_occurred or not receipt.retry_safe:
+                raise InvalidProviderReceipt("not_submitted must authoritatively prove no operation and no effect")
+        else:
+            if not isinstance(receipt.operation_id, str) or not receipt.operation_id:
+                raise InvalidProviderReceipt("submitted provider state must include operation_id")
+        if receipt.status == "succeeded" and not receipt.effect_occurred:
+            raise InvalidProviderReceipt("succeeded receipt must report effect_occurred=true")
+        if receipt.effect_occurred and receipt.retry_safe:
+            raise InvalidProviderReceipt("effect_occurred cannot be retry_safe")
+
+        if receipt.revision < record.provider_revision:
+            raise StaleProviderReceipt("provider revision is older than the last accepted receipt")
+        if receipt.revision == record.provider_revision:
+            if record.last_receipt == receipt:
+                return
+            raise StaleProviderReceipt("same provider revision was reused with different receipt content")
+
+        record.provider_revision = receipt.revision
+        record.last_receipt = receipt
+        record.provider_state = receipt.status
+        record.operation_id = receipt.operation_id
+        record.effect_occurred = receipt.effect_occurred
+        record.retry_safe = receipt.retry_safe
+        record.state = receipt.status
+        if record.worker_quiescent and receipt.status in self.TERMINAL_PROVIDER_STATES:
+            record.effect_guard_held = False
+
+    def submit(self, effect_id: str, provider: FakeAsyncProvider, now_tick: int,
+               *, crash_after_accept: bool = False) -> EffectRecord:
+        with self.lock:
+            record = self.records[effect_id]
+            if record.state in self.TERMINAL_PROVIDER_STATES:
+                return copy.deepcopy(record)
+            record.state = "submission_uncertain"
+            intent = record.intent
+        receipt = provider.submit(intent, now_tick, crash_after_accept=crash_after_accept)
+        if receipt is not None:
+            self.apply_receipt(effect_id, receipt)
+        return self.get(effect_id)
+
+    def apply_receipt(self, effect_id: str, receipt: ProviderReceipt) -> EffectRecord:
+        with self.lock:
+            record = self.records[effect_id]
+            self._apply_receipt_locked(record, receipt)
+            return copy.deepcopy(record)
+
+    def reconcile(self, effect_id: str, provider: FakeAsyncProvider,
+                  now_tick: int) -> EffectRecord:
+        with self.lock:
+            intent = self.records[effect_id].intent
+        receipt = provider.query(intent, now_tick)
+        if receipt is None:
+            with self.lock:
+                record = self.records[effect_id]
+                if record.provider_state not in self.TERMINAL_PROVIDER_STATES:
+                    record.state = "reconcile_required"
+                return copy.deepcopy(record)
+        return self.apply_receipt(effect_id, receipt)
+
+    def request_cancel(self, effect_id: str,
+                       provider: FakeAsyncProvider) -> EffectRecord:
+        with self.lock:
+            intent = self.records[effect_id].intent
+        receipt = provider.request_cancel(intent)
+        if receipt is None:
+            with self.lock:
+                record = self.records[effect_id]
+                if record.provider_state not in self.TERMINAL_PROVIDER_STATES:
+                    record.state = "reconcile_required"
+                return copy.deepcopy(record)
+        return self.apply_receipt(effect_id, receipt)
+
+    def mark_worker_quiescent(self, effect_id: str) -> EffectRecord:
+        with self.lock:
+            record = self.records[effect_id]
+            record.worker_quiescent = True
+            record.worker_resources_held = False
+            if record.provider_state in self.TERMINAL_PROVIDER_STATES:
+                record.effect_guard_held = False
+            return copy.deepcopy(record)
+
+    def retry_permitted(self, effect_id: str) -> bool:
+        with self.lock:
+            record = self.records[effect_id]
+            return (
+                record.worker_quiescent
+                and not record.worker_resources_held
+                and not record.effect_guard_held
+                and record.provider_state in self.RETRYABLE_PROVIDER_STATES
+                and record.effect_occurred is False
+                and record.retry_safe is True
+            )
+
+    def require_retry_permitted(self, effect_id: str) -> None:
+        if not self.retry_permitted(effect_id):
+            raise UnsafeRetry(
+                "retry requires worker quiescence and authoritative provider proof of no effect"
+            )
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            return {"records": copy.deepcopy(self.records)}
+
+    @classmethod
+    def restore(cls, snapshot: dict[str, object], *,
+                trusted_provider_ids: set[str] | frozenset[str] = frozenset(),
+                trusted_account_scopes: set[str] | frozenset[str] = frozenset()) -> "EffectCoordinator":
+        coordinator = cls(trusted_provider_ids, trusted_account_scopes)
+        coordinator.records = copy.deepcopy(snapshot["records"])
+        return coordinator
