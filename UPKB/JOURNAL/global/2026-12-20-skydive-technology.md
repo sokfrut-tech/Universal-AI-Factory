@@ -832,3 +832,10 @@ Sources:
 - The status snapshot continues to show Actions operational with no Dec 21 incident. Account-specific hosted-runner allocation restrictions remain possible.
 - Current verified trace corpus structure: `version=0.1`, `status=research_fixture_only`, `cases=43` (DO-001–DO-043).
 - No test step ran for run #1124; source inventory counts remain non-execution evidence only.
+
+
+## Current-head no-runner confirmation — 2026-12-21
+
+- Push run #1127 (`50828160083`) targeted the journal checkpoint head `79aafd32329a9cad6b06047082630f60f766e528`. Raw Actions Jobs REST payload for job `156868162797` again reports `runner_id=0`, blank `runner_name`, `steps=[]`, no logs; job ended as failure before workflow execution.
+- Matching pull_request run #1128 (`50828169575`) was queued at the time of this entry; no Python result was available.
+- This repeats the same no-hosted-runner-assigned signature already observed in #1124. The Python validation code still has no pass/fail verdict because the runner did not execute it.
