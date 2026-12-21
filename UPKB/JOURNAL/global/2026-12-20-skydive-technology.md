@@ -491,6 +491,15 @@ Sources:
 - request_stop closes spawn_gate and cancels all accepted pending start requests under the same registry lock before catalog reconciliation. Delayed callback after Stop cannot spawn; it may only reconcile/adopt/terminate a process that already exists.
 - If the process catalog is unavailable, the result stays unknown/reconcile_required and the reservation remains held. If a stopped launch marker is later discovered after registry loss, the callback can now adopt its worker identity and finish quiescent reconciliation.
 - OutboxDispatcher now exposes begin_delivery / complete_delivery to exercise asynchronous acknowledgement. It preserves the exact lease token and checks the callback's logical commit tick; stale/expired callbacks cannot commit state or clear a replacement lease.
-- Added eight async-focused test methods. Current test module count is 44 methods. This is source inspection only; no Python runtime pass is claimed.
+- Added ten async-focused test methods. Current test module count is 44 methods. This is source inspection only; no Python runtime pass is claimed.
 - Workflow upkb-validation.yml explicitly py-compiles the outbox simulator/test module and unittest discovery at research/DESKTOP_OPERATOR/prototype/python includes it in the full research test suite.
 - Latest branch PR remains research-only. GitHub Actions runner-startup history still needs a run that executes steps before any Python pass can be certified.
+
+
+## Async supervisor PR validation result — 2026-12-21
+
+- Latest inspected PR #63 head: fadfa07bff0cc89f8a9238ea9e679cc3b99e5c09 (Draft/Open/unmerged).
+- UPKB validation run #931 (50817423455), job 156830936797, completed with failure before any step executed (steps=null, no log URL). Treat as runner-startup NOT_RUN, not a source-level failure or pass.
+- Workflow source was inspected: py_compile names both desktop_operator_outbox_simulator.py and test_desktop_operator_outbox_simulator.py; unittest discovery runs all test_*.py modules in research/DESKTOP_OPERATOR/prototype/python.
+- Current outbox simulator test module contains 44 methods. Ten async/fencing-focused methods were added above the previous 34-method suite. No successful Python runtime execution is claimed.
+- No production code, runtime dependency, main branch, database schema or other PR changed.
