@@ -216,3 +216,12 @@ Sources:
 - The test crash seam uses child-process os._exit, not SIGKILL/power cut. SQLite race uses threads / independent per-operation connections on one host. This does not prove distributed locking, multi-host fencing, hardware durability, supervisor process-tree termination, signed evidence or exactly-once external side effects.
 - Added the durable test files to the existing UPKB validation workflow so GitHub Actions will execute them on relevant PR/push paths. The most recent observed Actions startup failures had no executed steps; CI confirmation remains pending until a run actually executes these steps and reports a result.
 - PR #63 remains research-only; no main, production runtime, DB migration or other project PR changed.
+
+
+## Trace hardening follow-up — 2026-12-21
+
+- Read-only review of the current conformance evaluator found a Python bool/int edge case: `True == 1`. Event fencing-token validation now explicitly rejects booleans and non-integers before equality comparison.
+- The evaluator now requires exact reservation release before accepting a new attempt; quiescence and side-effect reconciliation alone are insufficient while the previous reservation remains held.
+- Added tests for boolean-token substitution, new-attempt rejection before exact release, and acceptance after exact release.
+- These are research-prototype changes only. They do not modify Factory production execution or the main branch.
+- CI on the previous head had completed with failure before any steps ran (`steps=null`); this is NOT_RUN, not evidence of a source failure. A fresh run for the updated head is still required.
