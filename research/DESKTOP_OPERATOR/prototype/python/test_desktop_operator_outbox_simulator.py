@@ -77,6 +77,20 @@ class OutboxSimulatorTests(unittest.TestCase):
             self.supervisor.ensure_started(rebound)
         self.assertEqual(self.catalog.spawn_count["launch-1"], 1)
 
+    def test_reservation_and_task_attempt_identity_are_unique(self):
+        reused_reservation = make_intent(
+            launch_id="launch-2", task_id="other-task", attempt_id="other-attempt",
+            fencing_token=1, reservation_id="reservation-1",
+        )
+        with self.assertRaises(LaunchConflict):
+            self.ledger.enqueue(reused_reservation)
+        reused_attempt = make_intent(
+            launch_id="launch-2", task_id="task-1", attempt_id="attempt-1",
+            fencing_token=2, reservation_id="reservation-2",
+        )
+        with self.assertRaises(LaunchConflict):
+            self.ledger.enqueue(reused_attempt)
+
     def test_coordinator_restart_after_outbox_commit_before_delivery(self):
         restored_ledger = OutboxLedger.restore(self.ledger.snapshot())
         restored_registry = SupervisorRegistry.restore(self.registry.snapshot())
