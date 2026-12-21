@@ -158,11 +158,30 @@ class SupervisorRecord:
     closing_epoch: int | None = None
 
 
+@dataclass
+class PendingStart:
+    binding_key: tuple[str, str, int, str, str, str]
+    request_id: str
+    accepted_epoch: int
+    state: Literal["accepted", "cancelled", "completed"] = "accepted"
+
+
+@dataclass(frozen=True)
+class StartRequestReceipt:
+    launch_id: str
+    request_id: str
+    binding_key: tuple[str, str, int, str, str, str]
+    supervisor_epoch: int
+    accepted: bool
+    terminal_state: str | None = None
+
+
 class SupervisorRegistry:
     """Durable-state stand-in shared by supervisor incarnations."""
 
     def __init__(self) -> None:
         self.records: dict[str, SupervisorRecord] = {}
+        self.pending_starts: dict[tuple[str, str], PendingStart] = {}
         self.active_epoch = 0
         self.lock = threading.RLock()
 
@@ -175,6 +194,7 @@ class SupervisorRegistry:
         with self.lock:
             return {
                 "records": copy.deepcopy(self.records),
+                "pending_starts": copy.deepcopy(self.pending_starts),
                 "active_epoch": self.active_epoch,
             }
 
@@ -182,6 +202,7 @@ class SupervisorRegistry:
     def restore(cls, snapshot: dict[str, object]) -> "SupervisorRegistry":
         registry = cls()
         registry.records = copy.deepcopy(snapshot["records"])
+        registry.pending_starts = copy.deepcopy(snapshot.get("pending_starts", {}))
         registry.active_epoch = int(snapshot["active_epoch"])
         return registry
 
@@ -216,8 +237,15 @@ class FakeSupervisor:
                 f"supervisor epoch {self.epoch} was superseded by {self.registry.active_epoch}"
             )
 
+    def _pending_for_launch(self, launch_id: str) -> list[PendingStart]:
+        return [
+            pending for (pending_launch_id, _), pending in self.registry.pending_starts.items()
+            if pending_launch_id == launch_id and pending.state == "accepted"
+        ]
+
     def _receipt(self, intent: LaunchIntent, record: SupervisorRecord,
                  status: str, empty: bool) -> SupervisorReceipt:
+        no_pending = not self._pending_for_launch(intent.launch_id)
         return SupervisorReceipt(
             launch_id=intent.launch_id,
             envelope_digest=intent.envelope_digest,
@@ -226,23 +254,14 @@ class FakeSupervisor:
             supervisor_epoch=self.epoch,
             worker_identity=record.worker_identity,
             spawn_gate_closed=record.spawn_gate_closed,
-            no_pending_start_requests=True,
+            no_pending_start_requests=no_pending,
             process_boundary_empty=empty,
         )
 
-    def ensure_started(self, intent: LaunchIntent, crash_at: str | None = None) -> SupervisorReceipt:
-        """Idempotently ensure one worker for an immutable launch ID.
-
-        Crash points:
-        - after_accept_before_spawn
-        - after_process_spawn_before_registry_commit
-        - after_registry_commit_before_ack
-        """
-        allowed = {None, "after_accept_before_spawn",
-                   "after_process_spawn_before_registry_commit",
-                   "after_registry_commit_before_ack"}
-        if crash_at not in allowed:
-            raise ValueError("unknown crash injection point")
+    def begin_start(self, intent: LaunchIntent, request_id: str) -> StartRequestReceipt:
+        """Persist acceptance of a start request without creating a process yet."""
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id must be a non-empty string")
         with self.registry.lock:
             self._check_epoch()
             record = self.registry.records.get(intent.launch_id)
@@ -251,44 +270,157 @@ class FakeSupervisor:
                 self.registry.records[intent.launch_id] = record
             elif record.envelope_digest != intent.envelope_digest or record.binding_key != intent.binding_key:
                 raise LaunchConflict("launch ID is already bound to another immutable intent")
-            if record.spawn_gate_closed:
-                status = "not_spawned" if record.state == "worker_not_spawned" else (
+
+            key = (intent.launch_id, request_id)
+            existing = self.registry.pending_starts.get(key)
+            if existing is not None:
+                if existing.binding_key != intent.binding_key:
+                    raise LaunchConflict("start request ID is bound to another immutable launch")
+                if existing.state == "accepted" and not record.spawn_gate_closed:
+                    return StartRequestReceipt(
+                        intent.launch_id, request_id, intent.binding_key, self.epoch, True
+                    )
+                terminal = (
+                    "not_spawned" if record.state == "worker_not_spawned" else
+                    "quiescent" if record.state == "quiescent" else
+                    "started" if record.state == "running" else "unknown"
+                )
+                return StartRequestReceipt(
+                    intent.launch_id, request_id, intent.binding_key, self.epoch, False, terminal
+                )
+
+            if record.spawn_gate_closed or record.state in {"worker_not_spawned", "quiescent"}:
+                terminal = "not_spawned" if record.state == "worker_not_spawned" else (
                     "quiescent" if record.state == "quiescent" else "unknown"
                 )
-                return self._receipt(intent, record, status, status in {"not_spawned", "quiescent"})
-            record.owner_epoch = self.epoch
-            if crash_at == "after_accept_before_spawn":
-                raise SimulatedCrash("crash after supervisor accepted launch ID, before process creation")
+                return StartRequestReceipt(
+                    intent.launch_id, request_id, intent.binding_key, self.epoch, False, terminal
+                )
+            if record.state == "running":
+                return StartRequestReceipt(
+                    intent.launch_id, request_id, intent.binding_key, self.epoch, False, "started"
+                )
 
-            catalog_state, catalog_worker = self.catalog.lookup(intent)
+            record.owner_epoch = self.epoch
+            record.state = "accepted"
+            self.registry.pending_starts[key] = PendingStart(
+                binding_key=intent.binding_key,
+                request_id=request_id,
+                accepted_epoch=self.epoch,
+                state="accepted",
+            )
+            return StartRequestReceipt(
+                intent.launch_id, request_id, intent.binding_key, self.epoch, True
+            )
+
+    def complete_start(self, intent: LaunchIntent, request_id: str,
+                       crash_at: str | None = None) -> SupervisorReceipt:
+        """Complete a previously accepted start after an arbitrary delay/callback."""
+        allowed = {None, "after_process_spawn_before_registry_commit", "after_registry_commit_before_ack"}
+        if crash_at not in allowed:
+            raise ValueError("unknown completion crash point")
+        with self.registry.lock:
+            self._check_epoch()
+            record = self.registry.records.get(intent.launch_id)
+            if record is None or record.binding_key != intent.binding_key:
+                raise StaleLaunch("launch intent has no matching supervisor record")
+            key = (intent.launch_id, request_id)
+            pending = self.registry.pending_starts.get(key)
+
+            if pending is None:
+                if record.spawn_gate_closed:
+                    status = "not_spawned" if record.state == "worker_not_spawned" else (
+                        "quiescent" if record.state == "quiescent" else "unknown"
+                    )
+                    return self._receipt(intent, record, status, status in {"not_spawned", "quiescent"})
+                if record.state == "running":
+                    return self._receipt(intent, record, "started", False)
+                raise StaleLaunch("unknown start request ID")
+            if pending.binding_key != intent.binding_key:
+                raise LaunchConflict("pending start request is bound to another immutable intent")
+
+            if pending.state == "cancelled" or record.spawn_gate_closed:
+                pending.state = "cancelled"
+                catalog_state, worker = self.catalog.lookup(intent)
+                if catalog_state == "unknown":
+                    record.state = "reconcile_required"
+                    return self._receipt(intent, record, "unknown", False)
+                if catalog_state == "conflict":
+                    raise LaunchConflict("catalog launch marker digest mismatch")
+                if catalog_state == "running":
+                    if record.worker_identity is not None and record.worker_identity != worker:
+                        record.state = "reconcile_required"
+                        return self._receipt(intent, record, "unknown", False)
+                    record.worker_identity = worker
+                    if not self.catalog.terminate(intent.launch_id, worker or ""):
+                        record.state = "reconcile_required"
+                        return self._receipt(intent, record, "unknown", False)
+                    catalog_state, worker = self.catalog.lookup(intent)
+                if catalog_state == "stopped" and worker == record.worker_identity and worker is not None:
+                    record.state = "quiescent"
+                    return self._receipt(intent, record, "quiescent", True)
+                if catalog_state == "absent" and record.worker_identity is None:
+                    record.state = "worker_not_spawned"
+                    return self._receipt(intent, record, "not_spawned", True)
+                record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+
+            if pending.state == "completed":
+                catalog_state, worker = self.catalog.lookup(intent)
+                if catalog_state == "running" and worker == record.worker_identity:
+                    return self._receipt(intent, record, "started", False)
+                if catalog_state == "stopped" and worker == record.worker_identity:
+                    if record.spawn_gate_closed:
+                        record.state = "quiescent"
+                        return self._receipt(intent, record, "quiescent", True)
+                    record.state = "reconcile_required"
+                return self._receipt(intent, record, "unknown", False)
+
+            catalog_state, worker = self.catalog.lookup(intent)
             if catalog_state == "conflict":
-                raise LaunchConflict("OS-visible launch marker has a different envelope digest")
+                raise LaunchConflict("OS-visible launch marker has a different immutable binding")
             if catalog_state == "unknown":
                 record.state = "reconcile_required"
                 return self._receipt(intent, record, "unknown", False)
-            if catalog_state == "running":
-                record.worker_identity = catalog_worker
-                record.state = "running"
-                if crash_at == "after_registry_commit_before_ack":
-                    raise SimulatedCrash("crash after worker identity commit, before acknowledgement")
-                return self._receipt(intent, record, "started", False)
             if catalog_state == "stopped":
-                record.worker_identity = catalog_worker
+                record.worker_identity = worker
                 record.state = "reconcile_required"
+                pending.state = "completed"
                 return self._receipt(intent, record, "unknown", False)
-
-            worker_identity = self.catalog.spawn_once(intent)
-            if worker_identity is None:
-                record.state = "reconcile_required"
-                return self._receipt(intent, record, "unknown", False)
-            if crash_at == "after_process_spawn_before_registry_commit":
-                raise SimulatedCrash("crash after OS process creation, before supervisor registry commit")
+            if catalog_state == "running":
+                worker_identity = worker
+            else:
+                worker_identity = self.catalog.spawn_once(intent)
+                if worker_identity is None:
+                    record.state = "reconcile_required"
+                    return self._receipt(intent, record, "unknown", False)
+                if crash_at == "after_process_spawn_before_registry_commit":
+                    raise SimulatedCrash("crash after OS process creation, before supervisor registry commit")
 
             record.worker_identity = worker_identity
             record.state = "running"
+            pending.state = "completed"
             if crash_at == "after_registry_commit_before_ack":
                 raise SimulatedCrash("crash after worker identity commit, before acknowledgement")
             return self._receipt(intent, record, "started", False)
+
+    def ensure_started(self, intent: LaunchIntent, crash_at: str | None = None) -> SupervisorReceipt:
+        """Compatibility path that accepts and immediately completes one start request."""
+        allowed = {None, "after_accept_before_spawn",
+                   "after_process_spawn_before_registry_commit",
+                   "after_registry_commit_before_ack"}
+        if crash_at not in allowed:
+            raise ValueError("unknown crash injection point")
+        request_id = f"{intent.launch_id}:start:v1"
+        accepted = self.begin_start(intent, request_id)
+        if not accepted.accepted:
+            return self.complete_start(intent, request_id)
+        if crash_at == "after_accept_before_spawn":
+            raise SimulatedCrash("crash after supervisor accepted launch ID, before process creation")
+        return self.complete_start(
+            intent, request_id,
+            crash_at if crash_at != "after_accept_before_spawn" else None,
+        )
 
     def lookup(self, intent: LaunchIntent) -> SupervisorReceipt:
         with self.registry.lock:
@@ -350,6 +482,9 @@ class FakeSupervisor:
             record.spawn_gate_closed = True
             record.closing_epoch = self.epoch
             record.owner_epoch = self.epoch
+            for (pending_launch_id, _), pending in self.registry.pending_starts.items():
+                if pending_launch_id == intent.launch_id and pending.state == "accepted":
+                    pending.state = "cancelled"
             catalog_state, worker = self.catalog.lookup(intent)
             if catalog_state == "unknown":
                 record.state = "reconcile_required"
