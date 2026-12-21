@@ -170,7 +170,7 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - Added a scenario where the worker has been launched and exists in the supervisor's independent process registry, but the coordinator crashes before writing worker_started. On restart, the supervisor registry is queried and the exact supervisor epoch/worker identity is re-adopted into the store.
 - Added a second crash scenario where worker_started state and event commit successfully but the process exits before acknowledgement. Retrying the identical event ID and payload returns the original event sequence and does not append a duplicate.
 - The process registry is a test fixture, not a real OS process API. This demonstrates the storage/replay boundary only.
-- Local verification on Python 3.13.5 / SQLite 3.46.1: 19 durable-store tests passed; five additional complete runs passed (95 further test-case executions).
+- Local verification on Python 3.13.5 / SQLite 3.46.1: 20 durable-store tests passed; five additional complete runs passed (100 further test-case executions).
 - Remaining prerequisite before real worker launch: introduce a durable launch-intent/outbox keyed by a unique launch ID, require the process supervisor to deduplicate launches by that ID, and define an authoritative lookup/re-adoption protocol. A worker PID written only after process creation still leaves a crash window; the test does not close it.
 
 
@@ -191,3 +191,13 @@ Corpus extension — 2026-12-21: added DO-035 (boolean fencing-token substitutio
 - Such evidence is rejected as `E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE` and cannot authorize retry or reservation release.
 - An absent-side-effect check is still only as authoritative as its verifier/source. For asynchronous external systems, the verifier must reconcile the provider operation by stable operation/idempotency ID after worker quiescence; local process termination alone does not prove the remote side effect cannot complete later.
 - Updated DO-007 to verify absence after quiescence; DO-019 and DO-023 now explicitly reject early evidence; added DO-041 and a focused unit test.
+
+
+## 18. Side-effect evidence must follow worker quiescence
+
+- A verifier cannot record side-effect absent/present while the worker remains active. A negative observation is only a snapshot; the worker may perform the side effect immediately afterward.
+- The trace checker rejects premature evidence with E_SIDE_EFFECT_CHECK_BEFORE_QUIESCENCE. The SQLite store rejects it before mutating durable state.
+- Valid order: exact worker quiescence (or supervisor-confirmed no-spawn) → authoritative side-effect reconciliation → reservation release → optional next attempt, only if effect absence is proven.
+- For remote asynchronous providers, worker quiescence is not sufficient. The verifier must query the authoritative provider using a stable operation/idempotency ID and account for delayed completion.
+- The latest corpus has 41 unique cases, DO-001 through DO-041. Independent JavaScript implementation-equivalent evaluation matched 41/41 expected violation lists; this does not execute the Python checker.
+- Local recovery-store verification on Python 3.13.5 / SQLite 3.46.1: py_compile passed; 20 unit tests passed, then five full repeat runs passed (100 further case executions). This was a local copy with equivalent current rules/tests, not byte-for-byte execution of the latest GitHub branch files.
