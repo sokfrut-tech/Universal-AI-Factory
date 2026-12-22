@@ -12,11 +12,25 @@ import os
 import sys
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.parse import urlsplit
 
 
 API_ROOT = "https://api.github.com"
 MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
+
+
+class _StripCrossHostAuthorization(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected and urlsplit(req.full_url).netloc.lower() != urlsplit(newurl).netloc.lower():
+            redirected.remove_header("Authorization")
+            redirected.remove_header("authorization")
+        return redirected
+
+
+def _safe_urlopen(request, timeout=30):
+    return build_opener(_StripCrossHostAuthorization()).open(request, timeout=timeout)
 
 
 class EvidenceCollectionError(RuntimeError):
@@ -30,7 +44,7 @@ def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _request_json(url: str, token: str, opener=urlopen) -> dict:
+def _request_json(url: str, token: str, opener=_safe_urlopen) -> dict:
     request = Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
@@ -53,7 +67,7 @@ def _request_json(url: str, token: str, opener=urlopen) -> dict:
     return value
 
 
-def _request_bytes(url: str, token: str, opener=urlopen) -> bytes:
+def _request_bytes(url: str, token: str, opener=_safe_urlopen) -> bytes:
     request = Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
@@ -78,9 +92,11 @@ def collect_run_evidence(
     token: str,
     *,
     artifact_names: set[str] | None = None,
-    opener=urlopen,
+    opener=_safe_urlopen,
 ) -> dict:
-    if not repository or "/" not in repository or repository.startswith("/"):
+    if (not repository or repository.count("/") != 1
+            or any(not part or not all(c.isalnum() or c in "_.-" for c in part)
+                   for part in repository.split("/"))):
         raise EvidenceCollectionError("repository must be owner/name")
     if len(expected_sha) != 40 or any(c not in "0123456789abcdefABCDEF" for c in expected_sha):
         raise EvidenceCollectionError("expected_sha must be a full 40-character commit")
