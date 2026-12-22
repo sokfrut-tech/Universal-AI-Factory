@@ -3,9 +3,9 @@ name: UPKB validation
 on:
   push:
     branches: [main, "feature/upkb-knowledge-base-bootstrap", "research/skydive-computer-use-2026-12-20", "research/unhobblex-adaptive-execution-2026-12-20"]
-    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", ".github/workflows/upkb-validation.yml"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", "research/SKYDIVE/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
-    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", ".github/workflows/upkb-validation.yml"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", "research/SKYDIVE/**", ".github/workflows/upkb-validation.yml"]
   workflow_dispatch:
 
 permissions:
