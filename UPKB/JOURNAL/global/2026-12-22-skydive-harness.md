@@ -12,3 +12,17 @@
 - Later branch refinement made READ-004 explicitly mutate origin after approval, separated READ-005 in-read navigation from READ-007 final-state generation mismatch, and strengthened READ-006 to test both cross-tab and stale-generation refs. Tests now load expected cases directly from the canonical JSON corpus.
 - The 21-test local PASS was on an earlier local model snapshot; the exact final branch revision `7e98d691...` has not been rerun locally in this session. Do not label final HEAD test-verified.
 - PR comparison at this checkpoint: 356 commits ahead / 0 behind `main`, 40 changed files; `mergeable=true`; PR remains Draft/Open/Unmerged.
+
+
+## Follow-up verification refinement — 2026-12-22
+
+- Refined the existing canonical harness (no duplicate second harness retained). READ-004 now changes origin after the consent approval callback but before content access and asserts content_reads == 0.
+- READ-005 covers a document change during content extraction; READ-007 separately changes the document after content extraction but before final state projection, so mixed-generation output is rejected at both boundaries.
+- READ-006 now checks both cross-tab reference use and stale document-generation reference use.
+- The test module now loads the expected case IDs/classifications and design statuses from the canonical JSON corpus, removing the separate hard-coded classification inventory.
+- Removed the duplicate browsertoolset_conformance_model.py and test_browsertoolset_conformance_model.py; the repository retains one canonical model/test pair used by the workflow.
+- Current model scenario logic was re-executed in an isolated Python 3.13.5 session: all 20 READ/CANCEL scenario mappings and targeted safety assertions passed. This was a direct scenario-path check using the current committed model logic; it was not a fresh unittest discover run of the committed files. The earlier 21-test unittest/py_compile PASS recorded at HEAD 64369008205fbfc88909fc0c75e64980123b0438 remains evidence for that earlier snapshot only.
+- Current HEAD for this checkpoint: f9d98cd8f7ef500267cf36b69a71eedc8501c559; base main 301eb46c6b4f6e6c542847eff4283723727cddcb.
+- Current-head push #1222 (51122855269), job 157872797364, and pull_request #1223 (51122867503), job 157872841221, completed with steps=null and no log URL. No CI step ran. CI is NOT_RUN, not source-test failure or pass.
+- The exact committed unittest module and workflow compile step remain pending a runner. SDK/browser adapter tests remain out of scope and not executed.
+- No production code, runtime dependency, browser, API key, account, external site, network operation, SQL migration, main branch or unrelated PR was changed.
