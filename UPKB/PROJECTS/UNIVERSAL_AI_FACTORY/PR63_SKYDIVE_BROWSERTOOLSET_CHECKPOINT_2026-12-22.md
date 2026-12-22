@@ -102,3 +102,9 @@ Design a separate local/offline adapter-level test against exact OpenAI Python v
 - Six future conformance cases COOP-CANCEL-001..006 are designed, NOT EXECUTED. They cover signature forwarding, opaque wrappers, legacy methods, mutation-after-handler, and pre-dispatch cancellation.
 - Runtime remains BLOCKED / NOT_RUN: exact OpenAI SDK unavailable; Playwright 1.57.0 is not substituted for target 1.65.3; PyPI DNS unavailable. No browser/API/profile/external operation.
 - No production code, runtime dependency, main, SQL or unrelated PR changed.
+
+
+## Latest Actions status after cooperative-cancellation audit — 2026-12-22
+
+- Current PR #63 HEAD `48dabbd783ca151bf90df8af25014b29658c0b1e` triggered push run #1282 (`51131414707`) and pull_request run #1283 (`51131426463`). Both jobs completed with failure, but raw Jobs API returned `steps=null` and `logs_url=null` (jobs `157902826725` / `157902864780`). No workflow step/test result is evidenced; classify as **NOT_RUN / pre-step runner-job initialization**, not source-test failure or pass.
+- No rerun was initiated. The latest cooperative-cancellation audit and UPKB index commits are documentation-only.
