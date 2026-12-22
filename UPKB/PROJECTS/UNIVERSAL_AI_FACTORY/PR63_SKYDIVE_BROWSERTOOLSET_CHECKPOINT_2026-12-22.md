@@ -91,3 +91,14 @@ Design a separate local/offline adapter-level test against exact OpenAI Python v
 - Current-head Actions push run #1264 / PR run #1265 both show job status completed/failure but steps=null and no job logs URL. No workflow step ran; classify CI NOT_RUN, not test failure/pass.
 - Next: retry exact dependency availability preflight, then execute direct AsyncBrowserToolset.execute() against a synthetic local fixture; independently verify mutation after BrowserCancelledError. Keep this outside Factory runtime.
 - No production code, runtime dependency, API key, API call, browser process, profile, external site/provider, SQL migration, main branch or unrelated PR changed.
+
+
+## Driver-cooperative cancellation audit — 2026-12-22
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md`.
+- Pinned v3.74.1 `_tool_lifecycle.invoke()` inspects method signatures and forwards the `cancelled` predicate only when the signature is inspectable and declares that name. If `inspect.signature()` fails, the helper invokes the method without the predicate. Pinned docs describe keyword-only use; implementation also forwards positional-or-keyword.
+- This is cooperative only. A legacy method without the parameter remains callable but cannot be interrupted inside the driver. Transparent wrapper signatures are required for predictable propagation.
+- Clarified that `{version,status,effect,cleanup}` is the file-transfer outcome contract only (`upload_file`/`download_file`), not generic click/type/navigation. Host mutation receipts remain separate.
+- Six future conformance cases COOP-CANCEL-001..006 are designed, NOT EXECUTED. They cover signature forwarding, opaque wrappers, legacy methods, mutation-after-handler, and pre-dispatch cancellation.
+- Runtime remains BLOCKED / NOT_RUN: exact OpenAI SDK unavailable; Playwright 1.57.0 is not substituted for target 1.65.3; PyPI DNS unavailable. No browser/API/profile/external operation.
+- No production code, runtime dependency, main, SQL or unrelated PR changed.
