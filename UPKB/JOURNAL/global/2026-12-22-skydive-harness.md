@@ -78,3 +78,9 @@
 - Exact source pins: browser.py `6b7688938b7c5d94196f21511296ca21889955ab`; lifecycle `021a81c55aebf4e830baeba778730234175ed045`; pinned docs/browser.md `e6ed115eda4167fa967fb9d384c37273cc03d8d2`; docs/browser-navigation.md `261b209de2a619155b2b1e9a59cb5ffe668fa72d`.
 - Runtime remains BLOCKED / NOT_RUN: OpenAI SDK absent, installed Playwright is 1.57.0 not selected 1.65.3, PyPI DNS unavailable. No browser launched, API key/request, profile or external network use.
 - No production code, runtime dependency, main, SQL, or unrelated PR changed.
+
+
+## Latest Actions status after cooperative-cancellation audit — 2026-12-22
+
+- Current PR #63 HEAD `48dabbd783ca151bf90df8af25014b29658c0b1e` triggered push run #1282 (`51131414707`) and pull_request run #1283 (`51131426463`). Both jobs completed with failure, but raw Jobs API returned `steps=null` and `logs_url=null` (jobs `157902826725` / `157902864780`). No workflow step/test result is evidenced; classify as **NOT_RUN / pre-step runner-job initialization**, not source-test failure or pass.
+- No rerun was initiated. The latest cooperative-cancellation audit and UPKB index commits are documentation-only.
