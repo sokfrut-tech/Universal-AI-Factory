@@ -162,6 +162,39 @@
         "local-only",
         "research-only"
       ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset driver-cooperative cancellation audit v0.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md",
+      "source_date": "2026-12-22",
+      "project_scope": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "driver-cancellation",
+        "cooperative-stop",
+        "effect-reconciliation"
+      ],
+      "summary": "Pinned v3.74.1 source audit of cancellation-predicate forwarding through inspect.signature, opaque-wrapper fallback, cooperative-only semantics, and file-transfer-only BrowserFileOutcome scope. Six future conformance cases designed, not executed.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Static inspection of openai/openai-python v3.74.1 exact source blobs and pinned docs; no SDK import or runtime test.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser-navigation.md",
+        "research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "cooperative-cancellation",
+        "pinned-source",
+        "opaque-wrapper",
+        "research-only"
+      ]
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
