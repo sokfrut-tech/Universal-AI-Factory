@@ -1105,3 +1105,11 @@ Sources:
 - Current-head push #1222 (51122855269), job 157872797364, and pull_request #1223 (51122867503), job 157872841221, completed with steps=null and no log URL. No CI step ran. CI is NOT_RUN, not source-test failure or pass.
 - The exact committed unittest module and workflow compile step remain pending a runner. SDK/browser adapter tests remain out of scope and not executed.
 - No production code, runtime dependency, browser, API key, account, external site, network operation, SQL migration, main branch or unrelated PR was changed.
+
+
+## Actions recheck after harness refinement — 2026-12-22
+
+- On branch HEAD `271ed36639cff7811cd46c4a703e6f7159d1d3c1`, push run #1230 (`51123071447`) and pull_request run #1231 (`51123081524`) both completed with failure before any step; jobs `157873569856` / `157873604641` returned `steps=null` and no log URL.
+- The CI workflow contains both compile and unittest discovery steps for the canonical BrowserToolset synthetic harness, but neither was reached. CI remains **NOT_RUN**; this is not a source-test failure or pass.
+- Local verification in Python 3.13.5 re-executed all 20 scenario paths from the current model logic and checked targeted assertions for origin-before-read, cross-tab/stale refs, post-read generation mismatch, no-dispatch cancellation, DOM-only rejection and stale fencing: **20/20 scenario classifications passed**. This was not a fresh execution of the committed unittest module. The prior 21-test unittest/py_compile PASS remains tied to the earlier HEAD recorded above.
+- Current PR #63 remains Open / Draft / Unmerged. No retry of Actions, merge, SDK execution, browser launch or external operation was performed.
