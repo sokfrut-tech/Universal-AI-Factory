@@ -42,3 +42,7 @@ jobs:
           research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_effect_reconciliation_simulator.py
       - name: Run Desktop Operator research contracts
         run: python -m unittest discover -s research/DESKTOP_OPERATOR/prototype/python -p "test_*.py" -v
+      - name: Compile BrowserToolset synthetic conformance model
+        run: python -m py_compile research/SKYDIVE/prototype/python/browser_toolset_conformance.py research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py
+      - name: Run BrowserToolset synthetic conformance contracts
+        run: python -m unittest discover -s research/SKYDIVE/prototype/python -p "test_*.py" -v
