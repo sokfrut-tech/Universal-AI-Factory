@@ -1141,3 +1141,13 @@ Sources:
 - The configured workflow compile and unittest steps were not reached. CI classification is **NOT_RUN**, not source-test failure or pass.
 - Re-read the pinned SDK adapter-test plan and both UPKB indexes; the plan is present and indexed. Package metadata pins Playwright 1.65.3; pinned quickstart doc says 1.64.1. The plan selects 1.65.3 and records the mismatch.
 - No package installation, browser launch, API key, external network call, Actions rerun, merge or production change.
+
+
+## Playwright sandbox contract review — 2026-12-22
+
+- Added official Playwright sandbox guidance to the pinned SDK adapter test plan. For the package-aligned Playwright 1.65.3 target: use a fresh non-persistent BrowserContext, no storage_state/profile, service_workers=block, explicit context close before browser close, and downloads disabled.
+- Use about:blank + page.set_content() for the first local fixture; avoid external navigation/resources. If routing is later used, context-level routing is preferable; Playwright documents that service-worker-handled requests bypass route interception and page.route() does not catch the first popup request.
+- Redirects and other browser network behavior mean Playwright routing and SDK URL callbacks are not authoritative egress controls. OS/container-level egress deny is mandatory; loopback-only allow if a local HTTP server is needed. Keep Chromium sandbox enabled; do not use --no-sandbox.
+- Official Playwright docs were inspected; no browser, package or OS network policy was launched/installed. Sandbox isolation is designed, not verified.
+- Package pin discrepancy remains: SDK v3.74.1 extras specify playwright==1.65.3; its docs/browser.md quickstart says 1.64.1. Test plan uses 1.65.3.
+- Current branch at start of this update: 43c062df4052ed66e90040593ee62c25342f674e; PR #63 remains Open / Draft / Unmerged. Adapter runtime tests remain NOT_RUN.
