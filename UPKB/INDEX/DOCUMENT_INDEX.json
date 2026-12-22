@@ -698,6 +698,55 @@
         "source-audit",
         "research-only"
       ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-ADAPTER-PLAN-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research_plan",
+      "title": "Pinned OpenAI BrowserToolset SDK and isolated adapter-test plan — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "71bb7f6aafc8d2acecf004833a21398e5619de2e",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "playwright",
+        "cancellation",
+        "read-approval",
+        "local-sandbox"
+      ],
+      "description": "Pins OpenAI Python SDK v3.74.1 and package-aligned Playwright v1.65.3 for a future disposable local adapter test; documents docs/browser.md 1.64.1 mismatch, source behavior, acceptance gates and no-API test route.",
+      "created_at": "2026-12-22T17:30:00Z",
+      "updated_at": "2026-12-22T17:30:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "Review the loopback-only browser sandbox contract, then decide whether to create a disposable venv with openai==3.74.1 and playwright==1.65.3; do not install into Factory.",
+      "dependencies": [
+        "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/commit/e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/tests/lib/test_browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/pyproject.toml",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "pinned-sdk",
+        "playwright",
+        "adapter-test-plan",
+        "research-only"
+      ]
     }
   ],
   "note": "Source-backed initial inventory. VERIFIED means the file and cited revision were fetched from GitHub on 2026-11-24; it does not prove implementation claims. Historical handoffs remain historical. Placeholder READMEs are indexed as explicit unknown-scope evidence."
