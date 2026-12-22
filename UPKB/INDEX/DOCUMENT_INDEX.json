@@ -747,6 +747,48 @@
         "adapter-test-plan",
         "research-only"
       ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "BrowserToolset driver-cooperative cancellation audit — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "5d365fea94706d022c060da14c4d2044fd615f16",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "driver-cancellation",
+        "effect-reconciliation"
+      ],
+      "description": "Pinned v3.74.1 source audit: SDK forwards cancelled only to inspectable declared method signatures; opaque wrappers do not receive it. Clarifies cooperative stop and file-transfer-only outcome schema. Six future cases designed, not executed.",
+      "created_at": "2026-12-22T18:00:00Z",
+      "updated_at": "2026-12-22T18:00:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "When exact SDK dependencies become available, add signature-forwarding and mutating click cancellation cases to the disposable SDK adapter test.",
+      "dependencies": [
+        "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser-navigation.md",
+        "research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "cooperative-cancellation",
+        "pinned-source",
+        "research-only"
+      ]
     }
   ],
   "note": "Source-backed initial inventory. VERIFIED means the file and cited revision were fetched from GitHub on 2026-11-24; it does not prove implementation claims. Historical handoffs remain historical. Placeholder READMEs are indexed as explicit unknown-scope evidence."
