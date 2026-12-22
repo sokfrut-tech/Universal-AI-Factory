@@ -1133,3 +1133,11 @@ Sources:
 - Plan includes read-only, post-approval origin mutation, document-generation, cross-tab-ref, post-handler local mutation cancellation, and cleanup tests. Upstream cancellation regression test is source-inspected only; it tests screenshot on sync/async paths, not a mutating click/type.
 - No package was installed, no browser launched, no API key or external network used, and no Factory dependency/runtime/production change made.
 - Current branch at start of this journal update: `40f8d24c59a216c80117e4cddcb119f5d0dfe148`; PR #63 remains Open / Draft / Unmerged. Exact SDK/browser adapter tests remain **NOT_RUN**.
+
+
+## Current pinned-SDK plan CI check — 2026-12-22
+
+- On prior branch HEAD `ffe5bc10b12c4b889f30efa9a67488a9d9fe93ba`, push #1254 (`51123963167`), job `157876676618`, and pull_request #1255 (`51123975746`), job `157876721640`, both completed with failure and `steps=null`; neither returned a job log URL.
+- The configured workflow compile and unittest steps were not reached. CI classification is **NOT_RUN**, not source-test failure or pass.
+- Re-read the pinned SDK adapter-test plan and both UPKB indexes; the plan is present and indexed. Package metadata pins Playwright 1.65.3; pinned quickstart doc says 1.64.1. The plan selects 1.65.3 and records the mismatch.
+- No package installation, browser launch, API key, external network call, Actions rerun, merge or production change.
