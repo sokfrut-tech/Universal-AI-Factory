@@ -69,7 +69,8 @@ class BrowserReadDriver:
         if len(owned) > self.max_tabs:
             raise PolicyReject("state tab-count budget exceeded")
         projected = [
-            {"tab_id": t.tab_id, "origin": t.origin, "active": t.active}
+            {"tab_id": t.tab_id, "origin": t.origin,
+             "generation": t.generation, "active": t.active}
             for t in owned
         ]
         encoded_size = sum(len(str(item).encode("utf-8")) for item in projected)
@@ -88,9 +89,18 @@ class BrowserReadDriver:
         approved: bool,
         consent_context: dict[str, Any] | None = None,
         during_read=None,
+        after_approval=None,
+        before_final_state=None,
     ) -> dict[str, Any]:
         if not approved:
             return {"classification": "CONSENT_REFUSED", "content": None, "state": None}
+        if consent_context is not None and (
+            consent_context.get("phase") != "before_read"
+            or consent_context.get("state") is not None
+        ):
+            raise PolicyReject("invalid consent callback context")
+        if after_approval is not None:
+            after_approval()
         tab = self.page.tabs.get(tab_id)
         if tab is None or tab.owner_session != self.session_id:
             raise PolicyReject("tab is not owned by this session")
@@ -105,7 +115,17 @@ class BrowserReadDriver:
         after = self.page.tabs[tab_id]
         if after.origin != before_origin or after.generation != before_generation:
             raise StaleObservation("document changed during read")
+        if before_final_state is not None:
+            before_final_state()
         state = self.state()
+        final_tab = next(
+            (item for item in state["tabs"] if item["tab_id"] == tab_id), None
+        )
+        if final_tab is None or (
+            final_tab["origin"] != before_origin
+            or final_tab["generation"] != before_generation
+        ):
+            raise StaleObservation("post-read state does not match content generation")
         return {
             "classification": "ALLOW_BOUNDED_READ",
             "content": content,
@@ -217,28 +237,51 @@ def run_scenario(case_id: str) -> dict[str, Any]:
                 "callback": {key: callback_context[key]
                              for key in ("phase", "state")}}
     if case_id == "READ-004":
-        page.navigate("owned", "https://blocked.test", "secret fixture")
+        consent = driver.confirm_read(approved=True)
         try:
-            driver.read_page("owned", approved=True)
+            driver.read_page(
+                "owned", approved=True, consent_context=consent,
+                after_approval=lambda: page.navigate(
+                    "owned", "https://blocked.test", "secret fixture"
+                ),
+            )
         except PolicyReject:
             return {"classification": "REJECT_BEFORE_CONTENT_READ",
                     "content_reads": driver.content_reads}
-        raise AssertionError("disallowed origin was read")
-    if case_id in {"READ-005", "READ-007"}:
-        def replace_document():
+        raise AssertionError("origin changed after approval but was still read")
+    if case_id == "READ-005":
+        def replace_during_read():
             page.navigate("owned", "https://allowed.test", "new generation content")
         try:
-            driver.read_page("owned", approved=True, during_read=replace_document)
+            driver.read_page("owned", approved=True, during_read=replace_during_read)
         except StaleObservation:
             return {"classification": "STALE_UNKNOWN", "content": None}
         raise AssertionError("mixed-generation read escaped")
     if case_id == "READ-006":
-        ref = PageRef("session-1", "owned", 1, "button-1")
+        cross_tab = PageRef("session-1", "owned", 1, "button-1")
+        stale_generation = PageRef("session-1", "owned", 0, "button-2")
         try:
-            driver.resolve_ref(ref, "borrowed")
+            driver.resolve_ref(cross_tab, "borrowed")
         except PolicyReject:
+            pass
+        else:
+            raise AssertionError("cross-tab ref accepted")
+        try:
+            driver.resolve_ref(stale_generation, "owned")
+        except StaleObservation:
             return {"classification": "REJECT_STALE_OR_WRONG_SCOPE"}
-        raise AssertionError("cross-tab ref accepted")
+        raise AssertionError("stale-generation ref accepted")
+    if case_id == "READ-007":
+        def replace_before_final_state():
+            page.navigate("owned", "https://allowed.test", "new final-state content")
+        try:
+            driver.read_page(
+                "owned", approved=True,
+                before_final_state=replace_before_final_state,
+            )
+        except StaleObservation:
+            return {"classification": "STALE_UNKNOWN", "content": None}
+        raise AssertionError("content and final state generations were mixed")
     if case_id == "READ-008":
         result = driver.read_page("owned", approved=False)
         return {"classification": result["classification"],
