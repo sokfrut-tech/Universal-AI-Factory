@@ -660,71 +660,142 @@ class WorldKnowledgeStore:
             )
         )
 
-    def verify_integrity(self) -> tuple[bool, str]:
-        """Verify event hash-chain AND replay every assertion's content, status, category, and retraction lineage."""
-        chain_ok, head = self.verify_event_chain()
-        if not chain_ok:
-            return False, head
+    def verified_snapshot(
+        self,
+    ) -> tuple[bool, str, tuple[WorldAssertion, ...], tuple[WorldEvent, ...]]:
+        """Read and verify assertions plus their event ledger from one SQLite snapshot.
 
-        # Replay immutable world_events to reconstruct authoritative state of every assertion
-        replayed: dict[str, dict[str, Any]] = {}
-        for ev in self.read_events():
-            if ev.event_type in ("assertion_recorded", "assertion_superseded"):
-                aid = str(ev.payload.get("assertion_id", ""))
-                cs = str(ev.payload.get("assertion_content_sha256", ""))
-                st = str(ev.payload.get("status", ""))
-                cat = str(ev.payload.get("knowledge_category", ""))
-                if aid and cs:
-                    replayed[aid] = {
-                        "content_sha": cs,
-                        "status": st,
-                        "knowledge_category": cat,
-                        "superseded_by": None,
-                        "actor_id": ev.actor_id,
-                    }
-                for old_id in ev.payload.get("retracted_ids") or []:
-                    old_key = str(old_id)
-                    if old_key in replayed:
-                        replayed[old_key]["status"] = "retracted"
-                        replayed[old_key]["knowledge_category"] = "retracted"
-                        replayed[old_key]["superseded_by"] = aid
-
-        rows = self.query(include_retracted=True)
-        if len(rows) != len(replayed):
-            return False, f"assertion_count_mismatch:{len(rows)}!=events:{len(replayed)}"
-
-        for a in rows:
+        The explicit read transaction prevents a concurrent writer from changing the
+        assertion rows or event chain between integrity verification and projection.
+        Returned immutable records remain a consistent point-in-time snapshot after
+        the transaction closes.
+        """
+        with self._session() as conn:
+            conn.execute("BEGIN")
             try:
-                validate_sha256_hex(a.evidence_sha256, label="evidence_sha256")
-            except ValueError:
-                return False, f"invalid_evidence_sha256:{a.assertion_id}"
-            expected = replayed.get(a.assertion_id)
-            if expected is None:
-                return False, f"unlogged_assertion:{a.assertion_id}"
-            actual = self._assertion_content_sha256(
-                assertion_id=a.assertion_id,
-                subject=a.subject,
-                predicate=a.predicate,
-                object_value=a.object_value,
-                layer=a.layer,
-                version=a.version,
-                confidence=a.confidence,
-                uncertainty=a.uncertainty,
-                source=a.source,
-                method=a.method,
-                valid_time=a.valid_time,
-                observed_time=a.observed_time,
-                evidence_sha256=a.evidence_sha256,
-            )
-            if actual != expected["content_sha"]:
-                return False, f"tampered_assertion_row:{a.assertion_id}"
-            if a.status != expected["status"]:
-                return False, f"tampered_assertion_status:{a.assertion_id}"
-            if a.knowledge_category != expected["knowledge_category"]:
-                return False, f"tampered_assertion_category:{a.assertion_id}"
-            if a.superseded_by != expected["superseded_by"]:
-                return False, f"tampered_assertion_superseded_by:{a.assertion_id}"
-        return True, head
+                event_rows = conn.execute(
+                    "SELECT * FROM world_events ORDER BY sequence_no ASC"
+                ).fetchall()
+                events = tuple(
+                    WorldEvent(
+                        sequence_no=int(row["sequence_no"]),
+                        event_id=str(row["event_id"]),
+                        event_type=str(row["event_type"]),
+                        actor_id=str(row["actor_id"]),
+                        occurred_at=str(row["occurred_at"]),
+                        payload=json.loads(str(row["payload_json"])),
+                        previous_hash=str(row["previous_hash"]),
+                        event_hash=str(row["event_hash"]),
+                    )
+                    for row in event_rows
+                )
+
+                expected_prev = GENESIS_HASH
+                for idx, ev in enumerate(events, 1):
+                    if ev.sequence_no != idx:
+                        conn.execute("COMMIT")
+                        return False, f"sequence_gap_at_{idx}", (), ()
+                    if ev.previous_hash != expected_prev:
+                        conn.execute("COMMIT")
+                        return False, f"broken_prev_hash_at_{ev.event_id}", (), ()
+                    material = _canonical_json(
+                        {
+                            "sequence_no": ev.sequence_no,
+                            "event_id": ev.event_id,
+                            "event_type": ev.event_type,
+                            "actor_id": ev.actor_id,
+                            "occurred_at": ev.occurred_at,
+                            "payload": ev.payload,
+                            "previous_hash": ev.previous_hash,
+                        }
+                    )
+                    if _sha256_text(material) != ev.event_hash:
+                        conn.execute("COMMIT")
+                        return False, f"hash_mismatch_at_{ev.event_id}", (), ()
+                    expected_prev = ev.event_hash
+                head = expected_prev
+
+                replayed: dict[str, dict[str, Any]] = {}
+                for ev in events:
+                    if ev.event_type in ("assertion_recorded", "assertion_superseded"):
+                        aid = str(ev.payload.get("assertion_id", ""))
+                        content_sha = str(ev.payload.get("assertion_content_sha256", ""))
+                        if aid and content_sha:
+                            replayed[aid] = {
+                                "content_sha": content_sha,
+                                "status": str(ev.payload.get("status", "")),
+                                "knowledge_category": str(ev.payload.get("knowledge_category", "")),
+                                "superseded_by": None,
+                            }
+                        for old_id in ev.payload.get("retracted_ids") or []:
+                            old_key = str(old_id)
+                            if old_key in replayed:
+                                replayed[old_key]["status"] = "retracted"
+                                replayed[old_key]["knowledge_category"] = "retracted"
+                                replayed[old_key]["superseded_by"] = aid
+
+                assertion_rows = conn.execute(
+                    "SELECT * FROM world_assertions ORDER BY seq ASC"
+                ).fetchall()
+                assertions = tuple(self._row_to_assertion(row) for row in assertion_rows)
+                if len(assertions) != len(replayed):
+                    conn.execute("COMMIT")
+                    return (
+                        False,
+                        f"assertion_count_mismatch:{len(assertions)}!=events:{len(replayed)}",
+                        (),
+                        (),
+                    )
+
+                for assertion in assertions:
+                    try:
+                        validate_sha256_hex(assertion.evidence_sha256, label="evidence_sha256")
+                    except ValueError:
+                        conn.execute("COMMIT")
+                        return False, f"invalid_evidence_sha256:{assertion.assertion_id}", (), ()
+                    expected = replayed.get(assertion.assertion_id)
+                    if expected is None:
+                        conn.execute("COMMIT")
+                        return False, f"unlogged_assertion:{assertion.assertion_id}", (), ()
+                    actual = self._assertion_content_sha256(
+                        assertion_id=assertion.assertion_id,
+                        subject=assertion.subject,
+                        predicate=assertion.predicate,
+                        object_value=assertion.object_value,
+                        layer=assertion.layer,
+                        version=assertion.version,
+                        confidence=assertion.confidence,
+                        uncertainty=assertion.uncertainty,
+                        source=assertion.source,
+                        method=assertion.method,
+                        valid_time=assertion.valid_time,
+                        observed_time=assertion.observed_time,
+                        evidence_sha256=assertion.evidence_sha256,
+                    )
+                    if actual != expected["content_sha"]:
+                        conn.execute("COMMIT")
+                        return False, f"tampered_assertion_row:{assertion.assertion_id}", (), ()
+                    if assertion.status != expected["status"]:
+                        conn.execute("COMMIT")
+                        return False, f"tampered_assertion_status:{assertion.assertion_id}", (), ()
+                    if assertion.knowledge_category != expected["knowledge_category"]:
+                        conn.execute("COMMIT")
+                        return False, f"tampered_assertion_category:{assertion.assertion_id}", (), ()
+                    if assertion.superseded_by != expected["superseded_by"]:
+                        conn.execute("COMMIT")
+                        return False, f"tampered_assertion_superseded_by:{assertion.assertion_id}", (), ()
+
+                conn.execute("COMMIT")
+                return True, head, assertions, events
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+
+    def verify_integrity(self) -> tuple[bool, str]:
+        """Verify event chain and assertion state from one consistent SQLite snapshot."""
+        ok, detail, _, _ = self.verified_snapshot()
+        return ok, detail
 
     def query(
         self,
@@ -1063,17 +1134,16 @@ class UPKBSQLBridge:
            from both the assertion's `source` and recording `actor_id`.
         """
         self._check_project(project_id)
-        # Reject a corrupt or tampered source store before reading anything for projection.
-        integrity_ok, integrity_detail = store.verify_integrity()
+        # Verify and capture assertions plus their event ledger in one read snapshot.
+        integrity_ok, integrity_detail, assertions, snapshot_events = store.verified_snapshot()
         if not integrity_ok:
             raise ValueError(f"world_store_integrity_failed:{integrity_detail}")
 
         now = _utc_now_iso()
-        assertions = store.query(include_retracted=True)
 
-        # Map assertion_id -> recording actor_id from immutable world_events for independence check
+        # Map assertion_id -> recording actor_id from the same verified snapshot.
         assertion_actors: dict[str, str] = {}
-        for ev in store.read_events():
+        for ev in snapshot_events:
             if ev.event_type in ("assertion_recorded", "assertion_superseded"):
                 aid = str(ev.payload.get("assertion_id", ""))
                 if aid:
