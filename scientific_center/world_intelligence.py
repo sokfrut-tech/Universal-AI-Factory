@@ -1149,8 +1149,17 @@ class UPKBSQLBridge:
                 if aid:
                     assertion_actors[aid] = ev.actor_id
 
+        assertion_ids = {assertion.assertion_id for assertion in assertions}
         attest_by_id: dict[str, VerificationAttestation] = {}
         for att in attestations:
+            if att.assertion_id in attest_by_id:
+                raise ValueError(
+                    f"duplicate_attestation_assertion_id: {att.assertion_id!r}"
+                )
+            if att.assertion_id not in assertion_ids:
+                raise ValueError(
+                    f"unknown_attestation_assertion_id: {att.assertion_id!r}"
+                )
             attest_by_id[att.assertion_id] = att
 
         conn = sqlite3.connect(str(self.db_path), timeout=15)
