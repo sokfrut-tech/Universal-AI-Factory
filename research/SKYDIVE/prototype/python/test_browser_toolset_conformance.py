@@ -5,55 +5,45 @@ network, account, profile, or external provider is contacted.
 """
 from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 
 from browser_toolset_conformance import run_scenario
 
 
+CORPUS_PATH = (
+    Path(__file__).resolve().parents[4]
+    / "research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json"
+)
+CORPUS = json.loads(CORPUS_PATH.read_text(encoding="utf-8"))
+CASES = {case["id"]: case for case in CORPUS["cases"]}
 EXPECTED_IDS = {
     *(f"READ-{number:03d}" for number in range(1, 9)),
     *(f"CANCEL-{number:03d}" for number in range(1, 13)),
 }
 
-CASES = {
-    case_id: {"expected": {"classification": classification},
-              "status": "DESIGNED_NOT_EXECUTED"}
-    for case_id, classification in {
-        "READ-001": "ALLOW_BOUNDED_READ",
-        "READ-002": "REJECT_OR_EXPLICIT_BOUNDED_OMISSION",
-        "READ-003": "CONSENT_ONLY",
-        "READ-004": "REJECT_BEFORE_CONTENT_READ",
-        "READ-005": "STALE_UNKNOWN",
-        "READ-006": "REJECT_STALE_OR_WRONG_SCOPE",
-        "READ-007": "STALE_UNKNOWN",
-        "READ-008": "CONSENT_REFUSED",
-        "CANCEL-001": "CANCELLED_VERIFIED_ONLY_WITH_PROOF",
-        "CANCEL-002": "RECONCILE_REQUIRED",
-        "CANCEL-003": "RECONCILE_REQUIRED_THEN_EFFECT_CONFIRMED",
-        "CANCEL-004": "RECONCILE_REQUIRED_UNTIL_VERIFIED",
-        "CANCEL-005": "RECONCILE_REQUIRED",
-        "CANCEL-006": "CANCEL_REQUESTED_OR_RECONCILE_REQUIRED",
-        "CANCEL-007": "DRAINING",
-        "CANCEL-008": "RECONCILE_REQUIRED",
-        "CANCEL-009": "VERIFY_REJECTED_OR_UNKNOWN",
-        "CANCEL-010": "EFFECT_CONFIRMED",
-        "CANCEL-011": "RECONCILE_REQUIRED",
-        "CANCEL-012": "STALE_WRITE_REJECTED",
-    }.items()
-}
-
 
 class BrowserToolsetCorpusTests(unittest.TestCase):
     def test_corpus_inventory_and_design_status(self):
+        self.assertEqual(CORPUS["status"], "DESIGN_ONLY_NOT_EXECUTED")
         self.assertEqual(len(CASES), 20)
         self.assertEqual(set(CASES), EXPECTED_IDS)
-        self.assertTrue(all(case["status"] == "DESIGNED_NOT_EXECUTED"
-                            for case in CASES.values()))
+        self.assertEqual(len(CASES), len(CORPUS["cases"]))
+        for case in CASES.values():
+            self.assertTrue(case.get("setup"))
+            self.assertTrue(case.get("stimulus"))
+            self.assertIsInstance(case.get("expected"), dict)
+            self.assertTrue(case.get("forbidden"))
+            self.assertTrue(case.get("evidence"))
+            self.assertEqual(case["status"], "DESIGNED_NOT_EXECUTED")
 
     def assert_case(self, case_id):
         result = run_scenario(case_id)
-        self.assertEqual(result["classification"],
-                         CASES[case_id]["expected"]["classification"])
+        self.assertEqual(
+            result["classification"],
+            CASES[case_id]["expected"]["classification"],
+        )
         return result
 
 
