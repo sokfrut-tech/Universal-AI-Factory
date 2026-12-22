@@ -3,12 +3,14 @@ import io
 import json
 import sys
 import unittest
+from urllib.request import Request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from collect_github_actions_evidence import (
     EvidenceCollectionError,
     collect_run_evidence,
+    _StripCrossHostAuthorization,
 )
 
 
@@ -147,6 +149,26 @@ class CollectorTests(unittest.TestCase):
                 REPO, 123, SHA, {"validate"}, "test-token",
                 artifact_names={"test-report"}, opener=self.opener,
             )
+
+
+    def test_cross_host_artifact_redirect_drops_bearer_token(self):
+        handler = _StripCrossHostAuthorization()
+        request = Request("https://api.github.com/repos/example/repo/artifact")
+        request.add_header("Authorization", "Bearer secret-token")
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {}, "https://objects.example-cdn.test/archive.zip"
+        )
+        self.assertIsNotNone(redirected)
+        self.assertIsNone(redirected.get_header("Authorization"))
+
+    def test_same_host_redirect_preserves_authorization(self):
+        handler = _StripCrossHostAuthorization()
+        request = Request("https://api.github.com/repos/example/repo/artifact")
+        request.add_header("Authorization", "Bearer secret-token")
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {}, "https://api.github.com/repos/example/repo/archive"
+        )
+        self.assertEqual(redirected.get_header("Authorization"), "Bearer secret-token")
 
     def test_rejects_expired_artifact(self):
         artifact = {
