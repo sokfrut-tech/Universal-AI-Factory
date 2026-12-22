@@ -1047,3 +1047,16 @@ Sources:
 - No Python compile/unit tests or BrowserToolset tests ran. Validation is **NOT_RUN**, not test failure/pass. Root cause of runner allocation remains **UNCONFIRMED**. No rerun was initiated.
 - Current pre-journal head: `c5d949cee3d01347bf3c938967ab1eb8fa538b73`; 327 commits ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remains Draft/Open/unmerged.
 - This is a workflow trigger-scope correction only; no application/runtime behavior changed.
+
+
+## BrowserToolset read/state TOCTOU audit — 2026-12-22
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_READ_STATE_TOCTOU_AUDIT_0.1.md` (static source review / design addendum only).
+- Confirmed that `members=[...]` is a function-tool allowlist, not a metadata-redaction boundary: normal operation outputs can still include `state()`; disabling derived `browser_list_tabs` does not suppress tab state attached to other successful operations.
+- Confirmed `confirm_reads` / `confirmReads` runs before `driver.state()` and receives `phase="before_read"`, `state=None`. It is a consent gate, not an origin/data-class authorization check.
+- Identified a read consistency/TOCTOU requirement: pre-read state, driver content read and post-read state are separate observations. The driver must bind content/refs to a document generation and re-check origin/generation after reading; discard mixed-generation or disallowed-origin results as stale/unknown.
+- Added eight future conformance cases: borrowed-tab metadata isolation, state budgets, pre-read callback context, origin change after approval, document change during read, cross-tab refs, post-read generation mismatch and refusal non-disclosure. **DESIGNED — NOT EXECUTED**.
+- No upstream SDK defect is asserted. These are host driver/coordinator obligations.
+- Official current docs reviewed: https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers (sections on state, confirm_reads, methods, cancellation); SDK source reviewed by reference: https://github.com/openai/openai-python/blob/main/src/openai/lib/browser.py. Upstream `main` is moving; no package version was installed or pinned.
+- Commit adding this audit: `aeed62aaef9c3b384a04fb8fd2ca4ad81d5dcded`.
+- No browser runtime, dependency, API key, browser session, network operation, production code, SQL schema or main-branch change. Existing Python/browser tests remain NOT_RUN.
