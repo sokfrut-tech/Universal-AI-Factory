@@ -55,3 +55,14 @@
 - Official Playwright docs were inspected; no browser, package or OS network policy was launched/installed. Sandbox isolation is designed, not verified.
 - Package pin discrepancy remains: SDK v3.74.1 extras specify playwright==1.65.3; its docs/browser.md quickstart says 1.64.1. Test plan uses 1.65.3.
 - Current branch at start of this update: 43c062df4052ed66e90040593ee62c25342f674e; PR #63 remains Open / Draft / Unmerged. Adapter runtime tests remain NOT_RUN.
+
+
+## SDK adapter runtime preflight — 2026-12-22
+
+- Rechecked PR #63 before recording: OPEN / DRAFT / UNMERGED; branch HEAD at preflight ff38d8f311eb2bbc5e1fd3e1e4c250e32ae0aa3f; base 301eb46c6b4f6e6c542847eff4283723727cddcb.
+- Disposable execution environment: Python 3.13.5; /usr/bin/chromium exists; Playwright distribution present at 1.57.0; OpenAI SDK distribution is NOT installed; exact targets openai==3.74.1 and playwright==1.65.3 are not available as the requested pair.
+- PyPI DNS lookup failed with Temporary failure in name resolution. No install was attempted after the preflight; no browser was launched. Existing Playwright 1.57.0 was deliberately not substituted for pinned 1.65.3.
+- OpenAI pinned upstream test test_browser_post_handler_cancel_precedes_output_validation was re-read at tag v3.74.1. It covers sync/async cancellation after handler return with screenshot; it does not exercise a state-changing click/type.
+- Current-head push run #1264 (51124364135) and pull_request run #1265 (51124381639) both completed with failure before visible job steps. Jobs 157878070854 / 157878134751 returned steps=null and no job log URL. Classify CI as NOT_RUN / runner-job initialization failure, not source-test failure or pass.
+- Exact SDK+Playwright adapter runtime test remains BLOCKED / NOT_RUN by unavailable pinned dependencies and DNS. Next action is to retry only the isolated dependency preflight when package access is available, then run direct local AsyncBrowserToolset.execute() mutation-after-handler cancellation test. Do not change Factory runtime dependencies.
+- No API key, Responses API request, personal profile, external site, external provider, browser session, network action, main branch or unrelated PR was used or changed.
