@@ -1052,6 +1052,17 @@ class UPKBSQLBridge:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=15)
         try:
+            existing_table = conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+                "ORDER BY name LIMIT 1"
+            ).fetchone()
+            if existing_table is not None:
+                raise RuntimeError(
+                    "reduced_schema_initializer_requires_empty_database: "
+                    f"found existing table {existing_table[0]!r}; "
+                    "apply the authoritative UPKB SQL Core migrations instead"
+                )
             with conn:
                 conn.executescript(
                     """
