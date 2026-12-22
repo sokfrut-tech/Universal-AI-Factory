@@ -1122,3 +1122,14 @@ Sources:
 - Re-read the canonical corpus at this HEAD: 20 cases, 8 READ + 12 CANCEL, 20 unique IDs. The committed test module imports expected classifications and design status from this JSON file. The workflow contains both compile and unittest steps for the canonical model/test pair.
 - The current model's 20 scenario paths passed the local Python 3.13.5 scenario-level check described above. Exact committed unittest discovery and CI compile remain pending.
 - No Actions rerun, SDK/browser integration, external network action, merge or production change.
+
+
+## Pinned SDK adapter-test plan — 2026-12-22
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md` and indexed it in UPKB Research and Document indexes.
+- Exact SDK target: `openai==3.74.1`, tag commit `e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25`. Pinned source and upstream test blobs are recorded in the existing SDK audit.
+- **Playwright pin discrepancy found:** v3.74.1 package metadata pins `playwright==1.65.3` in both `provider-browser` and `browser-demo` extras, while the pinned `docs/browser.md` quickstart still says `1.64.1`. The package-aligned test target is therefore `1.65.3`; the docs/example mismatch is recorded, not silently ignored.
+- Proposed next test uses `AsyncBrowserToolset.execute()` directly with a locally constructed `ResponseFunctionToolCall`, synthetic page and loopback-only browser sandbox. No Responses API call or API key is required for this helper-level test.
+- Plan includes read-only, post-approval origin mutation, document-generation, cross-tab-ref, post-handler local mutation cancellation, and cleanup tests. Upstream cancellation regression test is source-inspected only; it tests screenshot on sync/async paths, not a mutating click/type.
+- No package was installed, no browser launched, no API key or external network used, and no Factory dependency/runtime/production change made.
+- Current branch at start of this journal update: `40f8d24c59a216c80117e4cddcb119f5d0dfe148`; PR #63 remains Open / Draft / Unmerged. Exact SDK/browser adapter tests remain **NOT_RUN**.
