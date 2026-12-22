@@ -66,3 +66,15 @@
 - Current-head push run #1264 (51124364135) and pull_request run #1265 (51124381639) both completed with failure before visible job steps. Jobs 157878070854 / 157878134751 returned steps=null and no job log URL. Classify CI as NOT_RUN / runner-job initialization failure, not source-test failure or pass.
 - Exact SDK+Playwright adapter runtime test remains BLOCKED / NOT_RUN by unavailable pinned dependencies and DNS. Next action is to retry only the isolated dependency preflight when package access is available, then run direct local AsyncBrowserToolset.execute() mutation-after-handler cancellation test. Do not change Factory runtime dependencies.
 - No API key, Responses API request, personal profile, external site, external provider, browser session, network action, main branch or unrelated PR was used or changed.
+
+
+## Driver-cooperative cancellation audit — 2026-12-22
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md` (source review/design-only).
+- Exact v3.74.1 `invoke()` behavior: it forwards the cancellation predicate only when `inspect.signature()` succeeds and the method declares a parameter named `cancelled` that is not already positionally bound. SDK docs describe keyword-only; implementation also accepts positional-or-keyword. If signature inspection raises TypeError/ValueError, it calls the handler without the predicate.
+- Driver cancellation remains cooperative; legacy methods remain callable but cannot be interrupted by predicate injection. Wrappers should preserve signatures; effectful methods must persist dispatch identity and reconcile after cancellation rather than infer no effect.
+- Important scope clarification: `{version,status,effect,cleanup}` is validated only for `upload_file`/`download_file` via `_file_result`; it is not the generic click/type/navigation result contract. Factory needs its own durable mutation receipt.
+- Six future adapter conformance cases COOP-CANCEL-001..006 are designed, NOT EXECUTED; not added to the existing 20-case corpus.
+- Exact source pins: browser.py `6b7688938b7c5d94196f21511296ca21889955ab`; lifecycle `021a81c55aebf4e830baeba778730234175ed045`; pinned docs/browser.md `e6ed115eda4167fa967fb9d384c37273cc03d8d2`; docs/browser-navigation.md `261b209de2a619155b2b1e9a59cb5ffe668fa72d`.
+- Runtime remains BLOCKED / NOT_RUN: OpenAI SDK absent, installed Playwright is 1.57.0 not selected 1.65.3, PyPI DNS unavailable. No browser launched, API key/request, profile or external network use.
+- No production code, runtime dependency, main, SQL, or unrelated PR changed.
