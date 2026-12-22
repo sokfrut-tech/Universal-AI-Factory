@@ -1271,7 +1271,20 @@ class UPKBSQLBridge:
                 for a in assertions:
                     ev_sha = validate_sha256_hex(a.evidence_sha256, label="evidence_sha256")
                     claim_id = f"{project_id}:{a.assertion_id}"
-                    source_id = f"SRC:{_sha256_text(project_id + '|' + a.source)[:16]}"
+                    # A source URI can publish changing content. Version the UPKB source
+                    # identity by the assertion's validated evidence digest so INSERT OR IGNORE
+                    # cannot silently preserve a stale digest for the same project/URI.
+                    source_identity = _sha256_text(
+                        _canonical_json(
+                            {
+                                "identity_version": 1,
+                                "project_id": project_id,
+                                "canonical_uri": a.source,
+                                "content_sha256": ev_sha,
+                            }
+                        )
+                    )
+                    source_id = f"SRC:{source_identity}"
                     evidence_id = f"EV:{project_id}:{a.assertion_id}"
                     claim_status = self._STATUS_TO_UPKB_CLAIM.get(a.status, "unverified")
                     statement = (
@@ -1286,6 +1299,8 @@ class UPKBSQLBridge:
                             "knowledge_category": a.knowledge_category,
                             "version": a.version,
                             "superseded_by": a.superseded_by,
+                            "source_identity_version": 1,
+                            "source_content_sha256": ev_sha,
                         }
                     )
                     conn.execute(
