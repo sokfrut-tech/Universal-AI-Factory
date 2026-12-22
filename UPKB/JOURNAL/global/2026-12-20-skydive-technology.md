@@ -1151,3 +1151,10 @@ Sources:
 - Official Playwright docs were inspected; no browser, package or OS network policy was launched/installed. Sandbox isolation is designed, not verified.
 - Package pin discrepancy remains: SDK v3.74.1 extras specify playwright==1.65.3; its docs/browser.md quickstart says 1.64.1. Test plan uses 1.65.3.
 - Current branch at start of this update: 43c062df4052ed66e90040593ee62c25342f674e; PR #63 remains Open / Draft / Unmerged. Adapter runtime tests remain NOT_RUN.
+
+
+## Current pinned adapter plan Actions result — 2026-12-22
+
+- Push run #1262 (`51124284772`) on HEAD `55fd364652cef33ff270995040a3b30b8a8b7733`, job `157877799976`, completed with failure; the Jobs API returned `steps=null` and no log URL. No compile or unittest step ran.
+- This remains **NOT_RUN / pre-step job initialization**, not a source-test failure or pass. No pull_request run was returned for this head at the time checked.
+- The pinned SDK/Playwright plan and UPKB index entries were read back successfully. No dependency installation, browser launch or external network operation occurred.
