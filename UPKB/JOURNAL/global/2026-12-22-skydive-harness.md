@@ -34,3 +34,14 @@
 - Read current official Browser and desktop drivers guide. Confirmed app-owned session/cleanup, state attached to ordinary results, protected-read refusal privacy, pre-read callback state=None, null/ambient tab semantics, driver-owned read budgets/ref invalidation, URL callback not being network egress enforcement, and cooperative cancellation not being force-stop.
 - Upstream sync/async post-handler cancellation regression test was inspected but not executed. No SDK installation, API key, browser, Playwright, profile or external network operation.
 - No Factory dependency or runtime integration. Exact local adapter-level test remains NOT_RUN; next step is sandbox contract review before installing/launching anything.
+
+
+## Pinned SDK adapter-test plan — 2026-12-22
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md` and indexed it in UPKB Research and Document indexes.
+- Exact SDK target: `openai==3.74.1`, tag commit `e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25`. Pinned source and upstream test blobs are recorded in the existing SDK audit.
+- **Playwright pin discrepancy found:** v3.74.1 package metadata pins `playwright==1.65.3` in both `provider-browser` and `browser-demo` extras, while the pinned `docs/browser.md` quickstart still says `1.64.1`. The package-aligned test target is therefore `1.65.3`; the docs/example mismatch is recorded, not silently ignored.
+- Proposed next test uses `AsyncBrowserToolset.execute()` directly with a locally constructed `ResponseFunctionToolCall`, synthetic page and loopback-only browser sandbox. No Responses API call or API key is required for this helper-level test.
+- Plan includes read-only, post-approval origin mutation, document-generation, cross-tab-ref, post-handler local mutation cancellation, and cleanup tests. Upstream cancellation regression test is source-inspected only; it tests screenshot on sync/async paths, not a mutating click/type.
+- No package was installed, no browser launched, no API key or external network used, and no Factory dependency/runtime/production change made.
+- Current branch at start of this journal update: `40f8d24c59a216c80117e4cddcb119f5d0dfe148`; PR #63 remains Open / Draft / Unmerged. Exact SDK/browser adapter tests remain **NOT_RUN**.
