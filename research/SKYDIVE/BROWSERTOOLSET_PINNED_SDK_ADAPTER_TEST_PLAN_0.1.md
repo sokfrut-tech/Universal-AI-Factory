@@ -94,7 +94,7 @@ The v3.74.1 package metadata pins Playwright in both optional browser extras:
 - `provider-browser = ["playwright==1.65.3"]`
 - `browser-demo = ["playwright==1.65.3"]`
 
-The pinned `docs/browser.md` quickstart still says `playwright==1.65.3`. This is a documentation/package-metadata version mismatch. For a reproducible package-aligned adapter experiment, use the exact optional-extra pin `playwright==1.65.3`; record the docs example discrepancy rather than silently mixing versions.
+The pinned `docs/browser.md` quickstart still says `playwright==1.64.1`. This is a documentation/package-metadata version mismatch. For a reproducible package-aligned adapter experiment, use the exact optional-extra pin `playwright==1.65.3`; record the docs example discrepancy rather than silently mixing versions.
 
 Test target:
 - `openai==3.74.1`;
@@ -165,5 +165,5 @@ Do not implement a Factory adapter until all are met:
 - Pinned source/docs/tests were inspected at tag `v3.74.1`; no package installation, import execution, pytest run, Playwright launch or browser test was performed.
 - Upstream unit tests provide direct evidence for the helper's generic post-handler cancellation ordering on a screenshot path; they do not prove a real click/type side effect occurred.
 - The synthetic host-boundary harness remains a separate model-level test. Its PASS does not certify SDK behavior.
-- Decision: pin `openai==3.74.1` and `playwright==1.64.1` as the next disposable adapter-test target only. Do not add either to Factory runtime requirements or production images yet.
+- Decision: pin `openai==3.74.1` and `playwright==1.65.3` as the next disposable adapter-test target only. Do not add either to Factory runtime requirements or production images yet.
 - No production code, runtime dependency, API key, browser session, network operation, SQL migration, main branch or unrelated PR changed.
