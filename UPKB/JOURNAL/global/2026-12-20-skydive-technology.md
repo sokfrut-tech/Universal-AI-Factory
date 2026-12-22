@@ -1060,3 +1060,13 @@ Sources:
 - Official current docs reviewed: https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers (sections on state, confirm_reads, methods, cancellation); SDK source reviewed by reference: https://github.com/openai/openai-python/blob/main/src/openai/lib/browser.py. Upstream `main` is moving; no package version was installed or pinned.
 - Commit adding this audit: `aeed62aaef9c3b384a04fb8fd2ca4ad81d5dcded`.
 - No browser runtime, dependency, API key, browser session, network operation, production code, SQL schema or main-branch change. Existing Python/browser tests remain NOT_RUN.
+
+
+## SQLite journal write-path integrity audit — 2026-12-22
+
+- Added research/DESKTOP_OPERATOR/DESKTOP_OPERATOR_JOURNAL_WRITE_PATH_INTEGRITY_AUDIT_0.1.md as a static review of the research-only SQLite store.
+- Full-chain verification runs at store initialization and can compare an optional external head anchor. Per-write _assert_current_head_tx is shallower: materialized-state digest, event count/sequence and tail/head equality; it does not re-hash every historical row.
+- Conditional integrity-detection gap: a principal with direct DB-file/schema write access could bypass immutability triggers and alter a non-tail historical event after initialization; a subsequent normal append may pass the shallow preflight, while later full verification detects the broken chain. This is not a normal API bypass or a demonstrated remote vulnerability. The trust boundary is the local DB file/schema.
+- External head anchor is optional, not automatically provisioned. Without an out-of-band anchor, a principal able to rewrite the entire database can rewrite its local head consistently; the existing journal design document already states this limitation.
+- Six adversarial conformance cases were designed, not executed. No runtime tests, source code, schema, dependencies, production behavior, or main branch changed.
+- Current PR head before this journal addition: 413a65caa47351de9f9236c4bde9c79e405453d6; base main remains 301eb46c6b4f6e6c542847eff4283723727cddcb.
