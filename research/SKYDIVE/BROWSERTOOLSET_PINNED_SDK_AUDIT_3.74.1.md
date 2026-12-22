@@ -93,3 +93,21 @@ This is a pinned source and upstream-test inspection, not an execution of v3.74.
 ## 5. Next step
 
 Design a separate local adapter test against exact `openai==3.74.1` and `playwright==1.65.3`, using a disposable synthetic local page and explicit offline/no-external-egress enforcement. First inspect the browser driver guide and choose a compatible, testable driver seam. Do not add the dependency or run browser processes in Factory until the sandbox contract is reviewed.
+
+
+## 6. Current official driver-guide reconciliation — 2026-12-22
+
+The current OpenAI API guide, [Browser and desktop drivers](https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers), was checked against the pinned source review. It reinforces and adds these host requirements:
+
+- The application owns the browser/desktop session, permissions and cleanup; the SDK dispatches calls but does not own the environment.
+- The SDK returns current tab state after ordinary operations, including failures. A refused protected read is the exception and returns a fixed refusal without page state/content.
+- State must exclude credentials and private information from titles/URLs. The guide documents legacy URL projection (HTTP(S) origin only; paths, query and fragment excluded), a 2,048-byte UTF-8 reported-value limit, and V1 title truncation at 1,024 UTF-8 bytes. These bounds do not replace data-class/privacy policy.
+- The default browser helper exposes 18 methods when implemented and derives `list_tabs`; six additional scoped/pointer methods and diagnostics/scripts/file methods are opt-in. Factory should expose only its explicit minimal allowlist.
+- Null tab IDs are accepted for most methods; `type` with null target and `key` use current focus. For page-specific consent, bind the original target and reject ambient-focus operations.
+- The SDK does not cap total structured-read element count, option count, page-text size or full report size. Driver-owned work, element and byte budgets remain mandatory.
+- Element/scope refs must be invalidated when tab, document, generation or visibility changes; recheck immediately before mutation.
+- URL approval checks only requested navigation. Redirects, popups, page scripts and embedded resources require a separate browser/environment egress policy.
+- `run_script` executes with page privileges; file methods need separate one-use task-scoped file approval. Keep all of these disabled in the initial adapter.
+- Cooperative `cancelled` callbacks cannot forcibly stop arbitrary in-progress driver methods or undo effects. A `draining` helper must remain owned until the original call completes.
+
+This is documentation reconciliation, not a runtime test. It does not change the pinned v3.74.1 source identity or authorize installing dependencies.
