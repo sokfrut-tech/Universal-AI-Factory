@@ -45,3 +45,13 @@
 - Plan includes read-only, post-approval origin mutation, document-generation, cross-tab-ref, post-handler local mutation cancellation, and cleanup tests. Upstream cancellation regression test is source-inspected only; it tests screenshot on sync/async paths, not a mutating click/type.
 - No package was installed, no browser launched, no API key or external network used, and no Factory dependency/runtime/production change made.
 - Current branch at start of this journal update: `40f8d24c59a216c80117e4cddcb119f5d0dfe148`; PR #63 remains Open / Draft / Unmerged. Exact SDK/browser adapter tests remain **NOT_RUN**.
+
+
+## Playwright sandbox contract review — 2026-12-22
+
+- Added official Playwright sandbox guidance to the pinned SDK adapter test plan. For the package-aligned Playwright 1.65.3 target: use a fresh non-persistent BrowserContext, no storage_state/profile, service_workers=block, explicit context close before browser close, and downloads disabled.
+- Use about:blank + page.set_content() for the first local fixture; avoid external navigation/resources. If routing is later used, context-level routing is preferable; Playwright documents that service-worker-handled requests bypass route interception and page.route() does not catch the first popup request.
+- Redirects and other browser network behavior mean Playwright routing and SDK URL callbacks are not authoritative egress controls. OS/container-level egress deny is mandatory; loopback-only allow if a local HTTP server is needed. Keep Chromium sandbox enabled; do not use --no-sandbox.
+- Official Playwright docs were inspected; no browser, package or OS network policy was launched/installed. Sandbox isolation is designed, not verified.
+- Package pin discrepancy remains: SDK v3.74.1 extras specify playwright==1.65.3; its docs/browser.md quickstart says 1.64.1. Test plan uses 1.65.3.
+- Current branch at start of this update: 43c062df4052ed66e90040593ee62c25342f674e; PR #63 remains Open / Draft / Unmerged. Adapter runtime tests remain NOT_RUN.
