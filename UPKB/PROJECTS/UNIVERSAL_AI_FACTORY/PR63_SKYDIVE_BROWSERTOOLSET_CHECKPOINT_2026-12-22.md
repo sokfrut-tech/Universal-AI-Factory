@@ -80,3 +80,14 @@ Design a separate local/offline adapter-level test against exact OpenAI Python v
 - Official Playwright docs were inspected; no browser, package or OS network policy was launched/installed. Sandbox isolation is designed, not verified.
 - Package pin discrepancy remains: SDK v3.74.1 extras specify playwright==1.65.3; its docs/browser.md quickstart says 1.64.1. Test plan uses 1.65.3.
 - Current branch at start of this update: 43c062df4052ed66e90040593ee62c25342f674e; PR #63 remains Open / Draft / Unmerged. Adapter runtime tests remain NOT_RUN.
+
+
+## Adapter runtime preflight — 2026-12-22
+
+- PR #63 verified before this checkpoint update at HEAD ff38d8f311eb2bbc5e1fd3e1e4c250e32ae0aa3f; OPEN / DRAFT / UNMERGED; base 301eb46c6b4f6e6c542847eff4283723727cddcb.
+- Environment preflight: Python 3.13.5; Chromium executable exists at /usr/bin/chromium; installed Playwright is 1.57.0; OpenAI SDK distribution is absent. Exact targets openai==3.74.1 and playwright==1.65.3 are therefore not installed.
+- PyPI DNS lookup failed (Temporary failure in name resolution). No package install or browser launch was attempted. Existing Playwright 1.57.0 was not substituted.
+- Upstream v3.74.1 cancellation regression test was re-read: sync/async, screenshot handler, cancellation after handler return; no mutating click/type. The exact local mutation-after-handler SDK test remains NOT_RUN.
+- Current-head Actions push run #1264 / PR run #1265 both show job status completed/failure but steps=null and no job logs URL. No workflow step ran; classify CI NOT_RUN, not test failure/pass.
+- Next: retry exact dependency availability preflight, then execute direct AsyncBrowserToolset.execute() against a synthetic local fixture; independently verify mutation after BrowserCancelledError. Keep this outside Factory runtime.
+- No production code, runtime dependency, API key, API call, browser process, profile, external site/provider, SQL migration, main branch or unrelated PR changed.
