@@ -1851,5 +1851,37 @@ with patch("os.link", side_effect=pause_before_publish):
                 store.close()
 
 
+    def test_p0_b_upkb_bridge_reduced_schema_initializer_rejects_nonempty_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "authoritative.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                before = conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name"
+                ).fetchall()
+            finally:
+                conn.close()
+
+            bridge = UPKBSQLBridge(
+                db_path,
+                allowed_projects=frozenset({"PROJECT-A"}),
+            )
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "reduced_schema_initializer_requires_empty_database",
+            ):
+                bridge.ensure_compatible_schema()
+
+            conn = sqlite3.connect(db_path)
+            try:
+                after = conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name"
+                ).fetchall()
+                self.assertEqual(after, before)
+            finally:
+                conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()
