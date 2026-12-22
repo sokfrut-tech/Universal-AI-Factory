@@ -90,9 +90,15 @@ It does not terminate the browser, cancel arbitrary driver code, prove local qui
 
 ## 3. Dependency target for an isolated test only
 
-Pinned documentation's Python browser quickstart uses:
-- `openai==3.74.1` (this plan's exact SDK pin);
-- `playwright==1.64.1`;
+The v3.74.1 package metadata pins Playwright in both optional browser extras:
+- `provider-browser = ["playwright==1.65.3"]`
+- `browser-demo = ["playwright==1.65.3"]`
+
+The pinned `docs/browser.md` quickstart still says `playwright==1.65.3`. This is a documentation/package-metadata version mismatch. For a reproducible package-aligned adapter experiment, use the exact optional-extra pin `playwright==1.65.3`; record the docs example discrepancy rather than silently mixing versions.
+
+Test target:
+- `openai==3.74.1`;
+- `playwright==1.65.3`;
 - Chromium installed in the same isolated environment;
 - Python 3.10 or later.
 
