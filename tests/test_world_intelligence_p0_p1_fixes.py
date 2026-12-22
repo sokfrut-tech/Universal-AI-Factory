@@ -1883,5 +1883,155 @@ with patch("os.link", side_effect=pause_before_publish):
                 conn.close()
 
 
+    def test_p0_b_upkb_bridge_rolls_back_all_rows_after_mid_export_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "upkb.sqlite"
+            world_path = root / "world.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                now = "2026-12-22T00:00:00Z"
+                conn.execute(
+                    "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    ("PROJECT-ROLLBACK", "PROJECT-ROLLBACK", now, now),
+                )
+                conn.execute(
+                    """
+                    CREATE TRIGGER abort_evidence_insert
+                    BEFORE INSERT ON evidence
+                    BEGIN
+                        SELECT RAISE(ABORT, 'forced_evidence_insert_failure');
+                    END;
+                    """
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_path)
+            store.record(
+                subject="rollback",
+                predicate="must_be_atomic",
+                object_value="yes",
+                layer="technological",
+                status="observed",
+                source="runtime://rollback/source",
+                raw_evidence="rollback_transaction_regression",
+            )
+            bridge = UPKBSQLBridge(
+                db_path,
+                allowed_projects=frozenset({"PROJECT-ROLLBACK"}),
+            )
+            try:
+                with self.assertRaisesRegex(
+                    sqlite3.IntegrityError,
+                    "forced_evidence_insert_failure",
+                ):
+                    bridge.export_store_to_upkb(
+                        store,
+                        project_id="PROJECT-ROLLBACK",
+                        research_id="RES-ROLLBACK",
+                    )
+
+                conn = sqlite3.connect(db_path)
+                try:
+                    self.assertEqual(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM projects WHERE project_id = ?",
+                            ("PROJECT-ROLLBACK",),
+                        ).fetchone()[0],
+                        1,
+                    )
+                    for table in ("research", "sources", "claims", "evidence"):
+                        with self.subTest(table=table):
+                            self.assertEqual(
+                                conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                                0,
+                            )
+                finally:
+                    conn.close()
+            finally:
+                store.close()
+
+    def test_p0_b_upkb_bridge_reexport_same_source_digest_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "upkb.sqlite"
+            world_path = root / "world.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                now = "2026-12-22T00:00:00Z"
+                conn.execute(
+                    "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    ("PROJECT-IDEMPOTENT", "PROJECT-IDEMPOTENT", now, now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_path)
+            assertion = store.record(
+                subject="sensor",
+                predicate="temperature",
+                object_value="20C",
+                layer="technological",
+                status="observed",
+                source="runtime://sensor/temperature",
+                raw_evidence="reading=20C",
+            )
+            bridge = UPKBSQLBridge(
+                db_path,
+                allowed_projects=frozenset({"PROJECT-IDEMPOTENT"}),
+            )
+            try:
+                expected = {"claims": 1, "evidence": 1}
+                self.assertEqual(
+                    bridge.export_store_to_upkb(
+                        store,
+                        project_id="PROJECT-IDEMPOTENT",
+                        research_id="RES-IDEMPOTENT",
+                    ),
+                    expected,
+                )
+                self.assertEqual(
+                    bridge.export_store_to_upkb(
+                        store,
+                        project_id="PROJECT-IDEMPOTENT",
+                        research_id="RES-IDEMPOTENT",
+                    ),
+                    expected,
+                )
+
+                conn = sqlite3.connect(db_path)
+                try:
+                    self.assertEqual(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM sources WHERE project_id = ?",
+                            ("PROJECT-IDEMPOTENT",),
+                        ).fetchone()[0],
+                        1,
+                    )
+                    self.assertEqual(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM claims WHERE claim_id = ?",
+                            (f"PROJECT-IDEMPOTENT:{assertion.assertion_id}",),
+                        ).fetchone()[0],
+                        1,
+                    )
+                    self.assertEqual(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM evidence WHERE evidence_id = ?",
+                            (f"EV:PROJECT-IDEMPOTENT:{assertion.assertion_id}",),
+                        ).fetchone()[0],
+                        1,
+                    )
+                finally:
+                    conn.close()
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
