@@ -657,6 +657,47 @@
         "conformance",
         "research-only"
       ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-PINNED-SDK-AUDIT-3.74.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "Pinned OpenAI Python BrowserToolset source audit — v3.74.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "dbcc7fb8d646c1318b30cc8cf233f36592718d0f",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "cancellation",
+        "read-approval",
+        "browser-state",
+        "lifecycle",
+        "network-egress"
+      ],
+      "description": "Version-pinned v3.74.1 source audit reconciled with current official driver guide; static inspection only, no SDK/browser runtime execution.",
+      "created_at": "2026-12-22T18:10:00Z",
+      "updated_at": "2026-12-22T18:10:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "Review an isolated/offline local browser sandbox before any SDK install or adapter execution.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/dbcc7fb8d646c1318b30cc8cf233f36592718d0f",
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers"
+      ],
+      "tags": [
+        "browser-toolset",
+        "pinned-sdk",
+        "source-audit",
+        "research-only"
+      ]
     }
   ],
   "note": "Source-backed initial inventory. VERIFIED means the file and cited revision were fetched from GitHub on 2026-11-24; it does not prove implementation claims. Historical handoffs remain historical. Placeholder READMEs are indexed as explicit unknown-scope evidence."

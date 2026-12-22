@@ -33,7 +33,7 @@ PR remains 356 commits ahead / 0 behind `main`, 40 changed files; GitHub current
 
 ## Next step
 
-Pin an exact OpenAI SDK release and inspect the installed driver API before designing an isolated local adapter-level test. Keep SDK/runtime tests separate from this host-boundary model. Do not retry ambiguous non-idempotent effects based on cancellation or missing output.
+Design a separate local/offline adapter-level test against exact OpenAI Python v3.74.1 and optional Playwright 1.65.3 only after reviewing the sandbox contract. Do not install dependencies or launch a browser until the local-only egress/process boundary is explicit. Keep SDK/runtime tests separate from the host-boundary model.
 
 
 ## Follow-up verification refinement — 2026-12-22
@@ -48,3 +48,14 @@ Pin an exact OpenAI SDK release and inspect the installed driver API before desi
 - Current-head push #1222 (51122855269), job 157872797364, and pull_request #1223 (51122867503), job 157872841221, completed with steps=null and no log URL. No CI step ran. CI is NOT_RUN, not source-test failure or pass.
 - The exact committed unittest module and workflow compile step remain pending a runner. SDK/browser adapter tests remain out of scope and not executed.
 - No production code, runtime dependency, browser, API key, account, external site, network operation, SQL migration, main branch or unrelated PR was changed.
+
+
+## Pinned upstream SDK and current driver-guide audit — 2026-12-22
+
+- Pinned OpenAI Python v3.74.1 release, published 2026-12-18; exact tag commit `e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25`.
+- Added `research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md`; latest audit update commit before this checkpoint is `dbcc7fb8d646c1318b30cc8cf233f36592718d0f`.
+- Source blobs recorded in the audit: browser.py `6b7688938b7c5d94196f21511296ca21889955ab`; lifecycle `021a81c55aebf4e830baeba778730234175ed045`; SDK upstream browser tests `4d05211cc23b54aae0b0a7f7f5975db6f64678f5`.
+- Current official driver guide confirms: application owns session/permissions/cleanup; ordinary operation outputs include current tab state (including failures); protected read refusal omits state/content; read consent callback gets state=None; tab IDs may be ambient/null for most methods; driver must bound structured-read total size; refs need revalidation; URL callbacks do not enforce redirects/popups/resources; cooperative cancellation cannot force-stop arbitrary driver calls.
+- Upstream source includes a sync/async post-handler cancellation regression test; source inspected, not executed here. No SDK package installed, no Factory dependency added, no Playwright/browser process launched, no API key or external network use.
+- Current PR #63 remains OPEN / DRAFT / UNMERGED; branch was 367 ahead / 0 behind main at this checkpoint, 41 changed files. Current push run #1239 was queued at the last check; no test result is claimed.
+- Exact Factory SDK/browser adapter runtime conformance remains NOT_RUN. The synthetic harness is a separate host-boundary model, not SDK certification.

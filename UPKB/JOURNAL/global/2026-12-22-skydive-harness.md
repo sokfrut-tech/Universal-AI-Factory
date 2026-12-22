@@ -26,3 +26,11 @@
 - Current-head push #1222 (51122855269), job 157872797364, and pull_request #1223 (51122867503), job 157872841221, completed with steps=null and no log URL. No CI step ran. CI is NOT_RUN, not source-test failure or pass.
 - The exact committed unittest module and workflow compile step remain pending a runner. SDK/browser adapter tests remain out of scope and not executed.
 - No production code, runtime dependency, browser, API key, account, external site, network operation, SQL migration, main branch or unrelated PR was changed.
+
+
+## Pinned SDK continuation — 2026-12-22
+
+- Pinned official OpenAI Python SDK v3.74.1 (release 2026-12-18, tag commit `e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25`). Source audit: `research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md`.
+- Read current official Browser and desktop drivers guide. Confirmed app-owned session/cleanup, state attached to ordinary results, protected-read refusal privacy, pre-read callback state=None, null/ambient tab semantics, driver-owned read budgets/ref invalidation, URL callback not being network egress enforcement, and cooperative cancellation not being force-stop.
+- Upstream sync/async post-handler cancellation regression test was inspected but not executed. No SDK installation, API key, browser, Playwright, profile or external network operation.
+- No Factory dependency or runtime integration. Exact local adapter-level test remains NOT_RUN; next step is sandbox contract review before installing/launching anything.
