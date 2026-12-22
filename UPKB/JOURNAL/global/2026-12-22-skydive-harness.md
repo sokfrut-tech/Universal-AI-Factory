@@ -84,3 +84,8 @@
 
 - Current PR #63 HEAD `48dabbd783ca151bf90df8af25014b29658c0b1e` triggered push run #1282 (`51131414707`) and pull_request run #1283 (`51131426463`). Both jobs completed with failure, but raw Jobs API returned `steps=null` and `logs_url=null` (jobs `157902826725` / `157902864780`). No workflow step/test result is evidenced; classify as **NOT_RUN / pre-step runner-job initialization**, not source-test failure or pass.
 - No rerun was initiated. The latest cooperative-cancellation audit and UPKB index commits are documentation-only.
+
+
+## Follow-up Actions status — checkpoint commit
+
+- Documentation checkpoint HEAD `c4d3851fed0972298f90f7432d67cb43b872e5a5` triggered push run #1285 (`51131556563`) and pull_request run #1286 (`51131563869`). Both jobs (`157903324251` / `157903349869`) completed failure with `steps=null` and `logs_url=null`; no workflow step ran. Classification: **NOT_RUN / pre-step runner-job initialization**, not source-test failure or pass. No rerun initiated.
