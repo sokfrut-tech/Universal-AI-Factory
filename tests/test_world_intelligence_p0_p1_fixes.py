@@ -1617,5 +1617,70 @@ with patch("os.link", side_effect=pause_before_publish):
                 store.close()
 
 
+    def test_p0_b_upkb_bridge_uses_single_verified_world_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "upkb.sqlite"
+            world_path = root / "world.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                now = "2026-12-22T00:00:00Z"
+                conn.execute(
+                    "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    ("PROJECT-SNAPSHOT", "PROJECT-SNAPSHOT", now, now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_path)
+            first = store.record(
+                subject="snapshot",
+                predicate="contains",
+                object_value="first",
+                layer="technological",
+                status="observed",
+                raw_evidence="snapshot_first",
+            )
+            bridge = UPKBSQLBridge(db_path, allowed_projects=frozenset({"PROJECT-SNAPSHOT"}))
+
+            original_snapshot = store.verified_snapshot
+
+            def snapshot_then_mutate():
+                snapshot = original_snapshot()
+                # Simulate a concurrent writer immediately after the verified snapshot
+                # is captured but before the bridge consumes it.
+                store.record(
+                    subject="snapshot",
+                    predicate="contains",
+                    object_value="second",
+                    layer="technological",
+                    status="observed",
+                    raw_evidence="snapshot_second",
+                )
+                return snapshot
+
+            store.verified_snapshot = snapshot_then_mutate
+            counts = bridge.export_store_to_upkb(
+                store,
+                project_id="PROJECT-SNAPSHOT",
+                research_id="RES-SNAPSHOT",
+            )
+            self.assertEqual(counts, {"claims": 1, "evidence": 1})
+
+            conn = sqlite3.connect(db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT claim_id, statement FROM claims ORDER BY claim_id"
+                ).fetchall()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0][0], f"PROJECT-SNAPSHOT:{first.assertion_id}")
+                self.assertIn("= first", rows[0][1])
+            finally:
+                conn.close()
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
