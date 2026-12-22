@@ -1082,3 +1082,12 @@ Sources:
 - Current PR base comparison at corpus commit: `301eb46c6b4f6e6c542847eff4283723727cddcb` → `b90a24883c31be796c1bff6f5096c8e598a415e9`: 334 commits ahead / 0 behind, 29 changed files. This is branch comparison metadata, not a claim that all 334 commits belong exclusively to this research.
 - The immediately preceding cancellation-audit Actions runs #1175 (push) and #1176 (pull_request) completed as failure with job `steps=null` and no log URL; no workflow step/test result is available. The corpus commit's own push/pull_request run lookup returned no runs at the time checked. Do not claim tests passed or failed; validation remains **NOT_RUN**.
 - No browser was launched, no API key or external service was used, and no production code, runtime dependency, SQL schema, main branch or unrelated PR was changed.
+
+
+## Current-head Actions recheck — 2026-12-22 (corpus + journal)
+
+- Rechecked the actual current PR head `e000ebaabd76c946e3aa2383f98882cbf52c0e81`.
+- Push run #1185 (`51120185978`), job `157863451721`, and pull_request run #1186 (`51120202265`), job `157863509391`, both completed with conclusion `failure`; the job endpoint returned `steps=null` and no log URL for both.
+- No workflow step execution is evidenced. Classify both as **NOT_RUN / pre-step runner or job initialization failure**, not a source test failure and not a pass. Exact runner allocation root cause remains unconfirmed from these compact job records.
+- The corpus JSON was independently parsed after branch readback: 20 cases, 8 READ + 12 CANCEL, 20 unique IDs, no missing required fields, all marked `DESIGNED_NOT_EXECUTED`. This validates JSON syntax and basic corpus structure only; it does not execute a driver or prove expected outcomes.
+- PR #63 remains Open / Draft / unmerged; latest observed head `e000ebaabd76c946e3aa2383f98882cbf52c0e81`, base main `301eb46c6b4f6e6c542847eff4283723727cddcb`. No rerun or merge was initiated.
