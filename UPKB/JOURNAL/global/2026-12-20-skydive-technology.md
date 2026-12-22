@@ -1113,3 +1113,12 @@ Sources:
 - The CI workflow contains both compile and unittest discovery steps for the canonical BrowserToolset synthetic harness, but neither was reached. CI remains **NOT_RUN**; this is not a source-test failure or pass.
 - Local verification in Python 3.13.5 re-executed all 20 scenario paths from the current model logic and checked targeted assertions for origin-before-read, cross-tab/stale refs, post-read generation mismatch, no-dispatch cancellation, DOM-only rejection and stale fencing: **20/20 scenario classifications passed**. This was not a fresh execution of the committed unittest module. The prior 21-test unittest/py_compile PASS remains tied to the earlier HEAD recorded above.
 - Current PR #63 remains Open / Draft / Unmerged. No retry of Actions, merge, SDK execution, browser launch or external operation was performed.
+
+
+## Latest Actions allocation check — 2026-12-22
+
+- On prior branch HEAD `4af4dd597945a911459a68ee05eaee8437a3e7f3`, push #1235 (`51123221290`), job `157874100213`, and pull_request #1236 (`51123232227`), job `157874139145`, both completed with failure and `steps=null`; neither returned a job log URL. No compile or unittest step executed.
+- Classification remains **CI NOT_RUN / pre-step job initialization or runner allocation failure**. It is not a source-test failure or pass; exact root cause is not established by these job records.
+- Re-read the canonical corpus at this HEAD: 20 cases, 8 READ + 12 CANCEL, 20 unique IDs. The committed test module imports expected classifications and design status from this JSON file. The workflow contains both compile and unittest steps for the canonical model/test pair.
+- The current model's 20 scenario paths passed the local Python 3.13.5 scenario-level check described above. Exact committed unittest discovery and CI compile remain pending.
+- No Actions rerun, SDK/browser integration, external network action, merge or production change.
