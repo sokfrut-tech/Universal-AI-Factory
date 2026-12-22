@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-12-22",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -618,6 +618,46 @@
         "ocr",
         "bilingual",
         "provenance"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "BrowserToolset synthetic conformance harness — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
+      "affected_area": [
+        "browser-toolset",
+        "computer-use",
+        "conformance-testing",
+        "read-safety",
+        "cancellation"
+      ],
+      "description": "Scope, local verification and limitations of the 20-scenario synthetic host-boundary model. Explicitly not an OpenAI SDK or real-browser certification.",
+      "created_at": "2026-12-22T17:20:00Z",
+      "updated_at": "2026-12-22T17:20:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "Pin an exact SDK version and review its driver seam before any isolated adapter-level test.",
+      "dependencies": [
+        "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
+        "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py"
+      ],
+      "tags": [
+        "browser-toolset",
+        "synthetic-model",
+        "conformance",
+        "research-only"
       ]
     }
   ],
