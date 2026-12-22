@@ -89,3 +89,10 @@
 ## Follow-up Actions status — checkpoint commit
 
 - Documentation checkpoint HEAD `c4d3851fed0972298f90f7432d67cb43b872e5a5` triggered push run #1285 (`51131556563`) and pull_request run #1286 (`51131563869`). Both jobs (`157903324251` / `157903349869`) completed failure with `steps=null` and `logs_url=null`; no workflow step ran. Classification: **NOT_RUN / pre-step runner-job initialization**, not source-test failure or pass. No rerun initiated.
+
+
+## Latest workflow observation — final audit checkpoint
+
+- On HEAD `c7c003d8d0b0da1efc4758dd9d68101e497267d6`, push run #1288 (`51131645117`) completed failure with job `157903642187`, `steps=null`, `logs_url=null`; no workflow step ran.
+- Pull_request run #1289 (`51131658263`) was still queued at the last observation; its job `157903685645` had no steps/logs yet. No source-test result is available for this head. Do not classify queued work as pass/fail.
+- Earlier current-head runs #1282/#1283 and #1285/#1286 also ended before visible steps. No rerun was initiated.
