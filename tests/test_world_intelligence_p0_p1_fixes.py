@@ -1599,7 +1599,11 @@ with patch("os.link", side_effect=pause_before_publish):
             )
             bridge = UPKBSQLBridge(db_path, allowed_projects=frozenset({"PROJECT-A"}))
 
-            with patch.object(store, "verify_integrity", return_value=(False, "tampered_assertion_row:test")):
+            with patch.object(
+                store,
+                "verified_snapshot",
+                return_value=(False, "tampered_assertion_row:test", (), ()),
+            ):
                 with self.assertRaisesRegex(ValueError, "world_store_integrity_failed"):
                     bridge.export_store_to_upkb(
                         store,
@@ -1677,6 +1681,81 @@ with patch("os.link", side_effect=pause_before_publish):
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0][0], f"PROJECT-SNAPSHOT:{first.assertion_id}")
                 self.assertIn("= first", rows[0][1])
+            finally:
+                conn.close()
+                store.close()
+
+
+    def test_p0_b_upkb_bridge_versions_same_uri_when_evidence_content_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "upkb.sqlite"
+            world_path = Path(tmp) / "world.sqlite"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(_PR60_CORE_DDL)
+                now = "2026-12-22T00:00:00Z"
+                conn.execute(
+                    "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    ("PROJECT-SOURCE-VERSION", "PROJECT-SOURCE-VERSION", now, now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            store = WorldKnowledgeStore(db_path=world_path)
+            source_uri = "runtime://sensor/temperature"
+            first = store.record(
+                subject="sensor",
+                predicate="temperature",
+                object_value="20C",
+                layer="technological",
+                status="observed",
+                source=source_uri,
+                raw_evidence="reading=20C",
+            )
+            second = store.record(
+                subject="sensor",
+                predicate="temperature",
+                object_value="21C",
+                layer="technological",
+                status="observed",
+                source=source_uri,
+                raw_evidence="reading=21C",
+            )
+            bridge = UPKBSQLBridge(
+                db_path,
+                allowed_projects=frozenset({"PROJECT-SOURCE-VERSION"}),
+            )
+            bridge.export_store_to_upkb(
+                store,
+                project_id="PROJECT-SOURCE-VERSION",
+                research_id="RES-SOURCE-VERSION",
+            )
+
+            conn = sqlite3.connect(db_path)
+            try:
+                sources = conn.execute(
+                    "SELECT source_id, canonical_uri, content_sha256 FROM sources "
+                    "WHERE project_id = ? ORDER BY content_sha256",
+                    ("PROJECT-SOURCE-VERSION",),
+                ).fetchall()
+                self.assertEqual(len(sources), 2)
+                self.assertEqual({row[1] for row in sources}, {source_uri})
+                self.assertEqual(
+                    {row[2] for row in sources},
+                    {first.evidence_sha256, second.evidence_sha256},
+                )
+                self.assertEqual(len({row[0] for row in sources}), 2)
+
+                evidence_sources = conn.execute(
+                    "SELECT source_id FROM evidence WHERE evidence_id IN (?, ?) ORDER BY evidence_id",
+                    (
+                        f"EV:PROJECT-SOURCE-VERSION:{first.assertion_id}",
+                        f"EV:PROJECT-SOURCE-VERSION:{second.assertion_id}",
+                    ),
+                ).fetchall()
+                self.assertEqual(len(evidence_sources), 2)
+                self.assertEqual(len({row[0] for row in evidence_sources}), 2)
             finally:
                 conn.close()
                 store.close()
