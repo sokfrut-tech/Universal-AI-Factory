@@ -1070,3 +1070,15 @@ Sources:
 - External head anchor is optional, not automatically provisioned. Without an out-of-band anchor, a principal able to rewrite the entire database can rewrite its local head consistently; the existing journal design document already states this limitation.
 - Six adversarial conformance cases were designed, not executed. No runtime tests, source code, schema, dependencies, production behavior, or main branch changed.
 - Current PR head before this journal addition: 413a65caa47351de9f9236c4bde9c79e405453d6; base main remains 301eb46c6b4f6e6c542847eff4283723727cddcb.
+
+
+
+## BrowserToolset read/cancellation conformance corpus — 2026-12-22
+
+- Added `research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json` in commit `b90a24883c31be796c1bff6f5096c8e598a415e9`; blob SHA `611cd1ca3db08fe5a92e8dc3e8b9ad0651984a12`.
+- The machine-readable corpus contains 20 deterministic design cases: READ-001–READ-008 for state privacy, consent context, origin/document-generation TOCTOU and ref scope; CANCEL-001–CANCEL-012 for pre-dispatch cancellation, in-flight mutation, post-effect cancellation race, acknowledgement loss, draining, crash recovery, independent verification, pending external effects and stale-worker fencing.
+- Every case defines setup, stimulus, expected classification/state, forbidden outcomes, and independent evidence required. Corpus-level oracle policy explicitly prohibits treating SDK cancellation as proof of no effect, DOM-only evidence as external-effect proof, or a hidden list-tabs tool as state-metadata redaction.
+- All 20 cases are **DESIGNED — NOT EXECUTED**. The JSON file was fetched back from the branch and its content length was 16,460 characters; this is a file-presence/readback check, not schema validation or test execution.
+- Current PR base comparison at corpus commit: `301eb46c6b4f6e6c542847eff4283723727cddcb` → `b90a24883c31be796c1bff6f5096c8e598a415e9`: 334 commits ahead / 0 behind, 29 changed files. This is branch comparison metadata, not a claim that all 334 commits belong exclusively to this research.
+- The immediately preceding cancellation-audit Actions runs #1175 (push) and #1176 (pull_request) completed as failure with job `steps=null` and no log URL; no workflow step/test result is available. The corpus commit's own push/pull_request run lookup returned no runs at the time checked. Do not claim tests passed or failed; validation remains **NOT_RUN**.
+- No browser was launched, no API key or external service was used, and no production code, runtime dependency, SQL schema, main branch or unrelated PR was changed.
