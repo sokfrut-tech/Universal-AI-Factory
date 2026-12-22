@@ -11,12 +11,9 @@ Scope: host-side read and cancellation safety invariants for the 20-case Browser
 
 ## Local verification
 
-Executed in an isolated Python 3.13 environment against the committed design inventory:
+An earlier local snapshot of the model passed `py_compile` and 21 `unittest` tests under Python 3.13. The branch was subsequently refined to validate the consent callback context, origin changes after approval, distinct in-read and final-state TOCTOU cases, and corpus-backed test inventory. The exact final branch revision has not been rerun locally in this session; the earlier PASS must not be presented as final-HEAD verification. GitHub Actions currently does not assign a runner, so CI is NOT_RUN.
 
-- `python -m py_compile browser_toolset_conformance.py test_browser_toolset_conformance.py` — PASS.
-- `python -m unittest discover -s . -p "test_*.py" -v` — 21 tests, PASS; 0 failures, 0 errors.
-
-The scenarios assert bounded same-session state, pre-read consent context, origin rejection before content access, stale-generation suppression, scoped refs, refusal privacy, pre-dispatch cancellation, closed admission during in-flight cancellation, post-effect cancellation ambiguity, non-authoritative local acknowledgements, retained resource holds without trusted quiescence, draining semantics, stable identity after simulated crash, DOM-only verification rejection, lost-ack reconciliation, pending-effect retry blocking and stale-worker fencing.
+The scenarios are mapped one-to-one to the canonical JSON corpus and assert bounded same-session state, pre-read consent context, origin rejection after approval but before content access, stale-generation suppression during and after a read, cross-tab/stale ref rejection, refusal privacy, pre-dispatch cancellation, closed admission during in-flight cancellation, post-effect cancellation ambiguity, non-authoritative local acknowledgements, retained resource holds without trusted quiescence, draining semantics, stable identity after a missing receipt, DOM-only verification rejection, lost-ack reconciliation, pending-effect retry blocking and stale-worker fencing.
 
 ## Interpretation and limitations
 
