@@ -1036,3 +1036,14 @@ Sources:
 - No checkout, Python setup, py_compile or unittest ran. Validation remains **NOT_RUN**, not source-test failure or pass.
 - No rerun or workflow modification was made. Root cause remains **UNCONFIRMED**.
 - At this observation, branch was 325 commits ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remained Draft/Open/unmerged.
+
+
+## SKYDIVE CI path-filter correction and current-head runner result — 2026-12-22 16:55 UTC
+
+- Found that `.github/workflows/upkb-validation.yml` included `research/DESKTOP_OPERATOR/**` but omitted `research/SKYDIVE/**` from both `push.paths` and `pull_request.paths`. A SKYDIVE-only edit therefore would not reliably trigger this workflow.
+- Corrected both path lists to include `research/SKYDIVE/**`. No job commands, permissions, dependencies, branch filters, or test behavior were changed. Workflow file blob after edit: `e83b9eb3fb59e30b9bab5f1700e005895cd36c5d`; commit `c5d949cee3d01347bf3c938967ab1eb8fa538b73`.
+- The new filter caused both event types to trigger on this commit: push run #1169 (`51115826192`), job `157848025234`; pull_request run #1170 (`51115848443`), job `157848106742`.
+- Raw Jobs API for both shows `runner_id=0`, blank `runner_name`, labels [`ubuntu-latest`], empty `steps=[]`, and completion before any step. This confirms the filter correction works (both events were created), but the hosted-runner allocation issue persists.
+- No Python compile/unit tests or BrowserToolset tests ran. Validation is **NOT_RUN**, not test failure/pass. Root cause of runner allocation remains **UNCONFIRMED**. No rerun was initiated.
+- Current pre-journal head: `c5d949cee3d01347bf3c938967ab1eb8fa538b73`; 327 commits ahead / 0 behind main (`301eb46c6b4f6e6c542847eff4283723727cddcb`), 26 changed files; PR #63 remains Draft/Open/unmerged.
+- This is a workflow trigger-scope correction only; no application/runtime behavior changed.
