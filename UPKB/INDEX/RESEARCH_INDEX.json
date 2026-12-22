@@ -122,6 +122,46 @@
         "network-egress",
         "research-only"
       ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-ADAPTER-PLAN-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Pinned BrowserToolset SDK adapter-level test plan v0.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md",
+      "source_date": "2026-12-22",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "openai-python-sdk",
+        "playwright",
+        "adapter-testing",
+        "local-browser-sandbox",
+        "cancellation-reconciliation"
+      ],
+      "summary": "Selects exact openai-python v3.74.1 tag commit and proposes a no-API local Playwright adapter test. Identifies package metadata pin playwright==1.65.3 while docs/browser.md quickstart says 1.64.1; chooses package extra as reproducible test target. No SDK installation or browser execution.",
+      "license": null,
+      "provenance": "Static inspection of official openai/openai-python v3.74.1 tag, package metadata, pinned source and upstream tests, plus official Browser and desktop drivers guide.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/commit/e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/tests/lib/test_browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/pyproject.toml",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "pinned-sdk",
+        "playwright",
+        "adapter-test-plan",
+        "local-only",
+        "research-only"
+      ]
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
