@@ -167,3 +167,26 @@ Do not implement a Factory adapter until all are met:
 - The synthetic host-boundary harness remains a separate model-level test. Its PASS does not certify SDK behavior.
 - Decision: pin `openai==3.74.1` and `playwright==1.65.3` as the next disposable adapter-test target only. Do not add either to Factory runtime requirements or production images yet.
 - No production code, runtime dependency, API key, browser session, network operation, SQL migration, main branch or unrelated PR changed.
+
+
+### Playwright sandbox contract refinements
+
+Pinned official Playwright Python documentation was reviewed for the proposed 1.65.3 test target:
+
+- Use `browser.new_context()`, not a persistent context or the user's existing profile. Playwright documents that a new context does not share cookies/cache with other contexts; non-persistent contexts do not write browsing data to disk.
+- Create the context explicitly, then create the page from it. Close the context gracefully before closing the browser; do not rely on `browser.close()` alone as the normal cleanup path.
+- Set `service_workers="block"` for this synthetic network-isolated test. Playwright documents that context/page route interception does not intercept requests handled by Service Workers; disabling them is the recommended routing configuration.
+- If request interception is used, prefer `browser_context.route()` over page-only routing for the context. Playwright notes that page routing does not intercept the first request of a popup. The first test phase should simply use `about:blank` + `page.set_content()`, with no navigation and no remote resources.
+- Browser routing is defense in depth, not the egress security boundary. Redirects can be followed by the browser without a second route callback, and the SDK URL callback does not govern popups, page scripts or embedded resources. Keep an OS/container-level egress deny policy as the authoritative boundary; allow loopback only if a local HTTP fixture becomes necessary.
+- Keep Chromium sandbox enabled. If the sandbox cannot start in the environment, fix the unprivileged/container setup rather than passing `--no-sandbox`.
+- Disable downloads and do not supply `storage_state`, user-data-dir, extension mode, cookies or credentials.
+
+Official Playwright references:
+- Browser contexts and cleanup: https://playwright.dev/python/docs/api/class-browser
+- Context isolation: https://playwright.dev/python/docs/browser-contexts
+- Context routing and Service Worker caveat: https://playwright.dev/python/docs/api/class-browsercontext
+- Network routing and redirects: https://playwright.dev/python/docs/network
+- Service Worker blocking: https://playwright.dev/python/docs/service-workers
+- `page.set_content()`: https://playwright.dev/python/docs/api/class-page
+
+This is documentation-based sandbox design, not an executed isolation proof. A later test must verify that the host egress rule is active and that the browser process cannot reach any non-loopback destination.
