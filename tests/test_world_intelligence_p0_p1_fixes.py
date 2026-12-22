@@ -1761,5 +1761,95 @@ with patch("os.link", side_effect=pause_before_publish):
                 store.close()
 
 
+    def _build_attestation_validation_fixture(self, root: Path):
+        db_path = root / "upkb.sqlite"
+        world_path = root / "world.sqlite"
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.executescript(_PR60_CORE_DDL)
+            now = "2026-12-22T00:00:00Z"
+            conn.execute(
+                "INSERT INTO projects(project_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                ("PROJECT-ATTESTATION", "PROJECT-ATTESTATION", now, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        store = WorldKnowledgeStore(db_path=world_path)
+        assertion = store.record(
+            subject="attestation",
+            predicate="validation",
+            object_value="required",
+            layer="technological",
+            status="observed",
+            raw_evidence="attestation_validation_fixture",
+        )
+        bridge = UPKBSQLBridge(
+            db_path,
+            allowed_projects=frozenset({"PROJECT-ATTESTATION"}),
+        )
+        attestation = VerificationAttestation.sign(
+            assertion_id=assertion.assertion_id,
+            verifier_agent_id="TEST-VERIFIER",
+            verdict="VERIFIED",
+            evidence_sha256=assertion.evidence_sha256,
+            private_key_seed_hex="11" * 32,
+        )
+        return db_path, store, assertion, bridge, attestation
+
+    def test_p0_b_upkb_bridge_rejects_duplicate_attestation_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path, store, assertion, bridge, attestation = (
+                self._build_attestation_validation_fixture(Path(tmp))
+            )
+            try:
+                with self.assertRaisesRegex(ValueError, "duplicate_attestation_assertion_id"):
+                    bridge.export_store_to_upkb(
+                        store,
+                        project_id="PROJECT-ATTESTATION",
+                        research_id="RES-DUPLICATE-ATTESTATION",
+                        attestations=(attestation, attestation),
+                    )
+                conn = sqlite3.connect(db_path)
+                try:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM research").fetchone()[0], 0)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 0)
+                finally:
+                    conn.close()
+            finally:
+                store.close()
+
+    def test_p0_b_upkb_bridge_rejects_unknown_attestation_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path, store, assertion, bridge, _ = (
+                self._build_attestation_validation_fixture(Path(tmp))
+            )
+            unknown = VerificationAttestation.sign(
+                assertion_id="WA-UNKNOWN",
+                verifier_agent_id="TEST-VERIFIER",
+                verdict="VERIFIED",
+                evidence_sha256=assertion.evidence_sha256,
+                private_key_seed_hex="22" * 32,
+            )
+            try:
+                with self.assertRaisesRegex(ValueError, "unknown_attestation_assertion_id"):
+                    bridge.export_store_to_upkb(
+                        store,
+                        project_id="PROJECT-ATTESTATION",
+                        research_id="RES-UNKNOWN-ATTESTATION",
+                        attestations=(unknown,),
+                    )
+                conn = sqlite3.connect(db_path)
+                try:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM research").fetchone()[0], 0)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 0)
+                finally:
+                    conn.close()
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
