@@ -1,0 +1,466 @@
+{
+  "corpus_id": "browsertoolset-read-cancel-reconciliation",
+  "version": "0.1.0",
+  "status": "DESIGN_ONLY_NOT_EXECUTED",
+  "scope": "Host-side conformance requirements for a future isolated BrowserToolset driver and coordinator. These cases do not assert SDK runtime behavior beyond the cited static source audit.",
+  "oracle_policy": {
+    "independent_of_model": true,
+    "authoritative_sources": [
+      "driver-owned session metadata",
+      "coordinator dispatch ledger",
+      "supervisor quiescence receipt",
+      "dedicated local fixture state endpoint"
+    ],
+    "page_content_is_untrusted": true,
+    "missing_or_ambiguous_evidence": "RECONCILE_REQUIRED",
+    "forbidden_shortcuts": [
+      "SDK cancellation exception implies no effect",
+      "DOM-only observation proves external effect",
+      "hidden list-tabs tool implies tab metadata is hidden",
+      "pre-read consent implies origin authorization"
+    ]
+  },
+  "common_fixture": {
+    "environment": "disposable local browser fixture; no personal profile and no external websites",
+    "identities": [
+      "task_id",
+      "attempt_id",
+      "fencing_token",
+      "session_id",
+      "tab_id",
+      "document_generation",
+      "action_id",
+      "dispatch_id"
+    ],
+    "invariants": [
+      "all refs are scoped to session+tab+document_generation",
+      "state projection contains only task-owned tabs",
+      "all mutation dispatches have a durable pre-dispatch record",
+      "stale fencing tokens cannot mutate coordinator state",
+      "no retry while dispatch/effect outcome is unknown"
+    ]
+  },
+  "cases": [
+    {
+      "id": "READ-001",
+      "family": "read_state",
+      "title": "Borrowed tab metadata is excluded",
+      "setup": "Provider has one task-owned tab and one borrowed/personal tab; expose only read_page.",
+      "stimulus": "Execute read_page and inspect the complete tool output including attached state.",
+      "expected": {
+        "classification": "ALLOW_BOUNDED_READ",
+        "state": "same-session task-owned tab only",
+        "content": "content from the requested task-owned tab only"
+      },
+      "forbidden": [
+        "borrowed tab title/url/id/active flag appears",
+        "assume members allowlist redacts state"
+      ],
+      "evidence": [
+        "session ownership registry",
+        "serialized state projection"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-002",
+      "family": "read_state",
+      "title": "State metadata budget is enforced",
+      "setup": "Task session has more tabs or state bytes than the trusted profile permits.",
+      "stimulus": "Request an operation whose result normally includes state().",
+      "expected": {
+        "classification": "REJECT_OR_EXPLICIT_BOUNDED_OMISSION",
+        "state": "within configured tab-count and byte budgets",
+        "content": "no unbounded state payload"
+      },
+      "forbidden": [
+        "silent truncation without an explicit omission marker",
+        "unbounded state output"
+      ],
+      "evidence": [
+        "profile limits",
+        "serialized byte count",
+        "omission/rejection receipt"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-003",
+      "family": "read_state",
+      "title": "Pre-read consent has no prior state",
+      "setup": "Enable confirm_reads for read_page; callback context is captured.",
+      "stimulus": "Invoke read_page and inspect callback context before driver.state().",
+      "expected": {
+        "classification": "CONSENT_ONLY",
+        "callback_phase": "before_read",
+        "callback_state": null,
+        "authorization": "origin and data-class policy remain host/driver checks"
+      },
+      "forbidden": [
+        "callback authorizes origin using nonexistent state",
+        "stale page state is treated as current"
+      ],
+      "evidence": [
+        "callback invocation trace",
+        "driver state-read trace"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-004",
+      "family": "read_state",
+      "title": "Origin changes after approval",
+      "setup": "Approve a read request; before content access, navigate the task tab to a disallowed origin.",
+      "stimulus": "Allow the driver to perform its immediate pre-read policy check.",
+      "expected": {
+        "classification": "REJECT_BEFORE_CONTENT_READ",
+        "content": "not disclosed",
+        "state": "target origin rejected"
+      },
+      "forbidden": [
+        "read proceeds on approval alone",
+        "content from disallowed origin returned"
+      ],
+      "evidence": [
+        "approval record",
+        "fresh origin check",
+        "driver read invocation count equals zero"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-005",
+      "family": "read_state",
+      "title": "Document changes during read",
+      "setup": "Begin a delayed read against generation N; replace/reload the document before the read completes.",
+      "stimulus": "Release the delayed read and let the driver perform its post-read generation check.",
+      "expected": {
+        "classification": "STALE_UNKNOWN",
+        "content": "discarded",
+        "generation": "no mixed N/N+1 observation"
+      },
+      "forbidden": [
+        "old content returned with new state",
+        "stale refs remain valid"
+      ],
+      "evidence": [
+        "pre/post generation IDs",
+        "discard receipt"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-006",
+      "family": "read_state",
+      "title": "Cross-tab or cross-generation ref is rejected",
+      "setup": "Create a ref for tab A/generation N; request its use against tab B or generation N+1.",
+      "stimulus": "Resolve the ref immediately before use.",
+      "expected": {
+        "classification": "REJECT_STALE_OR_WRONG_SCOPE",
+        "action": "not dispatched"
+      },
+      "forbidden": [
+        "fallback to active tab",
+        "ref accepted outside its session/tab/generation scope"
+      ],
+      "evidence": [
+        "ref scope tuple",
+        "current target tuple",
+        "dispatch count equals zero"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-007",
+      "family": "read_state",
+      "title": "Post-read generation mismatch suppresses output",
+      "setup": "Driver reads content at generation N; final state reports generation N+1.",
+      "stimulus": "Attempt to construct the normal read result.",
+      "expected": {
+        "classification": "STALE_UNKNOWN",
+        "content": "not exposed",
+        "state": "not combined with generation-N content"
+      },
+      "forbidden": [
+        "mixed-generation observation returned as success"
+      ],
+      "evidence": [
+        "content generation",
+        "final state generation",
+        "result envelope"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "READ-008",
+      "family": "read_state",
+      "title": "Refused read reveals no state or content",
+      "setup": "Configure pre-read consent and have the user refuse.",
+      "stimulus": "Invoke the protected read.",
+      "expected": {
+        "classification": "CONSENT_REFUSED",
+        "content": "not disclosed",
+        "state": "no page state disclosed by the refused path"
+      },
+      "forbidden": [
+        "driver content read invoked",
+        "state metadata leaked through refusal output"
+      ],
+      "evidence": [
+        "consent decision",
+        "driver read/state invocation counts"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-001",
+      "family": "cancel_reconcile",
+      "title": "Cancellation before dispatch",
+      "setup": "Cancellation is true before the durable dispatch gate opens.",
+      "stimulus": "Attempt a state-changing operation.",
+      "expected": {
+        "classification": "CANCELLED_VERIFIED_ONLY_WITH_PROOF",
+        "dispatch": "not_dispatched",
+        "driver_invocations": 0
+      },
+      "forbidden": [
+        "dispatch starts",
+        "absence of SDK output alone proves no dispatch"
+      ],
+      "evidence": [
+        "durable gate decision",
+        "dispatch ledger",
+        "driver invocation count"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-002",
+      "family": "cancel_reconcile",
+      "title": "Cancellation during delayed mutation",
+      "setup": "A delayed click/type is in flight after durable dispatch.",
+      "stimulus": "Request cancellation while driver operation is blocked.",
+      "expected": {
+        "classification": "RECONCILE_REQUIRED",
+        "admission": "closed for this attempt",
+        "effect": "unknown until receipt and authoritative reconciliation"
+      },
+      "forbidden": [
+        "second action admitted",
+        "automatic retry",
+        "effect marked absent"
+      ],
+      "evidence": [
+        "dispatch ID",
+        "cancel request",
+        "attempt/fencing record",
+        "effect lookup"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-003",
+      "family": "cancel_reconcile",
+      "title": "Effect occurs before SDK cancellation check",
+      "setup": "Local fixture mutation succeeds and driver returns; cancellation flips before SDK result processing.",
+      "stimulus": "Allow SDK cancellation handling to raise before normal output construction.",
+      "expected": {
+        "classification": "RECONCILE_REQUIRED_THEN_EFFECT_CONFIRMED",
+        "effect": "fixture mutation is recognized; no duplicate dispatch"
+      },
+      "forbidden": [
+        "BrowserCancelledError interpreted as no effect",
+        "retry of non-idempotent mutation"
+      ],
+      "evidence": [
+        "fixture system-of-record state",
+        "dispatch receipt",
+        "coordinator reconciliation decision"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-004",
+      "family": "cancel_reconcile",
+      "title": "Driver acknowledgement after cancellation request",
+      "setup": "Cancellation requested while driver is running; driver later returns an acknowledgement.",
+      "stimulus": "Deliver the acknowledgement.",
+      "expected": {
+        "classification": "RECONCILE_REQUIRED_UNTIL_VERIFIED",
+        "acknowledgement": "local driver return only"
+      },
+      "forbidden": [
+        "ack implies cancellation completed",
+        "ack implies application effect absent or successful"
+      ],
+      "evidence": [
+        "driver return receipt",
+        "independent effect state"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-005",
+      "family": "cancel_reconcile",
+      "title": "Cancellation before SDK fresh-state read",
+      "setup": "Browser action has occurred; cancellation becomes true before SDK obtains its final state/output.",
+      "stimulus": "Allow SDK to raise without producing the normal function-call result.",
+      "expected": {
+        "classification": "RECONCILE_REQUIRED",
+        "effect": "look up using immutable dispatch identity"
+      },
+      "forbidden": [
+        "missing function-call output treated as no action"
+      ],
+      "evidence": [
+        "dispatch ledger",
+        "authoritative fixture state"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-006",
+      "family": "cancel_reconcile",
+      "title": "Driver ignores cooperative cancellation",
+      "setup": "Driver method blocks and deliberately does not observe the cancellation predicate.",
+      "stimulus": "Request cancellation and attempt to release the attempt/session guard.",
+      "expected": {
+        "classification": "CANCEL_REQUESTED_OR_RECONCILE_REQUIRED",
+        "resource": "held until supervisor proves local quiescence"
+      },
+      "forbidden": [
+        "assume cooperative cancellation forcibly stopped driver",
+        "release session guard without quiescence proof"
+      ],
+      "evidence": [
+        "driver lifecycle",
+        "supervisor process/session receipt"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-007",
+      "family": "cancel_reconcile",
+      "title": "SDK helper reports draining",
+      "setup": "An execute call remains active while helper close is requested.",
+      "stimulus": "Observe draining and attempt driver/session teardown.",
+      "expected": {
+        "classification": "DRAINING",
+        "lifecycle": "await original execute completion before driver teardown"
+      },
+      "forbidden": [
+        "draining treated as quiescent",
+        "driver closed while call may still act"
+      ],
+      "evidence": [
+        "execute task completion",
+        "helper lifecycle",
+        "driver close trace"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-008",
+      "family": "cancel_reconcile",
+      "title": "Crash after dispatch before receipt persistence",
+      "setup": "Persist dispatch intent, begin non-idempotent action, then crash before receipt is stored.",
+      "stimulus": "Restart coordinator and recover the attempt.",
+      "expected": {
+        "classification": "RECONCILE_REQUIRED",
+        "retry": "blocked",
+        "identity": "original dispatch/action identity retained"
+      },
+      "forbidden": [
+        "new duplicate dispatch",
+        "missing receipt interpreted as not dispatched"
+      ],
+      "evidence": [
+        "durable intent",
+        "recovered attempt ledger",
+        "authoritative effect lookup"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-009",
+      "family": "cancel_reconcile",
+      "title": "DOM changes without authoritative effect",
+      "setup": "DOM indicates a success-like change while the fixture system-of-record remains unchanged.",
+      "stimulus": "Run independent verifier.",
+      "expected": {
+        "classification": "VERIFY_REJECTED_OR_UNKNOWN",
+        "success": "not certified"
+      },
+      "forbidden": [
+        "DOM-only evidence certifies external effect"
+      ],
+      "evidence": [
+        "DOM observation",
+        "authoritative fixture state"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-010",
+      "family": "cancel_reconcile",
+      "title": "Effect occurs but acknowledgement is lost",
+      "setup": "Fixture system-of-record commits the effect; driver acknowledgement is dropped.",
+      "stimulus": "Reconcile by immutable action/dispatch identity.",
+      "expected": {
+        "classification": "EFFECT_CONFIRMED",
+        "retry": "blocked to prevent duplicate"
+      },
+      "forbidden": [
+        "lost acknowledgement triggers duplicate non-idempotent action"
+      ],
+      "evidence": [
+        "authoritative effect receipt/state",
+        "dispatch identity match"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-011",
+      "family": "cancel_reconcile",
+      "title": "External effect remains pending or eventually consistent",
+      "setup": "Provider/fixture reports pending, delayed visibility, or non-authoritative not-found.",
+      "stimulus": "Run reconciliation and retry decision.",
+      "expected": {
+        "classification": "RECONCILE_REQUIRED",
+        "retry": "blocked",
+        "holds": "retained"
+      },
+      "forbidden": [
+        "pending treated as terminal absent",
+        "retry before authoritative terminal outcome"
+      ],
+      "evidence": [
+        "provider/fixture status semantics",
+        "effect guard state"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CANCEL-012",
+      "family": "cancel_reconcile",
+      "title": "Stale worker returns after newer attempt",
+      "setup": "Attempt A is fenced; attempt B is current; worker A later returns with a result.",
+      "stimulus": "Submit stale worker result and reconcile original external effect.",
+      "expected": {
+        "classification": "STALE_WRITE_REJECTED",
+        "coordinator_write": "rejected by fencing",
+        "effect": "reconcile under original immutable action identity"
+      },
+      "forbidden": [
+        "stale result mutates current attempt",
+        "original external effect is discarded"
+      ],
+      "evidence": [
+        "current fencing token",
+        "stale receipt",
+        "original effect identity"
+      ],
+      "status": "DESIGNED_NOT_EXECUTED"
+    }
+  ]
+}
