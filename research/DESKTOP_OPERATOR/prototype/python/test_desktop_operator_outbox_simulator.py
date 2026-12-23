@@ -65,6 +65,7 @@ class OutboxSimulatorTests(unittest.TestCase):
         other = make_intent(envelope_digest="sha256:different")
         with self.assertRaises(LaunchConflict):
             self.ledger.enqueue(other)
+        self.assertEqual(self.supervisor.ensure_started(self.intent).status, "started")
         with self.assertRaises(LaunchConflict):
             self.supervisor.ensure_started(other)
 
@@ -197,10 +198,13 @@ class OutboxSimulatorTests(unittest.TestCase):
     def test_stop_wins_before_start_and_persisted_gate_blocks_late_delivery(self):
         self.assertEqual(self.dispatcher.request_stop("launch-1"), "worker_not_spawned")
         self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
-        restarted = OutboxDispatcher(self.ledger, self.supervisor.restart())
+        restarted_supervisor = self.supervisor.restart()
+        restarted = OutboxDispatcher(self.ledger, restarted_supervisor)
         self.assertEqual(restarted.deliver("launch-1", "late-dispatcher", 100), "worker_not_spawned")
         self.assertEqual(self.catalog.spawn_count.get("launch-1", 0), 0)
-        receipt = self.supervisor.lookup(self.intent)
+        with self.assertRaises(StaleSupervisor):
+            self.supervisor.lookup(self.intent)
+        receipt = restarted_supervisor.lookup(self.intent)
         self.assertTrue(receipt.spawn_gate_closed)
         self.assertTrue(receipt.process_boundary_empty)
 

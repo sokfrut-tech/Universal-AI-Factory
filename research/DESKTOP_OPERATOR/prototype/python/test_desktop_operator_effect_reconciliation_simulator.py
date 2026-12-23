@@ -60,7 +60,8 @@ class RemoteEffectReconciliationTests(unittest.TestCase):
         with self.assertRaises(ProviderCrash):
             self.coordinator.submit("effect-1", self.provider, 0, crash_after_accept=True)
         uncertain = self.coordinator.get("effect-1")
-        self.assertEqual(uncertain.state, "submission_uncertain")
+        self.assertEqual(uncertain.state, "reconcile_required")
+        self.assertTrue(uncertain.effect_guard_held)
         self.assertEqual(len(self.provider.operations), 1)
 
         recovered = self.coordinator.reconcile("effect-1", self.provider, 0)

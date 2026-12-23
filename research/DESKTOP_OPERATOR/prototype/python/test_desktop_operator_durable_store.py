@@ -1,6 +1,8 @@
 """Tests for the research-only SQLite Desktop Operator recovery store."""
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import sqlite3
 import subprocess
@@ -408,27 +410,33 @@ store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=32, reservati
     def test_hash_chain_detects_payload_tampering_and_tail_deletion(self):
         self.store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=33,
                                  reservation_id="res-33", cpu_slots=1, memory_bytes=1, event_id="evt-33")
-        with sqlite3.connect(self.db) as conn:
-            with self.assertRaises(sqlite3.IntegrityError):
+        with contextlib.closing(sqlite3.connect(self.db)) as conn:
+            with conn:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("UPDATE events SET payload_json='{}' WHERE sequence=1")
+                conn.execute("DROP TRIGGER events_immutable_update")
                 conn.execute("UPDATE events SET payload_json='{}' WHERE sequence=1")
-            conn.execute("DROP TRIGGER events_immutable_update")
-            conn.execute("UPDATE events SET payload_json='{}' WHERE sequence=1")
         with self.assertRaises(JournalIntegrityError):
             self.store.verify_integrity()
         clean_path = Path(self.temp.name) / "clean.sqlite3"
         clean = make_store(clean_path)
         clean.admit_attempt(task_id="task", attempt_id="a1", fencing_token=34,
                             reservation_id="res-34", cpu_slots=1, memory_bytes=1, event_id="evt-34")
-        with sqlite3.connect(clean_path) as conn:
-            conn.execute("DELETE FROM events WHERE sequence=1")
+        with contextlib.closing(sqlite3.connect(clean_path)) as conn:
+            with conn:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("DELETE FROM events WHERE sequence=1")
+                conn.execute("DROP TRIGGER events_immutable_delete")
+                conn.execute("DELETE FROM events WHERE sequence=1")
         with self.assertRaises(JournalIntegrityError):
             clean.verify_integrity()
         state_path = Path(self.temp.name) / "state-tampered.sqlite3"
         state_store = make_store(state_path)
         state_store.admit_attempt(task_id="task", attempt_id="a1", fencing_token=35,
                                   reservation_id="res-35", cpu_slots=1, memory_bytes=1, event_id="evt-35")
-        with sqlite3.connect(state_path) as conn:
-            conn.execute("UPDATE reservations SET memory_bytes=999 WHERE reservation_id='res-35'")
+        with contextlib.closing(sqlite3.connect(state_path)) as conn:
+            with conn:
+                conn.execute("UPDATE reservations SET memory_bytes=999 WHERE reservation_id='res-35'")
         with self.assertRaises(JournalIntegrityError):
             state_store.verify_integrity()
         with self.assertRaises(JournalIntegrityError):

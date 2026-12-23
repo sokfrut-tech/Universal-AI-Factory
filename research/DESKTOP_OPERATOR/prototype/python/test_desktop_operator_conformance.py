@@ -47,7 +47,10 @@ class TraceConformanceTests(unittest.TestCase):
              "verifier_id": "verifier-test", "evidence_ref": "evidence://unit/pre-dispatch"},
             {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
-        self.assertEqual(evaluate_trace(trace), ["E_SUCCESS_WITHOUT_VERIFIER"])
+        self.assertEqual(
+            evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}),
+            ["E_SUCCESS_WITHOUT_VERIFIER"],
+        )
 
     def test_valid_dispatch_then_verifier_can_succeed(self):
         trace = [
@@ -55,7 +58,8 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 301, "request_id": "r1",
              "idempotency_class": "read_only", "target_unique": True,
              "in_scope": True, "approval_valid": True},
-            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301},
+            {"kind": "verifier_postcondition_passed", "attempt_id": "a1", "fencing_token": 301,
+             "verifier_id": "verifier-test", "evidence_ref": "evidence://unit/postcondition"},
             {"kind": "task_succeeded", "attempt_id": "a1", "fencing_token": 301},
         ]
         self.assertEqual(evaluate_trace(trace, trusted_verifier_ids={"verifier-test"}), [])
@@ -94,8 +98,11 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 402,
              "request_id": "r1", "idempotency_class": "read_only",
              "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 402,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a"},
             {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 402, "confirmed": True,
-             "supervisor_id": "supervisor-test", "evidence_ref": "supervisor-evidence://unit"},
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a",
+             "evidence_ref": "supervisor-evidence://unit"},
             {"kind": "reservation_released", "attempt_id": "a1", "fencing_token": 402, "reservation_id": "res-other"},
         ]
         self.assertEqual(evaluate_trace(trace, trusted_supervisor_ids={"supervisor-test"}), ["E_RESERVATION_ID_MISMATCH"])
@@ -106,10 +113,13 @@ class TraceConformanceTests(unittest.TestCase):
             {"kind": "action_dispatched", "attempt_id": "a1", "fencing_token": 601,
              "request_id": "r1", "idempotency_class": "non_idempotent",
              "target_unique": True, "in_scope": True, "approval_valid": True},
+            {"kind": "worker_started", "attempt_id": "a1", "fencing_token": 601,
+             "supervisor_id": "supervisor-test", "worker_identity": "worker-a"},
             {"kind": "verifier_side_effect_absent", "attempt_id": "a1", "fencing_token": 601,
              "verifier_id": "untrusted", "evidence_ref": "evidence://fake"},
             {"kind": "adapter_quiescent", "attempt_id": "a1", "fencing_token": 601,
-             "confirmed": True, "supervisor_id": "supervisor-test", "evidence_ref": "supervisor://ok"},
+             "confirmed": True, "supervisor_id": "supervisor-test", "worker_identity": "worker-a",
+             "evidence_ref": "supervisor://ok"},
             {"kind": "retry_dispatched", "attempt_id": "a1", "fencing_token": 601},
         ]
         self.assertEqual(evaluate_trace(trace, trusted_supervisor_ids={"supervisor-test"}),
