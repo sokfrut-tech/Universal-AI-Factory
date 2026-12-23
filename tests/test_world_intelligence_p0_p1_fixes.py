@@ -1352,10 +1352,14 @@ with patch("os.link", side_effect=pause_before_publish):
                         connection.close()
 
     def test_p0_b_real_pr60_migration_runner_plus_pr61_0006_integration(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
         pr60_root_value = os.environ.get("UPKB_SQL_CORE_ROOT")
-        if not pr60_root_value:
+        if pr60_root_value:
+            pr60_root = Path(pr60_root_value).resolve()
+        elif (repo_root / "UPKB" / "SQL" / "migrate.py").is_file():
+            pr60_root = repo_root
+        else:
             self.skipTest("set UPKB_SQL_CORE_ROOT to a checkout of the PR #60 SQL Core branch")
-        pr60_root = Path(pr60_root_value).resolve()
         migrate_path = pr60_root / "UPKB" / "SQL" / "migrate.py"
         source_migrations = pr60_root / "UPKB" / "SQL" / "migrations"
         self.assertTrue(migrate_path.is_file())
@@ -1369,7 +1373,6 @@ with patch("os.link", side_effect=pause_before_publish):
         spec.loader.exec_module(migration_module)
         migrate = migration_module.migrate
 
-        repo_root = Path(__file__).resolve().parents[1]
         pr61_migration = repo_root / "UPKB" / "SQL" / "migrations" / "0006_world_intelligence_tables.sql"
         self.assertTrue(pr61_migration.is_file())
 
@@ -1379,17 +1382,18 @@ with patch("os.link", side_effect=pause_before_publish):
             migrations_dir = root / "migrations"
             migrations_dir.mkdir()
 
-            pr60_files = sorted(source_migrations.glob("*.sql"))
-            self.assertEqual(
-                [p.name for p in pr60_files],
-                [
-                    "0001_initial_core.sql",
-                    "0002_legacy_record_archive.sql",
-                    "0003_project_repository_links.sql",
-                    "0004_legacy_records_append_only.sql",
-                    "0005_access_audit_log.sql",
-                ],
-            )
+            expected_core = [
+                "0001_initial_core.sql",
+                "0002_legacy_record_archive.sql",
+                "0003_project_repository_links.sql",
+                "0004_legacy_records_append_only.sql",
+                "0005_access_audit_log.sql",
+            ]
+            pr60_files = [
+                p for p in sorted(source_migrations.glob("*.sql"))
+                if p.name != pr61_migration.name
+            ]
+            self.assertEqual([p.name for p in pr60_files], expected_core)
             for source in pr60_files:
                 (migrations_dir / source.name).write_bytes(source.read_bytes())
             (migrations_dir / pr61_migration.name).write_bytes(pr61_migration.read_bytes())

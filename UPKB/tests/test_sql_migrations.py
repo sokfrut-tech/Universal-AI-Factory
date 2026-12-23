@@ -28,7 +28,17 @@ class TestUpkbSqlMigrations(unittest.TestCase):
         return connection
 
     def test_initial_migration_creates_expected_schema_and_is_idempotent(self) -> None:
-        self.assertEqual(migrate(self.db, MIGRATIONS), ["0001_initial_core", "0002_legacy_record_archive", "0003_project_repository_links", "0004_legacy_records_append_only", "0005_access_audit_log"])
+        self.assertEqual(
+            migrate(self.db, MIGRATIONS),
+            [
+                "0001_initial_core",
+                "0002_legacy_record_archive",
+                "0003_project_repository_links",
+                "0004_legacy_records_append_only",
+                "0005_access_audit_log",
+                "0006_world_intelligence_tables",
+            ],
+        )
         self.assertEqual(migrate(self.db, MIGRATIONS), [])
         with closing(self.connect()) as connection, connection:
             names = {
@@ -64,10 +74,10 @@ class TestUpkbSqlMigrations(unittest.TestCase):
                     "SELECT version FROM schema_migrations ORDER BY version"
                 )
             ]
-            self.assertEqual(len(versions), 5)
-            self.assertEqual(len(set(versions)), 5)
+            self.assertEqual(len(versions), 6)
+            self.assertEqual(len(set(versions)), 6)
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-        self.assertEqual(sum(len(items) for items in results), 5)
+        self.assertEqual(sum(len(items) for items in results), 6)
 
     def test_foreign_keys_and_append_only_task_events_are_enforced(self) -> None:
         migrate(self.db, MIGRATIONS)
