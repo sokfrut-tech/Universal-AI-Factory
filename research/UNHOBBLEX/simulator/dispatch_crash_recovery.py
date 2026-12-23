@@ -37,6 +37,11 @@ class FakeSupervisor:
         self.workers[launch_key] = worker
         return "RUNNING", dict(worker)
 
+    def terminate(self, launch_key):
+        worker = self.workers.get(launch_key)
+        if worker is not None:
+            worker["state"] = "terminated"
+
 
 class DispatchLedger:
     def __init__(self, db_path):

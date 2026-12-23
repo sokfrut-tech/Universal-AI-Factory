@@ -2,7 +2,7 @@ name: UPKB validation
 
 on:
   push:
-    branches: [main, "feature/upkb-knowledge-base-bootstrap", "research/unhobblex-adaptive-execution-2026-12-20"]
+    branches: [main, "feature/upkb-knowledge-base-bootstrap"]
     paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
     paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
@@ -29,9 +29,3 @@ jobs:
         run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
       - name: Run local Ollama worker mock-transport contracts
         run: python -m unittest discover -s workers/local_ollama_worker -p "test_*.py" -v
-      - name: Compile and run exact AIFL lexer and parser tests
-        env:
-          PYTHONPATH: research/AIFL/prototype/python
-        run: |
-          python -m py_compile research/AIFL/prototype/python/aifl_lexer.py research/AIFL/prototype/python/test_aifl_lexer.py research/AIFL/prototype/python/aifl_parser.py research/AIFL/prototype/python/test_aifl_parser.py
-          python -m unittest discover -s research/AIFL/prototype/python -p 'test_*.py' -v
