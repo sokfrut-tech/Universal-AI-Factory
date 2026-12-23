@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-12-22",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -618,6 +618,213 @@
         "ocr",
         "bilingual",
         "provenance"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "BrowserToolset synthetic conformance harness — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
+      "affected_area": [
+        "browser-toolset",
+        "computer-use",
+        "conformance-testing",
+        "read-safety",
+        "cancellation"
+      ],
+      "description": "Scope, local verification and limitations of the 20-scenario synthetic host-boundary model. Explicitly not an OpenAI SDK or real-browser certification.",
+      "created_at": "2026-12-22T17:20:00Z",
+      "updated_at": "2026-12-22T17:20:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "Pin an exact SDK version and review its driver seam before any isolated adapter-level test.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
+        "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py"
+      ],
+      "tags": [
+        "browser-toolset",
+        "synthetic-model",
+        "conformance",
+        "research-only"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-PINNED-SDK-AUDIT-3.74.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "Pinned OpenAI Python BrowserToolset source audit — v3.74.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "dbcc7fb8d646c1318b30cc8cf233f36592718d0f",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "cancellation",
+        "read-approval",
+        "browser-state",
+        "lifecycle",
+        "network-egress"
+      ],
+      "description": "Version-pinned v3.74.1 source audit reconciled with current official driver guide; static inspection only, no SDK/browser runtime execution.",
+      "created_at": "2026-12-22T18:10:00Z",
+      "updated_at": "2026-12-22T18:10:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "Review an isolated/offline local browser sandbox before any SDK install or adapter execution.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/dbcc7fb8d646c1318b30cc8cf233f36592718d0f",
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers"
+      ],
+      "tags": [
+        "browser-toolset",
+        "pinned-sdk",
+        "source-audit",
+        "research-only"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-ADAPTER-PLAN-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research_plan",
+      "title": "Pinned OpenAI BrowserToolset SDK and isolated adapter-test plan — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "71bb7f6aafc8d2acecf004833a21398e5619de2e",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "playwright",
+        "cancellation",
+        "read-approval",
+        "local-sandbox"
+      ],
+      "description": "Pins OpenAI Python SDK v3.74.1 and package-aligned Playwright v1.65.3 for a future disposable local adapter test; documents docs/browser.md 1.64.1 mismatch, source behavior, acceptance gates and no-API test route.",
+      "created_at": "2026-12-22T17:30:00Z",
+      "updated_at": "2026-12-22T17:30:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "Review the loopback-only browser sandbox contract, then decide whether to create a disposable venv with openai==3.74.1 and playwright==1.65.3; do not install into Factory.",
+      "dependencies": [
+        "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/commit/e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/tests/lib/test_browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/pyproject.toml",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "pinned-sdk",
+        "playwright",
+        "adapter-test-plan",
+        "research-only"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "BrowserToolset driver-cooperative cancellation audit — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "5d365fea94706d022c060da14c4d2044fd615f16",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "driver-cancellation",
+        "effect-reconciliation"
+      ],
+      "description": "Pinned v3.74.1 source audit: SDK forwards cancelled only to inspectable declared method signatures; opaque wrappers do not receive it. Clarifies cooperative stop and file-transfer-only outcome schema. Six future cases designed, not executed.",
+      "created_at": "2026-12-22T18:00:00Z",
+      "updated_at": "2026-12-22T18:00:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
+      "continuation_point": "When exact SDK dependencies become available, add signature-forwarding and mutating click cancellation cases to the disposable SDK adapter test.",
+      "dependencies": [
+        "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser-navigation.md",
+        "research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "cooperative-cancellation",
+        "pinned-source",
+        "research-only"
+      ]
+    },
+    {
+      "document_id": "DOC-UAF-PR63-SKYDIVE-BROWSERTOOLSET-CHECKPOINT-2026-12-22",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "checkpoint",
+      "title": "PR #63 Skydive / BrowserToolset continuation checkpoint (Markdown)",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "7e98d6916853c9684f7a86b419ff787218ecf5d4",
+      "affected_area": [
+        "skydive",
+        "browser-toolset",
+        "checkpoint",
+        "synthetic-conformance"
+      ],
+      "description": "Markdown continuation checkpoint for PR #63 Skydive/BrowserToolset host-boundary conformance work. Indexed in DOCUMENT_INDEX (type checkpoint) so CHECKPOINT_INDEX remains strictly structured JSON.",
+      "created_at": "2026-12-22T18:20:00Z",
+      "updated_at": "2026-12-22T18:20:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": null,
+      "status": "active",
+      "checkpoint_id": null,
+      "continuation_point": "Keep SDK/runtime tests separate from the synthetic host-boundary model.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md",
+        "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md"
+      ],
+      "tags": [
+        "skydive",
+        "browser-toolset",
+        "checkpoint",
+        "markdown"
       ]
     }
   ],
