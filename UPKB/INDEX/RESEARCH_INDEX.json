@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-21",
+  "updated_at": "2026-12-23",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -47,6 +47,153 @@
         "causal-inference",
         "synthetic-benchmark",
         "read-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset synthetic host-boundary conformance harness",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+      "source_date": "2026-12-22",
+      "project_scope": [
+        "browser-toolset",
+        "computer-use",
+        "read-safety",
+        "cancellation",
+        "conformance-testing",
+        "synthetic-fixtures"
+      ],
+      "summary": "Research-only in-memory model and 20 scenario tests for host-side BrowserToolset read/cancellation invariants. Local Python compile and 21 unittest tests passed; this does not execute the OpenAI SDK or a real browser.",
+      "license": null,
+      "provenance": "Project-specific model derived from the PR #63 adapter contract, SDK compatibility/read-state/cancellation source audits, and the 20-case machine-readable design corpus.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "research/SKYDIVE/prototype/python/browser_toolset_conformance.py",
+        "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
+        "research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json",
+        "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "synthetic-model",
+        "conformance",
+        "cancellation",
+        "read-state",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Pinned OpenAI Python BrowserToolset source and driver-guide audit v3.74.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md",
+      "source_date": "2026-12-22",
+      "project_scope": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "cancellation",
+        "read-approval",
+        "browser-state",
+        "lifecycle",
+        "network-egress"
+      ],
+      "summary": "Read-only audit pinned to official OpenAI Python v3.74.1 tag commit e50441c3... plus current official driver guide. Confirms caller-owned browser, state=None before read consent, tab state on ordinary outputs, post-handler cancellation ambiguity, draining without quiescence, and host-owned egress/read budgets. Upstream regression test source inspected, not executed.",
+      "license": "Apache-2.0",
+      "provenance": "Official openai/openai-python v3.74.1 release, exact tag/source blob SHAs, and current OpenAI API driver guide.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/commit/e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/tests/lib/test_browser.py",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "openai-python",
+        "pinned-source",
+        "cancellation",
+        "read-approval",
+        "network-egress",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-ADAPTER-PLAN-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Pinned BrowserToolset SDK adapter-level test plan v0.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md",
+      "source_date": "2026-12-22",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "openai-python-sdk",
+        "playwright",
+        "adapter-testing",
+        "local-browser-sandbox",
+        "cancellation-reconciliation"
+      ],
+      "summary": "Selects exact openai-python v3.74.1 tag commit and proposes a no-API local Playwright adapter test. Identifies package metadata pin playwright==1.65.3 while docs/browser.md quickstart says 1.64.1; chooses package extra as reproducible test target. No SDK installation or browser execution.",
+      "license": null,
+      "provenance": "Static inspection of official openai/openai-python v3.74.1 tag, package metadata, pinned source and upstream tests, plus official Browser and desktop drivers guide.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/commit/e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/tests/lib/test_browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/pyproject.toml",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "pinned-sdk",
+        "playwright",
+        "adapter-test-plan",
+        "local-only",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset driver-cooperative cancellation audit v0.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md",
+      "source_date": "2026-12-22",
+      "project_scope": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "driver-cancellation",
+        "cooperative-stop",
+        "effect-reconciliation"
+      ],
+      "summary": "Pinned v3.74.1 source audit of cancellation-predicate forwarding through inspect.signature, opaque-wrapper fallback, cooperative-only semantics, and file-transfer-only BrowserFileOutcome scope. Six future conformance cases designed, not executed.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Static inspection of openai/openai-python v3.74.1 exact source blobs and pinned docs; no SDK import or runtime test.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/docs/browser-navigation.md",
+        "research/SKYDIVE/BROWSERTOOLSET_DRIVER_COOPERATIVE_CANCELLATION_AUDIT_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "cooperative-cancellation",
+        "pinned-source",
+        "opaque-wrapper",
+        "research-only"
       ]
     },
     {
