@@ -53,12 +53,18 @@ def extract_chunked_payload(
     seen_markers = 0
     for text in sources:
         for line in text.splitlines():
-            if marker not in line:
+            marker_offset = line.find(marker)
+            if marker_offset < 0:
+                continue
+            suffix = line[marker_offset:].strip()
+            # Summary/status lines share the marker prefix but are not payload
+            # records. Only parse an exact marker token followed by the field
+            # delimiter; malformed records using that exact token still fail closed.
+            if not suffix.startswith(marker + "|"):
                 continue
             seen_markers += 1
             if seen_markers > MAX_MARKER_CHUNKS:
                 raise JobLogTransportError("job logs contain too many payload marker chunks")
-            suffix = line[line.find(marker):].strip()
             fields = suffix.split("|")
             if len(fields) != 6 or fields[0] != marker:
                 raise JobLogTransportError("job logs contain a malformed payload marker")
