@@ -62,6 +62,8 @@ class PipelineConfig:
     task_id: str | None = None
     allowed_projects: frozenset[str] | None = None
     fail_adapters: frozenset[str] = frozenset()
+    sql_reader_enabled: bool = False
+    sql_database_path: Path | None = None
     evidence_mode: str = "v1"
     observer_run_id: int | None = None
     github_actions_api: Any | None = None
@@ -226,7 +228,12 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
     )
 
     # Stages 1 & 2: Query & Federated Search
-    engine = FederatedQueryEngine(upkb_root)
+    if config.sql_reader_enabled and config.sql_database_path is None:
+        raise ValueError("sql_database_path is required when sql_reader_enabled is true")
+    engine = FederatedQueryEngine(
+        upkb_root,
+        sql_database_path=config.sql_database_path if config.sql_reader_enabled else None,
+    )
     search_resp = engine.search(
         QueryRequest(
             query=query,
