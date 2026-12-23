@@ -331,6 +331,9 @@ def collect_run_evidence(
             raise EvidenceCollectionError("workflow jobs contain an invalid or duplicate ID")
         if not isinstance(name, str) or not name:
             raise EvidenceCollectionError("workflow job has no name")
+        job_sha = job.get("head_sha")
+        if job_sha is not None and (not _is_sha(job_sha) or job_sha.lower() != checked_out_sha.lower()):
+            raise EvidenceCollectionError(f"workflow job {name!r} head_sha does not match run head SHA")
         ids.add(jid)
         by_name.setdefault(name, []).append(job)
         steps = job.get("steps", [])

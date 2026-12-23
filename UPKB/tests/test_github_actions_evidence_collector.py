@@ -144,6 +144,46 @@ class CollectorRedirectSecurityTests(unittest.TestCase):
                 source, None, 302, "Found", {}, "https://evil.example/logs"
             )
 
+    def test_cross_host_artifact_redirect_strips_credentials(self):
+        source = urllib.request.Request(
+            "https://api.github.com/repos/example/repo/actions/artifacts/77/zip",
+            headers={
+                "Authorization": "Bearer SECRET_GITHUB_TOKEN",
+                "Cookie": "session=secret",
+                "Proxy-Authorization": "Basic secret",
+            },
+            method="GET",
+        )
+        for target in (
+            "https://pipelinesghubeus1.actions.githubusercontent.com/artifact.zip",
+            "https://objects.githubusercontent.com/artifact.zip",
+        ):
+            redirected = _SafeGitHubRedirectHandler().redirect_request(
+                source, None, 302, "Found", {}, target
+            )
+            headers = {key.lower(): value for key, value in redirected.header_items()}
+            self.assertNotIn("authorization", headers)
+            self.assertNotIn("cookie", headers)
+            self.assertNotIn("proxy-authorization", headers)
+            self.assertEqual(headers.get("user-agent"), USER_AGENT)
+        with self.assertRaises(urllib.error.URLError):
+            _SafeGitHubRedirectHandler().redirect_request(
+                source, None, 302, "Found", {}, "https://objects.example-cdn.test/archive.zip"
+            )
+
+    def test_same_host_redirect_fails_closed_without_forwarding_credentials(self):
+        source = urllib.request.Request(
+            "https://api.github.com/repos/example/repo/actions/artifacts/77/zip",
+            headers={"Authorization": "Bearer SECRET_GITHUB_TOKEN"},
+            method="GET",
+        )
+        redirected = _SafeGitHubRedirectHandler().redirect_request(
+            source, None, 302, "Found", {}, "https://api.github.com/repos/example/repo/archive"
+        )
+        headers = {key.lower(): value for key, value in redirected.header_items()}
+        self.assertNotIn("authorization", headers)
+        self.assertEqual(headers.get("user-agent"), USER_AGENT)
+
 
 class CollectorTests(unittest.TestCase):
     def setUp(self):
@@ -268,6 +308,25 @@ class CollectorTests(unittest.TestCase):
         self.api.downloads[779] = payload
         with self.assertRaises(EvidenceCollectionError):
             self.collect(download_artifact_names=["evidence"])
+
+    def test_rejects_job_head_sha_mismatch(self):
+        self.api.jobs[0]["head_sha"] = "f" * 40
+        with self.assertRaisesRegex(EvidenceCollectionError, "head_sha"):
+            self.collect()
+
+    def test_rejects_duplicate_required_job_names(self):
+        dup = dict(self.api.jobs[0], id=9999)
+        self.api.jobs.append(dup)
+        with self.assertRaisesRegex(EvidenceCollectionError, "ambiguous"):
+            self.collect()
+
+    def test_rejects_artifact_from_another_workflow_run(self):
+        self.api.artifacts = [{
+            "id": 780, "name": "evidence", "expired": False,
+            "workflow_run": {"id": 999},
+        }]
+        with self.assertRaisesRegex(EvidenceCollectionError, "different workflow run"):
+            self.collect()
 
 
 if __name__ == "__main__":
