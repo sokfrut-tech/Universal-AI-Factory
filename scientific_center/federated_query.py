@@ -144,8 +144,9 @@ def _record_title_and_text(raw: dict[str, Any], record_id: str, kind: str) -> tu
 class FederatedQueryEngine:
     """Deterministic multi-backend read-only query engine over local UPKB indexes."""
 
-    def __init__(self, upkb_root: str | Path) -> None:
+    def __init__(self, upkb_root: str | Path, sql_database_path: str | Path | None = None) -> None:
         self._root = Path(upkb_root).resolve()
+        self._sql_database_path = Path(sql_database_path).resolve() if sql_database_path is not None else None
         self._provenance: dict[str, str] = {}
         self._corpus: tuple[_CorpusRecord, ...] = self._load_corpus()
 
@@ -386,6 +387,78 @@ class FederatedQueryEngine:
                     matched_adapters=tuple(matched_by[key]),
                     rrf_score=round(fused_scores[key], 8),
                     snippet=snippet,
+                )
+            )
+
+        # Optional SQL source: enabled only by explicit constructor configuration.
+        # The existing JSON adapters remain the default and are never replaced.
+        if self._sql_database_path is not None:
+            adapter = "upkb_sql"
+            try:
+                from UPKB.SQL.query import ProjectKnowledgeReader
+
+                reader = ProjectKnowledgeReader(
+                    self._sql_database_path,
+                    allowed_projects=set(request.allowed_projects),
+                )
+                sql_hits: list[tuple[str, dict[str, Any]]] = []
+                for project_id in sorted(request.allowed_projects):
+                    for item in reader.search_project(project_id, request.query, limit=request.top_k):
+                        sql_hits.append((project_id, item))
+                adapters_used.append(adapter)
+                for rank, (project_id, item) in enumerate(sql_hits, start=1):
+                    record_id = str(item.get("record_id") or "")
+                    if not record_id:
+                        continue
+                    kind = str(item.get("kind") or "sql_record")
+                    base_key = f"{kind}:{record_id}"
+                    if base_key in scoped_by_key and scoped_by_key[base_key].project_id == project_id:
+                        key = base_key
+                    else:
+                        key = f"{project_id}:{kind}:{record_id}"
+                    snapshot = json.dumps(item, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+                    digest = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+                    sql_record = _CorpusRecord(
+                        record_id=record_id,
+                        record_kind=kind,
+                        project_id=project_id,
+                        title=str(item.get("title") or record_id),
+                        text=str(item.get("snippet") or "")[:220],
+                        source_path=f"sqlite-readonly:{self._sql_database_path.name}",
+                        source_sha256=digest,
+                        verification_status=None,
+                        updated_at=None,
+                        links=(project_id,),
+                    )
+                    scoped_by_key.setdefault(key, sql_record)
+                    fused_scores[key] = fused_scores.get(key, 0.0) + 1.0 / (_RRF_K + rank)
+                    matched_by.setdefault(key, []).append(adapter)
+            except Exception as exc:
+                degraded_adapters.append((adapter, type(exc).__name__))
+
+        ranked_keys = sorted(
+            fused_scores,
+            key=lambda k: (-fused_scores[k], scoped_by_key[k].record_id, k),
+        )[: request.top_k]
+
+        hits: list[QueryHit] = []
+        for key in ranked_keys:
+            rec = scoped_by_key[key]
+            if rec.project_id not in request.allowed_projects:
+                continue
+            hits.append(
+                QueryHit(
+                    record_id=rec.record_id,
+                    record_kind=rec.record_kind,
+                    project_id=rec.project_id,
+                    title=rec.title,
+                    source_path=rec.source_path,
+                    source_sha256=rec.source_sha256,
+                    verification_status=rec.verification_status,
+                    updated_at=rec.updated_at,
+                    matched_adapters=tuple(matched_by[key]),
+                    rrf_score=round(fused_scores[key], 8),
+                    snippet=rec.text[:220].strip(),
                 )
             )
 

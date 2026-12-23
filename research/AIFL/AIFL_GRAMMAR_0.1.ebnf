@@ -1,0 +1,96 @@
+# AIFL Surface Grammar 0.1 (provisional EBNF)
+
+**Status:** grammar proposal for the restricted core; not a parser contract until accepted tests exist.
+**Encoding:** UTF-8. Input size and nesting limits are enforced before parsing.
+**Whitespace/comments:** ASCII whitespace; line comments begin with // and end at LF.
+
+## Grammar
+
+    program        = "aifl" version identifier "{" { declaration } "}" ;
+    version        = unsigned_integer "." unsigned_integer ;
+    declaration    = input_decl | let_decl | fn_decl | task_decl ;
+    input_decl     = "input" identifier ":" type bound? ";" ;
+    let_decl       = "let" identifier ":" type "=" expression ";" ;
+    fn_decl        = "fn" identifier "(" [ parameters ] ")" "->" type effect_row block ;
+    parameters     = parameter { "," parameter } ;
+    parameter      = identifier ":" type ;
+    effect_row     = "!" "{" [ effect { "," effect } ] "}" ;
+    effect         = "Pure" | effect_name "<" type_name ">" ;
+    task_decl      = "task" identifier "(" [ arguments ] ")" "->" type
+                     "using" capability
+                     "depends" "[" [ identifier { "," identifier } ] "]"
+                     "budget" budget_block
+                     "effects" effect_row
+                     "retry" retry_block
+                     "cancel" cancel_block
+                     evidence_clause? ";" ;
+    capability     = string_literal ;
+    evidence_clause= "requires" "evidence" "(" string_literal ")" ;
+    budget_block   = "{" budget_item { "," budget_item } "}" ;
+    budget_item    = ("cpu_ms" | "wall_ms" | "memory_bytes" | "input_bytes"
+                     | "output_bytes" | "fuel") ":" unsigned_integer ;
+    retry_block    = "{" "max_attempts" ":" unsigned_integer "," "backoff_ms" ":" unsigned_integer "}" ;
+    cancel_block   = "{" "mode" ":" cancel_mode "," "grace_ms" ":" unsigned_integer "}" ;
+    cancel_mode    = "cooperative" | "terminate_after_grace" | "manual_only" ;
+    block          = "{" { local_let_decl } expression ";" "}" ;
+    local_let_decl = "let" identifier ":" type "=" expression ";" ;
+    expression     = literal | identifier | record | list | call | field_access
+                   | match_expr | let_expr | "(" expression ")" ;
+    let_expr       = "let" identifier ":" type "=" expression "in" expression ;
+    call           = identifier "(" [ arguments ] ")" ;
+    arguments      = expression { "," expression } ;
+    field_access   = expression "." identifier ;
+    record         = "{" [ field { "," field } ] "}" ;
+    field          = identifier ":" expression ;
+    list           = "[" [ expression { "," expression } ] "]" ;
+    match_expr     = "match" expression "{" match_arm { "," match_arm } "}" ;
+    match_arm      = pattern "=>" expression ;
+    pattern        = identifier | "_" | literal | identifier "(" [ identifiers ] ")" ;
+    type           = type_name | generic_type | record_type ;
+    generic_type   = type_name "<" type { "," type } ">" ;
+    record_type    = "{" [ type_field { "," type_field } ] "}" ;
+    type_field     = identifier ":" type ;
+    bound          = "bounded" unsigned_integer ;
+    literal        = integer_literal | boolean | string_literal | "none" ;
+    integer_literal= [ "-" ] unsigned_integer ;
+    # Retry, cancellation and budget counters are unsigned_integer.
+    unsigned_integer = "0" | nonzero_digit { digit } ;
+    nonzero_digit  = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+    boolean        = "true" | "false" ;
+    identifier     = (letter | "_") { letter | digit | "_" } ;
+    type_name      = identifier ;
+    identifiers    = identifier { "," identifier } ;
+    effect_name    = "Read" | "Write" | "Network" | "Process"
+                   | "Model" | "Clock" | "Random" | "Evidence" ;
+    string_literal = '"' { string_char | escape_sequence } '"' ;
+    escape_sequence= "\\\"" | "\\\\" | "\\n" | "\\r" | "\\t"
+                   | "\\u" hex_digit hex_digit hex_digit hex_digit ;
+    string_char    = any Unicode scalar except quote, backslash and control chars ;
+    digit          = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+    letter         = "A"…"Z" | "a"…"z" ;
+    hex_digit      = digit | "A"…"F" | "a"…"f" ;
+
+## Precedence and lexical constraints
+
+The 0.1 grammar intentionally omits infix arithmetic, implicit conversions, lambdas, interpolation, macros, imports, recursion and general loops. Arithmetic is expressed through typed pure functions with checked semantics. This avoids an underspecified operator precedence table in the first parser.
+
+Identifiers are case-sensitive ASCII in 0.1. String literals use JSON string escaping. Integer tokens are decimal and have no leading plus. Expression literals may have one leading minus; this is a signed literal, not a general unary operator. Resource budgets and bounds use unsigned_integer only. Leading zeros are rejected except for the literal zero, and negative zero is rejected. Signed expression values must fit the declared I32/I64 type; parsing must correctly accept the minimum signed value without overflowing an intermediate host integer. The lexer emits '-' as a SYMBOL and the parser combines it only with an immediately following integer token.
+
+Comments are lexical trivia and cannot appear inside string literals. Duplicate declarations and duplicate record fields are semantic errors.
+
+## Semantic constraints not expressible in EBNF
+
+- Every task must declare finite budgets and a trusted capability name.
+- Task IDs and dependencies must resolve uniquely; graph must be acyclic.
+- The task effect row must be compatible with the host profile and operation descriptor.
+- A task may reference only declared plan inputs and typed outputs of transitive predecessors. The first FEX 0.1 lowerer rejects task-output bindings because the target format has no typed binding representation.
+- All List<T> values have explicit maximum element counts. A bound on String or Bytes is measured in UTF-8 bytes and must be stated in a capability/input contract; it is not inferred from character count.
+- Match expressions must be exhaustive over a closed type constructor set. In the first slice, only compiler-known Option<T> (none, Some(T)) and Result<T,E> (Ok(T), Err(E)) constructors are supported; user-defined variants are deferred.
+- A Pure function cannot call an effectful function.
+- A task declaration cannot be hidden inside a pure expression.
+- Unknown syntax, fields and language versions fail closed.
+- The compiler emits FEX only after all syntax, name, type, effect, bound and graph checks pass.
+
+## Grammar status
+
+This is a deliberately small candidate grammar. It has not been parsed by a generated parser, fuzzed, or accepted as stable. This revision aligns the candidate block shape, signed-literal syntax and cancellation vocabulary with the compiler-slice profile; it does not freeze unresolved AST/diagnostic and FEX-lowering interfaces. The next step is a parser-independent positive/negative fixture set and an AST contract before selecting a parser generator or hand-written parser.
