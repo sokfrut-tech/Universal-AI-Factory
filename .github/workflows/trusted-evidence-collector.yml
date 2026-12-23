@@ -1,0 +1,143 @@
+name: Trusted GitHub Actions Evidence Collector
+
+on:
+  workflow_run:
+    workflows:
+      - "UPKB validation"
+      - "Factory Core & Scientific Center Tests"
+    types: [completed]
+
+# This workflow runs from the default branch after an upstream workflow ends.
+# It must never check out or execute code from the source PR.
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.event.repository.full_name
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the trusted default branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Collect and cross-check source run metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_WORKFLOW_NAME" in
+            "UPKB validation")
+              REQUIRED_JOB="validate"
+              ;;
+            "Factory Core & Scientific Center Tests")
+              REQUIRED_JOB="core-tests"
+              ;;
+            *) echo "Unsupported source workflow" >&2; exit 2 ;;
+          esac
+          python UPKB/tools/collect_github_actions_evidence.py \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --repository "$GITHUB_REPOSITORY" \
+            --require-job "$REQUIRED_JOB" \
+            --output "$RUNNER_TEMP/verifier-run-evidence.json"
+          python UPKB/tools/emit_json_logs.py \
+            --kind collect \
+            --file "$RUNNER_TEMP/verifier-run-evidence.json"
+
+
+  verify:
+    needs: collect
+    if: needs.collect.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the trusted default branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install verifier dependency
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
+      - name: Independently re-fetch and verify evidence
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_WORKFLOW_NAME" in
+            "UPKB validation") REQUIRED_JOB="validate" ;;
+            "Factory Core & Scientific Center Tests") REQUIRED_JOB="core-tests" ;;
+            *) echo "Unsupported source workflow" >&2; exit 2 ;;
+          esac
+          python UPKB/tools/verify_github_actions_evidence.py \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --repository "$GITHUB_REPOSITORY" \
+            --observer-run-id "$GITHUB_RUN_ID" \
+            --required-source-job "$REQUIRED_JOB" \
+            --output "$RUNNER_TEMP/independent-verification-result.json"
+          python UPKB/tools/emit_json_logs.py \
+            --kind verify \
+            --file "$RUNNER_TEMP/independent-verification-result.json"
+
+
+  context:
+    needs: verify
+    if: needs.verify.result == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the trusted default branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install context-builder dependency
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
+      - name: Rebuild trusted Task Evidence v2 context from live API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_WORKFLOW_NAME" in
+            "UPKB validation") REQUIRED_JOB="validate" ;;
+            "Factory Core & Scientific Center Tests") REQUIRED_JOB="core-tests" ;;
+            *) echo "Unsupported source workflow" >&2; exit 2 ;;
+          esac
+          python UPKB/tools/build_task_evidence_v2_context.py \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --repository "$GITHUB_REPOSITORY" \
+            --observer-run-id "$GITHUB_RUN_ID" \
+            --required-source-job "$REQUIRED_JOB" \
+            --output "$RUNNER_TEMP/task-evidence-v2-trusted-context.json"
+          python UPKB/tools/emit_json_logs.py \
+            --kind context \
+            --file "$RUNNER_TEMP/task-evidence-v2-trusted-context.json"

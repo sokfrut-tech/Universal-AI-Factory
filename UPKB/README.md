@@ -84,3 +84,76 @@ MASTER_INDEX references are additionally constrained to existing files inside UP
 Validator cross-reference maps now exclude Research, Experiment and Environment records with any record-level error, including duplicate identity and unknown project_id, not just JSON Schema failures. Regression coverage added for invalid Research foreign-key exclusion. This source-level change remains unverified until local tests are run.
 
 MASTER_INDEX references reject absolute paths, parent traversal and backslashes, and must resolve to existing files under UPKB/INDEX. A regression test covers parent traversal. This has not been runtime-tested.
+
+
+## Verifier Run Manifest v1 — declared evidence contract
+
+Added `SCHEMA/verifier_run_manifest.schema.json` and the offline semantic validator `tools/validate_verifier_run_manifest.py`. The v1 manifest binds task/project/repository, base and tested commits, source-tree digest, expected artifact digests, required checks, timestamps, evidence URI metadata, and declared executor/verifier/runner identities. The coordinator must supply all expected identities, revision values, artifact digests, check IDs and evidence-host allowlists independently of the manifest.
+
+**Trust limitation:** v1 is deliberately `DECLARED_ONLY`. Runner attestation is fixed to `UNAUTHENTICATED`; isolation booleans and artifact/evidence digests are self-reported declarations. Different principal/trust-domain strings do not authenticate separate processes or trust domains. The validator does not fetch evidence, recompute remote digests, persist replay state, or upgrade a run to authenticated independence. Replay detection is only possible when the coordinator supplies trusted previously-seen run IDs/nonces. A future trusted collector and CI-isolated verifier adapter are required before authenticated status can be claimed.
+
+Positive/negative tests cover context and digest mismatch, missing/duplicate checks, principal and trust-domain collisions, self-asserted authentication, noncanonical/untrusted URIs, replay inputs, chronology and schema failure. CI discovers the tests through `python -m unittest discover -s UPKB/tests -p "test_*.py" -v`.
+
+
+## GitHub Actions Evidence Collector v1 — 2026-12-16
+
+Read-only collector UPKB/tools/collect_github_actions_evidence.py and schema SCHEMA/github_actions_evidence.schema.json cross-check the workflow_run event against fresh GitHub Actions API responses: repository, run ID, event, branch, checkout SHA, PR source/base SHAs, source jobs and required job conclusion. Checkout SHA stays separate from PR source SHA because GitHub may test a synthetic merge commit.
+
+The collector runs only from the repository default branch, has actions:read / contents:read permissions, skips fork-origin runs and never checks out or executes source PR code. Its bounded JSON receipt is emitted into the collect job's plain-text log via UPKB/tools/emit_json_logs.py; no Actions artifact is uploaded.
+
+## Independent read-only verifier job v1 — 2026-12-16
+
+The separate verify job independently re-fetches source/observer run and job metadata. It compares all source job IDs/names/status/conclusion/runner IDs with the collector receipt and requires distinct GitHub-reported runner IDs for the required source job, collector and verifier.
+
+Source CI produces minimal JUnit XML for the Factory Core/Scientific Center, Event Intelligence E0 and UPKB suites. Python unittest reports omit assertion values, traceback text, captured output and environment variables. UPKB/tools/emit_junit_logs.py emits approved report files as gzip/Base64 UAI_JUNIT_LOG_V1 chunks in the source job's ordinary plain-text log.
+
+GitHub's Actions endpoint GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs returns a redirect to a plain-text log file; GitHub says the redirect URL expires after one minute. The verifier follows the HTTPS redirect, bounds the downloaded bytes, requires valid UTF-8 and reconstructs the exact marker chunks in memory. It verifies SHA-256 and exact raw sizes, then validates JUnit counters, unique testcase identities and zero failure/error/skip counts.
+
+Verification class PLATFORM_METADATA_RUNNER_SEPARATION_AND_JUNIT_RECHECK means JUnit summaries were re-read and structurally validated. It does not prove that test code is correct, complete or resistant to deliberate manipulation. Runner IDs remain platform-reported, not cryptographically attested.
+
+## Task Verification Evidence v2 — independent verifier binding
+
+SCHEMA/task_verification_evidence_v2.schema.json and tools/validate_task_evidence_v2.py validate the opt-in Task Evidence v2 contract. The nested independent-verification result contains the SHA-256 of the required source job's plain-text logs, source job ID/runner ID, individual JUnit report hashes and summary counts. The interpretation remains JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED.
+
+The validator requires a trusted coordinator context supplied separately from the task payload. The context binds source/observer run IDs, source/collector/verifier job IDs, three distinct runner IDs, PR source/checkout/base SHAs, required source job and a canonical verifier job-log URI. The context is rebuilt from fresh API/job-log data before use; it is never trusted merely because it was included in a task payload.
+
+## Task Evidence v2 — trusted-context builder
+
+UPKB/tools/build_task_evidence_v2_context.py reads collector and verifier JSON receipts from the collect and verify jobs' plain-text logs. It validates each bounded marker payload, re-fetches the source and observer jobs, reruns the independent verifier against live GitHub API values and source JUnit logs, then compares the stored verifier JSON against the newly computed result.
+
+The resulting context records source/observer run IDs, source/collector/verifier job IDs and runner IDs, source/checkout/base SHAs, required source job, verifier job-log URI and report SHA-256. The context job emits its JSON receipt into its own plain-text log using UAI_JSON_LOG_V1. No source, observer or context Actions artifacts are required.
+
+The context stage runs only for pull-request source runs, where a source/base/checkout SHA binding is available. Push events remain observable by collector/verifier, but no base SHA is guessed. GitHub also requires the `workflow_run` workflow file itself to exist on the default branch before the event can trigger it; see [GitHub's workflow_run event requirements](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run). The live observer can only be exercised after this trusted workflow is available on `main`; it is not activated from a Draft PR branch.
+
+## Task Ledger opt-in Task Evidence v2 gate
+
+factory_runner/task_ledger.py exports VerificationContextV2 and accepts optional verification_context_v2 / require_v2_evidence arguments. For task.verification_passed with contract_version=2, Ledger requires a valid v2 payload and a separate trusted context; it checks the payload before and under lock. For task.completed, the previous v2 verification is rechecked with the same context under lock. Incomplete v2 claims fail closed.
+
+The Ledger itself does not query GitHub or read job logs. It receives the independently rebuilt context from the coordinator. V1 and legacy modes remain unchanged; old JSONL records are not migrated or rewritten. V2 is opt-in and is not enabled globally.
+
+## Task Evidence v2 — trusted context consumer
+
+factory_runner/task_evidence_v2_coordinator.py now retrieves the context JSON from the completed context job's plain-text log instead of looking for a task-evidence-v2-context artifact. It validates marker kind, chunk ordering, SHA-256 and size; checks the observer job identity/status; validates the context schema; and independently rebuilds the context again from the embedded source event and fresh GitHub API/job-log data.
+
+TrustedTaskEvidenceV2 records context_job_id, context_job_logs_sha256 and context_payload_sha256. The consumer checks repository/base/tested checkout commit bindings before passing VerificationContextV2 to the existing ledger CAS gate. The supplied context receipt is not treated as a source of truth; it must match the freshly reconstructed context.
+
+The adapter remains opt-in. It writes to the local Task Ledger only when explicitly called by its coordinator; it is not connected to the production dispatcher, does not launch a provider and does not change legacy/v1 ledger behaviour.
+
+## Trusted Evidence Observer Workflow — static security contract
+
+UPKB/tools/validate_trusted_evidence_workflow.py checks the trusted observer's reviewed invariants: exact two-workflow allowlist, completed workflow_run trigger, read-only permissions, three separate Ubuntu jobs, bounded timeouts, default-branch checkout with persisted credentials disabled, strict dependencies, source-job mapping and JSON-log receipt emission by all observer jobs.
+
+The only third-party actions still used in this observer are actions/checkout and actions/setup-python, each pinned to the reviewed immutable commit SHA. The validator rejects unpinned or unreviewed actions and also forbids actions/upload-artifact / actions/download-artifact in this workflow.
+
+## Storage-independent semantic test evidence — 2026-12-16
+
+The entire source → collector → verifier → context chain now uses GitHub Actions job logs:
+1. Source CI emits JUnit summaries as UAI_JUNIT_LOG_V1 markers.
+2. Collect emits its bounded source run/job JSON receipt as UAI_JSON_LOG_V1.
+3. Verify reads the collect log, independently re-fetches source/API metadata and JUnit logs, then emits its verifier receipt into its own log.
+4. Context reads collect and verify logs, reruns the checks against live API data and emits Task Evidence v2 context into its own log.
+5. The opt-in Task Ledger v2 coordinator reads the context job's plain-text log and rebuilds the context once more before accepting it.
+
+UPKB/tools/job_log_transport.py reads the plain-text log bytes returned by GitHub. It enforces a 16 MiB response limit and strict UTF-8 decoding. The marker parser checks exact key/name, contiguous chunks, metadata agreement, Base64/gzip validity, raw byte length and SHA-256. JSON receipts are limited to 2 MiB; source JUnit XML files are limited to 1 MiB. No Actions artifact upload/download is used in this evidence chain, so it no longer consumes Actions artifact storage quota. GitHub job logs remain subject to GitHub's own retention/access policy.
+
+**Trust limitation:** hashes protect the integrity of payload bytes between emit and re-read. They do not authenticate the emitting runner or prove the adequacy/truth of PR-controlled test code. Runner IDs remain platform-reported.

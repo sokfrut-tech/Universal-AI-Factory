@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory:task-evidence-v2-trusted-context:1",
+  "title": "Task Evidence v2 Trusted Context Receipt v1",
+  "description": "Receipt emitted by the read-only GitHub coordinator context job. Collector and verifier evidence is embedded in bounded job-log payloads; the consumer must rebuild it from fresh API data before use.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "collection_status",
+    "collector_job_log",
+    "collector_report_sha256",
+    "contract",
+    "contract_version",
+    "event_payload_sha256",
+    "independent_verification",
+    "observer_run_id",
+    "repository",
+    "source_event_payload",
+    "source_run_id",
+    "trust_limitations",
+    "trusted_context",
+    "verified_at",
+    "verifier_job_log"
+  ],
+  "properties": {
+    "contract": {
+      "const": "factory.task-evidence-v2-trusted-context"
+    },
+    "contract_version": {
+      "const": 1
+    },
+    "collection_status": {
+      "const": "TRUSTED_CONTEXT_BUILT"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    },
+    "source_run_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "observer_run_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "verified_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source_event_payload": {
+      "type": "object"
+    },
+    "trusted_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_run_id",
+        "observer_run_id",
+        "source_job_id",
+        "collector_job_id",
+        "verifier_job_id",
+        "source_commit_sha",
+        "checked_out_commit_sha",
+        "base_commit_sha",
+        "required_source_job",
+        "source_runner_id",
+        "collector_runner_id",
+        "verifier_runner_id",
+        "report_sha256",
+        "report_uri"
+      ],
+      "properties": {
+        "source_run_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observer_run_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "collector_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verifier_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{40}$"
+        },
+        "checked_out_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{40}$"
+        },
+        "base_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{40}$"
+        },
+        "required_source_job": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "collector_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verifier_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "report_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "report_uri": {
+          "type": "string",
+          "format": "uri"
+        }
+      }
+    },
+    "independent_verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "evidence"
+      ],
+      "properties": {
+        "result": {
+          "type": "object"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "uri",
+            "sha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "job_log"
+            },
+            "uri": {
+              "type": "string",
+              "format": "uri"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "collector_report_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "event_payload_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "trust_limitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runner_identity",
+        "process_separation",
+        "test_semantics",
+        "api_source",
+        "artifact_content_truth"
+      ],
+      "properties": {
+        "runner_identity": {
+          "const": "GITHUB_PLATFORM_REPORTED; NOT_CRYPTOGRAPHICALLY_ATTESTED"
+        },
+        "process_separation": {
+          "const": "DISTINCT_RUNNER_IDS_REPORTED_BY_GITHUB"
+        },
+        "test_semantics": {
+          "const": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE"
+        },
+        "api_source": {
+          "const": "GITHUB_ACTIONS_REST_API_OVER_HTTPS"
+        },
+        "artifact_content_truth": {
+          "const": "NOT_PROVEN_BY_SHA256"
+        }
+      }
+    },
+    "collector_job_log": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "job_name",
+        "job_logs_sha256",
+        "payload_sha256",
+        "payload_size_bytes",
+        "transport"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "job_name": {
+          "type": "string",
+          "enum": [
+            "collect",
+            "verify"
+          ]
+        },
+        "job_logs_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "payload_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "payload_size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transport": {
+          "const": "GITHUB_ACTIONS_JOB_LOGS_API"
+        }
+      }
+    },
+    "verifier_job_log": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "job_name",
+        "job_logs_sha256",
+        "payload_sha256",
+        "payload_size_bytes",
+        "transport"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "job_name": {
+          "type": "string",
+          "enum": [
+            "collect",
+            "verify"
+          ]
+        },
+        "job_logs_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "payload_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "payload_size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transport": {
+          "const": "GITHUB_ACTIONS_JOB_LOGS_API"
+        }
+      }
+    }
+  },
+  "$defs": {}
+}

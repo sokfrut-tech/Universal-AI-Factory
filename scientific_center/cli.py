@@ -1,4 +1,4 @@
-"""Command-line entry point for the offline Scientific Center MVP."""
+"""Command-line entry point for the offline v1 and opt-in GitHub-backed v2 Scientific Center MVP."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, required=True, help="Output directory")
     parser.add_argument("--scenario", default="delayed_direct_effect", help="E0 synthetic scenario")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
+    parser.add_argument(
+        "--base-commit",
+        help="Explicit 40-character base SHA (required for v2)",
+    )
+    parser.add_argument(
+        "--tested-commit",
+        help="Explicit 40-character tested checkout SHA (required for v2)",
+    )
+    parser.add_argument(
+        "--evidence-mode",
+        choices=("v1", "v2"),
+        default="v1",
+        help="v1 is offline by default; v2 requires a completed trusted GitHub observer run",
+    )
+    parser.add_argument(
+        "--observer-run-id",
+        type=int,
+        help="Completed trusted-evidence-collector workflow run ID (required for v2)",
+    )
     args = parser.parse_args(argv)
 
     result = run_scientific_center_mvp(
@@ -31,6 +50,10 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             scenario_name=args.scenario,
             seed=args.seed,
+            base_commit=args.base_commit,
+            tested_commit=args.tested_commit,
+            evidence_mode=args.evidence_mode,
+            observer_run_id=args.observer_run_id,
         )
     )
     print(
@@ -40,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
                 "project_id": result.project_id,
                 "status": result.status,
                 "verification_audit": result.verification_audit,
+                "evidence_contract": result.evidence_contract,
                 "ledger_head_hash": result.ledger_head_hash,
                 "hits_count": result.hits_count,
                 "degraded": result.degraded,

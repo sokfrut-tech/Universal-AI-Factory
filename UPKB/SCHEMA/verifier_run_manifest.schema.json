@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory:verifier-run-manifest:1",
+  "title": "Factory Verifier Run Manifest v1",
+  "description": "This v1 contract intentionally cannot assert AUTHENTICATED or INDEPENDENT. Schema and semantic validation prove only structural/context consistency.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "run_id",
+    "nonce",
+    "task_id",
+    "project_id",
+    "repository",
+    "base_commit",
+    "tested_commit",
+    "source_tree_sha256",
+    "profile_id",
+    "executor",
+    "verifier",
+    "runner",
+    "checks",
+    "artifacts",
+    "generated_at",
+    "verification_class"
+  ],
+  "properties": {
+    "contract": {
+      "const": "factory.verifier-run-manifest"
+    },
+    "contract_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{32,64}$",
+      "description": "Coordinator-issued or collector-tracked replay nonce; uniqueness is checked against trusted run history."
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    },
+    "base_commit": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{40}$"
+    },
+    "tested_commit": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{40}$"
+    },
+    "source_tree_sha256": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{64}$"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]*$"
+    },
+    "executor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "principal_id",
+        "trust_domain_id"
+      ],
+      "properties": {
+        "principal_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "trust_domain_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "verifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation_id",
+        "implementation_version",
+        "principal_id",
+        "trust_domain_id",
+        "isolation_claim"
+      ],
+      "properties": {
+        "implementation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "implementation_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "principal_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "trust_domain_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "isolation_claim": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checkout_read_only",
+            "write_credentials_available",
+            "executor_credentials_shared"
+          ],
+          "properties": {
+            "checkout_read_only": {
+              "const": true
+            },
+            "write_credentials_available": {
+              "const": false
+            },
+            "executor_credentials_shared": {
+              "const": false
+            }
+          },
+          "description": "Self-reported isolation assertions only; these booleans are not authenticated by this contract."
+        }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runner_id",
+        "provider",
+        "job_id",
+        "attestation_status",
+        "assertion_source"
+      ],
+      "properties": {
+        "runner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "attestation_status": {
+          "const": "UNAUTHENTICATED"
+        },
+        "assertion_source": {
+          "const": "SELF_REPORTED"
+        }
+      },
+      "description": "No authenticated runner identity is accepted in v1. A future adapter must verify platform attestation out of band."
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check_id",
+          "command_sha256",
+          "result",
+          "exit_code",
+          "started_at",
+          "completed_at",
+          "evidence"
+        ],
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+          },
+          "command_sha256": {
+            "type": "string",
+            "pattern": "^[A-Fa-f0-9]{64}$"
+          },
+          "result": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "BLOCKED"
+            ]
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "uri",
+                "sha256",
+                "digest_origin"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "workflow_run",
+                    "test_report",
+                    "artifact",
+                    "log",
+                    "device_test"
+                  ]
+                },
+                "uri": {
+                  "type": "string",
+                  "format": "uri",
+                  "minLength": 1,
+                  "maxLength": 2048
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[A-Fa-f0-9]{64}$"
+                },
+                "digest_origin": {
+                  "const": "SELF_REPORTED"
+                }
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "result": {
+                  "const": "PASS"
+                }
+              },
+              "required": [
+                "result"
+              ]
+            },
+            "then": {
+              "properties": {
+                "exit_code": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "result": {
+                  "const": "FAIL"
+                }
+              },
+              "required": [
+                "result"
+              ]
+            },
+            "then": {
+              "properties": {
+                "exit_code": {
+                  "type": "integer",
+                  "not": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "result": {
+                  "const": "BLOCKED"
+                }
+              },
+              "required": [
+                "result"
+              ]
+            },
+            "then": {
+              "properties": {
+                "exit_code": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "description": "Required check IDs and duplicate IDs are enforced by the semantic validator using trusted coordinator policy."
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact_id",
+          "sha256",
+          "size_bytes",
+          "digest_origin"
+        ],
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[A-Fa-f0-9]{64}$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1073741824
+          },
+          "digest_origin": {
+            "const": "EXECUTOR_DECLARED"
+          }
+        }
+      },
+      "description": "Artifact SHA-256 values are declarations until a trusted collector recomputes them from retrieved bytes."
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "verification_class": {
+      "const": "DECLARED_ONLY"
+    }
+  }
+}

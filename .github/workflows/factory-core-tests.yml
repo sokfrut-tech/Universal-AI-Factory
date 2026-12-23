@@ -44,16 +44,36 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5" "pytest>=8.0"
+      - name: Prepare semantic test report directory
+        run: mkdir -p "$RUNNER_TEMP/test-reports"
       - name: Run factory_runner, patch validator, and Scientific Center MVP tests
         env:
           UPKB_SQL_CORE_ROOT: .
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: >-
+          python UPKB/tools/run_unittest_report.py
+          --start-dir tests
+          --pattern "test_*.py"
+          --suite-name factory-core-tests
+          --output "$RUNNER_TEMP/test-reports/factory-core-tests.xml"
       - name: Run Event Intelligence E0 pytest suite
         env:
           PYTHONPATH: research/EVENT_INTELLIGENCE/e0_prototype/src
-        run: pytest research/EVENT_INTELLIGENCE/e0_prototype/tests -v
+        run: >-
+          pytest research/EVENT_INTELLIGENCE/e0_prototype/tests -v
+          --junitxml="$RUNNER_TEMP/test-reports/event-intelligence-e0.xml"
       - name: Run UPKB contract tests
-        run: python -m unittest discover -s UPKB/tests -p "test_*.py" -v
+        run: >-
+          python UPKB/tools/run_unittest_report.py
+          --start-dir UPKB/tests
+          --pattern "test_*.py"
+          --suite-name upkb-contract-tests
+          --output "$RUNNER_TEMP/test-reports/upkb-contract-tests.xml"
+      - name: Emit semantic test reports into this job log
+        run: >-
+          python UPKB/tools/emit_junit_logs.py
+          --report "$RUNNER_TEMP/test-reports/factory-core-tests.xml"
+          --report "$RUNNER_TEMP/test-reports/event-intelligence-e0.xml"
+          --report "$RUNNER_TEMP/test-reports/upkb-contract-tests.xml"
 
   windows-recovery-tests:
     runs-on: windows-latest

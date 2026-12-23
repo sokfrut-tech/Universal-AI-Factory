@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory:github-actions-evidence:1",
+  "title": "Factory GitHub Actions Evidence v1",
+  "description": "Read-only API evidence from a source workflow. Does not attest runner identity, semantic test quality, or process independence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "contract_version", "collection_status", "verification_class", "collected_at", "repository"],
+  "properties": {
+    "contract": {"const": "factory.github-actions-evidence"},
+    "contract_version": {"const": 1},
+    "collection_status": {"enum": ["COLLECTED", "REJECTED"]},
+    "verification_class": {"enum": ["NONE", "PLATFORM_METADATA_ONLY", "PLATFORM_METADATA_PLUS_COLLECTOR_HASHES"]},
+    "collected_at": {"type": "string", "format": "date-time"},
+    "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+    "run_id": {"type": ["integer", "null"], "minimum": 1},
+    "error": {"type": "string", "minLength": 1},
+    "run": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "workflow_id", "path", "event", "status", "conclusion", "run_attempt", "head_branch", "checked_out_commit_sha", "source_commit_sha", "base_commit_sha", "pull_request_number", "created_at", "run_started_at", "updated_at", "html_url"],
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "name": {"type": ["string", "null"]},
+        "workflow_id": {"type": ["integer", "null"]},
+        "path": {"type": ["string", "null"]},
+        "event": {"type": "string", "minLength": 1},
+        "status": {"const": "completed"},
+        "conclusion": {"const": "success"},
+        "run_attempt": {"type": "integer", "minimum": 1},
+        "head_branch": {"type": ["string", "null"]},
+        "checked_out_commit_sha": {"type": "string", "pattern": "^[0-9a-fA-F]{40}$"},
+        "source_commit_sha": {"type": ["string", "null"], "pattern": "^[0-9a-fA-F]{40}$"},
+        "base_commit_sha": {"type": ["string", "null"], "pattern": "^[0-9a-fA-F]{40}$"},
+        "pull_request_number": {"type": ["integer", "null"], "minimum": 1},
+        "created_at": {"type": ["string", "null"], "format": "date-time"},
+        "run_started_at": {"type": ["string", "null"], "format": "date-time"},
+        "updated_at": {"type": ["string", "null"], "format": "date-time"},
+        "html_url": {"type": ["string", "null"], "format": "uri"}
+      }
+    },
+    "required_jobs": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "jobs": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "status", "conclusion", "started_at", "completed_at", "runner_id", "runner_name", "runner_group_name", "check_run_url", "html_url", "steps"],
+        "properties": {
+          "id": {"type": "integer", "minimum": 1},
+          "name": {"type": "string", "minLength": 1},
+          "status": {"const": "completed"},
+          "conclusion": {"enum": ["success", "skipped"]},
+          "started_at": {"type": ["string", "null"], "format": "date-time"},
+          "completed_at": {"type": ["string", "null"], "format": "date-time"},
+          "runner_id": {"type": ["integer", "null"]},
+          "runner_name": {"type": ["string", "null"]},
+          "runner_group_name": {"type": ["string", "null"]},
+          "check_run_url": {"type": ["string", "null"], "format": "uri"},
+          "html_url": {"type": ["string", "null"], "format": "uri"},
+          "steps": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "number", "status", "conclusion"],
+            "properties": {
+              "name": {"type": ["string", "null"]},
+              "number": {"type": ["integer", "null"]},
+              "status": {"type": ["string", "null"]},
+              "conclusion": {"type": ["string", "null"]}
+            }
+          }}
+        }
+      }
+    },
+    "artifacts": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "expired", "size_in_bytes", "created_at", "updated_at", "expires_at", "api_digest", "digest_status"],
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "name": {"type": "string", "minLength": 1},
+        "expired": {"type": "boolean"},
+        "size_in_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "created_at": {"type": ["string", "null"], "format": "date-time"},
+        "updated_at": {"type": ["string", "null"], "format": "date-time"},
+        "expires_at": {"type": ["string", "null"], "format": "date-time"},
+        "api_digest": {"type": ["string", "null"]},
+        "digest_status": {"enum": ["NOT_DOWNLOADED", "COLLECTOR_RECOMPUTED"]},
+        "zip_size_bytes": {"type": "integer", "minimum": 0},
+        "zip_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "zip_digest_origin": {"const": "COLLECTOR_COMPUTED"},
+        "members": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["path", "size_bytes", "sha256", "digest_origin"],
+          "properties": {
+            "path": {"type": "string", "minLength": 1},
+            "size_bytes": {"type": "integer", "minimum": 0},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "digest_origin": {"const": "COLLECTOR_COMPUTED"}
+          }
+        }}
+      }
+    }},
+    "trust_limitations": {"type": "object", "additionalProperties": false,
+      "required": ["api_metadata_source", "runner_identity", "process_independence", "test_semantics", "artifact_execution", "scope"],
+      "properties": {
+        "api_metadata_source": {"type": "string"},
+        "runner_identity": {"const": "NOT_AUTHENTICATED_BY_THIS_CONTRACT"},
+        "process_independence": {"const": "NOT_PROVEN"},
+        "test_semantics": {"const": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE"},
+        "artifact_execution": {"const": "NO_ARTIFACTS_REQUIRED; this evidence flow reads plain-text job logs and does not download or execute Actions artifacts"},
+        "scope": {"type": "string"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"collection_status": {"const": "COLLECTED"}}, "required": ["collection_status"]},
+      "then": {
+        "required": ["run", "required_jobs", "jobs", "artifacts", "trust_limitations"],
+        "properties": {"verification_class": {"enum": ["PLATFORM_METADATA_ONLY", "PLATFORM_METADATA_PLUS_COLLECTOR_HASHES"]}}
+      }
+    },
+    {
+      "if": {"properties": {"collection_status": {"const": "REJECTED"}}, "required": ["collection_status"]},
+      "then": {"required": ["error"], "properties": {"verification_class": {"const": "NONE"}}}
+    }
+  ]
+}

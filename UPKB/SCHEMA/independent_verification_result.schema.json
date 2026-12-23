@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:factory:independent-verification-result:1",
+  "title": "Factory Independent Verification Result v1",
+  "description": "A second read-only job rechecks GitHub Actions API evidence, distinct platform runner IDs and bounded JUnit reports from the exact source workflow. It does not cryptographically attest test semantics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "verification_status",
+    "verification_class",
+    "trust_limitations"
+  ],
+  "properties": {
+    "contract": {
+      "const": "factory.independent-verification-result"
+    },
+    "contract_version": {
+      "const": 1
+    },
+    "verification_status": {
+      "enum": [
+        "PASS",
+        "REJECTED"
+      ]
+    },
+    "verification_class": {
+      "enum": [
+        "NONE",
+        "PLATFORM_METADATA_RECHECK_AND_RUNNER_SEPARATION",
+        "PLATFORM_METADATA_RUNNER_SEPARATION_AND_JUNIT_RECHECK"
+      ]
+    },
+    "verified_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    },
+    "source_run_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "observer_run_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "source_commit_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{40}$"
+    },
+    "checked_out_commit_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{40}$"
+    },
+    "base_commit_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-fA-F]{40}$"
+    },
+    "required_source_job": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runner_separation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_job_id",
+        "source_runner_id",
+        "collector_job_id",
+        "collector_runner_id",
+        "verifier_job_id",
+        "verifier_runner_id",
+        "distinct_platform_runner_ids"
+      ],
+      "properties": {
+        "source_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "collector_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "collector_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verifier_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verifier_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "distinct_platform_runner_ids": {
+          "const": true
+        }
+      }
+    },
+    "rechecked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_run_metadata",
+        "source_job_inventory",
+        "collector_report_against_fresh_api",
+        "observer_job_metadata",
+        "junit_report_summaries",
+        "source_job_log_integrity"
+      ],
+      "properties": {
+        "source_run_metadata": {
+          "const": true
+        },
+        "source_job_inventory": {
+          "const": true
+        },
+        "collector_report_against_fresh_api": {
+          "const": true
+        },
+        "observer_job_metadata": {
+          "const": true
+        },
+        "junit_report_summaries": {
+          "const": true
+        },
+        "source_job_log_integrity": {
+          "const": true
+        }
+      }
+    },
+    "trust_limitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runner_identity",
+        "process_separation",
+        "test_semantics",
+        "api_source",
+        "artifact_content_truth"
+      ],
+      "properties": {
+        "runner_identity": {
+          "const": "GITHUB_PLATFORM_REPORTED; NOT_CRYPTOGRAPHICALLY_ATTESTED"
+        },
+        "process_separation": {
+          "const": "DISTINCT_RUNNER_IDS_REPORTED_BY_GITHUB"
+        },
+        "test_semantics": {
+          "const": "NOT_PROVEN_BY_JOB_CONCLUSION_ALONE"
+        },
+        "api_source": {
+          "const": "GITHUB_ACTIONS_REST_API_OVER_HTTPS"
+        },
+        "artifact_content_truth": {
+          "const": "NOT_PROVEN_BY_SHA256"
+        }
+      }
+    },
+    "error": {
+      "type": "string",
+      "minLength": 1
+    },
+    "semantic_tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "errors",
+        "failures",
+        "interpretation",
+        "reports",
+        "skipped",
+        "source_job_id",
+        "source_job_logs_sha256",
+        "source_job_runner_id",
+        "status",
+        "total_tests",
+        "transport"
+      ],
+      "properties": {
+        "reports": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256",
+              "size_bytes",
+              "tests",
+              "failures",
+              "errors",
+              "skipped"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "enum": [
+                  "factory-core-tests.xml",
+                  "event-intelligence-e0.xml",
+                  "upkb-contract-tests.xml",
+                  "worker-contract-tests.xml"
+                ]
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "tests": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "failures": {
+                "const": 0
+              },
+              "errors": {
+                "const": 0
+              },
+              "skipped": {
+                "const": 0
+              }
+            }
+          }
+        },
+        "total_tests": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "failures": {
+          "const": 0
+        },
+        "errors": {
+          "const": 0
+        },
+        "skipped": {
+          "const": 0
+        },
+        "status": {
+          "const": "PASS"
+        },
+        "interpretation": {
+          "const": "JUNIT_SUMMARIES_RECHECKED; TEST_CODE_SEMANTICS_NOT_ATTESTED"
+        },
+        "source_job_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_job_runner_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_job_logs_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "transport": {
+          "const": "GITHUB_ACTIONS_JOB_LOGS_API"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verification_status": {
+            "const": "PASS"
+          }
+        },
+        "required": [
+          "verification_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "verified_at",
+          "repository",
+          "source_run_id",
+          "observer_run_id",
+          "source_commit_sha",
+          "checked_out_commit_sha",
+          "base_commit_sha",
+          "required_source_job",
+          "runner_separation",
+          "rechecked",
+          "semantic_tests"
+        ],
+        "properties": {
+          "verification_class": {
+            "const": "PLATFORM_METADATA_RUNNER_SEPARATION_AND_JUNIT_RECHECK"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verification_status": {
+            "const": "REJECTED"
+          }
+        },
+        "required": [
+          "verification_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "verification_class": {
+            "const": "NONE"
+          }
+        }
+      }
+    }
+  ]
+}
