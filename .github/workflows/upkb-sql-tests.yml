@@ -1,0 +1,69 @@
+name: UPKB SQL Migration Tests
+
+on:
+  pull_request:
+    paths:
+      - "UPKB/SQL/**"
+      - "UPKB/tests/test_sql_audit.py"
+      - "UPKB/tests/test_sql_backup.py"
+      - "UPKB/tests/test_sql_migrations.py"
+      - "UPKB/tests/test_sql_import.py"
+      - "UPKB/tests/test_sql_reader.py"
+      - "UPKB/tests/test_scientific_center_sql_adapter.py"
+      - "scientific_center/**"
+      - ".github/workflows/upkb-sql-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "UPKB/SQL/**"
+      - "UPKB/tests/test_sql_migrations.py"
+      - "UPKB/tests/test_sql_import.py"
+      - ".github/workflows/upkb-sql-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows-sqlite-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run complete UPKB SQL and Scientific Center adapter suite
+        run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import UPKB.tests.test_sql_reader UPKB.tests.test_scientific_center_sql_adapter UPKB.tests.test_sql_backup UPKB.tests.test_sql_audit -v
+
+  sqlite-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check SQLite runtime capabilities
+        run: |
+          python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version); c=sqlite3.connect(':memory:'); assert c.execute(\"SELECT json_valid('{}')\").fetchone()[0] == 1"
+      - name: Run SQL migration and integrity tests
+        run: python -m unittest UPKB.tests.test_sql_migrations UPKB.tests.test_sql_import UPKB.tests.test_sql_reader UPKB.tests.test_scientific_center_sql_adapter UPKB.tests.test_sql_backup UPKB.tests.test_sql_audit -v
+      - name: Dry-run import of repository UPKB indexes
+        run: python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-dry-run.sqlite
+      - name: Apply import to disposable CI database
+        run: |
+          python -m UPKB.SQL.import_legacy --root . --db /tmp/upkb-import-apply.sqlite --apply
+          python -c "import sqlite3; from UPKB.SQL.import_legacy import build_import_plan; p=build_import_plan('.'); expected={'projects':15,'repositories':12,'project_repositories':13,'agents':5,'tasks':19,'research':1,'checkpoints':17,'entity_links':37,'claims':0,'evidence':0,'experiments':0,'sources':p['normalized']['sources'],'legacy_records':sum(p['counts'].values())}; c=sqlite3.connect('/tmp/upkb-import-apply.sqlite'); actual={t:c.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in expected}; print(actual); assert actual == expected"
