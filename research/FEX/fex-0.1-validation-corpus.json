@@ -1,0 +1,671 @@
+{
+  "corpus_version": "0.1",
+  "fex_version": "0.1",
+  "limits": {
+    "max_document_bytes": 2097152,
+    "max_tasks": 4096,
+    "max_task_id_bytes": 128,
+    "max_op_bytes": 128,
+    "max_input_depth": 16,
+    "max_input_object_properties": 128,
+    "max_input_array_items": 4096,
+    "max_string_utf8_bytes": 65536,
+    "max_total_input_bytes": 524288,
+    "max_profile_operations": 1024,
+    "max_json_depth": 64
+  },
+  "capability_profiles": {
+    "factory-readonly-v1": {
+      "allowed_ops": [
+        "artifact.hash.v1",
+        "evidence.validate.v1"
+      ],
+      "max_cpu_millis": 1000,
+      "max_memory_bytes": 67108864,
+      "max_timeout_ms": 30000,
+      "operations": {
+        "artifact.hash.v1": {
+          "effect_class": "read_only",
+          "implementation_version": "1.0.0",
+          "idempotency_mode": "none",
+          "max_attempts": 3,
+          "max_backoff_ms": 60000,
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "artifact_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "artifact_ref"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "evidence.validate.v1": {
+          "effect_class": "read_only",
+          "implementation_version": "1.0.0",
+          "idempotency_mode": "none",
+          "max_attempts": 3,
+          "max_backoff_ms": 60000,
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "hash_task": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "hash_task"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "profile_version": "1"
+    }
+  },
+  "cases": [
+    {
+      "id": "valid-two-node-dag",
+      "expect": "accept",
+      "reason": "Valid deterministic DAG, allowlisted read-only capabilities and bounded resources.",
+      "document": {
+        "fex_version": "0.1",
+        "plan_id": "test-valid-001",
+        "capability_profile": "factory-readonly-v1",
+        "tasks": [
+          {
+            "id": "hash",
+            "op": "artifact.hash.v1",
+            "depends_on": [],
+            "inputs": {
+              "artifact_ref": "artifact://local/report.md"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 0
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.sha256"
+            }
+          },
+          {
+            "id": "validate",
+            "op": "evidence.validate.v1",
+            "depends_on": [
+              "hash"
+            ],
+            "inputs": {
+              "hash_task": "hash"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 0
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          },
+          {
+            "id": "finalize",
+            "op": "evidence.validate.v1",
+            "depends_on": [
+              "validate"
+            ],
+            "inputs": {
+              "hash_task": "validate"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 0
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-task-id",
+      "expect": "reject",
+      "error": "E_DUPLICATE_TASK_ID",
+      "reason": "Task IDs must be unique within a plan.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/1/id",
+          "value": "hash"
+        }
+      ]
+    },
+    {
+      "id": "missing-dependency",
+      "expect": "reject",
+      "error": "E_DEPENDENCY_NOT_FOUND",
+      "reason": "Every dependency must refer to an existing task.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/1/depends_on/0",
+          "value": "missing"
+        }
+      ]
+    },
+    {
+      "id": "self-dependency",
+      "expect": "reject",
+      "error": "E_GRAPH_CYCLE",
+      "reason": "A task cannot depend on itself.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/depends_on",
+          "value": [
+            "hash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "multi-node-cycle",
+      "expect": "reject",
+      "error": "E_GRAPH_CYCLE",
+      "reason": "Cycle detection must reject the three-node cycle hash -> validate -> finalize -> hash.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/depends_on",
+          "value": [
+            "finalize"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-capability",
+      "expect": "reject",
+      "error": "E_CAPABILITY_DENIED",
+      "reason": "Operation must exist in the selected host-trusted capability profile.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/op",
+          "value": "filesystem.read.v1"
+        }
+      ]
+    },
+    {
+      "id": "profile-not-installed",
+      "expect": "reject",
+      "error": "E_PROFILE_UNAVAILABLE",
+      "reason": "Document cannot create or broaden a capability profile.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/capability_profile",
+          "value": "factory-admin-v1"
+        }
+      ]
+    },
+    {
+      "id": "non-idempotent-retry",
+      "expect": "reject",
+      "error": "E_RETRY_UNSAFE",
+      "reason": "non_idempotent and unknown effects must have max_attempts=1 in v0.1.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "non_idempotent"
+        },
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/max_attempts",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "read-only-with-key",
+      "expect": "reject",
+      "error": "E_EFFECT_KEY_INVALID",
+      "reason": "read_only effects must not carry an idempotency key.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/idempotency_key",
+          "value": "caller-key"
+        }
+      ]
+    },
+    {
+      "id": "resource-above-profile",
+      "expect": "reject",
+      "error": "E_RESOURCE_LIMIT",
+      "reason": "Per-task CPU, memory and timeout must fit the host-trusted profile ceilings.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/resources/memory_bytes",
+          "value": 134217728
+        }
+      ]
+    },
+    {
+      "id": "input-depth-overflow",
+      "expect": "reject",
+      "error": "E_INPUT_LIMIT",
+      "reason": "Nested inputs deeper than 16 levels are rejected before execution.",
+      "mutations": [
+        {
+          "op": "generate",
+          "path": "/tasks/0/inputs",
+          "generator": {
+            "kind": "nested_object",
+            "depth": 17
+          }
+        }
+      ]
+    },
+    {
+      "id": "input-byte-overflow",
+      "expect": "reject",
+      "error": "E_INPUT_LIMIT",
+      "reason": "Aggregate input data above 512 KiB is rejected.",
+      "mutations": [
+        {
+          "op": "generate",
+          "path": "/tasks/0/inputs",
+          "generator": {
+            "kind": "aggregate_strings",
+            "count": 9,
+            "utf8_bytes_each": 65536
+          }
+        }
+      ]
+    },
+    {
+      "id": "unknown-field",
+      "expect": "reject",
+      "error": "E_UNKNOWN_FIELD",
+      "reason": "Unknown fields are rejected at every schema level.",
+      "mutations": [
+        {
+          "op": "add",
+          "path": "/tasks/0/unexpected",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "operation-string-is-not-command",
+      "expect": "reject",
+      "error": "E_CAPABILITY_DENIED",
+      "reason": "Shell, URL, path, import, eval or arbitrary command strings are not capabilities.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/op",
+          "value": "shell.exec.v1"
+        }
+      ]
+    },
+    {
+      "id": "integer-overflow",
+      "expect": "reject",
+      "error": "E_SCHEMA_TYPE_OR_RANGE",
+      "reason": "Numeric values must be bounded integers; floating-point, negative and out-of-range values are rejected.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/resources/timeout_ms",
+          "value": 9007199254740992
+        }
+      ]
+    },
+    {
+      "id": "duplicate-dependency",
+      "expect": "reject",
+      "error": "E_DUPLICATE_DEPENDENCY",
+      "reason": "A task dependency list must not contain duplicate IDs.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/1/depends_on",
+          "value": [
+            "hash",
+            "hash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "oversized-task-count",
+      "expect": "reject",
+      "error": "E_TASK_LIMIT",
+      "reason": "More than 4096 tasks are rejected.",
+      "mutations": [
+        {
+          "op": "generate",
+          "path": "/tasks",
+          "generator": {
+            "kind": "task_array",
+            "count": 4097
+          }
+        }
+      ]
+    },
+    {
+      "id": "duplicate-json-object-key",
+      "expect": "reject",
+      "error": "E_DUPLICATE_JSON_KEY",
+      "reason": "Duplicate JSON object keys are rejected by the parser before canonicalization; the canonical encoding profile remains undecided.",
+      "mutations": [
+        {
+          "op": "raw_input",
+          "value": "{\"fex_version\":\"0.1\",\"fex_version\":\"0.1\"}"
+        }
+      ]
+    },
+    {
+      "id": "float_input_number",
+      "expect": "reject",
+      "error": "E_INPUT_NUMBER",
+      "reason": "v0.1 input values use integers only; decimal quantities must be capability-defined strings.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/inputs",
+          "value": {
+            "amount": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "input_array_limit",
+      "expect": "reject",
+      "error": "E_INPUT_LIMIT",
+      "reason": "An input array may contain at most 4096 elements.",
+      "mutations": [
+        {
+          "op": "generate",
+          "path": "/tasks/0/inputs",
+          "generator": {
+            "kind": "array",
+            "count": 4097
+          }
+        }
+      ]
+    },
+    {
+      "id": "capability_effect_mismatch",
+      "expect": "reject",
+      "error": "E_EFFECT_CLASS_MISMATCH",
+      "reason": "The plan cannot downgrade or reclassify the effect class declared by the trusted capability descriptor.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "idempotent"
+        }
+      ]
+    },
+    {
+      "id": "idempotent_retry_without_key",
+      "expect": "reject",
+      "error": "E_IDEMPOTENCY_KEY_REQUIRED",
+      "reason": "An idempotent capability retried more than once must have a non-empty deduplication key.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "idempotent"
+        },
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/max_attempts",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "duplicate_json_object_key_nested",
+      "expect": "reject",
+      "error": "E_DUPLICATE_JSON_KEY",
+      "reason": "Duplicate keys are rejected at every JSON object depth.",
+      "mutations": [
+        {
+          "op": "raw_input",
+          "value": "{\"outer\":{\"x\":1,\"x\":2}}"
+        }
+      ]
+    },
+    {
+      "id": "valid-independent-ready-order",
+      "expect": "accept",
+      "reason": "When several tasks are ready, the validator chooses the lexicographically smallest task ID at each step.",
+      "expected_order": [
+        "alpha",
+        "middle",
+        "zeta"
+      ],
+      "document": {
+        "fex_version": "0.1",
+        "plan_id": "test-order-001",
+        "capability_profile": "factory-readonly-v1",
+        "tasks": [
+          {
+            "id": "zeta",
+            "op": "artifact.hash.v1",
+            "depends_on": [],
+            "inputs": {
+              "artifact_ref": "artifact://zeta"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 0
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          },
+          {
+            "id": "alpha",
+            "op": "artifact.hash.v1",
+            "depends_on": [],
+            "inputs": {
+              "artifact_ref": "artifact://alpha"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 0
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          },
+          {
+            "id": "middle",
+            "op": "evidence.validate.v1",
+            "depends_on": [
+              "alpha"
+            ],
+            "inputs": {
+              "hash_task": "alpha"
+            },
+            "resources": {
+              "cpu_millis": 100,
+              "memory_bytes": 16777216,
+              "timeout_ms": 5000
+            },
+            "effects": {
+              "class": "read_only",
+              "idempotency_key": null
+            },
+            "retry": {
+              "max_attempts": 1,
+              "backoff_ms": 0
+            },
+            "cancel": {
+              "mode": "cooperative",
+              "grace_ms": 0
+            },
+            "evidence": {
+              "required": true,
+              "media_type": "application/vnd.factory.validation"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "non-idempotent-with-idempotency-key",
+      "expect": "reject",
+      "error": "E_EFFECT_KEY_INVALID",
+      "reason": "A caller-provided key does not turn a non-idempotent operation into an idempotent one; v0.1 forbids misleading keys on non-idempotent/unknown effects.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/class",
+          "value": "non_idempotent"
+        },
+        {
+          "op": "replace",
+          "path": "/tasks/0/effects/idempotency_key",
+          "value": "caller-key"
+        }
+      ]
+    },
+    {
+      "id": "terminate-after-grace-with-zero-grace",
+      "expect": "reject",
+      "error": "E_CANCEL_POLICY",
+      "reason": "terminate_after_grace requires a positive grace_ms value.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/cancel/mode",
+          "value": "terminate_after_grace"
+        }
+      ]
+    },
+    {
+      "id": "cooperative-with-positive-grace",
+      "expect": "reject",
+      "error": "E_CANCEL_POLICY",
+      "reason": "grace_ms is meaningful only with terminate_after_grace in v0.1.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/cancel/grace_ms",
+          "value": 100
+        }
+      ]
+    },
+    {
+      "id": "retry-attempts-above-capability-policy",
+      "expect": "reject",
+      "error": "E_RETRY_POLICY",
+      "reason": "The task cannot exceed the trusted operation's retry-attempt ceiling.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/max_attempts",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "id": "retry-backoff-above-capability-policy",
+      "expect": "reject",
+      "error": "E_RETRY_POLICY",
+      "reason": "The task cannot exceed the trusted operation's backoff ceiling.",
+      "mutations": [
+        {
+          "op": "replace",
+          "path": "/tasks/0/retry/backoff_ms",
+          "value": 60001
+        }
+      ]
+    }
+  ],
+  "fixture_semantics": "Each negative case starts from the valid document. replace/add mutations use JSON Pointer. generate mutations are harness directives: clone_array_item builds an array with total_count copies of the source item; nested_object builds a nested object at the requested depth; utf8_string builds one UTF-8 string with the requested byte length; array builds an array with the requested count. raw_input supplies parser-level bytes. Fixture directives are never passed to the validator."
+}
