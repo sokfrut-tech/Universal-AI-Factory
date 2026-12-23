@@ -204,6 +204,24 @@ class SchemaContractTests(unittest.TestCase):
                     schema.get("$schema"),
                 )
 
+    def test_document_schema_accepts_research_plan_and_checkpoint_types(self):
+        validator = load_schema("document")
+        base = {
+            "document_id": "DOC-CONTRACT-1",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "document_type": "research_plan",
+            "title": "Research plan contract check",
+            "status": "active",
+            "verification_status": "REPORTED",
+            "created_at": "2026-12-22T00:00:00Z",
+            "updated_at": "2026-12-22T00:00:00Z",
+        }
+        self.assertEqual([], list(validator.iter_errors(base)))
+        checkpoint_doc = dict(base, document_id="DOC-CONTRACT-2", document_type="checkpoint")
+        self.assertEqual([], list(validator.iter_errors(checkpoint_doc)))
+        invalid_doc = dict(base, document_id="DOC-CONTRACT-3", document_type="invalid_type")
+        self.assertTrue(list(validator.iter_errors(invalid_doc)))
+
 
 class ResearchEngineSchemaContractTests(unittest.TestCase):
     def test_legacy_research_record_remains_valid(self):

@@ -1,0 +1,44 @@
+name: FEX Rust and Zig conformance
+
+on:
+  pull_request:
+    paths:
+      - "research/FEX/rust-parser-conformance/**"
+      - "research/FEX/zig-parser-conformance/**"
+      - ".github/workflows/fex-rust-parser.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fex-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify runner Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path research/FEX/rust-parser-conformance/Cargo.toml -- --check
+      - name: Stage semantic corpus inside Rust package root
+        run: cp research/FEX/fex-0.1-validation-corpus.json research/FEX/rust-parser-conformance/fex-0.1-validation-corpus.json
+      - name: Run Rust parser and semantic conformance
+        run: cargo test --locked --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
+      - name: Download and verify official Zig 0.15.1 archive
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.15.1/zig-x86_64-linux-0.15.1.tar.xz
+          echo "c61c5da6edeea14ca51ecd5e4520c6f4189ef5250383db33d01848293bfafe05  $RUNNER_TEMP/zig.tar.xz" | sha256sum --check
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.15.1" >> "$GITHUB_PATH"
+      - name: Verify Zig compiler version
+        run: zig version | grep -Fx 0.15.1
+      - name: Stage shared parser fixtures inside Zig package root
+        run: cp research/FEX/rust-parser-conformance/parser-cases.json research/FEX/zig-parser-conformance/parser-cases.json
+      - name: Run Zig parser conformance
+        run: zig test research/FEX/zig-parser-conformance/main.zig
