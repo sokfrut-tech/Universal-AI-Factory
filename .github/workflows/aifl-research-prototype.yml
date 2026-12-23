@@ -1,0 +1,39 @@
+name: AIFL Research Prototype
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "research/AIFL/**"
+      - ".github/workflows/aifl-research-prototype.yml"
+  pull_request:
+    paths:
+      - "research/AIFL/**"
+      - ".github/workflows/aifl-research-prototype.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python-parser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile lexer, parser and tests
+        run: python -m py_compile research/AIFL/prototype/python/aifl_lexer.py research/AIFL/prototype/python/test_aifl_lexer.py research/AIFL/prototype/python/aifl_parser.py research/AIFL/prototype/python/test_aifl_parser.py
+      - name: Run exact checked-in lexer and parser tests
+        env:
+          PYTHONPATH: research/AIFL/prototype/python
+        run: python -m unittest discover -s research/AIFL/prototype/python -p 'test_*.py' -v
