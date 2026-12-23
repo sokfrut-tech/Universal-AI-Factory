@@ -14,22 +14,10 @@
 ## 2. Проверка ссылок и SHA-256 в коде проекта
 ```text
 === Проверка SHA-256 и HTTPS в WhisperRecognizer ===
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:20:        private const val DEFAULT_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:22:        private const val MANIFEST_URL = "https://raw.githubusercontent.com/sokfrut-tech/RussSearchOPPO/main/model-manifest.json"
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:25:        private data class Spec(val version: String, val name: String, val url: String, val sha256: String)
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:52:        val actual = sha256(zip)
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:53:        require(actual.equals(activeSpec.sha256, ignoreCase = true)) { "проверка SHA-256 не пройдена" }
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:88:                        obj.getString("sha256")
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:103:        require(spec.sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "недопустимый SHA-256" }
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:177:    private fun sha256(file: File): String {
-app/src/main/java/ru/russsearch/oppo/ModelManager.kt:178:        val digest = MessageDigest.getInstance("SHA-256")
 app/src/main/java/ru/russsearch/oppo/Navigation.kt:23:        val webRoute = Uri.parse("https://yandex.ru/maps/").buildUpon()
 app/src/main/java/ru/russsearch/oppo/VoiceAssistantService.kt:214:                Intent(Intent.ACTION_VIEW, Uri.parse("https://translate.yandex.ru/?text=" + Uri.encode(action.text))),
 app/src/main/java/ru/russsearch/oppo/VoiceAssistantService.kt:273:        startSafe(Intent(Intent.ACTION_VIEW, Uri.parse("https://yandex.ru")), "Браузер")
 app/src/main/java/ru/russsearch/oppo/VoiceAssistantService.kt:349:            val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://yandex.ru/search").buildUpon()
-app/src/main/java/ru/russsearch/oppo/translation/ModelFolderInstaller.kt:80:            // Копируем потоком в кэш приложения и сверяем размер и SHA-256 по ходу дела.
-app/src/main/java/ru/russsearch/oppo/translation/ModelFolderInstaller.kt:88:            if (!FolderModels.matches(entry.size, entry.sha256, result.size, result.sha256)) {
-app/src/main/java/ru/russsearch/oppo/translation/ModelFolderInstaller.kt:92:            store.installPairFromVerifiedArchive(pair, copy, entry.sha256)
 app/src/main/java/ru/russsearch/oppo/translation/TranslationModelStore.kt:19: * Архив скачивается по https, проверяется SHA-256 и только потом распаковывается.
 app/src/main/java/ru/russsearch/oppo/translation/TranslationModelStore.kt:24:        const val RELEASE_BASE = "https://github.com/sokfrut-tech/russ-translation-models/releases/download/translation-models-v1/"
 app/src/main/java/ru/russsearch/oppo/translation/TranslationModelStore.kt:28:        const val ZH_SPEECH_URL = "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"
@@ -64,6 +52,18 @@ app/src/main/java/ru/russsearch/oppo/translation/ModelFiles.kt:72:/** Общие
 app/src/main/java/ru/russsearch/oppo/translation/ModelFiles.kt:76:    /** SHA-256 файла в нижнем регистре. */
 app/src/main/java/ru/russsearch/oppo/translation/ModelFiles.kt:77:    fun sha256(file: File): String {
 app/src/main/java/ru/russsearch/oppo/translation/ModelFiles.kt:78:        val digest = MessageDigest.getInstance("SHA-256")
+app/src/main/java/ru/russsearch/oppo/translation/ModelFolderInstaller.kt:80:            // Копируем потоком в кэш приложения и сверяем размер и SHA-256 по ходу дела.
+app/src/main/java/ru/russsearch/oppo/translation/ModelFolderInstaller.kt:88:            if (!FolderModels.matches(entry.size, entry.sha256, result.size, result.sha256)) {
+app/src/main/java/ru/russsearch/oppo/translation/ModelFolderInstaller.kt:92:            store.installPairFromVerifiedArchive(pair, copy, entry.sha256)
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:20:        private const val DEFAULT_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:22:        private const val MANIFEST_URL = "https://raw.githubusercontent.com/sokfrut-tech/RussSearchOPPO/main/model-manifest.json"
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:25:        private data class Spec(val version: String, val name: String, val url: String, val sha256: String)
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:52:        val actual = sha256(zip)
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:53:        require(actual.equals(activeSpec.sha256, ignoreCase = true)) { "проверка SHA-256 не пройдена" }
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:88:                        obj.getString("sha256")
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:103:        require(spec.sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "недопустимый SHA-256" }
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:177:    private fun sha256(file: File): String {
+app/src/main/java/ru/russsearch/oppo/ModelManager.kt:178:        val digest = MessageDigest.getInstance("SHA-256")
 ```
 
 ## 3. Изменённые файлы и дифф ветки `t2-work`

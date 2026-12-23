@@ -1,0 +1,9 @@
+[package]
+name = "fex-json-parser-conformance"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = "=1.0.228"
+serde_json = "=1.0.157"
