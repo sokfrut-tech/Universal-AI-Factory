@@ -401,7 +401,7 @@ fn topological_order(tasks: &[Value]) -> VResult<Vec<String>> {
                 return fail("E_GRAPH_CYCLE", task_id);
             }
             *indegree.get_mut(task_id).unwrap() += 1;
-            dependents.get_mut(dep).unwrap().push(task_id.clone());
+            dependents.get_mut(dep).unwrap().push(task_id.to_string());
         }
     }
 
@@ -1020,10 +1020,10 @@ mod tests {
         let parts = pointer_parts(pointer);
         let mut current = root;
         for part in &parts[..parts.len() - 1] {
-            current = if let Some(array) = current.as_array_mut() {
-                &mut array[part.parse::<usize>().unwrap()]
-            } else {
-                current.as_object_mut().unwrap().get_mut(part).unwrap()
+            current = match current {
+                Value::Array(array) => &mut array[part.parse::<usize>().unwrap()],
+                Value::Object(map) => map.get_mut(part).unwrap(),
+                _ => panic!("expected array or object at pointer segment {part}"),
             };
         }
         let leaf = parts.last().unwrap();
