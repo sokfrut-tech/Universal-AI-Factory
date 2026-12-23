@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   core-tests:
     runs-on: ubuntu-latest
@@ -43,6 +47,8 @@ jobs:
       - name: Prepare semantic test report directory
         run: mkdir -p "$RUNNER_TEMP/test-reports"
       - name: Run factory_runner, patch validator, and Scientific Center MVP tests
+        env:
+          UPKB_SQL_CORE_ROOT: .
         run: >-
           python UPKB/tools/run_unittest_report.py
           --start-dir tests
@@ -68,3 +74,22 @@ jobs:
           --report "$RUNNER_TEMP/test-reports/factory-core-tests.xml"
           --report "$RUNNER_TEMP/test-reports/event-intelligence-e0.xml"
           --report "$RUNNER_TEMP/test-reports/upkb-contract-tests.xml"
+
+  windows-recovery-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install focused test dependencies
+        run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
+      - name: Run World Intelligence recovery and trust tests on Windows
+        env:
+          UPKB_SQL_CORE_ROOT: .
+        run: python -m unittest discover -s tests -p "test_world_intelligence_p0_p1_fixes.py" -v
