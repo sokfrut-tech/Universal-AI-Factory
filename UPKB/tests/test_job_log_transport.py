@@ -40,6 +40,21 @@ class JobLogTransportTests(unittest.TestCase):
         self.assertEqual(payload_sha, hashlib.sha256(raw).hexdigest())
         self.assertEqual(logs_sha, hashlib.sha256(logs).hexdigest())
 
+    def test_ignores_json_summary_line_before_bounded_payload(self):
+        raw = json.dumps({"contract": "factory.test", "status": "PASS"}).encode("utf-8")
+        markers = build_json_markers("collect", raw)
+        summary = "UAI_JSON_LOG_V1_SUMMARY: kind=collect chunks=1 status=EMITTED"
+        log_text = summary + "\n" + "\n".join(markers)
+
+        recovered, digest = extract_chunked_payload(
+            log_text,
+            marker="UAI_JSON_LOG_V1",
+            key="collect",
+            max_raw_bytes=2 * 1024 * 1024,
+        )
+        self.assertEqual(recovered, raw)
+        self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
+
     def test_round_trip_junit_marker(self):
         raw = (
             b'<testsuite tests="1" failures="0" errors="0" skipped="0">'
