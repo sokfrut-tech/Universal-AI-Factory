@@ -789,6 +789,43 @@
         "pinned-source",
         "research-only"
       ]
+    },
+    {
+      "document_id": "DOC-UAF-PR63-SKYDIVE-BROWSERTOOLSET-CHECKPOINT-2026-12-22",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "checkpoint",
+      "title": "PR #63 Skydive / BrowserToolset continuation checkpoint (Markdown)",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-computer-use-2026-12-20",
+      "commit_hash": "7e98d6916853c9684f7a86b419ff787218ecf5d4",
+      "affected_area": [
+        "skydive",
+        "browser-toolset",
+        "checkpoint",
+        "synthetic-conformance"
+      ],
+      "description": "Markdown continuation checkpoint for PR #63 Skydive/BrowserToolset host-boundary conformance work. Indexed in DOCUMENT_INDEX (type checkpoint) so CHECKPOINT_INDEX remains strictly structured JSON.",
+      "created_at": "2026-12-22T18:20:00Z",
+      "updated_at": "2026-12-22T18:20:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": null,
+      "status": "active",
+      "checkpoint_id": null,
+      "continuation_point": "Keep SDK/runtime tests separate from the synthetic host-boundary model.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md",
+        "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md"
+      ],
+      "tags": [
+        "skydive",
+        "browser-toolset",
+        "checkpoint",
+        "markdown"
+      ]
     }
   ],
   "note": "Source-backed initial inventory. VERIFIED means the file and cited revision were fetched from GitHub on 2026-11-24; it does not prove implementation claims. Historical handoffs remain historical. Placeholder READMEs are indexed as explicit unknown-scope evidence."
