@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: sokfrut-tech/Universal-AI-Factory
-          ref: a97a6b23abef7f07df9320768662d93806264703
+          ref: aebb75303cb50122f58d45a25a8d74dd996e9292
           path: .pr60-upkb-core
           persist-credentials: false
       - name: Set up Python
@@ -47,7 +47,7 @@ jobs:
           python-version: "3.12"
       - name: Verify pinned UPKB SQL Core revision
         run: |
-          python -c "import subprocess; expected='a97a6b23abef7f07df9320768662d93806264703'; actual=subprocess.check_output(['git','-C','.pr60-upkb-core','rev-parse','HEAD'], text=True).strip(); print('UPKB SQL Core:', actual); raise SystemExit(0 if actual == expected else 1)"
+          python -c "import subprocess; expected='aebb75303cb50122f58d45a25a8d74dd996e9292'; actual=subprocess.check_output(['git','-C','.pr60-upkb-core','rev-parse','HEAD'], text=True).strip(); print('UPKB SQL Core:', actual); raise SystemExit(0 if actual == expected else 1)"
       - name: Install test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5" "pytest>=8.0"
       - name: Run factory_runner, patch validator, and Scientific Center MVP tests
@@ -73,7 +73,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: sokfrut-tech/Universal-AI-Factory
-          ref: a97a6b23abef7f07df9320768662d93806264703
+          ref: aebb75303cb50122f58d45a25a8d74dd996e9292
           path: .pr60-upkb-core
           persist-credentials: false
       - name: Set up Python
@@ -82,7 +82,7 @@ jobs:
           python-version: "3.12"
       - name: Verify pinned UPKB SQL Core revision
         run: |
-          python -c "import subprocess; expected='a97a6b23abef7f07df9320768662d93806264703'; actual=subprocess.check_output(['git','-C','.pr60-upkb-core','rev-parse','HEAD'], text=True).strip(); print('UPKB SQL Core:', actual); raise SystemExit(0 if actual == expected else 1)"
+          python -c "import subprocess; expected='aebb75303cb50122f58d45a25a8d74dd996e9292'; actual=subprocess.check_output(['git','-C','.pr60-upkb-core','rev-parse','HEAD'], text=True).strip(); print('UPKB SQL Core:', actual); raise SystemExit(0 if actual == expected else 1)"
       - name: Install focused test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
       - name: Run World Intelligence recovery and trust tests on Windows
