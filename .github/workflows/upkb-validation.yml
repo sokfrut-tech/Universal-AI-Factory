@@ -2,14 +2,18 @@ name: UPKB validation
 
 on:
   push:
-    branches: [main, "feature/upkb-knowledge-base-bootstrap"]
-    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
+    branches: [main, "feature/upkb-knowledge-base-bootstrap", "research/skydive-computer-use-2026-12-20", "research/unhobblex-adaptive-execution-2026-12-20"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", "research/SKYDIVE/**", ".github/workflows/upkb-validation.yml"]
   pull_request:
-    paths: ["UPKB/**", "workers/local_ollama_worker/**", ".github/workflows/upkb-validation.yml"]
+    paths: ["UPKB/**", "workers/local_ollama_worker/**", "research/AIFL/**", "research/DESKTOP_OPERATOR/**", "research/SKYDIVE/**", ".github/workflows/upkb-validation.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
@@ -41,6 +45,23 @@ jobs:
           --pattern "test_*.py"
           --suite-name worker-contract-tests
           --output "$RUNNER_TEMP/test-reports/worker-contract-tests.xml"
+      - name: Compile Desktop Operator research prototypes
+        run: >-
+          python -m py_compile
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_conformance.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_conformance.py
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_durable_store.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_durable_store.py
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_outbox_simulator.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_outbox_simulator.py
+          research/DESKTOP_OPERATOR/prototype/python/desktop_operator_effect_reconciliation_simulator.py
+          research/DESKTOP_OPERATOR/prototype/python/test_desktop_operator_effect_reconciliation_simulator.py
+      - name: Run Desktop Operator research contracts
+        run: python -m unittest discover -s research/DESKTOP_OPERATOR/prototype/python -p "test_*.py" -v
+      - name: Compile BrowserToolset synthetic conformance model
+        run: python -m py_compile research/SKYDIVE/prototype/python/browser_toolset_conformance.py research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py
+      - name: Run BrowserToolset synthetic conformance contracts
+        run: python -m unittest discover -s research/SKYDIVE/prototype/python -p "test_*.py" -v
       - name: Upload semantic test reports for independent verification
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
