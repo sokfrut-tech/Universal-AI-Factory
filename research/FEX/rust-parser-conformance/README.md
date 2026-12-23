@@ -1,22 +1,30 @@
-# Rust FEX JSON parser conformance spike
+# Rust FEX parser and semantic validation research spike
 
-This is a research-only parser experiment, not the FEX semantic validator and not a production dependency.
+This is research-only code. It is not a production dependency and does not execute capabilities, own the Factory ledger, or authorize operations.
 
-It demonstrates a required parser property: duplicate object keys must be rejected before values are collapsed into a map. The custom Serde visitor checks every object level after JSON escape decoding, so `"fex_version"` and `"\\u0066ex_version"` collide and fail.
+## Strict parser
 
-Other checks:
-- strict UTF-8 input and BOM rejection;
-- trailing-token rejection;
-- document byte ceiling;
-- bounded JSON parser nesting;
-- exact signed-64-bit integer preservation;
-- floats remain parseable here and must be rejected by the later FEX semantic layer.
+The custom Serde visitor rejects duplicate object keys before conversion to a map, including keys that collide after JSON escape decoding. It also checks UTF-8, BOM, trailing tokens, document bytes and bounded JSON container nesting.
 
-The implementation does not:
-- validate FEX task schema or DAG dependencies;
-- load trusted capability profiles;
-- validate resource/effect/retry policy;
-- canonicalize JSON or compute authoritative hashes;
-- execute operations or interact with the ledger.
+## Semantic validator
 
-The workflow uses pinned direct crate versions. A Cargo.lock is not yet committed; generate and commit one before treating dependency resolution as reproducible or using this crate beyond research.
+`src/semantic.rs` adds a Rust semantic validator using the strict parser and no additional dependencies. It covers:
+- closed FEX task/document shapes and bounded scalar/input values;
+- deterministic topological order and dependency errors;
+- trusted capability profile shape and operation allowlists;
+- recursive capability-specific input schemas;
+- CPU/memory/time ceilings;
+- effect class, idempotency key and retry consistency;
+- cancellation grace consistency.
+
+The Rust test materializes the same 27-case semantic corpus used by the Python reference validator. CI stages the corpus into the Rust package root before compiling, avoiding a second committed copy.
+
+Run:
+
+```sh
+cargo test --locked --manifest-path research/FEX/rust-parser-conformance/Cargo.toml
+```
+
+This does not implement signed profile envelopes, typed output bindings, process supervision, a ledger, or an executor. Full error-detail parity and production fault testing remain separate gates.
+
+The semantic corpus test uses source-order validation for dependency error precedence, matching the Python reference. Its CI result is pending; a workflow failure without job steps/logs is not counted as a test outcome.
