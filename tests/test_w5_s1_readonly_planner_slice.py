@@ -202,6 +202,105 @@ class TestW5S1ReadOnlyPlannerSlice(unittest.TestCase):
         finally:
             store.close()
 
+    def test_s1_04_duplicate_hypothesis_statements_rejected_fail_closed(self) -> None:
+        store = EphemeralW5S1Store()
+        try:
+            # Two different IDs with identical statement MUST fail closed (with atomic rollback)
+            with self.assertRaisesRegex(ValueError, "duplicate_hypothesis_statement"):
+                run_w5_s1_readonly_slice(
+                    _valid_request(),
+                    store=store,
+                    custom_hypotheses=(
+                        {
+                            "hypothesis_id": "HYP-DUP-1",
+                            "statement": "Chronological splitting prevents temporal leakage on E0.",
+                            "epistemic_status": "inferred",
+                            "knowledge_category": "hypothesis",
+                        },
+                        {
+                            "hypothesis_id": "HYP-DUP-2",
+                            "statement": "Chronological splitting prevents temporal leakage on E0.",
+                            "epistemic_status": "predicted",
+                            "knowledge_category": "prediction",
+                        },
+                    ),
+                )
+            self.assertEqual(store.count_tasks(), 0)
+            self.assertEqual(store.count_hypothesis_sets(), 0)
+
+            # Whitespace/case/punctuation-equivalent statements MUST also fail closed
+            with self.assertRaisesRegex(ValueError, "duplicate_hypothesis_statement"):
+                run_w5_s1_readonly_slice(
+                    _valid_request(),
+                    store=store,
+                    custom_hypotheses=(
+                        {
+                            "hypothesis_id": "HYP-NORM-1",
+                            "statement": "Chronological splitting prevents temporal leakage.",
+                            "epistemic_status": "inferred",
+                            "knowledge_category": "hypothesis",
+                        },
+                        {
+                            "hypothesis_id": "HYP-NORM-2",
+                            "statement": "   chronological   splitting prevents TEMPORAL leakage   ",
+                            "epistemic_status": "predicted",
+                            "knowledge_category": "prediction",
+                        },
+                    ),
+                )
+            self.assertEqual(store.count_tasks(), 0)
+            self.assertEqual(store.count_hypothesis_sets(), 0)
+
+            # Null hypothesis duplicating a competing hypothesis statement MUST fail closed
+            with self.assertRaisesRegex(ValueError, "duplicate_hypothesis_statement"):
+                run_w5_s1_readonly_slice(
+                    _valid_request(),
+                    store=store,
+                    custom_hypotheses=(
+                        {
+                            "hypothesis_id": "HYP-COMP-1",
+                            "statement": "Chronological holdout improves generalization.",
+                            "epistemic_status": "inferred",
+                            "knowledge_category": "hypothesis",
+                        },
+                        {
+                            "hypothesis_id": "HYP-COMP-2",
+                            "statement": "Baseline regularization explains the F1 gain.",
+                            "epistemic_status": "predicted",
+                            "knowledge_category": "prediction",
+                        },
+                    ),
+                    custom_null_hypotheses=(
+                        {
+                            "null_hypothesis_id": "NULL-DUP-1",
+                            "statement": "chronological holdout improves generalization",
+                        },
+                    ),
+                )
+            self.assertEqual(store.count_tasks(), 0)
+            self.assertEqual(store.count_hypothesis_sets(), 0)
+
+            # Duplicate null hypotheses with different IDs MUST fail closed
+            with self.assertRaisesRegex(ValueError, "duplicate_null_hypothesis_statement"):
+                run_w5_s1_readonly_slice(
+                    _valid_request(),
+                    store=store,
+                    custom_null_hypotheses=(
+                        {
+                            "null_hypothesis_id": "NULL-A",
+                            "statement": "No effect beyond sampling noise.",
+                        },
+                        {
+                            "null_hypothesis_id": "NULL-B",
+                            "statement": "no effect beyond sampling noise",
+                        },
+                    ),
+                )
+            self.assertEqual(store.count_tasks(), 0)
+            self.assertEqual(store.count_hypothesis_sets(), 0)
+        finally:
+            store.close()
+
     def test_s1_08_deterministic_replay_with_same_inputs_and_seed(self) -> None:
         req = _valid_request(seed=2026)
         r1 = run_w5_s1_readonly_slice(req)
@@ -211,10 +310,100 @@ class TestW5S1ReadOnlyPlannerSlice(unittest.TestCase):
         self.assertEqual(r1.hypotheses.hypothesis_set, r2.hypotheses.hypothesis_set)
         self.assertEqual(r1.hypotheses.hypothesis_set_digest, r2.hypotheses.hypothesis_set_digest)
 
+        # Default deterministic mode MUST fail closed when created_at=None (prevents wall-clock drift)
+        store = EphemeralW5S1Store()
+        try:
+            with self.assertRaisesRegex(ValueError, "deterministic_timestamp_required"):
+                run_w5_s1_readonly_slice(_valid_request(created_at=None), store=store)
+            self.assertEqual(store.count_tasks(), 0)
+            self.assertEqual(store.count_hypothesis_sets(), 0)
+        finally:
+            store.close()
+
         # Different seed produces distinct deterministic IDs/digests
         r3 = run_w5_s1_readonly_slice(_valid_request(seed=2027))
         self.assertNotEqual(r1.planned.task_digest, r3.planned.task_digest)
         self.assertNotEqual(r1.hypotheses.hypothesis_set_digest, r3.hypotheses.hypothesis_set_digest)
+
+    def test_s1_08_09_wall_clock_none_created_at_replays_across_seconds_and_rejects_conflicts(self) -> None:
+        timestamps = iter(
+            [
+                "2026-12-24T09:00:00Z",
+                "2026-12-24T09:00:05Z",
+                "2026-12-24T09:00:10Z",
+                "2026-12-24T09:00:15Z",
+                "2026-12-24T09:00:20Z",
+            ]
+        )
+
+        def ticking_clock() -> str:
+            return next(timestamps)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EphemeralW5S1Store(db_path=Path(tmp) / "w5_s1_wallclock.sqlite")
+            try:
+                # 1. Auto-generated idempotency_key with created_at=None repeated across second boundary
+                req_auto = _valid_request(created_at=None, idempotency_key=None, seed=77)
+                first = run_w5_s1_readonly_slice(
+                    req_auto, store=store, allow_wall_clock=True, clock=ticking_clock
+                )
+                self.assertFalse(first.planned.replayed)
+                self.assertFalse(first.hypotheses.replayed)
+                self.assertEqual(first.planned.task["created_at"], "2026-12-24T09:00:00Z")
+                self.assertEqual(first.planned.task_digest, canonical_contract_digest(first.planned.task))
+
+                # Second call happens 5 seconds later: MUST replay original task & digest, NOT raise conflict
+                second = run_w5_s1_readonly_slice(
+                    req_auto, store=store, allow_wall_clock=True, clock=ticking_clock
+                )
+                self.assertTrue(second.planned.replayed)
+                self.assertTrue(second.hypotheses.replayed)
+                self.assertEqual(second.planned.task, first.planned.task)
+                self.assertEqual(second.planned.task_digest, first.planned.task_digest)
+                self.assertEqual(second.planned.task_digest, canonical_contract_digest(second.planned.task))
+                self.assertEqual(second.hypotheses.hypothesis_set, first.hypotheses.hypothesis_set)
+                self.assertEqual(second.hypotheses.hypothesis_set_digest, first.hypotheses.hypothesis_set_digest)
+                self.assertEqual(store.count_tasks(), 1)
+                self.assertEqual(store.count_hypothesis_sets(), 1)
+
+                # 2. Explicit idempotency_key with created_at=None: replay across seconds works,
+                #    but genuinely altered inputs MUST fail closed with idempotency_key_conflict
+                explicit_key = "a" * 64
+                req_exp = _valid_request(created_at=None, idempotency_key=explicit_key, seed=88)
+                exp_first = run_w5_s1_readonly_slice(
+                    req_exp, store=store, allow_wall_clock=True, clock=ticking_clock
+                )
+                self.assertEqual(exp_first.planned.task["created_at"], "2026-12-24T09:00:10Z")
+                exp_replay = run_w5_s1_readonly_slice(
+                    req_exp, store=store, allow_wall_clock=True, clock=ticking_clock
+                )
+                self.assertTrue(exp_replay.planned.replayed)
+                self.assertEqual(exp_replay.planned.task_digest, exp_first.planned.task_digest)
+
+                altered = _valid_request(
+                    created_at=None,
+                    idempotency_key=explicit_key,
+                    seed=88,
+                    question="Altered question reusing the same wall-clock idempotency key?",
+                )
+                with self.assertRaisesRegex(ValueError, "idempotency_key_conflict"):
+                    run_w5_s1_readonly_slice(
+                        altered, store=store, allow_wall_clock=True, clock=ticking_clock
+                    )
+
+                # Explicit mismatched created_at reusing the same key MUST also fail closed
+                mismatched_ts = _valid_request(
+                    created_at="2026-12-24T09:59:59Z",
+                    idempotency_key=explicit_key,
+                    seed=88,
+                )
+                with self.assertRaisesRegex(ValueError, "idempotency_key_conflict"):
+                    run_w5_s1_readonly_slice(mismatched_ts, store=store, allow_wall_clock=True)
+
+                self.assertEqual(store.count_tasks(), 2)
+                self.assertEqual(store.count_hypothesis_sets(), 2)
+            finally:
+                store.close()
 
     def test_s1_09_idempotency_key_deduplicates_replays_and_rejects_conflicts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

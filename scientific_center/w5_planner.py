@@ -24,7 +24,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .world_intelligence import WORLD_LAYERS, validate_sha256_hex
 
@@ -70,6 +70,18 @@ def _canonical_json(obj: Any) -> str:
 
 def _sha256_canonical(obj: Any) -> str:
     return hashlib.sha256(_canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+def _normalize_statement(text: str) -> str:
+    """Normalize a hypothesis or null-hypothesis statement for duplicate detection."""
+    collapsed = re.sub(r"\s+", " ", text.strip()).casefold()
+    return collapsed.rstrip(".!?;:")
+
+
+def _task_semantic_digest(task: Mapping[str, Any]) -> str:
+    """Compute canonical SHA-256 of all ResearchTask semantic fields excluding created_at."""
+    semantic_view = {k: v for k, v in task.items() if k != "created_at"}
+    return _sha256_canonical(semantic_view)
 
 
 def _load_w5_contract_validator():
@@ -322,6 +334,7 @@ class EphemeralW5S1Store:
                     task_id TEXT NOT NULL UNIQUE,
                     project_id TEXT NOT NULL,
                     task_digest TEXT NOT NULL,
+                    semantic_digest TEXT NOT NULL,
                     payload_json TEXT NOT NULL CHECK(json_valid(payload_json))
                 )
                 """
@@ -339,27 +352,50 @@ class EphemeralW5S1Store:
                 """
             )
 
-    def put_task(self, *, idempotency_key: str, task: Mapping[str, Any], task_digest: str) -> tuple[dict[str, Any], bool]:
+    def put_task(
+        self,
+        *,
+        idempotency_key: str,
+        task: Mapping[str, Any],
+        task_digest: str,
+        semantic_digest: str | None = None,
+        match_semantic_on_replay: bool = False,
+    ) -> tuple[dict[str, Any], str, bool]:
         payload_json = _canonical_json(task)
+        sem_digest = semantic_digest if semantic_digest is not None else _task_semantic_digest(task)
         with self._connect(write=True) as conn:
             existing = conn.execute(
-                "SELECT task_digest, payload_json FROM w5_s1_tasks WHERE idempotency_key = ?",
+                "SELECT task_digest, semantic_digest, payload_json FROM w5_s1_tasks WHERE idempotency_key = ?",
                 (idempotency_key,),
             ).fetchone()
             if existing is not None:
-                if str(existing["task_digest"]) != task_digest:
+                if match_semantic_on_replay:
+                    if str(existing["semantic_digest"]) != sem_digest:
+                        raise ValueError(
+                            f"idempotency_key_conflict: task key {idempotency_key!r} "
+                            f"already bound to different semantic inputs"
+                        )
+                elif str(existing["task_digest"]) != task_digest:
                     raise ValueError(
                         f"idempotency_key_conflict: task key {idempotency_key!r} already bound to a different digest"
                     )
-                return json.loads(str(existing["payload_json"])), True
+                return json.loads(str(existing["payload_json"])), str(existing["task_digest"]), True
             conn.execute(
                 """
-                INSERT INTO w5_s1_tasks(idempotency_key, task_id, project_id, task_digest, payload_json)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO w5_s1_tasks(
+                    idempotency_key, task_id, project_id, task_digest, semantic_digest, payload_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (idempotency_key, str(task["task_id"]), str(task["project_id"]), task_digest, payload_json),
+                (
+                    idempotency_key,
+                    str(task["task_id"]),
+                    str(task["project_id"]),
+                    task_digest,
+                    sem_digest,
+                    payload_json,
+                ),
             )
-            return json.loads(payload_json), False
+            return json.loads(payload_json), task_digest, False
 
     def put_hypothesis_set(
         self,
@@ -409,16 +445,31 @@ class EphemeralW5S1Store:
 
 
 class ResearchPlanner:
-    """W5-S1 Research Planner converting a bounded question into a validated ResearchTask v1."""
+    """W5-S1 Research Planner converting a bounded question into a validated ResearchTask v1.
+
+    Explicit time policy (S1-08 / S1-09):
+    - Deterministic by default (`allow_wall_clock=False`): callers MUST pass an explicit
+      RFC3339 UTC `created_at` so repeated runs with identical inputs + seed always produce
+      identical JSON and canonical SHA-256 digests even without a store.
+    - Opt-in wall-clock mode (`allow_wall_clock=True`): `created_at=None` uses `clock()`.
+      When an `EphemeralW5S1Store` is attached, replays with `created_at=None` across
+      second boundaries compare the canonical semantic digest (all fields except `created_at`),
+      replaying the original stored `ResearchTask` (preserving its original `created_at` and
+      digest) while still rejecting altered inputs with `idempotency_key_conflict`.
+    """
 
     def __init__(
         self,
         *,
         budget_policy: PlannerBudgetPolicy | None = None,
         store: EphemeralW5S1Store | None = None,
+        allow_wall_clock: bool = False,
+        clock: Callable[[], str] = _utc_now_iso,
     ) -> None:
         self.budget_policy = budget_policy or PlannerBudgetPolicy()
         self.store = store
+        self.allow_wall_clock = bool(allow_wall_clock)
+        self._clock = clock
 
     def plan_task(self, request: ResearchTaskRequest) -> PlannedResearchResult:
         # 1. Fail-closed project-scope check BEFORE creating any task (S1-02).
@@ -492,7 +543,17 @@ class ResearchPlanner:
             "max_cost_usd": cost_usd,
         }
         allowed_sorted = sorted(allowed_projects_clean)
-        created_at = request.created_at if request.created_at is not None else _utc_now_iso()
+        if request.created_at is None:
+            if not self.allow_wall_clock:
+                raise ValueError(
+                    "deterministic_timestamp_required: request.created_at is required in deterministic mode "
+                    "(pass explicit RFC3339 UTC created_at or set allow_wall_clock=True)"
+                )
+            created_at = self._clock()
+            match_semantic_on_replay = True
+        else:
+            created_at = request.created_at
+            match_semantic_on_replay = False
         rid: str | None = None
         if request.research_id is not None:
             if not isinstance(request.research_id, str):
@@ -548,14 +609,17 @@ class ResearchPlanner:
         # 3. Validate against frozen W5-S0 schema + cross-field semantic invariants (S1-01, S1-10).
         validator = _load_w5_contract_validator()
         task_digest = validator.require_valid_w5_contract(task_doc)
+        semantic_digest = _task_semantic_digest(task_doc)
 
         # 4. Store ephemerally (idempotent) if a disposable/in-memory store is attached (S1-09).
         replayed = False
         if self.store is not None:
-            task_doc, replayed = self.store.put_task(
+            task_doc, task_digest, replayed = self.store.put_task(
                 idempotency_key=idem_key,
                 task=task_doc,
                 task_digest=task_digest,
+                semantic_digest=semantic_digest,
+                match_semantic_on_replay=match_semantic_on_replay,
             )
 
         return PlannedResearchResult(
@@ -728,6 +792,29 @@ class HypothesisEngine:
         # 2. Fail-closed validation against frozen W5-S0 schema + cross-field semantic invariants (S1-04..S1-07, S1-10).
         hyp_digest = validator.require_valid_w5_contract(hyp_set_doc)
 
+        # 2b. S1-04 fail-closed distinctness check: competing hypotheses and null hypotheses
+        #     must have distinct normalized statements (not merely different IDs).
+        seen_hyp_statements: set[str] = set()
+        for idx, hyp in enumerate(hypotheses):
+            norm = _normalize_statement(str(hyp["statement"]))
+            if not norm or norm in seen_hyp_statements:
+                raise ValueError(
+                    f"duplicate_hypothesis_statement: hypotheses[{idx}] duplicates another competing hypothesis statement"
+                )
+            seen_hyp_statements.add(norm)
+        seen_null_statements: set[str] = set()
+        for idx, nh in enumerate(null_hypotheses):
+            norm = _normalize_statement(str(nh["statement"]))
+            if not norm or norm in seen_null_statements:
+                raise ValueError(
+                    f"duplicate_null_hypothesis_statement: null_hypotheses[{idx}] duplicates another null hypothesis"
+                )
+            if norm in seen_hyp_statements:
+                raise ValueError(
+                    f"duplicate_hypothesis_statement: null_hypotheses[{idx}] duplicates a competing hypothesis statement"
+                )
+            seen_null_statements.add(norm)
+
         idem_key = (
             validate_sha256_hex(idempotency_key, label="idempotency_key")
             if idempotency_key is not None
@@ -765,6 +852,8 @@ def run_w5_s1_readonly_slice(
     *,
     budget_policy: PlannerBudgetPolicy | None = None,
     store: EphemeralW5S1Store | None = None,
+    allow_wall_clock: bool = False,
+    clock: Callable[[], str] = _utc_now_iso,
     author_id: str = "W5-HYPOTHESIS-ENGINE",
     custom_hypotheses: tuple[Mapping[str, Any], ...] | None = None,
     custom_null_hypotheses: tuple[Mapping[str, Any], ...] | None = None,
@@ -776,7 +865,12 @@ def run_w5_s1_readonly_slice(
     If HypothesisEngine fails after ResearchPlanner succeeds, any ephemeral store write is
     rolled back atomically so zero partial state persists (S1-11).
     """
-    planner = ResearchPlanner(budget_policy=budget_policy, store=store)
+    planner = ResearchPlanner(
+        budget_policy=budget_policy,
+        store=store,
+        allow_wall_clock=allow_wall_clock,
+        clock=clock,
+    )
     engine = HypothesisEngine(allowed_projects=request.allowed_projects, store=store)
 
     def _run() -> W5S1SliceResult:
