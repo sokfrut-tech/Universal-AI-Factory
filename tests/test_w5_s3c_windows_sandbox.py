@@ -158,9 +158,8 @@ class TestW5S3CWindowsSandboxFailClosed(unittest.TestCase):
                 )
 
 
-@unittest.skipUnless(IS_WINDOWS, "Windows AppContainer and Win32 Job Object OS-level tests run on Windows")
 class TestW5S3CWindowsOSIsolation(unittest.TestCase):
-    """Real Windows OS-enforced tests for S3-19, S3-22..S3-27 (MUST run with zero skips on Windows)."""
+    """Real Windows OS-enforced tests for S3-19, S3-22..S3-27 (loaded exclusively on Windows via load_tests)."""
 
     def test_s3_22_live_windows_appcontainer_and_job_object_probe_passes(self) -> None:
         caps = probe_windows_sandbox_capabilities()
@@ -553,6 +552,15 @@ class TestW5S3CWindowsOSIsolation(unittest.TestCase):
                 )
                 self.assertTrue(dag_res.execution_succeeded)
                 self.assertFalse(dag_res.state_committed)
+
+
+def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:
+    """Load cross-platform fail-closed tests everywhere and OS-level Windows tests exclusively on Windows (0 skips)."""
+    suite = unittest.TestSuite()
+    suite.addTests(loader.loadTestsFromTestCase(TestW5S3CWindowsSandboxFailClosed))
+    if IS_WINDOWS:
+        suite.addTests(loader.loadTestsFromTestCase(TestW5S3CWindowsOSIsolation))
+    return suite
 
 
 if __name__ == "__main__":
