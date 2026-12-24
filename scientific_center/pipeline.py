@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -34,6 +35,7 @@ from factory_runner.task_ledger import (
     read_ledger,
 )
 from factory_runner.task_evidence_v2_coordinator import (
+    DEFAULT_MAX_CONTEXT_AGE_SECONDS,
     append_verified_task_evidence_v2,
     consume_trusted_task_evidence_v2_context,
 )
@@ -67,6 +69,8 @@ class PipelineConfig:
     evidence_mode: str = "v1"
     observer_run_id: int | None = None
     github_actions_api: Any | None = None
+    v2_max_context_age_seconds: float = DEFAULT_MAX_CONTEXT_AGE_SECONDS
+    v2_reference_time: str | None = None
 
 
 @dataclass(frozen=True)
@@ -195,6 +199,13 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             raise ValueError("Task Evidence v2 mode requires a positive observer_run_id")
         if config.base_commit is None or config.tested_commit is None:
             raise ValueError("Task Evidence v2 mode requires explicit base_commit and tested_commit SHAs")
+        if (
+            isinstance(config.v2_max_context_age_seconds, bool)
+            or not isinstance(config.v2_max_context_age_seconds, (int, float))
+            or not math.isfinite(config.v2_max_context_age_seconds)
+            or config.v2_max_context_age_seconds <= 0
+        ):
+            raise ValueError("Task Evidence v2 mode requires a positive finite v2_max_context_age_seconds")
         evidence_api = (
             config.github_actions_api
             if config.github_actions_api is not None
@@ -508,6 +519,8 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             observer_run_id=config.observer_run_id,
             task_context=v_ctx,
             required_source_job="core-tests",
+            max_context_age_seconds=config.v2_max_context_age_seconds,
+            reference_time=config.v2_reference_time,
         )
         v2_evidence_payload = dict(v1_evidence_payload)
         v2_evidence_payload["contract_version"] = 2
@@ -662,6 +675,8 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             expected_head=snap.head_hash,
             event_id="evt-04-verified",
             timestamp=now_iso,
+            max_context_age_seconds=config.v2_max_context_age_seconds,
+            reference_time=config.v2_reference_time,
         )
         snap = append_verified_task_evidence_v2(
             evidence_api,
@@ -677,6 +692,8 @@ def run_scientific_center_mvp(config: PipelineConfig) -> PipelineResult:
             expected_head=snap.head_hash,
             event_id="evt-05-completed",
             timestamp=now_iso,
+            max_context_age_seconds=config.v2_max_context_age_seconds,
+            reference_time=config.v2_reference_time,
         )
     else:
         snap = append_event(

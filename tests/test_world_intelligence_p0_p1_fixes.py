@@ -29,6 +29,7 @@ from scientific_center import (
     UPKBSQLBridge,
     VerificationAttestation,
     WorldKnowledgeStore,
+    build_evidence_provenance_receipt,
     generate_ed25519_keypair,
     validate_sha256_hex,
 )
@@ -201,14 +202,32 @@ class PR61P0P1FixesTests(unittest.TestCase):
             finally:
                 conn.close()
 
+            # Generate distinct Ed25519 keypairs: legitimate verifier, provenance service, rogue attacker, self-author, untrusted agent
+            legit_priv, legit_pub = generate_ed25519_keypair()
+            prov_priv, prov_pub = generate_ed25519_keypair()
+            rogue_priv, _rogue_pub = generate_ed25519_keypair()
+            self_priv, self_pub = generate_ed25519_keypair()
+            untrusted_priv, untrusted_pub = generate_ed25519_keypair()
+
             store = WorldKnowledgeStore(db_path=world_db)
+            obs_receipt = build_evidence_provenance_receipt(
+                project_id="UNIVERSAL_AI_FACTORY",
+                subject="engine_core",
+                predicate="latency_ms",
+                executor_id="BENCH-EXECUTOR-1",
+                critic_id="BENCH-CRITIC-1",
+                author_id="BENCH-AUTHOR-1",
+                evidence_payload="bench_stdout_1",
+                issuer_agent_id="PROVENANCE-SVC-1",
+                issuer_private_key_seed_hex=prov_priv,
+            )
             a_obs = store.record(
                 subject="engine_core",
                 predicate="latency_ms",
                 object_value="12.4",
                 layer="technological",
                 status="observed",
-                raw_evidence="bench_stdout_1",
+                raw_evidence=obs_receipt,
             )
             a_inf = store.record(
                 subject="engine_core",
@@ -219,16 +238,11 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 raw_evidence="analyst_hypothesis_1",
             )
 
-            # Generate distinct Ed25519 keypairs: legitimate verifier, rogue attacker, self-author, untrusted agent
-            legit_priv, legit_pub = generate_ed25519_keypair()
-            rogue_priv, _rogue_pub = generate_ed25519_keypair()
-            self_priv, self_pub = generate_ed25519_keypair()
-            untrusted_priv, untrusted_pub = generate_ed25519_keypair()
-
             bridge = UPKBSQLBridge(
                 upkb_db,
                 allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
                 pinned_verifier_pubkeys={"INDEPENDENT-VERIFIER-1": legit_pub},
+                pinned_provenance_issuer_pubkeys={"PROVENANCE-SVC-1": prov_pub},
             )
             # 1. Export WITHOUT attestations -> observed is REPORTED, inferred is UNVERIFIED (never VERIFIED!)
             bridge.export_store_to_upkb(store, project_id="UNIVERSAL_AI_FACTORY", research_id="RES-PR60")
@@ -267,6 +281,11 @@ class PR61P0P1FixesTests(unittest.TestCase):
                         "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
                         "VALUES (?, 'IndVerifier', 'factory', 'verifier', 'verified', ?)",
                         ("INDEPENDENT-VERIFIER-1", json.dumps({"ed25519_public_key_hex": legit_pub})),
+                    )
+                    conn.execute(
+                        "INSERT INTO agents(agent_id, display_name, provider, agent_kind, trust_level, metadata_json) "
+                        "VALUES (?, 'ProvService', 'factory', 'service', 'verified', ?)",
+                        ("PROVENANCE-SVC-1", json.dumps({"ed25519_public_key_hex": prov_pub})),
                     )
             finally:
                 conn.close()
@@ -391,6 +410,7 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 research_id="RES-PR60",
                 attestations=(att_valid,),
+                provenance_receipts_by_assertion={a_obs.assertion_id: obs_receipt},
             )
             rows2 = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
             self.assertEqual(rows2[f"UNIVERSAL_AI_FACTORY:{a_obs.assertion_id}"]["verification_status"], "VERIFIED")

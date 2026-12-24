@@ -9,9 +9,11 @@ Only that recomputed context is passed to the Task Ledger v2 gate.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -36,6 +38,7 @@ REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 CONTEXT_JSON_MARKER = "UAI_JSON_LOG_V1"
 CONTEXT_JSON_KIND = "context"
+DEFAULT_MAX_CONTEXT_AGE_SECONDS = 86400.0
 
 
 class TaskEvidenceV2CoordinatorError(ValueError):
@@ -177,6 +180,21 @@ def _stable_context_projection(report: dict[str, Any]) -> dict[str, Any]:
     return {key: report.get(key) for key in keys}
 
 
+def _parse_iso_utc(value: Any, label: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise TaskEvidenceV2CoordinatorError(f"{label} must be a timezone-aware ISO-8601 timestamp")
+    raw = value.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise TaskEvidenceV2CoordinatorError(f"{label} is not a valid ISO-8601 timestamp") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise TaskEvidenceV2CoordinatorError(f"{label} must include an explicit timezone offset")
+    return parsed.astimezone(timezone.utc)
+
+
 def consume_trusted_task_evidence_v2_context(
     api: Any,
     *,
@@ -184,6 +202,8 @@ def consume_trusted_task_evidence_v2_context(
     observer_run_id: int,
     task_context: VerificationContext,
     required_source_job: str | None = None,
+    max_context_age_seconds: float = DEFAULT_MAX_CONTEXT_AGE_SECONDS,
+    reference_time: str | None = None,
 ) -> TrustedTaskEvidenceV2:
     """Rebuild and consume the context receipt emitted into the context job log.
 
@@ -300,6 +320,30 @@ def consume_trusted_task_evidence_v2_context(
             "stored context job-log receipt differs from the independently reconstructed GitHub context"
         )
 
+    if (
+        max_context_age_seconds is None
+        or isinstance(max_context_age_seconds, bool)
+        or not isinstance(max_context_age_seconds, (int, float))
+        or not math.isfinite(max_context_age_seconds)
+        or max_context_age_seconds <= 0
+    ):
+        raise TaskEvidenceV2CoordinatorError("max_context_age_seconds must be a positive finite number")
+    ref_dt = (
+        _parse_iso_utc(reference_time, "reference_time")
+        if reference_time is not None
+        else datetime.now(timezone.utc)
+    )
+    verified_dt = _parse_iso_utc(report.get("verified_at"), "context receipt verified_at")
+    age_seconds = (ref_dt - verified_dt).total_seconds()
+    if age_seconds > float(max_context_age_seconds):
+        raise TaskEvidenceV2CoordinatorError(
+            f"trusted context receipt is stale: age {age_seconds:.1f}s exceeds max {float(max_context_age_seconds):.1f}s"
+        )
+    if -age_seconds > 300.0:
+        raise TaskEvidenceV2CoordinatorError(
+            "trusted context receipt verified_at is unexpectedly in the future"
+        )
+
     trusted = _object(recomputed.get("trusted_context"), "recomputed trusted context")
     base_sha = trusted.get("base_commit_sha")
     tested_sha = trusted.get("checked_out_commit_sha")
@@ -339,6 +383,8 @@ def append_verified_task_evidence_v2(
     expected_head: str,
     event_id: str,
     timestamp: str | None = None,
+    max_context_age_seconds: float = DEFAULT_MAX_CONTEXT_AGE_SECONDS,
+    reference_time: str | None = None,
 ) -> LedgerSnapshot:
     """Consume fresh GitHub context, then append through the existing ledger CAS gate."""
     if event_type not in {"task.verification_passed", "task.completed"}:
@@ -351,6 +397,8 @@ def append_verified_task_evidence_v2(
         observer_run_id=observer_run_id,
         task_context=task_context,
         required_source_job=required_source_job,
+        max_context_age_seconds=max_context_age_seconds,
+        reference_time=reference_time,
     )
     if event_type == "task.verification_passed":
         supplied = payload.get("independent_verification") if isinstance(payload, Mapping) else None

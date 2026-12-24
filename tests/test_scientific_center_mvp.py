@@ -486,6 +486,8 @@ class ScientificCenterPipelineTests(unittest.TestCase):
             observer_run_id=900,
             task_context=task_context,
             required_source_job="core-tests",
+            max_context_age_seconds=86400.0,
+            reference_time=None,
         )
         snap = read_ledger(result.ledger_path, result.task_id)
         self.assertEqual(snap.status, "completed")
