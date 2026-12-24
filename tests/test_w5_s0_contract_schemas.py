@@ -345,11 +345,18 @@ class TestW5S0ContractSchemas(unittest.TestCase):
     def test_p1_p2_cross_field_semantic_invariants_fail_closed(self) -> None:
         fixtures = _valid_fixtures()
 
-        # P2: ResearchTask project_id MUST be in scope.allowed_projects
+        # P2: ResearchTask project_id MUST be in scope.allowed_projects and criterion_id MUST be unique
         rt_oob = copy.deepcopy(fixtures["research_task.schema.json"])
         rt_oob["scope"]["allowed_projects"] = ["OTHER_PROJECT"]
         errs = validate_w5_contract(rt_oob)
         self.assertTrue(any("allowed_projects" in e for e in errs), errs)
+
+        rt_dup_crit = copy.deepcopy(fixtures["research_task.schema.json"])
+        rt_dup_crit["success_criteria"].append(
+            {"criterion_id": "SC-1", "metric": "brier_score", "threshold": 0.15, "direction": "lte"}
+        )
+        errs_crit = validate_w5_contract(rt_dup_crit)
+        self.assertTrue(any("criterion_id" in e and "duplicate" in e for e in errs_crit), errs_crit)
 
         # P1: HypothesisSet with only 1 hypothesis fails (requires >= 2 competing hypotheses)
         hs_one = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
@@ -357,10 +364,34 @@ class TestW5S0ContractSchemas(unittest.TestCase):
         self.assertTrue(_validate("hypothesis_set.schema.json", hs_one))
         self.assertTrue(validate_w5_contract(hs_one))
 
-        # P1: HypothesisSet duplicate hypothesis_id, dangling falsifier target, and status/category mismatch fail
+        # P1: HypothesisSet duplicate hypothesis_id, duplicate null_hypothesis_id, duplicate falsifier_id,
+        #     hypothesis/null ID collision, dangling falsifier target, and status/category mismatch fail
         hs_dup = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
         hs_dup["hypotheses"][1]["hypothesis_id"] = "HYP-001"
         self.assertTrue(any("duplicate" in e for e in validate_w5_contract(hs_dup)))
+
+        hs_dup_null = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_dup_null["null_hypotheses"].append(
+            {"null_hypothesis_id": "NULL-001", "statement": "Duplicate null hypothesis entry."}
+        )
+        errs_null = validate_w5_contract(hs_dup_null)
+        self.assertTrue(any("null_hypothesis_id" in e and "duplicate" in e for e in errs_null), errs_null)
+
+        hs_dup_fals = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_dup_fals["falsifiers"].append(
+            {
+                "falsifier_id": "FALS-001",
+                "target_hypothesis_id": "HYP-002",
+                "condition": "Duplicate falsifier identifier on second hypothesis.",
+            }
+        )
+        errs_fals = validate_w5_contract(hs_dup_fals)
+        self.assertTrue(any("falsifier_id" in e and "duplicate" in e for e in errs_fals), errs_fals)
+
+        hs_collide_null = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_collide_null["null_hypotheses"][0]["null_hypothesis_id"] = "HYP-001"
+        errs_collide = validate_w5_contract(hs_collide_null)
+        self.assertTrue(any("collide" in e for e in errs_collide), errs_collide)
 
         hs_dangling = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
         hs_dangling["falsifiers"][0]["target_hypothesis_id"] = "HYP-MISSING"
@@ -371,7 +402,23 @@ class TestW5S0ContractSchemas(unittest.TestCase):
         hs_mismatch["hypotheses"][0]["knowledge_category"] = "prediction"
         self.assertTrue(_validate("hypothesis_set.schema.json", hs_mismatch))
 
-        # P1: EvidenceBundle dangling source_id, dangling group_id, unknown group member, and contradictory groups fail
+        # P1: EvidenceBundle duplicate source_id/evidence_id/group_id, dangling refs,
+        #     contradictory multi-group membership, group A vs group B mismatch, and ungrouped source fail
+        eb_dup_src = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_dup_src["sources"].append(copy.deepcopy(eb_dup_src["sources"][0]))
+        errs_dsrc = validate_w5_contract(eb_dup_src)
+        self.assertTrue(any("source_id" in e and "duplicate" in e for e in errs_dsrc), errs_dsrc)
+
+        eb_dup_ev = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_dup_ev["evidence_items"].append(copy.deepcopy(eb_dup_ev["evidence_items"][0]))
+        errs_dev = validate_w5_contract(eb_dup_ev)
+        self.assertTrue(any("evidence_id" in e and "duplicate" in e for e in errs_dev), errs_dev)
+
+        eb_dup_grp = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_dup_grp["independence_groups"].append(copy.deepcopy(eb_dup_grp["independence_groups"][0]))
+        errs_dgrp = validate_w5_contract(eb_dup_grp)
+        self.assertTrue(any("group_id" in e and "duplicate" in e for e in errs_dgrp), errs_dgrp)
+
         eb_bad_ev_src = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
         eb_bad_ev_src["evidence_items"][0]["source_id"] = "SRC-MISSING"
         self.assertTrue(any("dangling source" in e for e in validate_w5_contract(eb_bad_ev_src)))
@@ -393,6 +440,48 @@ class TestW5S0ContractSchemas(unittest.TestCase):
             }
         )
         self.assertTrue(any("exactly one group" in e for e in validate_w5_contract(eb_multi_grp)))
+
+        # Source declares existing group GRP-001, but is actually listed in existing group GRP-002
+        eb_grp_mismatch = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_grp_mismatch["sources"].append(
+            {
+                "source_id": "SRC-002",
+                "source_type": "paper",
+                "canonical_uri": "https://example.org/paper-2",
+                "observed_at": TS_1,
+                "content_sha256": SHA_B,
+                "independence_group_id": "GRP-002",
+            }
+        )
+        eb_grp_mismatch["independence_groups"] = [
+            {
+                "group_id": "GRP-001",
+                "origin_fingerprint": "origin:1",
+                "source_ids": ["SRC-002"],
+            },
+            {
+                "group_id": "GRP-002",
+                "origin_fingerprint": "origin:2",
+                "source_ids": ["SRC-001"],
+            },
+        ]
+        errs_gm = validate_w5_contract(eb_grp_mismatch)
+        self.assertTrue(any("declares group" in e and "listed in group" in e for e in errs_gm), errs_gm)
+
+        # Source declares existing group GRP-001, but is NOT included in any independence_groups[].source_ids
+        eb_ungrouped = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_ungrouped["sources"].append(
+            {
+                "source_id": "SRC-002",
+                "source_type": "paper",
+                "canonical_uri": "https://example.org/paper-2",
+                "observed_at": TS_1,
+                "content_sha256": SHA_B,
+                "independence_group_id": "GRP-001",
+            }
+        )
+        errs_ug = validate_w5_contract(eb_ungrouped)
+        self.assertTrue(any("SRC-002" in e and "exactly one group" in e for e in errs_ug), errs_ug)
 
         # P1: PromotionRequest rejects approved=False, protected-domain regression, Brier regression,
         #     no-op digest, and mismatched champion backup SHA-256
