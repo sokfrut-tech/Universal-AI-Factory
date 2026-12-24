@@ -167,7 +167,7 @@ The following tests are design requirements only. They have **not** been execute
 ## 10. Staged delivery plan after gates
 
 1. **W5-S0 — Contract freeze:** review this specification, publish schemas and state-transition table, and map each field to existing UPKB / World Intelligence / Task Ledger fields. No runtime code.
-2. **W5-S1 — Read-only planner slice:** build Research Planner and Hypothesis Engine outputs in memory or disposable test fixtures; no database writes.
+2. **W5-S1 — Read-only planner slice:** build Research Planner and Hypothesis Engine outputs in memory or isolated disposable test databases/fixtures; no writes to authoritative UPKB.
 3. **W5-S2 — Evidence and experiment design:** Evidence Router and Experiment Scheduler produce immutable proposals; all sources and controls are fingerprinted.
 4. **W5-S3 — Controlled execution:** allowlisted Execution Adapter in a sandbox with explicit budget and approval; no production tools.
 5. **W5-S4 — Independent review:** Critic and Verification Gate consume exact receipts; prove identity separation and fail-closed behavior.
