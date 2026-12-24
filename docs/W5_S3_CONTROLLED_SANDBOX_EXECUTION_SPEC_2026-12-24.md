@@ -115,15 +115,21 @@ Single-use Ed25519-signed execution grant. All fields below are **required** (`a
 | `authorization_policy_digest` | 64-hex SHA-256 | Versioned authorization policy digest |
 | `signature_algorithm`, `key_id`, `signature` | `"Ed25519"`, non-empty `key_id`, 128-hex signature | Cryptographic authentication |
 
-### 4.3 Explicit Separation: `ExecutionReceipt v1` vs. `factory.evidence-provenance-receipt v2` vs. `ExecutionTelemetryEnvelope v2`
-Frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` (`additionalProperties: false`) is **NOT modified**. Its existing `evidence_provenance_receipt_sha256` field retains its exact `W5-S0` / `G3` (`T07`/`T08`) semantics and MUST NOT be silently conflated with `ExecutionTelemetryEnvelope v2`. Instead, the three artifacts form an explicit, bidirectionally linked triad:
+### 4.3 Strict Acyclic DAG: `ExecutionReceipt v1` → `factory.evidence-provenance-receipt v2` → `ExecutionTelemetryEnvelope v2`
+Frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` (`additionalProperties: false`) is **NOT modified**. Its existing `evidence_provenance_receipt_sha256` field retains its exact `W5-S0` / `G3` (`T07`/`T08`) semantics and MUST NOT be conflated with `ExecutionTelemetryEnvelope v2`. To eliminate any cryptographic hash cycle, the three immutable artifacts MUST be produced and cryptographically linked in a **strict 3-step Directed Acyclic Graph (DAG)**:
 
-1. **`ExecutionReceipt v1` (`factory.w5.execution-receipt@1`, frozen W5-S0):**
-   - Must pass frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` + `UPKB/tools/validate_w5_contracts.py` verbatim.
-   - S3 semantic validator additionally requires `evidence_provenance_receipt_sha256` to be present (64-hex SHA-256), pointing strictly to the canonical SHA-256 of the companion **`factory.evidence-provenance-receipt` v2** artifact.
-2. **`factory.evidence-provenance-receipt` v2 (existing W5-S0 / G3 artifact):**
-   - Retains its exact `W5-S0` Ed25519 provenance semantics for `T07`/`T08` (`build_evidence_provenance_receipt`), and embeds `execution_telemetry_envelope_sha256` (64-hex SHA-256 of JCS(`ExecutionTelemetryEnvelope v2`)) inside its bound context metadata.
-3. **`ExecutionTelemetryEnvelope v2` (`factory.w5.execution-telemetry-envelope@2`, Attestor-signed):**
+```
+Step 1 (Root, signed FIRST):   ExecutionTelemetryEnvelope v2  (Attestor Ed25519 signature)
+                                        ▲
+                                        │ execution_telemetry_envelope_sha256
+Step 2 (Signed SECOND):        factory.evidence-provenance-receipt v2  (Trusted Issuer Ed25519 signature)
+                                        ▲
+                                        │ evidence_provenance_receipt_sha256
+Step 3 (Emitted THIRD):        ExecutionReceipt v1  (Frozen W5-S0 JSON Schema)
+```
+
+1. **Step 1 — `ExecutionTelemetryEnvelope v2` (`factory.w5.execution-telemetry-envelope@2`, DAG root, signed FIRST by `attestor_id`):**
+   - Does **NOT** contain `evidence_provenance_receipt_sha256` (no backward hash cycle).
    - All fields below are **required** (`additionalProperties: false` recursively on root and every nested object):
      - `contract`: const `"factory.w5.execution-telemetry-envelope"`, `contract_version`: const `2`
      - `execution_id`, `experiment_id`, `project_id`, `executor_id`, `attestor_id`
@@ -131,7 +137,6 @@ Frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` (`additionalProperties: fa
      - `experiment_spec_digest`, `protocol_digest`, `tool_registry_digest`, `execution_request_digest` (all 64-hex)
      - `sandbox_policy_digest`, `resource_policy_digest`, `attestor_policy_digest` (all 64-hex)
      - `input_digest` (64-hex, **MUST equal `ExecutionReceipt.input_digest`**), `output_digest` (64-hex, **MUST equal `ExecutionReceipt.output_digest`**)
-     - `evidence_provenance_receipt_sha256` (64-hex, **MUST equal `ExecutionReceipt.evidence_provenance_receipt_sha256`** and the canonical SHA-256 of the companion `factory.evidence-provenance-receipt` v2)
      - `termination_reason` (`"COMPLETED"` | `"TIMEOUT"` | `"RESOURCE_LIMIT_EXCEEDED"` | `"CRASH"` | `"CANCELLED"` | `"SANDBOX_UNAVAILABLE"` | `"SUPERVISOR_ABORTED"`)
      - `exit_status` (integer, **MUST equal `ExecutionReceipt.exit_status`**), `execution_succeeded` (`bool`, strictly `True` ONLY if `exit_status == 0` AND `termination_reason == "COMPLETED"` AND all input/output artifact digests verified)
      - `started_at`, `finished_at` (RFC 3339 UTC, `finished_at >= started_at`, **MUST equal `ExecutionReceipt.started_at` / `finished_at`**)
@@ -139,9 +144,20 @@ Frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` (`additionalProperties: fa
      - `artifact_manifests`: array of closed objects `{relative_path, size_bytes, sha256}` (sorted lexicographically by `relative_path`)
      - `authorization_verification_result`: closed object `{verified: bool, key_id: str, trust_bundle_version: str, revocation_snapshot_version: str, checked_at: RFC3339}`
      - `sandbox_capability_report`: closed object `{os: str, backend_id: str, sandbox_mode: str, trust_tier: "ci_same_host_supervisor"|"isolated_privileged_supervisor", external_anti_rollback: bool, enforced_controls: list[str], unenforced_controls: list[str]}`
-     - `signature_algorithm` (`"Ed25519"`), `key_id`, `signature` (128-hex signed by `attestor_id` via pinned external key)
+     - `signature_algorithm` (`"Ed25519"`), `key_id`, `signature` (128-hex signed by `attestor_id` via pinned external key over domain `factory.w5.execution-telemetry-envelope.v2`)
+   - Its immutable canonical digest is `telemetry_envelope_sha256 = sha256(jcs_canonical_utf8(telemetry_envelope))`.
+2. **Step 2 — `factory.evidence-provenance-receipt v2` (existing W5-S0 / G3 artifact, signed SECOND):**
+   - Retains its exact `W5-S0` Ed25519 provenance semantics for `T07`/`T08` (`build_evidence_provenance_receipt`), and embeds `execution_telemetry_envelope_sha256 = telemetry_envelope_sha256` together with `execution_id`, `experiment_id`, `project_id`, `executor_id`, `attestor_id`, `input_digest`, and `output_digest` inside its signed provenance payload before signing.
+   - Its immutable canonical digest is `evidence_provenance_receipt_sha256 = sha256(canonical_json(provenance_receipt))`.
+3. **Step 3 — `ExecutionReceipt v1` (`factory.w5.execution-receipt@1`, frozen W5-S0, emitted THIRD):**
+   - Must pass frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` + `UPKB/tools/validate_w5_contracts.py` verbatim.
+   - S3 semantic validator requires `ExecutionReceipt.evidence_provenance_receipt_sha256` to be present (64-hex SHA-256) and strictly equal to `sha256(canonical_json(provenance_receipt))`.
 
-- **Mutual verification triad rule:** S3 receipt verification succeeds ONLY when ALL THREE artifacts validate against their schemas, both Ed25519 signatures verify against pinned non-revoked external keys, `ExecutionReceipt.evidence_provenance_receipt_sha256 == sha256(provenance_receipt) == ExecutionTelemetryEnvelope.evidence_provenance_receipt_sha256`, `provenance_receipt.execution_telemetry_envelope_sha256 == sha256(jcs(telemetry_envelope))`, AND `execution_id`, `experiment_id`, `project_id`, `executor_id`, `input_digest`, `output_digest`, `started_at`, `finished_at`, and `exit_status` match across Receipt and Envelope!
+- **Acyclic triad verification rule (independent expected anchors):** S3 verification checks the entire DAG top-down against caller-supplied independent expected values (`expected_experiment_spec_digest`, `expected_protocol_digest`, `expected_tool_registry_digest`, `expected_authorization_digest`, `expected_attestor_id`, and externally pinned `TrustBundle` keys — never trusting self-declared values):
+  1. `ExecutionReceipt v1` passes frozen W5-S0 schema + has mandatory `evidence_provenance_receipt_sha256`.
+  2. `ExecutionReceipt.evidence_provenance_receipt_sha256 == sha256(canonical_json(provenance_receipt))`, and `provenance_receipt` Ed25519 signature verifies against an externally pinned non-revoked provenance issuer key.
+  3. `provenance_receipt.execution_telemetry_envelope_sha256 == sha256(jcs_canonical_utf8(telemetry_envelope))`, and `telemetry_envelope` Ed25519 signature verifies against the expected externally pinned non-revoked `attestor_id` key.
+  4. All shared fields (`execution_id`, `experiment_id`, `project_id`, `executor_id`, `input_digest`, `output_digest`, `started_at`, `finished_at`, `exit_status`) match identically across the verified DAG, and `telemetry_envelope` matches the independent expected `experiment_spec_digest`, `protocol_digest`, `tool_registry_digest`, `authorization_digest`, and `attestor_id`.
 
 ---
 
@@ -173,7 +189,7 @@ Frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` (`additionalProperties: fa
 1. POSIX `/` separators only; reject absolute paths, `..` traversal, symlinks, hardlinks (`st_nlink > 1` where detectable), Windows reparse points/junctions, FIFOs/devices/sockets, file-count or total-byte quota violations.
 2. **Untrusted archive prohibition:** Never extract untrusted archives inside the sandbox or after initial manifest verification; any archive extraction outside S3 must pass explicit zip-slip, symlink, and decompression-bomb checks before dataset manifest creation.
 3. **Immutable read-only staging (eliminating check/use TOCTOU):** Re-hashing a shared mutable directory alone is NOT sufficient. Before launching the worker, the Supervisor MUST freeze the dataset into an immutable view:
-   - **Linux:** Copy verified regular files via `O_NOFOLLOW` descriptor reads into a private Supervisor-owned staging directory (rejecting symlinks/hardlinks/special files), compute and verify `dataset_fingerprint` over the frozen staging copy, and expose it to the worker strictly via a **read-only bind mount inside the worker's isolated mount namespace** (so neither the worker nor external peers sharing the mount namespace can modify bytes between check and use).
+   - **Linux:** Open the trusted dataset root via `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and perform strict **descriptor-relative traversal** from that root FD — using `openat2(dirfd, relpath, RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` where supported (Linux >= 5.6) or equivalent per-component `openat(parent_fd, segment, O_NOFOLLOW | O_CLOEXEC)` across every single intermediate and leaf path component (because `O_NOFOLLOW` on a multi-segment path alone only guards the final segment). Verify every opened leaf via `fstat(fd)` (`S_ISREG`, `st_nlink == 1`, strictly beneath staging root), stream bytes directly from that verified open FD into the private Supervisor-owned staging directory, compute and verify `dataset_fingerprint` over the frozen staging copy, and expose it to the worker strictly via a **read-only bind mount inside the worker's isolated mount namespace** (so neither the worker nor external peers sharing the mount namespace can modify bytes between check and use).
    - **Windows:** Stage verified regular files via handle-based inspection (rejecting symlinks, hardlinks, and reparse points) into a dedicated Supervisor-owned staging directory with explicit OS read-only ACLs denying write/delete/modify to the worker's low-privilege security context, verify `dataset_fingerprint` on the frozen staging copy, and re-verify staging integrity post-run (failing closed if any file changed).
    - **Fail-closed on unsupported host:** If the host backend cannot establish an immutable read-only dataset view, abort with `termination_reason="SANDBOX_UNAVAILABLE"` — never run against a mutable shared directory.
 
@@ -268,7 +284,7 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 |---|---|---|---|
 | `S3-22` | Required sandbox backend or immutable dataset view unavailable | `SANDBOX_UNAVAILABLE`, zero downgrade | `W5-S3-B` / `C` |
 | `S3-23` | Outbound network attempt from worker | Blocked at OS level (not Python mock) | `W5-S3-B` / `C` |
-| `S3-24` | Path traversal / symlink / hardlink / Windows reparse point / TOCTOU swap | Rejected fail-closed | `W5-S3-B` / `C` |
+| `S3-24` | Path traversal / intermediate-or-leaf symlink / hardlink / Windows reparse point / TOCTOU swap | Rejected via descriptor-relative traversal (`openat2` `RESOLVE_BENEATH\|RESOLVE_NO_SYMLINKS` or per-component `openat`+`O_NOFOLLOW`) / Windows handle checks | `W5-S3-B` / `C` |
 | `S3-25` | Write attempt outside dedicated `output_dir` | Blocked at OS level | `W5-S3-B` / `C` |
 | `S3-26` | Wall-clock timeout exceeded | Entire process tree killed; `TIMEOUT` | `W5-S3-B` / `C` |
 | `S3-27` | Memory / CPU / PIDs / disk limit exceeded | Force-terminated at OS level; non-zero exit | `W5-S3-B` / `C` |
@@ -277,7 +293,7 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 ### 9.4 Receipt Verification, Recovery & Lifecycle (`S3-29` – `S3-32`)
 | ID | Check | Required Fail-Closed Behavior | Target PR |
 |---|---|---|---|
-| `S3-29` | Valid execution emits `ExecutionReceipt v1` + `factory.evidence-provenance-receipt v2` + signed `ExecutionTelemetryEnvelope v2` | All digests, signatures, and mutual bindings (`input_digest`, `output_digest`, `evidence_provenance_receipt_sha256`, IDs, timestamps, `exit_status`) verify | `W5-S3-A` / `D` |
+| `S3-29` | Valid execution emits acyclic DAG: `ExecutionReceipt v1` → `factory.evidence-provenance-receipt v2` → `ExecutionTelemetryEnvelope v2` | Acyclic hash links, both Ed25519 signatures, and all shared fields (`input_digest`, `output_digest`, IDs, timestamps, `exit_status`) verify against independent expected values | `W5-S3-A` / `D` |
 | `S3-30` | Output artifact tampered after execution | `output_digest` / manifest verification fails | `W5-S3-A` / `D` |
 | `S3-31` | Worker crash / cancellation / supervisor restart | Zero false success; grant permanently `BURNED` | `W5-S3-D` |
 | `S3-32` | Attempted authoritative UPKB write or `VERIFIED`/`PROMOTED` commit | Zero writes; strictly forbidden | `W5-S3-A` / `D` |
@@ -287,7 +303,7 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 ## 10. Five-PR Sequential Delivery Plan
 
 1. **`W5-S3-0` (This PR — Design & Security Freeze):** Documentation only; zero runtime code; audited & merged first.
-2. **`W5-S3-A` (Authorization, Binding & Receipt Verification):** RFC 8785 JCS canonicalizer, immutable `TrustBundle`, `ExecutionAuthorization v1` verifier, `ExecutionBindingManifest v1` verifier, persistent `ExecutionLedgerStore` (anti-replay + active locks), and triad `ExecutionReceipt v1` ↔ `factory.evidence-provenance-receipt v2` ↔ `ExecutionTelemetryEnvelope v2` verifier. **Strictly ZERO subprocess, shell, Python handler invocation, or experiment execution.**
+2. **`W5-S3-A` (Authorization, Binding & Receipt Verification):** RFC 8785 JCS canonicalizer, immutable `TrustBundle`, `ExecutionAuthorization v1` verifier, `ExecutionBindingManifest v1` verifier, persistent `ExecutionLedgerStore` (anti-replay + active locks), and acyclic DAG `ExecutionReceipt v1` → `factory.evidence-provenance-receipt v2` → `ExecutionTelemetryEnvelope v2` verifier. **Strictly ZERO subprocess, shell, Python handler invocation, or experiment execution.**
 3. **`W5-S3-B` (Linux Sandbox Backend):** Linux OS-enforced isolation (isolated mount namespace + read-only staged dataset + netns/cgroups/RLIMIT + process-tree cleanup), real OS tests for `S3-22`–`S3-27`.
 4. **`W5-S3-C` (Windows Sandbox Backend):** Independent Windows Job Object (`KILL_ON_JOB_CLOSE`), low-privilege security context, read-only ACL staged dataset + reparse-point checks, real Windows CI tests for `S3-22`–`S3-27`.
 5. **`W5-S3-D` (Lifecycle, Recovery & Cross-Platform Conformance):** End-to-end crash recovery, timeout, cancellation, multi-process race (`S3-11`), restart anti-replay (`S3-12`), single-active lock (`S3-28`), and full `S3-01`–`S3-32` conformance evidence report.
