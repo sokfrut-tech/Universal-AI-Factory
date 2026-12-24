@@ -1,8 +1,8 @@
 # W5 — Verified Cognitive Integration (Specification Only)
 
 **Status:** `DESIGN_COMPLETE / NOT_IMPLEMENTED / NOT_VERIFIED`  
-**Date:** 2026-12-23  
-**Baseline:** `main@7b8ca4a4ad9375b3348e1d4823383e4fbabb0533`  
+**Date:** 2026-12-24  
+**Baseline:** `main@fd0e564d830c574c79180f6470debaa3fb2e76ce`  
 **Scope:** integrate the existing Scientific Center / World Intelligence W0–W4 foundation, UPKB SQL Core and opt-in Task Evidence v2 into one controlled research cycle. This document does not authorize implementation, autonomous writes, model promotion, or production activation.
 
 ## 1. Purpose and non-goals
@@ -29,7 +29,7 @@ The design is constrained to reuse:
 Important current boundaries:
 1. `WorldKnowledgeStore` still has a standalone SQLite persistence boundary. `UPKBSQLBridge` projects verified assertions into UPKB SQL Core; this is not yet proof that all W5 operations are transactionally atomic across the two stores.
 2. UPKB SQL Core migration tests prove that migrations `0001`–`0006` apply and are idempotent. The W5 implementation gate additionally requires a bridge integration test against a database created by the authoritative migration runner, not only a reduced compatibility schema.
-3. Task Evidence v2 remains opt-in. The real Trusted Evidence Collector observer has not yet passed a complete live run; PR #66 contains a draft parser fix and must not be treated as merged or operational.
+3. Task Evidence v2 remains opt-in. PR #66 was merged into `main@fd0e564d830c574c79180f6470debaa3fb2e76ce`, and both post-merge `push` observer runs (`51529192341`, `51529219988`) passed `collect` and `verify` live (with `context` intentionally skipped on `push` events). A live `pull_request`-triggered observer run completing all three jobs (`collect` → `verify` → `context`) is still required before closing `G0`.
 4. GitHub-reported runner IDs are platform metadata, not cryptographic runner attestation. Ed25519 verifier signatures and workflow execution evidence are separate trust claims and must not be conflated.
 
 ## 3. Verified cognitive cycle
@@ -127,11 +127,11 @@ A result without enough information to reproduce or independently audit it remai
 
 | Gate | Required evidence | Current status |
 |---|---|---|
-| G0 — P3 evidence transport | PR #66 merged only after review; real default-branch observer completes collect → verify → context on a real eligible event | **BLOCKED** — PR #66 is Draft; two first live observer runs failed in verifier |
+| G0 — P3 evidence transport | PR #66 merged and real default-branch observer completes collect → verify → context on a real eligible `pull_request` event | **PARTIAL / OPEN** — PR #66 merged in `main@fd0e564d`; live `push` observer runs `51529192341` and `51529219988` passed `collect` (7 steps) and `verify` (8 steps) while `context` was skipped as designed for `push`; full `collect` → `verify` → `context` on a live `pull_request` event is still pending |
 | G1 — assertion integrity | Canonical assertion digest binds `status`, `knowledge_category`, `version` and `superseded_by`; tamper tests independently mutate each field | **NOT PROVEN** — status/category/supersession are compared to event replay, but current content digest does not include all of them |
 | G2 — SQL authority | Run migrations `0001`–`0006` on a fresh temporary DB, then exercise `UPKBSQLBridge` export, replay, retraction, project isolation, idempotency and rollback against that exact migrated schema | **PARTIAL** — migration chain is tested; full bridge conformance against the authoritative migrated DB is not demonstrated by the current adapter tests |
 | G3 — verifier trust | Positive and negative Ed25519 tests for preregistered verifier, wrong role/trust, source/actor collision, revoked key, altered evidence, malformed signature and stale attestation | **PARTIAL** — W0–W4 includes Ed25519 and key-revocation coverage; W5 must prove the full independent-critic / verifier boundary end-to-end |
-| G4 — Task Evidence v2 compatibility | Exercise the actual `task_evidence_v2_coordinator` against a live-format trusted context, fail closed on missing/stale context, and verify no default-mode behavior changes | **NOT PROVEN** — opt-in path exists; live observer is currently failing |
+| G4 — Task Evidence v2 compatibility | Exercise the actual `task_evidence_v2_coordinator` against a live-format trusted context, fail closed on missing/stale context, and verify no default-mode behavior changes | **NOT PROVEN** — opt-in path exists; live `push` `collect`/`verify` succeeded after PR #66, but a live `pull_request` `context` job output has not yet been exercised end-to-end |
 | G5 — lifecycle and recovery | State-machine property tests, duplicate/replay tests, process-kill recovery and no self-verification/promotion tests | **DESIGNED — NOT EXECUTED** |
 | G6 — research quality | Independent benchmark plan for calibration, abstention, falsification, source independence, controls, counterfactuals and unseen entities/tasks/domains | **DESIGNED — NOT EXECUTED** |
 
