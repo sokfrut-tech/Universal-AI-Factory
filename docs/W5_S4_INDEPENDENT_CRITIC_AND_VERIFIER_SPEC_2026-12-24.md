@@ -125,7 +125,11 @@ where `unsigned_object` omits **only** `"signature"`:
   - `execution.started_at <= execution.finished_at` (same Supervisor domain, `0s` tolerance);
   - `critic_report.reviewed_at + max_cross_domain_clock_skew_s >= execution.finished_at`;
   - `attestation.verified_at + max_cross_domain_clock_skew_s >= critic_report.reviewed_at`;
-  - `(gate_now - attestation.verified_at) <= min(attestation.max_age_seconds, policy.max_attestation_age_s)` and `(attestation.verified_at - gate_now) <= policy.max_future_skew_s`;
+  - **Optional `attestation.max_age_seconds` handling (strictly honoring frozen `verification_attestation.schema.json` where `max_age_seconds` is optional):**
+    - When `attestation.max_age_seconds` is present (must be positive finite non-`bool` number): `effective_max_age_s = min(attestation.max_age_seconds, policy.max_attestation_age_s)`;
+    - When `attestation.max_age_seconds` is absent: `effective_max_age_s = policy.max_attestation_age_s` (mandatory policy ceiling, default `86400s`);
+    - Freshness bounds: `(gate_now - attestation.verified_at) <= effective_max_age_s` and `(attestation.verified_at - gate_now) <= policy.max_future_skew_s`;
+    - Newly signed `W5-S4` attestations populate `max_age_seconds = policy.max_attestation_age_s`, while verifiers accept schema-valid attestations without `max_age_seconds` under `policy.max_attestation_age_s`;
   - `revocation_check.checked_at` within freshness bounds (`<= gate_now + max_future_skew_s` and `(gate_now - checked_at) <= trust_bundle.max_age_seconds`).
 - **Authoritative clock source per component (zero caller spoofing):**
   - `started_at`, `finished_at` → Supervisor/Attestor's trusted clock (attested inside signed `ExecutionTelemetryEnvelope v2`).
@@ -201,7 +205,7 @@ All `W5-S4` contracts enforce recursive `additionalProperties: false`, timezone-
   - **Frozen `VERIFIED` rule:** `verdict == "VERIFIED"` REQUIRES `provenance_receipt_sha256` present, `revocation_check.external_pin_verified == true`, and `revocation_check.key_revoked == false`.
 - **Companion `VerificationDecisionEnvelope v1` (`factory.w5.verification-decision-envelope@1`):**
   Records auditable decision metadata without modifying frozen `verification_attestation.schema.json`:
-  - `attestation_id`, `attestation_jcs_sha256`, `verdict` (`"VERIFIED"` | `"REJECTED"`), `decision_kind` (`"VERIFIED_PROPOSAL"` | `"SCIENTIFIC_REJECTION_AUDIT"` | `"OPERATIONAL_VERIFICATION_REFUSAL"`), `proposed_transition` (`"T08_CRITIC_REVIEWED_TO_VERIFIED"` | `"NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT"` | `"NONE_VERIFICATION_REFUSED"`), `state_committed` (`const false`)
+  - `attestation_id`, `attestation_jcs_sha256`, `verdict` (`"VERIFIED"` | `"REJECTED"`), `decision_kind` (`"VERIFIED_PROPOSAL"` | `"NON_VERIFICATION_AUDIT"` | `"OPERATIONAL_VERIFICATION_REFUSAL"`), `epistemic_outcome` (`"VERIFIED"` | `"SCIENTIFIC_REJECT"` | `"SCIENTIFIC_CHALLENGE"` | `"SCIENTIFIC_ABSTAIN"` | `"UNINTERPRETABLE_OPERATIONAL_REFUSAL"`), `critic_recommendation` (copied verbatim from `CriticReport.recommendation`, or `null` on pre-critic operational refusal), `proposed_transition` (`"T08_CRITIC_REVIEWED_TO_VERIFIED"` | `"NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT"` | `"NONE_VERIFICATION_REFUSED"`), `state_committed` (`const false`)
   - `identity_disjointness_proof` (exact canonical role map verified pairwise disjoint + key-disjointness boolean + Critic policy/evaluator digests verified)
   - `evidence_mode` (`"v1"` default | `"v2"` opt-in), `task_evidence_v2_checked` (`bool`), `rejection_reasons` (non-empty list iff not `VERIFIED`, empty iff `VERIFIED`)
   - `trust_bundle_version`, `trust_bundle_epoch`, `revocation_snapshot_seq`
@@ -209,23 +213,31 @@ All `W5-S4` contracts enforce recursive `additionalProperties: false`, timezone-
 
 ---
 
-## 5. Mandatory Independent Critic Semantic Checks (`CRITIC_CHK_01`–`07`)
+## 5. Mandatory Independent Critic Checks (`CRITIC_CHK_01`–`07`) & Technical vs. Scientific Boundary
 
-A valid SHA-256 digest proves byte identity only — **never** scientific validity (`W5-C19`). The Independent Critic MUST execute ALL SEVEN canonical checks and record an explicit `"PASS" | "FAIL" | "ABSTAIN"` outcome for each:
+A valid SHA-256 digest proves byte identity only — **never** scientific validity (`W5-C19`). `W5-S4` enforces a strict boundary between **pre-review technical/integrity refusals** (non-interpretable execution — NO scientific rejection emitted!) and **scientific review outcomes** (`CriticReport v1` emitted ONLY for intact, completed executions):
 
+### 5.1 Pre-Review Integrity & Executability Gate (`CRITIC_CHK_01`–`02` → `CRITIC_REVIEW_REFUSED`)
+Before evaluating scientific claims, the Independent Critic MUST verify both pre-review gates:
 1. **`CRITIC_CHK_01_S3_DAG` (Upstream S3 Receipt DAG Re-Verification):**
-   Independently runs `verify_execution_receipt_dag(...)` against expected `W5-S1`/`W5-S2`/`W5-S3` anchors AND staged input + collected output artifact bytes (`VerifiedArtifactBundle`). Failure → `"FAIL"` (operational/integrity failure — Critic refuses approval).
-2. **`CRITIC_CHK_02_EXECUTION_OUTCOME` (Execution Outcome Gate):**
-   If `telemetry.execution_succeeded is not True` OR `execution_receipt.exit_status != 0` OR `telemetry.termination_reason != "COMPLETED"` → `"FAIL"`, adds `protocol_findings` entry, recommendation `REJECT`.
+   Independently runs `verify_execution_receipt_dag(...)` against expected `W5-S1`/`W5-S2`/`W5-S3` anchors AND staged input + collected output artifact bytes (`VerifiedArtifactBundle`).
+   - **On failure (corrupted/tampered DAG, invalid signature, digest mismatch, stale/invalid `W5S4TrustBundle`, identity/key collision, or clock regression):** Critic aborts fail-closed with **`CRITIC_REVIEW_REFUSED` (`PermissionError`)** and emits **NO `CriticReport v1`** and **NO `T07`/`T09` transition**, so integrity/operational failures NEVER masquerade as scientific falsification!
+2. **`CRITIC_CHK_02_EXECUTION_OUTCOME` (Completed Execution Precondition):**
+   Verifies `telemetry.execution_succeeded is True` AND `execution_receipt.exit_status == 0` AND `telemetry.termination_reason == "COMPLETED"`.
+   - **On failure (`TIMEOUT`, `CRASH`, `CANCELLED`, `RESOURCE_LIMIT_EXCEEDED`, `SUPERVISOR_ABORTED`, `SANDBOX_UNAVAILABLE`, or `exit_status != 0`):** The sandbox did not produce an interpretable scientific result. Critic aborts fail-closed with **`CRITIC_REVIEW_REFUSED` (`PermissionError("non_interpretable_execution")`)** — NEVER emitting `APPROVE_FOR_VERIFICATION` and NEVER falsely recording a crashed/timed-out run as scientific rejection of the hypothesis! (The failed run remains `BURNED` in `W5-S3`'s `ExecutionLedgerStore`; re-running requires a fresh authorized `W5-S3` execution.)
+
+Only when **BOTH** `CRITIC_CHK_01_S3_DAG == "PASS"` AND `CRITIC_CHK_02_EXECUTION_OUTCOME == "PASS"` does Critic proceed to scientific checks `CRITIC_CHK_03`–`07` and emit a signed `CriticReport v1` + `CriticReviewEnvelope v1`.
+
+### 5.2 Scientific & Semantic Review Checks (`CRITIC_CHK_03`–`07`)
 3. **`CRITIC_CHK_03_PROTOCOL_METRICS` (Protocol & Pre-Declared Metric Compliance):**
-   Verifies output artifacts parse cleanly as structured JSON, every metric declared in `ExperimentSpec.metrics` (especially every `primary=true` metric) is present and finite (rejecting `NaN`, `Infinity`, `bool`, missing fields), and executed `seed`, `tool_id`, `version`, `code_revision`, and `dataset_fingerprint` match `ExperimentSpec` & `ExecutionBindingManifest`. Failure → `"FAIL"`.
+   Verifies output artifacts parse cleanly as structured JSON, every metric declared in `ExperimentSpec.metrics` (especially every `primary=true` metric) is present and finite (rejecting `NaN`, `Infinity`, `bool`, missing fields), and executed `seed`, `tool_id`, `version`, `code_revision`, and `dataset_fingerprint` match `ExperimentSpec` & `ExecutionBindingManifest`. Failure → `"FAIL"`, adds `protocol_findings`.
 4. **`CRITIC_CHK_04_CONTROLS` (Direction-Aware Negative-Control Sanity, `W5-C19`):**
    Every control declared in `ExperimentSpec.controls` MUST have finite observed results in the output artifact.
    - **Pre-declared optimization direction (zero post-hoc direction choice):** Each primary metric's direction MUST be bound before execution from `ResearchTask.success_criteria` (`direction == "gte"` → `"maximize"`, e.g. accuracy/F1; `direction == "lte"` → `"minimize"`, e.g. loss/Brier/error rate). If a primary metric lacks a pre-declared direction or has conflicting directions → `"FAIL"` (`protocol_findings`). Critic is strictly forbidden from inferring or choosing direction after observing outputs.
-   - **Normalized directional improvement over `negative_control` (in exact `ExperimentSpec.metrics[].unit`):**
-     - If direction is `"maximize"` (`gte`): `normalized_gain = primary_metric - negative_control_metric`
-     - If direction is `"minimize"` (`lte`): `normalized_gain = negative_control_metric - primary_metric`
-   - Check passes **ONLY** when `normalized_gain > min_control_margin` (where `min_control_margin >= 0` is pre-declared in `CriticPolicy` in the metric's declared unit). Otherwise → `"FAIL"`, adds `confounders` finding (`CHALLENGE` or `REJECT`).
+   - **Signed directional gain over `negative_control` (in exact `ExperimentSpec.metrics[].unit`, not unitless normalization):**
+     - If direction is `"maximize"` (`gte`): `directional_gain = primary_metric - negative_control_metric`
+     - If direction is `"minimize"` (`lte`): `directional_gain = negative_control_metric - primary_metric`
+   - Check passes **ONLY** when `directional_gain > min_control_margin` (where `min_control_margin >= 0` is pre-declared in `CriticPolicy` in the metric's exact declared unit `ExperimentSpec.metrics[].unit`). Otherwise → `"FAIL"`, adds `confounders` finding (`CHALLENGE` or `REJECT`).
 5. **`CRITIC_CHK_05_CONFOUNDERS` (Confounder, Leakage & Independence-Group Checks):**
    Checks for split leakage indicators, insufficient holdout sample support (`holdout_n < policy.min_holdout_samples`), single-independence-group corroboration violations when policy requires `>= 2` independent groups (`EvidenceBundle.independence_groups`), and causal design consistency (observational design cannot support interventional causal claims). Violation → `"FAIL"`, adds `confounders` finding.
 6. **`CRITIC_CHK_06_OOD_SUPPORT` (Out-of-Distribution & Domain Support Gate, `W5-C20`):**
@@ -235,11 +247,18 @@ A valid SHA-256 digest proves byte identity only — **never** scientific validi
    - Failing any pre-declared threshold → `"FAIL"`, adds `overclaim_findings` (`REJECT`, preserving negative result).
    - Attempting to claim an unverified/inferred hypothesis as `fact` or exceeding supported scope → `"FAIL"`, adds `overclaim_findings` (`CHALLENGE`/`REJECT`).
 
-### 5.1 Deterministic Recommendation & `ABSTAIN` Semantics
-- **Any check == `"FAIL"`:** `recommendation` MUST be `"REJECT"` (protocol/execution/threshold failure) or `"CHALLENGE"` (non-fatal confounder/control challenge per policy); NEVER `"APPROVE_FOR_VERIFICATION"`.
+### 5.3 Deterministic Recommendation & Distinct Epistemic Semantics (`REJECT` vs. `CHALLENGE` vs. `ABSTAIN`)
+- **Any check in `CRITIC_CHK_03`–`07` == `"FAIL"`:** `recommendation` MUST be `"REJECT"` (protocol/metric/threshold failure) or `"CHALLENGE"` (confounder/control/overclaim challenge requiring further analysis per policy); NEVER `"APPROVE_FOR_VERIFICATION"`.
 - **Zero `"FAIL"` AND at least one `"ABSTAIN"` (e.g., OOD):** `recommendation` MUST be `"ABSTAIN"`.
-  - **`ABSTAIN` lifecycle semantics:** `ABSTAIN` is a scientific refusal to draw a conclusion due to OOD or insufficient support — it is **NOT** a claim of truth and is **NEVER** eligible for `T08_CRITIC_REVIEWED_TO_VERIFIED`. It is persisted as a permanent audit record in `W5S4ReviewLedgerStore`. Because frozen `state_transitions.json` provides only `T08` (`VERIFIED`) and `T09` (`REJECTED`) from `CRITIC_REVIEWED`, the Orchestrator terminates an abstained execution via `T09_CRITIC_REVIEWED_TO_REJECTED` (preserving the exact `ABSTAIN` reason in the append-only ledger so it can never be retroactively promoted to `VERIFIED`). Re-evaluating with expanded support ALWAYS requires a brand-new `ExperimentSpec`, fresh `ExecutionAuthorization v1`, and new `execution_id`.
 - **ALL 7 checks == `"PASS"` AND all 3 finding lists empty:** `recommendation == "APPROVE_FOR_VERIFICATION"`.
+- **Crucial Distinction — Workflow Terminal State (`REJECTED`) vs. Epistemic Meaning:**
+  Frozen `UPKB/SCHEMA/w5/state_transitions.json` is NOT modified and provides only two transitions out of `CRITIC_REVIEWED`: `T08` (`VERIFIED`) and `T09` (`REJECTED`). Therefore:
+  1. `REJECTED` in the workflow state machine strictly means **"this specific execution instance is closed without achieving `VERIFIED`"**, and does **NOT** assert that the underlying hypothesis is scientifically false!
+  2. The three non-approving Critic recommendations retain **distinct epistemic meanings** that are explicitly stored and preserved separately in `W5S4ReviewLedgerStore` and `VerificationDecisionEnvelope v1` (never collapsed or lost during `T09`):
+     - `REJECT` (`epistemic_outcome="SCIENTIFIC_REJECT"`): negative evaluation result against protocol/pre-declared thresholds;
+     - `CHALLENGE` (`epistemic_outcome="SCIENTIFIC_CHALLENGE"`): disputed result with confounders/controls requiring additional investigation;
+     - `ABSTAIN` (`epistemic_outcome="SCIENTIFIC_ABSTAIN"`): OOD or insufficient support to draw any conclusion (neither true nor false).
+  3. Re-evaluating after `CHALLENGE` or `ABSTAIN` (e.g., with expanded domain support or stronger controls) ALWAYS requires a brand-new `ExperimentSpec`, fresh `ExecutionAuthorization v1`, and new `execution_id` (the prior execution instance stays closed in terminal workflow state `REJECTED` and can never be retroactively marked `VERIFIED`).
 
 ---
 
@@ -248,11 +267,11 @@ A valid SHA-256 digest proves byte identity only — **never** scientific validi
 ### 6.1 Clean Separation: Critic (`T07`) vs. Verification Gate (`T08` / Audit Refusal) vs. Orchestrator (`T09`)
 Strictly honoring frozen `UPKB/SCHEMA/w5/state_transitions.json` (`T09_CRITIC_REVIEWED_TO_REJECTED` has `required_contract = factory.w5.critic-report`):
 
-1. **Critic (`T07` proposal):** Emits `CriticReport v1` + mandatory signed `CriticReviewEnvelope v1`. Orchestrator verifies both before committing `T07_EXECUTED_TO_CRITIC_REVIEWED`.
-2. **Verification Gate — Three Explicit Outcomes (NEVER conflating cryptographic/operational failure with scientific rejection!):**
-   - **Outcome 1 — `VERIFIED` (`T08` proposal):** Emitted ONLY when ALL Gate checks pass AND `CriticReport.recommendation == "APPROVE_FOR_VERIFICATION"` (7/7 checks `"PASS"`, 0 findings). Gate signs `VerificationAttestation v1 (verdict="VERIFIED")` + `VerificationDecisionEnvelope v1 (decision_kind="VERIFIED_PROPOSAL", proposed_transition="T08_CRITIC_REVIEWED_TO_VERIFIED", state_committed=False)`. Orchestrator independently validates both before committing `T08`.
-   - **Outcome 2 — Scientific Rejection Audit (`CriticReport.recommendation` in `{"CHALLENGE", "REJECT", "ABSTAIN"}`):** Gate refuses `VERIFIED` and emits a signed `VerificationAttestation v1 (verdict="REJECTED")` + `VerificationDecisionEnvelope v1 (decision_kind="SCIENTIFIC_REJECTION_AUDIT", proposed_transition="NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT", state_committed=False)` strictly as an **audit record**. Gate does **NOT** substitute `VerificationAttestation` for `CriticReport` in `T09`: **ONLY the Orchestrator** executes `T09_CRITIC_REVIEWED_TO_REJECTED` using the frozen required contract `CriticReport v1` (`factory.w5.critic-report`) + signed `CriticReviewEnvelope v1`, preserving the negative/abstained result in the append-only ledger.
-   - **Outcome 3 — Operational / Cryptographic Verification Refusal (`VERIFICATION_REFUSED`):** When Gate encounters a tampered S3 DAG, invalid signature, missing/stale/rolled-back `W5S4TrustBundle`, identity/key collision, incomplete 7-check set, clock regression, or unavailable/stale opt-in Task Evidence v2 context, Gate **refuses verification fail-closed (`PermissionError` / `decision_kind="OPERATIONAL_VERIFICATION_REFUSAL"`, `proposed_transition="NONE_VERIFICATION_REFUSED"`)** WITHOUT falsely declaring the underlying scientific hypothesis `REJECTED`!
+1. **Critic (`T07` proposal):** Emits `CriticReport v1` + mandatory signed `CriticReviewEnvelope v1` (ONLY when `CRITIC_CHK_01` and `CRITIC_CHK_02` pass; otherwise fails closed with `CRITIC_REVIEW_REFUSED`). Orchestrator verifies both before committing `T07_EXECUTED_TO_CRITIC_REVIEWED`.
+2. **Verification Gate — Three Explicit Outcomes (NEVER conflating operational refusal, non-verification audit, and scientific falsity!):**
+   - **Outcome 1 — `VERIFIED` (`T08` proposal):** Emitted ONLY when ALL Gate checks pass AND `CriticReport.recommendation == "APPROVE_FOR_VERIFICATION"` (7/7 checks `"PASS"`, 0 findings). Gate signs `VerificationAttestation v1 (verdict="VERIFIED")` + `VerificationDecisionEnvelope v1 (decision_kind="VERIFIED_PROPOSAL", epistemic_outcome="VERIFIED", proposed_transition="T08_CRITIC_REVIEWED_TO_VERIFIED", state_committed=False)`. Orchestrator independently validates both before committing `T08`.
+   - **Outcome 2 — Non-Verification Audit (`CriticReport.recommendation` in `{"CHALLENGE", "REJECT", "ABSTAIN"}`):** Gate refuses `VERIFIED` and emits a signed `VerificationAttestation v1 (verdict="REJECTED")` + `VerificationDecisionEnvelope v1 (decision_kind="NON_VERIFICATION_AUDIT", epistemic_outcome="SCIENTIFIC_REJECT"|"SCIENTIFIC_CHALLENGE"|"SCIENTIFIC_ABSTAIN", critic_recommendation=<verbatim>, proposed_transition="NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT", state_committed=False)` strictly as an **audit attestation proving this execution cannot be certified `VERIFIED`** (NOT asserting scientific falsity for `CHALLENGE`/`ABSTAIN`). Gate does **NOT** substitute `VerificationAttestation` for `CriticReport` in `T09`: **ONLY the Orchestrator** executes `T09_CRITIC_REVIEWED_TO_REJECTED` using the frozen required contract `CriticReport v1` (`factory.w5.critic-report`) + signed `CriticReviewEnvelope v1`, preserving the exact `critic_recommendation` separately in the append-only ledger.
+   - **Outcome 3 — Operational / Cryptographic Verification Refusal (`VERIFICATION_REFUSED`):** When Gate encounters a tampered S3 DAG, failed/incomplete execution, invalid signature, missing/stale/rolled-back `W5S4TrustBundle`, identity/key collision, incomplete 7-check set, clock regression, or unavailable/stale opt-in Task Evidence v2 context, Gate **refuses verification fail-closed (`PermissionError` / `decision_kind="OPERATIONAL_VERIFICATION_REFUSAL"`, `epistemic_outcome="UNINTERPRETABLE_OPERATIONAL_REFUSAL"`, `proposed_transition="NONE_VERIFICATION_REFUSED"`)** WITHOUT declaring the scientific result `REJECTED`!
 
 ### 6.2 Mandatory Verification Gate Checks
 Before emitting `VERIFIED`, the Verification Gate independently checks ALL of the following:
@@ -269,7 +288,10 @@ Before emitting `VERIFIED`, the Verification Gate independently checks ALL of th
 ### 6.3 Persistent Isolated Review Ledger (`W5S4ReviewLedgerStore`, Non-Authoritative)
 *(Named `W5S4ReviewLedgerStore` — explicitly persistent and non-authoritative, strictly separate from authoritative UPKB SQL Core `0001–0006`.)*
 - Persistent SQLite database (`WAL` + `synchronous=FULL` + `BEGIN IMMEDIATE`).
-- **Symlink / TOCTOU / authoritative DB protection:** Resolves parent & DB path rejecting symlinks, NTFS junctions, and reparse points (`O_NOFOLLOW` / `lstat` on POSIX; handle reparse-point checks on Windows), and runs a read-only `?mode=ro` preflight check rejecting any database containing authoritative UPKB (`0001–0006`) or World Intelligence tables (zero bytes written on rejection).
+- **Atomic Same-File-Identity TOCTOU & Authoritative DB Protection:** Path-only pre-checks cannot eliminate check-then-open races. Therefore `W5S4ReviewLedgerStore` MUST:
+  1. Reject symlinks / NTFS junctions / reparse points along the target path and parent directory (`O_NOFOLLOW` + `fstat` `(st_dev, st_ino)` on POSIX; `CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)` + `GetFileInformationByHandle` `(dwVolumeSerialNumber, nFileIndexHigh, nFileIndexLow)` on Windows), creating missing files atomically with `O_CREAT | O_EXCL | O_NOFOLLOW` (POSIX) or `CREATE_NEW` + reparse check (Windows);
+  2. Inspect `sqlite_master` **on the exact open SQLite connection itself** inside `BEGIN IMMEDIATE` (before running ANY `CREATE TABLE` DDL!) and abort fail-closed (`PermissionError`, zero writes, zero DDL) if ANY authoritative UPKB (`0001–0006`) or World Intelligence table (`projects`, `research`, `sources`, `claims`, `evidence`, `world_assertions`, `world_events`, etc.) exists in that open DB;
+  3. Verify post-open file identity (`PRAGMA database_list` + `stat`/`GetFileInformationByHandle` matching the exact verified `(dev, ino)` / `(volume_serial, file_index)`).
 - Stores append-only `w5_s4_critic_reviews`, `w5_s4_verification_decisions`, `w5_s4_idempotency_keys` (matching `state_transitions.json` keys for `T07`, `T08`, `T09`), and monotonic `w5_s4_trust_watermarks(highest_bundle_epoch, highest_revocation_seq)`.
 - **Idempotent replay (`W5-C12`):** Identical `(idempotency_key, canonical_digest)` replay returns the existing stored decision with zero duplicate rows; replaying the same `idempotency_key` with a **different** digest fails closed (`PermissionError`).
 - **Terminal `REJECTED` immutability:** Once an `execution_id` is recorded as terminal `REJECTED` (`T09`), any attempt to emit `VERIFIED` (`T08`) for that `execution_id` fails closed (`PermissionError`), while preserving the negative/abstained result in the append-only ledger.
@@ -299,16 +321,16 @@ Every conformance test for `S4-01`–`S4-28` MUST execute live from committed Gi
 | `S4-10` | Single-field mutation of `CriticReport v1` or `CriticReviewEnvelope v1` OR unsigned standalone `CriticReport v1` for `T07` | Digest / Ed25519 verification fails (`W5-C10`) | `W5-S4-A` |
 | `S4-11` | Single-field mutation of `VerificationAttestation v1` (`subject_digest`, `evidence_digest`, `verdict`, `verified_at`, `signature`) | Ed25519 / digest verification fails (`W5-C10`) | `W5-S4-B` |
 | `S4-12` | `CriticReport` / `CriticReviewEnvelope` bound to mismatched `execution_id`, `project_id`, or `provenance_receipt_sha256` | Fail-closed operational refusal | `W5-S4-A` / `B` |
-| `S4-13` | Tampered `W5-S3` Receipt DAG or output artifact bytes passed to Critic or Verifier | Both fail closed independently (`VERIFICATION_REFUSED`, NOT falsely `REJECTED` science, `W5-C10`) | `W5-S4-A` / `B` |
-| `S4-14` | Causal timestamp violation beyond `max_cross_domain_clock_skew_s` or expired `max_age_seconds` | Fail-closed reject | `W5-S4-A` / `B` |
+| `S4-13` | Tampered `W5-S3` Receipt DAG or output artifact bytes passed to Critic or Verifier | Critic aborts with `CRITIC_REVIEW_REFUSED` (no `CriticReport`); Gate aborts with `VERIFICATION_REFUSED` (NEVER falsely `REJECTED` science, `W5-C10`) | `W5-S4-A` / `B` |
+| `S4-14` | Causal timestamp violation beyond `max_cross_domain_clock_skew_s`, expired `max_age_seconds`, OR attestation omitting optional `max_age_seconds` exceeding `policy.max_attestation_age_s` | Fail-closed reject (accepts schema-valid omitted `max_age_seconds` only within `policy.max_attestation_age_s`) | `W5-S4-A` / `B` |
 | `S4-15` | `VERIFIED` attestation missing `provenance_receipt_sha256` or with `external_pin_verified=false` / `key_revoked=true` | Schema & runtime fail-closed reject | `W5-S4-B` |
 
 ### 7.3 Independent Critic Semantic & Completeness Checks (`S4-16` – `S4-21`)
 | ID | Check | Required Fail-Closed Behavior | Target PR |
 |---|---|---|---|
-| `S4-16` | Failed execution (`execution_succeeded=False`, `TIMEOUT`, `exit_status != 0`) | `CRITIC_CHK_02 = FAIL`; Critic emits `REJECT` | `W5-S4-A` |
+| `S4-16` | Failed/incomplete execution (`execution_succeeded=False`, `TIMEOUT`, `CRASH`, `exit_status != 0`) | `CRITIC_CHK_02` aborts fail-closed with `CRITIC_REVIEW_REFUSED` (NO `CriticReport`, NEVER falsely marks hypothesis scientifically `REJECTED`) | `W5-S4-A` |
 | `S4-17` | Valid SHA-256 digest over output missing primary metric, containing `NaN`/`Infinity`, or missing pre-declared metric direction | `CRITIC_CHK_03/04 = FAIL`; Critic rejects (`W5-C19`) | `W5-S4-A` |
-| `S4-18` | Direction-aware `negative_control` failure for BOTH `maximize` (`gte`) AND `minimize` (`lte`) metrics (`normalized_gain <= min_control_margin`) | `CRITIC_CHK_04 = FAIL`; Critic emits `CHALLENGE`/`REJECT` (`W5-C19`) | `W5-S4-A` |
+| `S4-18` | Direction-aware `negative_control` failure for BOTH `maximize` (`gte`) AND `minimize` (`lte`) metrics (`directional_gain <= min_control_margin`) | `CRITIC_CHK_04 = FAIL`; Critic emits `CHALLENGE`/`REJECT` (`W5-C19`) | `W5-S4-A` |
 | `S4-19` | Primary metric fails `ResearchTask.success_criteria` (`gte`/`lte`) OR hypothesis claimed as `fact` | `CRITIC_CHK_07 = FAIL`; Critic rejects (`W5-C15`, `W5-C19`) | `W5-S4-A` |
 | `S4-20` | Out-of-distribution domain/entity or degenerate holdout support | `CRITIC_CHK_06 = ABSTAIN`; Critic emits `ABSTAIN` (never `APPROVE_FOR_VERIFICATION`, `W5-C20`) | `W5-S4-A` |
 | `S4-21` | Partial `checks_executed` (e.g., 6/7 checks), duplicate check ID, inconsistent `check_results`, OR `APPROVE_FOR_VERIFICATION` with non-empty findings | Schema & Gate fail-closed reject | `W5-S4-A` / `B` |
@@ -317,7 +339,7 @@ Every conformance test for `S4-01`–`S4-28` MUST execute live from committed Gi
 | ID | Check | Required Fail-Closed Behavior | Target PR |
 |---|---|---|---|
 | `S4-22` | Attempt to verify directly from `EXECUTED` without `CriticReport` (`EXECUTED → VERIFIED`) | Strictly forbidden (`PermissionError`) | `W5-S4-B` |
-| `S4-23` | Critic recommends `CHALLENGE`, `REJECT`, or `ABSTAIN` | Gate emits audit refusal (`proposed_transition=NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT`); Orchestrator executes `T09` using frozen `CriticReport v1` and preserves negative/abstained result | `W5-S4-B` |
+| `S4-23` | Critic recommends `CHALLENGE`, `REJECT`, or `ABSTAIN` | Gate emits `NON_VERIFICATION_AUDIT` (`proposed_transition=NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT`); Orchestrator executes `T09` using frozen `CriticReport v1` while preserving exact distinct `critic_recommendation` / `epistemic_outcome` separately | `W5-S4-B` |
 | `S4-24` | Terminal `REJECTED` run re-submitted for `VERIFIED` (`REJECTED → VERIFIED`) | Strictly forbidden (`PermissionError`) | `W5-S4-B` |
 | `S4-25` | Idempotent replay of identical `T07`/`T08`/`T09` vs. conflicting digest replay (`W5-C12`) | Identical replay returns stored decision (zero duplicates); conflicting digest fails closed | `W5-S4-B` |
 | `S4-26` | Opt-in `evidence_mode="v2"` with missing, stale, or wrong-job Task Evidence v2 context (`W5-C18`) | Fail-closed `VERIFICATION_REFUSED` (zero silent fallback to `v1`); default `v1` unaffected | `W5-S4-B` |
