@@ -118,49 +118,87 @@ def action_fingerprint(action_repr: str) -> str:
     return hashlib.sha256(action_repr.strip().encode("utf-8")).hexdigest()[:24]
 
 
+_PROVENANCE_ISSUER_KINDS = frozenset({"service", "critic", "executor"})
+
+
 def build_evidence_provenance_receipt(
     *,
+    project_id: str,
+    subject: str,
+    predicate: str,
     executor_id: str,
     critic_id: str,
     author_id: str,
     evidence_payload: Any,
+    issuer_agent_id: str,
+    issuer_private_key_seed_hex: str,
+    issued_at: str | None = None,
     source_actor_id: str | None = None,
     participant_ids: tuple[str, ...] | list[str] = (),
 ) -> str:
-    """Build a canonical JSON provenance receipt content-addressed by assertion.evidence_sha256.
+    """Build an Ed25519-signed, context-bound provenance receipt content-addressed by evidence_sha256.
 
-    Passing this receipt as `raw_evidence` to `WorldKnowledgeStore.record()` cryptographically
-    binds executor, critic, author, and source identities to `evidence_sha256` and to any
+    Passing this signed receipt as `raw_evidence` to `WorldKnowledgeStore.record()` cryptographically
+    binds project/subject/predicate context, evidence_payload_sha256, executor/critic/author/issuer
+    identities, and the trusted issuer's Ed25519 signature to `assertion.evidence_sha256` and to any
     subsequent Ed25519 `VerificationAttestation`.
     """
+    project_clean = project_id.strip() if isinstance(project_id, str) else ""
+    subject_clean = subject.strip() if isinstance(subject, str) else ""
+    predicate_clean = predicate.strip() if isinstance(predicate, str) else ""
     exec_clean = executor_id.strip() if isinstance(executor_id, str) else ""
     critic_clean = critic_id.strip() if isinstance(critic_id, str) else ""
     author_clean = author_id.strip() if isinstance(author_id, str) else ""
-    if not exec_clean or not critic_clean or not author_clean:
-        raise ValueError("executor_id, critic_id, and author_id must be non-empty strings")
-    receipt: dict[str, Any] = {
+    issuer_clean = issuer_agent_id.strip() if isinstance(issuer_agent_id, str) else ""
+    if not (project_clean and subject_clean and predicate_clean):
+        raise ValueError("project_id, subject, and predicate must be non-empty strings")
+    if not (exec_clean and critic_clean and author_clean and issuer_clean):
+        raise ValueError("executor_id, critic_id, author_id, and issuer_agent_id must be non-empty strings")
+    seed_hex = validate_sha256_hex(issuer_private_key_seed_hex, label="issuer_private_key_seed_hex")
+    ts = issued_at if issued_at is not None else _utc_now_iso()
+    _parse_iso_utc(ts, "issued_at")
+    payload_sha = _sha256_text(_canonical_json(evidence_payload))
+
+    body: dict[str, Any] = {
         "contract": "factory.evidence-provenance-receipt",
-        "contract_version": 1,
+        "contract_version": 2,
+        "project_id": project_clean,
+        "subject": subject_clean,
+        "predicate": predicate_clean,
+        "issuer_agent_id": issuer_clean,
+        "issued_at": ts,
         "executor_id": exec_clean,
         "critic_id": critic_clean,
         "author_id": author_clean,
+        "evidence_payload_sha256": payload_sha,
         "evidence_payload": evidence_payload,
     }
     if isinstance(source_actor_id, str) and source_actor_id.strip():
-        receipt["source_actor_id"] = source_actor_id.strip()
+        body["source_actor_id"] = source_actor_id.strip()
     extra_parts = sorted({p.strip() for p in participant_ids if isinstance(p, str) and p.strip()})
     if extra_parts:
-        receipt["participant_ids"] = extra_parts
-    return _canonical_json(receipt)
+        body["participant_ids"] = extra_parts
+
+    sig_hex = _ed25519_sign(bytes.fromhex(seed_hex), _canonical_json(body).encode("utf-8")).hex()
+    signed_receipt = dict(body)
+    signed_receipt["signature_algorithm"] = "Ed25519"
+    signed_receipt["signature_hex"] = sig_hex
+    return _canonical_json(signed_receipt)
 
 
 def _extract_verified_provenance_identities(
     raw_receipt: str | bytes,
     *,
+    conn: sqlite3.Connection,
     expected_evidence_sha256: str,
+    expected_project_id: str,
+    expected_subject: str,
+    expected_predicate: str,
     assertion_id: str,
+    pinned_issuer_pubkeys: Mapping[str, str],
+    revoked_pubkeys: frozenset[str],
 ) -> set[str]:
-    """Verify content-addressed provenance receipt digest and extract participant identities."""
+    """Verify signed provenance receipt digest, context, trusted issuer key, and Ed25519 signature."""
     if isinstance(raw_receipt, str):
         receipt_bytes = raw_receipt.encode("utf-8")
     elif isinstance(raw_receipt, bytes):
@@ -185,7 +223,38 @@ def _extract_verified_provenance_identities(
         raise PermissionError(
             f"invalid_provenance_receipt_json: provenance receipt for {assertion_id!r} must be a JSON object"
         )
-    identities: set[str] = set()
+    if (
+        parsed.get("contract") != "factory.evidence-provenance-receipt"
+        or parsed.get("contract_version") != 2
+    ):
+        raise PermissionError(
+            f"invalid_provenance_receipt_contract: provenance receipt for {assertion_id!r} "
+            f"must use signed contract factory.evidence-provenance-receipt v2"
+        )
+
+    sig_alg = parsed.get("signature_algorithm")
+    sig_hex = parsed.get("signature_hex")
+    if sig_alg != "Ed25519" or not isinstance(sig_hex, str) or not _ED25519_SIG_HEX_RE.fullmatch(sig_hex):
+        raise PermissionError(
+            f"missing_provenance_receipt_signature: provenance receipt for {assertion_id!r} "
+            f"requires a valid Ed25519 signature"
+        )
+
+    issuer_id = parsed.get("issuer_agent_id")
+    if not isinstance(issuer_id, str) or not issuer_id.strip():
+        raise PermissionError(
+            f"incomplete_provenance_receipt: provenance receipt for {assertion_id!r} missing issuer_agent_id"
+        )
+    issuer_clean = issuer_id.strip()
+
+    try:
+        _parse_iso_utc(str(parsed.get("issued_at", "")), "provenance.issued_at")
+    except ValueError as exc:
+        raise PermissionError(
+            f"invalid_provenance_receipt_timestamp: provenance receipt for {assertion_id!r}: {exc}"
+        ) from exc
+
+    identities: set[str] = {issuer_clean}
     for required_field in ("executor_id", "critic_id", "author_id"):
         val = parsed.get(required_field)
         if not isinstance(val, str) or not val.strip():
@@ -194,6 +263,97 @@ def _extract_verified_provenance_identities(
                 f"missing required non-empty {required_field!r}"
             )
         identities.add(val.strip())
+
+    # Context binding: receipt must match exact project, subject, predicate, and payload digest.
+    if parsed.get("project_id") != expected_project_id:
+        raise PermissionError(
+            f"provenance_receipt_context_mismatch: project_id mismatch for {assertion_id!r}"
+        )
+    if parsed.get("subject") != expected_subject:
+        raise PermissionError(
+            f"provenance_receipt_context_mismatch: subject mismatch for {assertion_id!r}"
+        )
+    if parsed.get("predicate") != expected_predicate:
+        raise PermissionError(
+            f"provenance_receipt_context_mismatch: predicate mismatch for {assertion_id!r}"
+        )
+    if "evidence_payload" not in parsed:
+        raise PermissionError(
+            f"incomplete_provenance_receipt: provenance receipt for {assertion_id!r} missing evidence_payload"
+        )
+    expected_payload_sha = _sha256_text(_canonical_json(parsed["evidence_payload"]))
+    if str(parsed.get("evidence_payload_sha256", "")).lower() != expected_payload_sha:
+        raise PermissionError(
+            f"provenance_receipt_payload_mismatch: evidence_payload_sha256 mismatch for {assertion_id!r}"
+        )
+
+    # Trusted issuer registry + mandatory external trust anchor + revocation checks.
+    row_issuer = conn.execute(
+        "SELECT agent_kind, trust_level, metadata_json FROM agents WHERE agent_id = ?",
+        (issuer_clean,),
+    ).fetchone()
+    if row_issuer is None:
+        raise PermissionError(
+            f"unregistered_provenance_issuer: issuer {issuer_clean!r} is not pre-registered"
+        )
+    if (
+        str(row_issuer["agent_kind"]) not in _PROVENANCE_ISSUER_KINDS
+        or str(row_issuer["trust_level"]) != "verified"
+    ):
+        raise PermissionError(
+            f"untrusted_provenance_issuer: issuer {issuer_clean!r} must have "
+            f"agent_kind in {sorted(_PROVENANCE_ISSUER_KINDS)} and trust_level='verified'"
+        )
+    try:
+        issuer_meta = json.loads(str(row_issuer["metadata_json"] or "{}"))
+    except Exception as exc:
+        raise PermissionError("invalid_provenance_issuer_metadata_json") from exc
+    if bool(issuer_meta.get("ed25519_key_revoked", False)):
+        raise PermissionError(
+            f"revoked_provenance_issuer_key: issuer {issuer_clean!r} key is revoked"
+        )
+    db_pub = issuer_meta.get("ed25519_public_key_hex")
+    if not isinstance(db_pub, str):
+        raise PermissionError(
+            f"missing_provenance_issuer_pubkey: issuer {issuer_clean!r} has no ed25519_public_key_hex"
+        )
+    try:
+        db_pub_norm = validate_sha256_hex(db_pub, label="provenance_issuer_pubkey")
+    except ValueError as exc:
+        raise PermissionError("invalid_provenance_issuer_pubkey_format") from exc
+    if db_pub_norm in revoked_pubkeys:
+        raise PermissionError(
+            f"revoked_provenance_issuer_key: public key for issuer {issuer_clean!r} is revoked"
+        )
+    if issuer_clean not in pinned_issuer_pubkeys:
+        raise PermissionError(
+            f"missing_provenance_issuer_trust_anchor: issuer {issuer_clean!r} "
+            f"is not pinned in pinned_provenance_issuer_pubkeys"
+        )
+    pinned_pub = pinned_issuer_pubkeys[issuer_clean]
+    if pinned_pub in revoked_pubkeys:
+        raise PermissionError(
+            f"revoked_provenance_issuer_key: pinned key for issuer {issuer_clean!r} is revoked"
+        )
+    if pinned_pub != db_pub_norm:
+        raise PermissionError(
+            f"provenance_issuer_pubkey_mismatch: DB key for issuer {issuer_clean!r} "
+            f"does not match external pin"
+        )
+
+    # Verify Ed25519 signature over canonical unsigned body.
+    unsigned_body = {
+        k: v for k, v in parsed.items() if k not in ("signature_algorithm", "signature_hex")
+    }
+    if not _ed25519_verify(
+        bytes.fromhex(pinned_pub),
+        _canonical_json(unsigned_body).encode("utf-8"),
+        bytes.fromhex(sig_hex),
+    ):
+        raise PermissionError(
+            f"invalid_provenance_receipt_signature: Ed25519 signature verification failed for {assertion_id!r}"
+        )
+
     for optional_field in ("source_actor_id", "source", "actor_id"):
         val = parsed.get(optional_field)
         if isinstance(val, str) and val.strip():
@@ -1347,6 +1507,8 @@ class UPKBSQLBridge:
         allowed_projects: frozenset[str],
         pinned_verifier_pubkeys: dict[str, str] | None = None,
         revoked_verifier_pubkeys: frozenset[str] = frozenset(),
+        pinned_provenance_issuer_pubkeys: dict[str, str] | None = None,
+        revoked_provenance_issuer_pubkeys: frozenset[str] = frozenset(),
         max_attestation_age_s: float = 86400.0,
         max_future_skew_s: float = 300.0,
     ) -> None:
@@ -1364,6 +1526,14 @@ class UPKBSQLBridge:
         }
         self.revoked_verifier_pubkeys: frozenset[str] = frozenset(
             validate_sha256_hex(v, label="revoked_pubkey") for v in revoked_verifier_pubkeys
+        )
+        self.pinned_provenance_issuer_pubkeys: dict[str, str] = {
+            k.strip(): validate_sha256_hex(v, label=f"pinned_provenance_issuer_pubkey[{k}]")
+            for k, v in (pinned_provenance_issuer_pubkeys or {}).items()
+        }
+        self.revoked_provenance_issuer_pubkeys: frozenset[str] = frozenset(
+            validate_sha256_hex(v, label="revoked_provenance_issuer_pubkey")
+            for v in revoked_provenance_issuer_pubkeys
         )
         self.max_attestation_age_s = float(max_attestation_age_s)
         self.max_future_skew_s = float(max_future_skew_s)
@@ -1748,8 +1918,14 @@ class UPKBSQLBridge:
                                 )
                             receipt_identities = _extract_verified_provenance_identities(
                                 raw_receipt,
+                                conn=conn,
                                 expected_evidence_sha256=ev_sha,
+                                expected_project_id=project_id,
+                                expected_subject=a.subject,
+                                expected_predicate=a.predicate,
                                 assertion_id=a.assertion_id,
+                                pinned_issuer_pubkeys=self.pinned_provenance_issuer_pubkeys,
+                                revoked_pubkeys=self.revoked_provenance_issuer_pubkeys | self.revoked_verifier_pubkeys,
                             )
                             if att.verifier_agent_id in receipt_identities:
                                 raise PermissionError(
