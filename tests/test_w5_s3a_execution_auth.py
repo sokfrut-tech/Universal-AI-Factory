@@ -74,9 +74,11 @@ from scientific_center import (  # noqa: E402
     ToolAllowlistRegistry,
     ToolLimits,
     TrustBundle,
+    VerifiedArtifactBundle,
     WorldKnowledgeStore,
     build_evidence_provenance_receipt,
     build_execution_binding_manifest,
+    build_verified_artifact_bundle,
     compute_four_tier_effective_limits,
     generate_ed25519_keypair,
     jcs_canonical_utf8,
@@ -326,6 +328,10 @@ def _build_valid_receipt_dag(ctx: dict, verified_auth, *, execution_id: str = "E
     tb: TrustBundle = ctx["trust_bundle"]
 
     # Step 1 (DAG root): ExecutionTelemetryEnvelope v2 signed FIRST by attestor_id
+    verified_artifacts = build_verified_artifact_bundle(
+        input_digest=input_digest,
+        output_artifacts=out_artifacts,
+    )
     telemetry = sign_execution_telemetry_envelope(
         execution_id=execution_id,
         experiment_id=spec["experiment_id"],
@@ -375,6 +381,7 @@ def _build_valid_receipt_dag(ctx: dict, verified_auth, *, execution_id: str = "E
         },
         key_id="att-k1",
         attestor_private_key_seed_hex=ctx["att_priv"],
+        verified_artifact_bundle=verified_artifacts,
     )
     telemetry_sha = jcs_sha256(telemetry)
 
@@ -1417,6 +1424,296 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     },
                     key_id="att-k1",
                     attestor_private_key_seed_hex=ctx["att_priv"],
+                )
+
+    def test_p1_1_mandatory_artifact_byte_proof_and_p2_canonical_provenance(self) -> None:
+        """P1-1 & P2 regression suite covering every artifact-proof and provenance-canonicality failure mode."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ctx = _build_w5_s2_context(tmpdir)
+            verified_auth = verify_execution_authorization(
+                authorization=ctx["auth"],
+                manifest=ctx["manifest"],
+                experiment_spec=ctx["spec"],
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                trust_bundle=ctx["trust_bundle"],
+                platform_policy=ctx["platform_policy"],
+                expected_audience="factory.w5.sandbox.ci",
+                expected_executor_id="W5-EXECUTOR-1",
+                expected_attestor_id="W5-ATTESTOR-1",
+                reference_time=FIXED_NOW,
+            )
+            receipt, raw_prov, telemetry, out_artifacts = _build_valid_receipt_dag(ctx, verified_auth)
+            expected_anchors = dict(
+                trust_bundle=ctx["trust_bundle"],
+                reference_time=FIXED_NOW,
+                expected_project_id=ctx["spec"]["project_id"],
+                expected_experiment_id=ctx["spec"]["experiment_id"],
+                expected_executor_id="W5-EXECUTOR-1",
+                expected_attestor_id="W5-ATTESTOR-1",
+                expected_provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
+                expected_experiment_spec_digest=ctx["manifest"]["experiment_spec_digest"],
+                expected_protocol_digest=ctx["manifest"]["protocol_digest"],
+                expected_tool_registry_digest=ctx["manifest"]["tool_registry_digest"],
+                expected_authorization_digest=verified_auth.authorization_digest,
+                expected_input_digest=DATASET_FP,
+            )
+
+            # 0. VerifiedArtifactBundle immutability check
+            bundle = build_verified_artifact_bundle(input_digest=DATASET_FP, output_artifacts=out_artifacts)
+            self.assertIsInstance(bundle, VerifiedArtifactBundle)
+            with self.assertRaises(AttributeError):
+                bundle.output_digest = "0" * 64  # type: ignore[misc]
+            with self.assertRaises(TypeError):
+                bundle.artifact_manifests[0]["sha256"] = "0" * 64  # type: ignore[index]
+
+            # 1. P1-1 (Signer): exit_status==0 + COMPLETED WITHOUT verified_artifact_bundle MUST fail closed
+            common_sign_kwargs = dict(
+                execution_id="EXEC-S3A-NO-PROOF",
+                experiment_id=ctx["spec"]["experiment_id"],
+                project_id=ctx["spec"]["project_id"],
+                executor_id="W5-EXECUTOR-1",
+                attestor_id="W5-ATTESTOR-1",
+                authorization_id=verified_auth.authorization_id,
+                nonce=verified_auth.nonce,
+                authorization_digest=verified_auth.authorization_digest,
+                experiment_spec_digest=ctx["manifest"]["experiment_spec_digest"],
+                protocol_digest=ctx["manifest"]["protocol_digest"],
+                tool_registry_digest=ctx["manifest"]["tool_registry_digest"],
+                execution_request_digest=ctx["manifest"]["execution_request_digest"],
+                sandbox_policy_digest=ctx["manifest"]["sandbox_policy_digest"],
+                resource_policy_digest=ctx["manifest"]["resource_policy_digest"],
+                attestor_policy_digest=ctx["manifest"]["attestor_policy_digest"],
+                input_digest=DATASET_FP,
+                output_digest=bundle.output_digest,
+                termination_reason="COMPLETED",
+                exit_status=0,
+                execution_succeeded=True,
+                started_at=FIXED_STARTED,
+                finished_at=FIXED_FINISHED,
+                resource_usage={
+                    "wall_seconds": 10.0,
+                    "cpu_seconds": 9.0,
+                    "peak_memory_mb": 48.0,
+                    "output_bytes": sum(len(b) for b in out_artifacts.values()),
+                    "artifact_count": len(out_artifacts),
+                },
+                artifact_manifests=bundle.to_manifest_list(),
+                authorization_verification_result={
+                    "verified": True,
+                    "key_id": "auth-k1",
+                    "trust_bundle_version": ctx["trust_bundle"].trust_bundle_version,
+                    "revocation_snapshot_version": ctx["trust_bundle"].revocation_snapshot_version,
+                    "checked_at": FIXED_NOW,
+                },
+                sandbox_capability_report={
+                    "os": "linux",
+                    "backend_id": "linux-unshare-v1",
+                    "sandbox_mode": "isolated_tempdir",
+                    "trust_tier": "ci_same_host_supervisor",
+                    "external_anti_rollback": False,
+                    "enforced_controls": ["mount_ns"],
+                    "unenforced_controls": [],
+                },
+                key_id="att-k1",
+                attestor_private_key_seed_hex=ctx["att_priv"],
+            )
+            with self.assertRaises(PermissionError):
+                sign_execution_telemetry_envelope(**common_sign_kwargs)  # verified_artifact_bundle omitted!
+
+            # 2. P1-1 (Signer): manifest has wrong SHA-256 vs verified_artifact_bundle -> MUST fail
+            wrong_sha_manifests = bundle.to_manifest_list()
+            wrong_sha_manifests[0]["sha256"] = "f" * 64
+            with self.assertRaises(PermissionError):
+                sign_execution_telemetry_envelope(
+                    **{
+                        **common_sign_kwargs,
+                        "artifact_manifests": wrong_sha_manifests,
+                        "output_digest": jcs_sha256(wrong_sha_manifests),
+                        "verified_artifact_bundle": bundle,
+                    }
+                )
+
+            # 3. P1-1 (Signer): manifest has wrong size_bytes vs verified_artifact_bundle -> MUST fail
+            wrong_size_manifests = bundle.to_manifest_list()
+            wrong_size_manifests[0]["size_bytes"] = wrong_size_manifests[0]["size_bytes"] + 1
+            with self.assertRaises(PermissionError):
+                sign_execution_telemetry_envelope(
+                    **{
+                        **common_sign_kwargs,
+                        "artifact_manifests": wrong_size_manifests,
+                        "output_digest": jcs_sha256(wrong_size_manifests),
+                        "resource_usage": {
+                            **common_sign_kwargs["resource_usage"],
+                            "output_bytes": common_sign_kwargs["resource_usage"]["output_bytes"] + 1,
+                        },
+                        "verified_artifact_bundle": bundle,
+                    }
+                )
+
+            # 4. P1-1 (Verifier): execution_succeeded=True WITHOUT expected_output_artifacts MUST fail closed!
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_output_artifacts=None,
+                    **expected_anchors,
+                )
+
+            # 5. P1-1 (Verifier): missing output file in expected_output_artifacts -> MUST fail
+            missing_file = {"logs/run.txt": out_artifacts["logs/run.txt"]}
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_output_artifacts=missing_file,
+                    **expected_anchors,
+                )
+
+            # 6. P1-1 (Verifier): replaced file with DIFFERENT size_bytes -> MUST fail
+            wrong_size_bytes = dict(out_artifacts)
+            wrong_size_bytes["logs/run.txt"] = out_artifacts["logs/run.txt"] + b"extra"
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_output_artifacts=wrong_size_bytes,
+                    **expected_anchors,
+                )
+
+            # 7. P1-1 (Verifier): replaced file with SAME size_bytes but different SHA-256 -> MUST fail
+            same_size_tamper = dict(out_artifacts)
+            orig_log = out_artifacts["logs/run.txt"]
+            same_size_tamper["logs/run.txt"] = b"X" + orig_log[1:]
+            self.assertEqual(len(same_size_tamper["logs/run.txt"]), len(orig_log))
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_output_artifacts=same_size_tamper,
+                    **expected_anchors,
+                )
+
+            # 8. P1-1 (Failed execution): execution_succeeded=False (CRASH/non-zero exit) verifies cleanly
+            # without output artifacts and NEVER returns execution_succeeded=True!
+            failed_telem = sign_execution_telemetry_envelope(
+                **{
+                    **common_sign_kwargs,
+                    "execution_id": "EXEC-S3A-CRASH",
+                    "termination_reason": "CRASH",
+                    "exit_status": 137,
+                    "execution_succeeded": False,
+                    "output_digest": jcs_sha256([]),
+                    "artifact_manifests": [],
+                    "resource_usage": {
+                        "wall_seconds": 3.0,
+                        "cpu_seconds": 2.5,
+                        "peak_memory_mb": 256.0,
+                        "output_bytes": 0,
+                        "artifact_count": 0,
+                    },
+                }
+            )
+            failed_prov = build_evidence_provenance_receipt(
+                project_id=ctx["spec"]["project_id"],
+                subject=ctx["spec"]["experiment_id"],
+                predicate="sandbox_execution_failed",
+                executor_id="W5-EXECUTOR-1",
+                critic_id="W5-CRITIC-PENDING",
+                author_id="W5-PLANNER-S3A",
+                evidence_payload={
+                    "execution_id": "EXEC-S3A-CRASH",
+                    "experiment_id": ctx["spec"]["experiment_id"],
+                    "project_id": ctx["spec"]["project_id"],
+                    "executor_id": "W5-EXECUTOR-1",
+                    "attestor_id": "W5-ATTESTOR-1",
+                    "input_digest": DATASET_FP,
+                    "output_digest": jcs_sha256([]),
+                    "execution_telemetry_envelope_sha256": jcs_sha256(failed_telem),
+                },
+                issuer_agent_id="W5-PROVENANCE-ISSUER-1",
+                issuer_private_key_seed_hex=ctx["prov_priv"],
+                issued_at=FIXED_PROV_ISSUED,
+            )
+            failed_receipt = copy.deepcopy(receipt)
+            failed_receipt["execution_id"] = "EXEC-S3A-CRASH"
+            failed_receipt["exit_status"] = 137
+            failed_receipt["output_digest"] = jcs_sha256([])
+            failed_receipt["evidence_provenance_receipt_sha256"] = _sha(failed_prov.encode("utf-8"))
+            failed_dag = verify_execution_receipt_dag(
+                execution_receipt=failed_receipt,
+                raw_provenance_receipt=failed_prov,
+                telemetry_envelope=failed_telem,
+                expected_output_artifacts=None,
+                **expected_anchors,
+            )
+            self.assertFalse(failed_dag.execution_succeeded)
+            self.assertEqual(failed_dag.termination_reason, "CRASH")
+            self.assertEqual(failed_dag.exit_status, 137)
+
+            # 9. P1-1 (Adversarial forged telemetry): telemetry signed manually claiming execution_succeeded=True
+            # on exit_status=1 (bypassing signer) MUST be rejected by verify_execution_receipt_dag!
+            from scientific_center.w5_execution_auth import (  # noqa: PLC0415
+                TELEMETRY_DOMAIN_TAG,
+                _domain_signing_bytes,
+                _ed25519_sign_payload,
+            )
+
+            forged_unsigned = {k: v for k, v in failed_telem.items() if k != "signature"}
+            forged_unsigned["execution_succeeded"] = True
+            forged_telem = dict(forged_unsigned)
+            forged_telem["signature"] = _ed25519_sign_payload(
+                ctx["att_priv"],
+                _domain_signing_bytes(TELEMETRY_DOMAIN_TAG, forged_unsigned),
+            )
+            forged_prov = build_evidence_provenance_receipt(
+                project_id=ctx["spec"]["project_id"],
+                subject=ctx["spec"]["experiment_id"],
+                predicate="sandbox_execution_forged",
+                executor_id="W5-EXECUTOR-1",
+                critic_id="W5-CRITIC-PENDING",
+                author_id="W5-PLANNER-S3A",
+                evidence_payload={
+                    "execution_id": "EXEC-S3A-CRASH",
+                    "experiment_id": ctx["spec"]["experiment_id"],
+                    "project_id": ctx["spec"]["project_id"],
+                    "executor_id": "W5-EXECUTOR-1",
+                    "attestor_id": "W5-ATTESTOR-1",
+                    "input_digest": DATASET_FP,
+                    "output_digest": jcs_sha256([]),
+                    "execution_telemetry_envelope_sha256": jcs_sha256(forged_telem),
+                },
+                issuer_agent_id="W5-PROVENANCE-ISSUER-1",
+                issuer_private_key_seed_hex=ctx["prov_priv"],
+                issued_at=FIXED_PROV_ISSUED,
+            )
+            forged_receipt = copy.deepcopy(failed_receipt)
+            forged_receipt["evidence_provenance_receipt_sha256"] = _sha(forged_prov.encode("utf-8"))
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=forged_receipt,
+                    raw_provenance_receipt=forged_prov,
+                    telemetry_envelope=forged_telem,
+                    expected_output_artifacts={},
+                    **expected_anchors,
+                )
+
+            # 10. P2: Non-canonical provenance receipt JSON (pretty-printed, even with matching hash in receipt) MUST fail!
+            prov_obj = json.loads(raw_prov)
+            non_canonical_prov = json.dumps(prov_obj, indent=2, sort_keys=True, ensure_ascii=False)
+            self.assertNotEqual(non_canonical_prov, raw_prov)
+            non_canon_receipt = copy.deepcopy(receipt)
+            non_canon_receipt["evidence_provenance_receipt_sha256"] = _sha(non_canonical_prov.encode("utf-8"))
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=non_canon_receipt,
+                    raw_provenance_receipt=non_canonical_prov,
+                    telemetry_envelope=telemetry,
+                    expected_output_artifacts=out_artifacts,
+                    **expected_anchors,
                 )
 
     def test_w5_s3a_strict_static_scope_guard_and_pipeline_v1_preserved(self) -> None:
