@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://universal-ai-factory.local/schemas/w5/hypothesis_set.schema.json",
   "title": "W5 HypothesisSet Contract",
-  "description": "Versioned hypothesis set emitted by Hypothesis Engine. Must include at least one competing hypothesis, at least one explicit null hypothesis, explicit assumptions, and explicit falsifiers.",
+  "description": "Versioned hypothesis set emitted by Hypothesis Engine. Must include at least two competing hypotheses, at least one explicit null hypothesis, explicit assumptions, and explicit falsifiers.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -27,7 +27,7 @@
     "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "hypotheses": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 2,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -38,7 +38,17 @@
           "epistemic_status": { "enum": ["inferred", "predicted", "counterfactual"] },
           "knowledge_category": { "enum": ["hypothesis", "prediction"] },
           "prior_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
-        }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "epistemic_status": { "const": "inferred" } } },
+            "then": { "properties": { "knowledge_category": { "const": "hypothesis" } } }
+          },
+          {
+            "if": { "properties": { "epistemic_status": { "enum": ["predicted", "counterfactual"] } } },
+            "then": { "properties": { "knowledge_category": { "const": "prediction" } } }
+          }
+        ]
       }
     },
     "null_hypotheses": {

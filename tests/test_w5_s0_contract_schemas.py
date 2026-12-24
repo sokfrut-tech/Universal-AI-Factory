@@ -14,11 +14,23 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+import sys
 import unittest
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = ROOT / "UPKB" / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from validate_w5_contracts import (  # noqa: E402
+    W5ContractValidationError,
+    canonical_contract_digest,
+    require_valid_w5_contract,
+    validate_w5_contract,
+)
+
 W5_SCHEMA_DIR = ROOT / "UPKB" / "SCHEMA" / "w5"
 
 W5_SCHEMA_FILES = (
@@ -91,7 +103,14 @@ def _valid_fixtures() -> dict[str, dict]:
                     "epistemic_status": "inferred",
                     "knowledge_category": "hypothesis",
                     "prior_confidence": 0.6,
-                }
+                },
+                {
+                    "hypothesis_id": "HYP-002",
+                    "statement": "Feature-window regularization accounts for zero false discoveries independently of split order.",
+                    "epistemic_status": "predicted",
+                    "knowledge_category": "prediction",
+                    "prior_confidence": 0.4,
+                },
             ],
             "null_hypotheses": [
                 {
@@ -309,13 +328,93 @@ class TestW5S0ContractSchemas(unittest.TestCase):
                 self.assertFalse(schema.get("additionalProperties", True))
                 Draft202012Validator.check_schema(schema)
 
-                # Positive fixture passes cleanly
+                # Positive fixture passes both JSON Schema AND pure semantic contract validator
                 self.assertEqual(_validate(filename, fixtures[filename]), [])
+                self.assertEqual(validate_w5_contract(fixtures[filename]), [])
+                digest = require_valid_w5_contract(fixtures[filename])
+                self.assertEqual(digest, canonical_contract_digest(fixtures[filename]))
+                self.assertEqual(len(digest), 64)
 
                 # Unknown extra top-level field MUST fail closed
                 with_unknown = copy.deepcopy(fixtures[filename])
                 with_unknown["unexpected_extension_field"] = "forbidden"
                 self.assertTrue(_validate(filename, with_unknown))
+                with self.assertRaises(W5ContractValidationError):
+                    require_valid_w5_contract(with_unknown)
+
+    def test_p1_p2_cross_field_semantic_invariants_fail_closed(self) -> None:
+        fixtures = _valid_fixtures()
+
+        # P2: ResearchTask project_id MUST be in scope.allowed_projects
+        rt_oob = copy.deepcopy(fixtures["research_task.schema.json"])
+        rt_oob["scope"]["allowed_projects"] = ["OTHER_PROJECT"]
+        errs = validate_w5_contract(rt_oob)
+        self.assertTrue(any("allowed_projects" in e for e in errs), errs)
+
+        # P1: HypothesisSet with only 1 hypothesis fails (requires >= 2 competing hypotheses)
+        hs_one = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_one["hypotheses"] = [hs_one["hypotheses"][0]]
+        self.assertTrue(_validate("hypothesis_set.schema.json", hs_one))
+        self.assertTrue(validate_w5_contract(hs_one))
+
+        # P1: HypothesisSet duplicate hypothesis_id, dangling falsifier target, and status/category mismatch fail
+        hs_dup = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_dup["hypotheses"][1]["hypothesis_id"] = "HYP-001"
+        self.assertTrue(any("duplicate" in e for e in validate_w5_contract(hs_dup)))
+
+        hs_dangling = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_dangling["falsifiers"][0]["target_hypothesis_id"] = "HYP-MISSING"
+        self.assertTrue(any("dangling" in e for e in validate_w5_contract(hs_dangling)))
+
+        hs_mismatch = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs_mismatch["hypotheses"][0]["epistemic_status"] = "inferred"
+        hs_mismatch["hypotheses"][0]["knowledge_category"] = "prediction"
+        self.assertTrue(_validate("hypothesis_set.schema.json", hs_mismatch))
+
+        # P1: EvidenceBundle dangling source_id, dangling group_id, unknown group member, and contradictory groups fail
+        eb_bad_ev_src = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_bad_ev_src["evidence_items"][0]["source_id"] = "SRC-MISSING"
+        self.assertTrue(any("dangling source" in e for e in validate_w5_contract(eb_bad_ev_src)))
+
+        eb_bad_src_grp = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_bad_src_grp["sources"][0]["independence_group_id"] = "GRP-MISSING"
+        self.assertTrue(any("dangling group" in e for e in validate_w5_contract(eb_bad_src_grp)))
+
+        eb_bad_grp_member = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_bad_grp_member["independence_groups"][0]["source_ids"] = ["SRC-001", "SRC-GHOST"]
+        self.assertTrue(any("dangling source" in e for e in validate_w5_contract(eb_bad_grp_member)))
+
+        eb_multi_grp = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb_multi_grp["independence_groups"].append(
+            {
+                "group_id": "GRP-002",
+                "origin_fingerprint": "mirror:duplicate",
+                "source_ids": ["SRC-001"],
+            }
+        )
+        self.assertTrue(any("exactly one group" in e for e in validate_w5_contract(eb_multi_grp)))
+
+        # P1: PromotionRequest rejects approved=False, protected-domain regression, Brier regression,
+        #     no-op digest, and mismatched champion backup SHA-256
+        pr_unapproved = copy.deepcopy(fixtures["promotion_request.schema.json"])
+        pr_unapproved["independent_approval"]["approved"] = False
+        self.assertTrue(_validate("promotion_request.schema.json", pr_unapproved))
+
+        pr_reg_domain = copy.deepcopy(fixtures["promotion_request.schema.json"])
+        pr_reg_domain["domain_metrics"]["physical"]["candidate_score"] = 0.80
+        self.assertTrue(any("protected domain regression" in e for e in validate_w5_contract(pr_reg_domain)))
+
+        pr_reg_brier = copy.deepcopy(fixtures["promotion_request.schema.json"])
+        pr_reg_brier["evaluation_manifest"]["candidate_brier"] = 0.25
+        self.assertTrue(any("candidate_brier" in e for e in validate_w5_contract(pr_reg_brier)))
+
+        pr_noop = copy.deepcopy(fixtures["promotion_request.schema.json"])
+        pr_noop["candidate_digest"] = pr_noop["champion_digest"]
+        self.assertTrue(any("no-op promotion" in e for e in validate_w5_contract(pr_noop)))
+
+        pr_bad_backup = copy.deepcopy(fixtures["promotion_request.schema.json"])
+        pr_bad_backup["rollback_plan"]["champion_backup_sha256"] = SHA_C
+        self.assertTrue(any("champion_backup_sha256" in e for e in validate_w5_contract(pr_bad_backup)))
 
     def test_fail_closed_contract_invariants_across_all_nine_schemas(self) -> None:
         fixtures = _valid_fixtures()

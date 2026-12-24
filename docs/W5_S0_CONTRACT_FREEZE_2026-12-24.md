@@ -31,9 +31,16 @@ All nine W5 contracts are versioned JSON objects validated against Draft 2020-12
 | `KnowledgeWriteProposal` | `factory.w5.knowledge-write-proposal@1` | `UPKB/SCHEMA/w5/knowledge_write_proposal.schema.json` | Knowledge Publisher |
 | `PromotionRequest` | `factory.w5.promotion-request@1` | `UPKB/SCHEMA/w5/promotion_request.schema.json` | Learning Gate |
 
-**Canonical content addressing:**
+**Canonical content addressing & pure contract validation layer:**
 - Every contract digest is `sha256(canonical_json(payload).encode("utf-8"))` using `sort_keys=True, separators=(",", ":"), ensure_ascii=False`.
 - A valid SHA-256 digest proves byte identity only; it never substitutes for cryptographic signature authentication or scientific validity.
+- Because JSON Schema alone cannot enforce cross-array referential integrity or numeric comparisons across sibling fields, W5-S0 includes a pure, stateless, zero-side-effect contract validator in `UPKB/tools/validate_w5_contracts.py` (`validate_w5_contract`, `require_valid_w5_contract`). It executes **no W5 runtime logic, no DB writes, and no network/tool calls**, and enforces the following mandatory cross-field invariants fail-closed:
+  1. **`ResearchTask`:** `project_id` MUST be present in `scope.allowed_projects`; `success_criteria[].criterion_id` unique; timezone-aware `created_at`.
+  2. **`HypothesisSet`:** at least **2** distinct competing hypotheses (`minItems: 2`); unique `hypothesis_id`, `null_hypothesis_id`, `falsifier_id`; zero ID overlap between hypotheses and null hypotheses; every `falsifiers[].target_hypothesis_id` MUST reference an existing `hypothesis_id`; strict `epistemic_status` ↔ `knowledge_category` mapping (`inferred` → `hypothesis`, `predicted`/`counterfactual` → `prediction`).
+  3. **`EvidenceBundle`:** unique `source_id`, `evidence_id`, `group_id`; every `evidence_items[].source_id` MUST exist in `sources`; every `sources[].independence_group_id` MUST exist in `independence_groups`; every `independence_groups[].source_ids[]` MUST exist in `sources`; and every `source_id` MUST belong to **exactly one** independence group matching its declared `sources[].independence_group_id` (preventing dangling references and contradictory multi-group membership).
+  4. **`ExperimentSpec`:** unique `control_id` and `metric_id`; at least one metric with `primary: true`.
+  5. **`ExecutionReceipt`:** timezone-aware `finished_at >= started_at`.
+  6. **`PromotionRequest`:** represents an eligible, independently approved promotion candidate only (`independent_approval.approved: true`; rejected evaluations must not emit a `PromotionRequest`); `candidate_digest != champion_digest`; `rollback_plan.champion_backup_sha256 == champion_digest`; zero regression on any domain with `protected: true` (`candidate_score >= champion_score`); calibration non-regression (`candidate_brier <= champion_brier`).
 
 ## 3. State Machine & Transition Table
 
