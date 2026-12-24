@@ -781,6 +781,101 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_git_worktree_clean(repo)
 
+    def test_p1_2c_preloaded_sys_modules_and_poisoned_pyc_ignored_by_isolated_blob_runner(self) -> None:
+        """P1-2c: Isolated Git-blob runner ignores BOTH pre-loaded sys.modules AND poisoned __pycache__/*.pyc."""
+        import importlib.util
+        import py_compile
+        import types
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir) / "poison_repo"
+            repo.mkdir()
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "W5 Test",
+                "GIT_AUTHOR_EMAIL": "w5@example.com",
+                "GIT_COMMITTER_NAME": "W5 Test",
+                "GIT_COMMITTER_EMAIL": "w5@example.com",
+            }
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "W5 Test"],
+                ["git", "-C", str(repo), "config", "user.email", "w5@example.com"],
+            ):
+                res = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            # Commit a FAILING test into Git HEAD
+            test_file = repo / "tests" / "test_poison_target.py"
+            test_file.parent.mkdir(parents=True, exist_ok=True)
+            failing_src = (
+                "import unittest\n"
+                "class PoisonCase(unittest.TestCase):\n"
+                "    def test_check(self):\n"
+                "        self.assertTrue(False, 'committed HEAD blob must fail')\n"
+            )
+            test_file.write_text(failing_src, encoding="utf-8")
+            for cmd in (
+                ["git", "-C", str(repo), "add", "tests/test_poison_target.py"],
+                ["git", "-C", str(repo), "commit", "-m", "commit failing test"],
+            ):
+                res = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            head_sha = verify_git_worktree_clean(repo)
+
+            # Attack 1: Pre-load a poisoned PASSING module into sys.modules["test_poison_target"]
+            poison_mod = types.ModuleType("test_poison_target")
+            poison_mod.__file__ = str(test_file)
+            passing_src = (
+                "import unittest\n"
+                "class PoisonCase(unittest.TestCase):\n"
+                "    def test_check(self):\n"
+                "        self.assertTrue(True, 'poisoned passing version')\n"
+            )
+            exec(compile(passing_src, str(test_file), "exec"), poison_mod.__dict__)
+            prev_mod = sys.modules.get("test_poison_target")
+            sys.modules["test_poison_target"] = poison_mod
+            try:
+                ok1, out1 = _supervisor_mod._run_unittest_node_live(
+                    "tests/test_poison_target.py::PoisonCase.test_check",
+                    repo_root=repo,
+                    head_sha=head_sha,
+                )
+                self.assertFalse(ok1, f"Runner illegally used pre-loaded sys.modules! outcome={out1}")
+                self.assertIn("failures=1", out1)
+            finally:
+                if prev_mod is None:
+                    sys.modules.pop("test_poison_target", None)
+                else:
+                    sys.modules["test_poison_target"] = prev_mod
+
+            # Attack 2: Plant a poisoned PASSING .pyc in tests/__pycache__/ matching clean failing .py size & mtime!
+            orig_stat = test_file.stat()
+            padded_passing_src = passing_src + (" " * max(0, len(failing_src) - len(passing_src)))
+            # Make exact same byte length as failing_src
+            if len(padded_passing_src) > len(failing_src):
+                padded_passing_src = "import unittest\nclass PoisonCase(unittest.TestCase):\n    def test_check(self): pass\n"
+                padded_passing_src += "#" + (" " * (len(failing_src) - len(padded_passing_src) - 1))
+            test_file.write_text(padded_passing_src, encoding="utf-8")
+            os.utime(test_file, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+            pyc_path = Path(importlib.util.cache_from_source(str(test_file)))
+            py_compile.compile(str(test_file), cfile=str(pyc_path), doraise=True)
+            self.assertTrue(pyc_path.is_file())
+            # Restore the clean committed failing .py with exact matching mtime & byte length!
+            test_file.write_text(failing_src, encoding="utf-8")
+            os.utime(test_file, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+            # Worktree is clean again, poisoned .pyc sits in __pycache__/ -> isolated Git-archive runner MUST STILL FAIL!
+            self.assertEqual(verify_git_worktree_clean(repo), head_sha)
+            ok2, out2 = _supervisor_mod._run_unittest_node_live(
+                "tests/test_poison_target.py::PoisonCase.test_check",
+                repo_root=repo,
+                head_sha=head_sha,
+            )
+            self.assertFalse(ok2, f"Runner illegally executed poisoned __pycache__ .pyc! outcome={out2}")
+            self.assertIn("failures=1", out2)
+
 
 class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
     """Full W5-S1 -> W5-S2 -> W5-S3-A -> W5-S3-B/C -> W5-S3-D end-to-end tests (requires jsonschema)."""

@@ -40,13 +40,16 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import hashlib
-import importlib
+import io
+import json
 import os
 from pathlib import Path
 import re
 import secrets
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 from typing import Any, Callable, Mapping
 import unittest
@@ -1125,45 +1128,67 @@ def build_default_s3_criterion_specs(platform_name: str | None = None) -> tuple[
     )
 
 
-def _run_unittest_node_live(evidence_artifact: str, *, repo_root: Path) -> tuple[bool, str]:
-    """Execute a single real `rel/path.py::ClassName.test_method` live and return `(passed, observed_outcome)`."""
-    m = _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(evidence_artifact.strip())
-    if m is None:
-        return False, f"INVALID_ARTIFACT_NODE ({evidence_artifact})"
-    rel_path = m.group("rel_path")
-    cls_name = m.group("cls")
-    method_name = m.group("method")
-    mod_path = (repo_root / rel_path).resolve()
-    parent_dir = str(mod_path.parent)
-    root_str = str(repo_root.resolve())
-    for p in (root_str, parent_dir):
-        if p not in sys.path:
-            sys.path.insert(0, p)
+_ISOLATED_RESULT_PREFIX = "W5_S3D_LIVE_RESULT:"
 
-    module_name = mod_path.stem
-    mod = sys.modules.get(module_name)
-    if mod is None:
-        mod = importlib.import_module(module_name)
-    cls = getattr(mod, cls_name, None)
-    if cls is None or not isinstance(cls, type) or not issubclass(cls, unittest.TestCase):
-        return False, f"TEST_CLASS_NOT_FOUND ({cls_name} in {module_name})"
-    if not hasattr(cls, method_name):
-        return False, f"TEST_METHOD_NOT_FOUND ({cls_name}.{method_name})"
+_ISOLATED_BLOB_TEST_RUNNER = r"""
+import hashlib, json, sys, time, types, unittest
+from pathlib import Path
 
-    suite = unittest.TestSuite([cls(method_name)])
-    result = unittest.TestResult()
-    t0 = time.monotonic()
-    suite.run(result)
-    elapsed = time.monotonic() - t0
-    passed = (
-        result.testsRun == 1
-        and len(result.failures) == 0
-        and len(result.errors) == 0
-        and len(result.skipped) == 0
-    )
-    if passed:
-        return True, f"PASS (ran=1, failures=0, errors=0, skipped=0, elapsed={elapsed:.3f}s)"
-    details: list[str] = []
+sys.dont_write_bytecode = True
+archive_root = Path(sys.argv[1]).resolve()
+rel_path = sys.argv[2]
+cls_name = sys.argv[3]
+method_name = sys.argv[4]
+expected_sha = sys.argv[5]
+
+for p in (str(archive_root / "UPKB" / "tools"), str(archive_root / "tests"), str(archive_root)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+target = (archive_root / rel_path).resolve()
+try:
+    target.relative_to(archive_root)
+except ValueError:
+    print("W5_S3D_LIVE_RESULT:" + json.dumps({"ok": False, "outcome": "PATH_ESCAPE"}))
+    sys.exit(0)
+
+raw = target.read_bytes()
+actual_sha = hashlib.sha256(raw).hexdigest()
+if actual_sha != expected_sha:
+    print("W5_S3D_LIVE_RESULT:" + json.dumps({"ok": False, "outcome": f"BLOB_SHA_MISMATCH ({actual_sha} != {expected_sha})"}))
+    sys.exit(0)
+
+mod_name = target.stem
+mod = types.ModuleType(mod_name)
+mod.__file__ = str(target)
+mod.__package__ = ""
+sys.modules[mod_name] = mod
+code = compile(raw.decode("utf-8"), str(target), "exec")
+exec(code, mod.__dict__)
+
+cls = getattr(mod, cls_name, None)
+if cls is None or not isinstance(cls, type) or not issubclass(cls, unittest.TestCase):
+    print("W5_S3D_LIVE_RESULT:" + json.dumps({"ok": False, "outcome": f"TEST_CLASS_NOT_FOUND ({cls_name})"}))
+    sys.exit(0)
+if not hasattr(cls, method_name):
+    print("W5_S3D_LIVE_RESULT:" + json.dumps({"ok": False, "outcome": f"TEST_METHOD_NOT_FOUND ({cls_name}.{method_name})"}))
+    sys.exit(0)
+
+suite = unittest.TestSuite([cls(method_name)])
+result = unittest.TestResult()
+t0 = time.monotonic()
+suite.run(result)
+elapsed = time.monotonic() - t0
+passed = (
+    result.testsRun == 1
+    and len(result.failures) == 0
+    and len(result.errors) == 0
+    and len(result.skipped) == 0
+)
+if passed:
+    outcome = f"PASS (ran=1, failures=0, errors=0, skipped=0, elapsed={elapsed:.3f}s)"
+else:
+    details = []
     if result.failures:
         details.append(f"failures={len(result.failures)}")
     if result.errors:
@@ -1172,7 +1197,115 @@ def _run_unittest_node_live(evidence_artifact: str, *, repo_root: Path) -> tuple
         details.append(f"skipped={len(result.skipped)}")
     if result.testsRun != 1:
         details.append(f"ran={result.testsRun}")
-    return False, f"FAIL ({', '.join(details) or 'unknown'}, elapsed={elapsed:.3f}s)"
+    outcome = f"FAIL ({', '.join(details) or 'unknown'}, elapsed={elapsed:.3f}s)"
+print("W5_S3D_LIVE_RESULT:" + json.dumps({"ok": passed, "outcome": outcome}))
+"""
+
+
+def _extract_git_head_archive(repo_root: Path, head_sha: str, dest_dir: Path) -> Path:
+    """Export committed Git `head_sha` tree via `git archive` into `dest_dir` (zero __pycache__ / .pyc / dirty files)."""
+    prefix = _git_cmd_prefix(repo_root)
+    proc = subprocess.run(
+        prefix + ["-c", "core.autocrlf=false", "archive", "--format=tar", head_sha],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git archive failed for {head_sha} in {repo_root}: {err}")
+
+    dest_resolved = dest_dir.resolve()
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tf:
+        for member in tf.getmembers():
+            norm = member.name.replace("\\", "/")
+            if norm.startswith("/") or ".." in Path(norm).parts:
+                raise ValueError(f"unsafe path in git archive: {member.name!r}")
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                continue
+            out_path = (dest_resolved / norm).resolve()
+            out_path.relative_to(dest_resolved)
+            if member.isdir():
+                out_path.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                extracted = tf.extractfile(member)
+                if extracted is None:
+                    raise RuntimeError(f"failed to extract regular file from git archive: {member.name!r}")
+                out_path.write_bytes(extracted.read())
+    return dest_resolved
+
+
+def _run_unittest_node_live(
+    evidence_artifact: str,
+    *,
+    repo_root: Path,
+    head_sha: str | None = None,
+    archive_root: Path | None = None,
+) -> tuple[bool, str]:
+    """Execute a real `rel/path.py::ClassName.test_method` in a fresh isolated `python -B` subprocess from Git HEAD blobs.
+
+    Never reads parent `sys.modules` and never loads `__pycache__/*.pyc` from disk (P1-2c).
+    """
+    m = _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(evidence_artifact.strip())
+    if m is None:
+        return False, f"INVALID_ARTIFACT_NODE ({evidence_artifact})"
+    rel_path = m.group("rel_path")
+    cls_name = m.group("cls")
+    method_name = m.group("method")
+    root = Path(repo_root).resolve()
+    sha_commit = head_sha or resolve_git_head_sha(root)
+    blob_bytes = _read_git_head_blob_bytes(root, rel_path, sha_commit)
+    expected_blob_sha = hashlib.sha256(blob_bytes).hexdigest()
+
+    def _invoke_in_archive(clean_dir: Path) -> tuple[bool, str]:
+        archived_file = (clean_dir / rel_path).resolve()
+        archived_file.relative_to(clean_dir.resolve())
+        if not archived_file.is_file():
+            return False, f"ARCHIVED_FILE_MISSING ({rel_path})"
+        if archived_file.read_bytes() != blob_bytes:
+            return False, f"ARCHIVED_BLOB_MISMATCH ({rel_path})"
+
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT", "PYTHONHOME"}
+        }
+        clean_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        clean_env["UPKB_SQL_CORE_ROOT"] = str(clean_dir)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                _ISOLATED_BLOB_TEST_RUNNER,
+                str(clean_dir),
+                rel_path,
+                cls_name,
+                method_name,
+                expected_blob_sha,
+            ],
+            cwd=str(clean_dir),
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:]
+            return False, f"ISOLATED_RUNNER_ERROR (rc={proc.returncode}, {err_tail})"
+        for line in reversed(proc.stdout.splitlines()):
+            if line.startswith(_ISOLATED_RESULT_PREFIX):
+                payload = json.loads(line[len(_ISOLATED_RESULT_PREFIX) :])
+                return bool(payload.get("ok", False)), str(payload.get("outcome", "UNKNOWN"))
+        return False, "ISOLATED_RUNNER_NO_RESULT"
+
+    if archive_root is not None:
+        return _invoke_in_archive(archive_root.resolve())
+    with tempfile.TemporaryDirectory(prefix="w5_s3d_git_archive_") as tmp_arch:
+        extracted = _extract_git_head_archive(root, sha_commit, Path(tmp_arch))
+        return _invoke_in_archive(extracted)
 
 
 def execute_conformance_evidence_matrix(
@@ -1236,30 +1369,38 @@ def execute_conformance_evidence_matrix(
     else:
         specs = canonical_specs
 
-    # Deduplicate execution by exact canonical test node so shared multi-criterion tests run once
+    # Export committed HEAD tree ONCE via `git archive` (zero __pycache__/.pyc/dirty files) and run each
+    # unique canonical test node in a fresh isolated `python -B` subprocess compiled directly from Git blobs!
     node_cache: dict[str, tuple[bool, str, str]] = {}
     records: list[ConformanceEvidenceRecord] = []
-    for spec in specs:
-        art = str(spec["evidence_artifact"])
-        if art not in node_cache:
-            file_sha = verify_evidence_artifact(art, repo_root=root, verify_git_blob=True)
-            ok, outcome = _run_unittest_node_live(art, repo_root=root)
-            node_cache[art] = (ok, outcome, file_sha)
-        ok, outcome, file_sha = node_cache[art]
-        records.append(
-            ConformanceEvidenceRecord(
-                criterion_id=str(spec["criterion_id"]),
-                attack_scenario=str(spec["attack_scenario"]),
-                test_input=str(spec["test_input"]),
-                expected_invariant=str(spec["expected_invariant"]),
-                observed_outcome=outcome,
-                evidence_artifact=art,
-                evidence_sha256=file_sha,
-                platform=plat,
-                environment_limitations=str(spec["environment_limitations"]),
-                passed=ok,
+    with tempfile.TemporaryDirectory(prefix="w5_s3d_matrix_archive_") as tmp_arch:
+        archive_dir = _extract_git_head_archive(root, rev, Path(tmp_arch))
+        for spec in specs:
+            art = str(spec["evidence_artifact"])
+            if art not in node_cache:
+                file_sha = verify_evidence_artifact(art, repo_root=root, verify_git_blob=True)
+                ok, outcome = _run_unittest_node_live(
+                    art,
+                    repo_root=root,
+                    head_sha=rev,
+                    archive_root=archive_dir,
+                )
+                node_cache[art] = (ok, outcome, file_sha)
+            ok, outcome, file_sha = node_cache[art]
+            records.append(
+                ConformanceEvidenceRecord(
+                    criterion_id=str(spec["criterion_id"]),
+                    attack_scenario=str(spec["attack_scenario"]),
+                    test_input=str(spec["test_input"]),
+                    expected_invariant=str(spec["expected_invariant"]),
+                    observed_outcome=outcome,
+                    evidence_artifact=art,
+                    evidence_sha256=file_sha,
+                    platform=plat,
+                    environment_limitations=str(spec["environment_limitations"]),
+                    passed=ok,
+                )
             )
-        )
 
     # P1-2c: Re-verify clean worktree & unchanged HEAD AFTER execution (closes mid-run tampering!)
     post_head = verify_git_worktree_clean(root)
