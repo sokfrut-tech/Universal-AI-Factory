@@ -10,7 +10,7 @@
 
 ## 1. Strict Scope Boundary of `W5-S3-0`
 
-This document freezes the architecture, trust boundaries, threat model, cryptographic contracts, OS isolation requirements, resource limits, recovery semantics, and 32 security acceptance criteria (`S3-01`–`S3-32`) for **W5-S3 (Controlled Sandbox Execution)**.
+This document freezes the architecture, trust boundaries, threat model, cryptographic contracts, OS isolation requirements, four-tier resource limits, recovery semantics, and 32 security acceptance criteria (`S3-01`–`S3-32`) for **W5-S3 (Controlled Sandbox Execution)**.
 
 **Explicitly excluded from `W5-S3-0`:**
 - **ZERO** runtime execution code, sandbox backends, or authorization verifiers.
@@ -26,9 +26,9 @@ An `ExperimentSpec` emitted by `W5-S2-B` is strictly a declarative proposal and 
 
 | Role | Responsibility | Trust Boundary & Identity Rule |
 |---|---|---|
-| **Authorizer** (`issued_by`) | Evaluates policy and signs a single-use, bounded `ExecutionAuthorization v1` grant for a specific experiment run. | MUST hold an externally pinned, non-revoked Ed25519 key (`pinned_authorizer_pubkeys`). **MUST satisfy `issued_by != executor_id` and `issued_by != attestor_id`.** |
+| **Authorizer** (`issued_by`) | Evaluates policy and signs a single-use, bounded `ExecutionAuthorization v1` grant for a specific experiment run, explicitly pinning both `executor_id` and `attestor_id` / `attestor_policy_digest`. | MUST hold an externally pinned, non-revoked Ed25519 key (`pinned_authorizer_pubkeys`). **MUST satisfy `issued_by != executor_id` and `issued_by != attestor_id`.** |
 | **Executor** (`executor_id`) | Validates inputs, binding manifest, and grant; invokes ONLY a statically registered, pinned scientific handler for `(tool_id, version, code_revision)` inside the Supervisor-managed sandbox. | **NEVER acts as root of trust for itself.** An Executor signature proves key possession only; it NEVER proves sandbox isolation, resource enforcement, or artifact authenticity. |
-| **Supervisor / Attestor** (`attestor_id`) | Enforces OS-level sandbox isolation, resource limits, single-active lock, and process-tree termination; independently hashes input/output artifacts and signs `ExecutionTelemetryEnvelope v2`. | **MUST satisfy `attestor_id != executor_id` and `attestor_id != issued_by`** with a distinct externally pinned key (`pinned_attestor_pubkeys`). |
+| **Supervisor / Attestor** (`attestor_id`) | Enforces OS-level sandbox isolation, four-tier resource limits, single-active lock, immutable dataset staging, and process-tree termination; independently hashes input/output artifacts and signs `ExecutionTelemetryEnvelope v2`. | **MUST satisfy `attestor_id != executor_id` and `attestor_id != issued_by`** with a distinct externally pinned key (`pinned_attestor_pubkeys`), matching the `attestor_id` and `attestor_policy_digest` authorized in `ExecutionAuthorization v1`. |
 
 ### Honest Threat-Model Disclosure (Same-Host CI vs. Production-Grade Isolation)
 - In **production-grade deployments**, the Supervisor/Attestor MUST execute outside the Executor privilege domain (e.g., separate OS user/service account, cgroup/container daemon, or isolated attestation service) with private signing keys stored in constant-time `cryptography` Ed25519 or an isolated signing service (never pure-Python fallback, inheriting `W5-S0` Section 4.2).
@@ -43,21 +43,22 @@ An `ExperimentSpec` emitted by `W5-S2-B` is strictly a declarative proposal and 
      ```
      signing_payload = domain_tag_utf8 + b"\x00" + sha256(jcs_canonical_utf8(unsigned_object)).digest()
      ```
+     where `unsigned_object` is the contract object with ONLY the `"signature"` field omitted.
    - Domain separation tags:
      - `factory.w5.execution-authorization.v1`
      - `factory.w5.execution-telemetry-envelope.v2`
    - `jcs_canonical_utf8` MUST implement **RFC 8785 (JSON Canonicalization Scheme)** — NOT merely Python `json.dumps(..., sort_keys=True)` — including IEEE 754 shortest round-trip number formatting, UTF-16 code-unit key ordering, and strict rejection of duplicate JSON keys, `NaN`, `Infinity`, `-Infinity`, and non-JSON types.
-   - Public keys are encoded as 64-character lowercase hex (32-byte raw Ed25519 public key); signatures are encoded as 128-character lowercase hex (64-byte raw Ed25519 signature); `signature_algorithm` MUST equal `"Ed25519"`; `key_id` is mandatory and bound into the signed object.
+   - Public keys are encoded as 64-character lowercase hex (`^[0-9a-f]{64}$`); signatures are encoded as 128-character lowercase hex (`^[0-9a-f]{128}$`); `signature_algorithm` MUST equal `"Ed25519"`; `key_id` is mandatory and bound into the signed object.
    - Production signing keys MUST use constant-time `cryptography` Ed25519 or an isolated signing service; pure-Python fallback is forbidden for production key material.
 
 2. **Trust Anchor Freshness, Key Revocation & Grant Revocation:**
    - Verifiers MUST check an immutable external `TrustBundle` containing:
-     - `trust_bundle_version`, `issued_at`, `expires_at`, `max_age_seconds`
+     - `trust_bundle_version` (non-empty string), `issued_at` (RFC 3339 UTC), `expires_at` (RFC 3339 UTC), `max_age_seconds` (positive finite float)
      - `pinned_authorizer_pubkeys: Mapping[agent_id, Mapping[key_id, pubkey_hex]]`
      - `pinned_attestor_pubkeys: Mapping[agent_id, Mapping[key_id, pubkey_hex]]`
      - `revoked_key_ids: frozenset[str]` and `revoked_pubkeys: frozenset[str]`
-     - `revoked_authorization_ids: frozenset[str]` (revokes a specific grant even while the authorizer key remains valid!)
-     - `revocation_snapshot_version` and `revocation_snapshot_observed_at`
+     - `revoked_authorization_ids: frozenset[str]` (revokes a specific grant even while the authorizer key remains valid)
+     - `revocation_snapshot_version` (non-empty string) and `revocation_snapshot_observed_at` (RFC 3339 UTC)
    - **Fail-closed rules:**
      - Missing, expired, or stale `TrustBundle` / revocation snapshot → **REJECT** (`TRUST_ANCHOR_STALE_OR_UNAVAILABLE`).
      - Unknown `key_id`, key mismatch vs. external pin, revoked key, or revoked `authorization_id` → **REJECT**.
@@ -68,56 +69,86 @@ An `ExperimentSpec` emitted by `W5-S2-B` is strictly a declarative proposal and 
 
 ## 4. Versioned S3 Contracts (Zero Edits to Frozen W5-S0 Schemas)
 
-All three S3 contracts enforce `additionalProperties: false` and never alter frozen `UPKB/SCHEMA/w5/*.schema.json`.
+All three S3 contracts strictly enforce **`additionalProperties: false` recursively at the root object AND every nested object** (including objects inside arrays). All timestamps MUST be timezone-aware RFC 3339 UTC strings (`YYYY-MM-DDTHH:MM:SSZ` or explicit offset); naive timestamps fail closed. All `*_digest` and `*_sha256` fields MUST match `^[0-9a-f]{64}$`; `tool_code_revision` MUST match `^[0-9a-f]{40}$`; `signature` MUST match `^[0-9a-f]{128}$`.
 
 ### 4.1 `ExecutionBindingManifest v1` (`factory.w5.execution-binding-manifest@1`)
-Bridges `W5-S2-B` to `W5-S3` without modifying frozen `ExperimentSpec` (which embeds tool version/revision/registry/parameters inside `protocol_digest` rather than top-level fields):
-- `contract`: `"factory.w5.execution-binding-manifest"`, `contract_version`: `1`
-- `manifest_id`, `project_id`, `research_task_id`, `hypothesis_id`, `experiment_id`
-- `research_task_digest`, `hypothesis_set_digest`, `evidence_bundle_digest`, `evidence_bundle_provenance_digest`
-- `experiment_spec_digest`, `protocol_digest`
-- `tool_id`, `tool_version`, `tool_code_revision` (lowercase 40-hex), `tool_registry_version`, `tool_registry_digest`
-- `tool_parameters` (canonical closed object) and `tool_parameters_digest` (64-hex SHA-256)
-- `dataset_fingerprint` (64-hex SHA-256) and `dataset_manifest_digest` (64-hex SHA-256)
-- `sandbox_policy_digest`, `resource_policy_digest`
-- `execution_request_digest` (64-hex SHA-256 over canonical JCS of all binding fields above)
-- **Independent recomputation rule:** Before accepting any grant, the S3 verifier independently recomputes `experiment_spec_digest`, `protocol_digest` (from the full canonical protocol material bound in the manifest + `ExperimentSpec`), `tool_registry_digest` (from the live `ToolAllowlistRegistry.verify_integrity()`), `tool_parameters_digest`, `dataset_manifest_digest`, and `execution_request_digest`. Any single-bit mismatch aborts fail-closed **before** reserving any grant or creating any process.
+Bridges `W5-S2-B` to `W5-S3` without modifying frozen `ExperimentSpec` (which embeds tool version/revision/registry/parameters inside `protocol_digest` rather than top-level fields). All fields below are **required** (`additionalProperties: false`):
+
+| Field | Type / Constraint | Purpose |
+|---|---|---|
+| `contract` | const `"factory.w5.execution-binding-manifest"` | Contract identifier |
+| `contract_version` | const `1` | Schema version |
+| `manifest_id` | string `^[A-Z0-9][A-Z0-9._:-]{1,119}$` | Deterministic manifest ID |
+| `project_id`, `research_task_id`, `hypothesis_id`, `experiment_id` | non-empty IDs matching S1/S2 contracts | Cross-contract scope binding |
+| `research_task_digest`, `hypothesis_set_digest`, `evidence_bundle_digest`, `evidence_bundle_provenance_digest` | 64-hex SHA-256 | Exact S1/S2-A inputs needed to independently recompute `protocol_digest` |
+| `experiment_spec_digest`, `protocol_digest` | 64-hex SHA-256 | Exact `ExperimentSpec` and protocol bindings |
+| `tool_id`, `tool_version`, `tool_code_revision`, `tool_registry_version`, `tool_registry_digest` | exact allowlisted tool identity + 40-hex commit + 64-hex registry digest | Verifies exact pinned handler and active registry |
+| `tool_parameters` | closed JSON object matching tool `parameter_schema` | Canonical validated parameters |
+| `tool_parameters_digest` | 64-hex SHA-256 over JCS(`tool_parameters`) | Parameter integrity |
+| `dataset_fingerprint`, `dataset_manifest_digest` | 64-hex SHA-256 | Immutable dataset manifest binding |
+| `attestor_id`, `attestor_policy_digest` | non-empty agent ID + 64-hex SHA-256 | Explicit authorized Supervisor/Attestor policy binding |
+| `sandbox_mode` | enum `"readonly_fixture"` \| `"isolated_tempdir"` \| `"container"` | Requested sandbox mode |
+| `sandbox_policy_digest`, `resource_policy_digest` | 64-hex SHA-256 | Exact sandbox and four-tier resource policy bindings |
+| `execution_request_digest` | 64-hex SHA-256 over JCS of all fields above except `execution_request_digest` | Single canonical request digest bound into `ExecutionAuthorization v1` |
+
+- **Independent recomputation rule:** Before accepting any grant, the S3 verifier independently recomputes `experiment_spec_digest`, `protocol_digest` (from the S1/S2 digests + `ExperimentSpec` + tool identity/registry/parameters), `tool_registry_digest` (via `ToolAllowlistRegistry.verify_integrity()`), `tool_parameters_digest`, `dataset_manifest_digest`, and `execution_request_digest`. Any single-bit mismatch aborts fail-closed **before** reserving any grant or creating any process.
 
 ### 4.2 `ExecutionAuthorization v1` (`factory.w5.execution-authorization@1`)
-Single-use Ed25519-signed execution grant:
-- `contract`: `"factory.w5.execution-authorization"`, `contract_version`: `1`
-- `authorization_id`, `nonce` (minimum 32 hex chars / 128-bit entropy), `issued_by`, `issued_at`, `expires_at`
-- `audience` (explicit target runtime/environment identifier), `executor_id`, `execution_request_digest`
-- `project_id`, `experiment_id`, `experiment_spec_digest`, `protocol_digest`
-- `tool_id`, `tool_version`, `tool_code_revision`, `tool_registry_digest`
-- `max_wall_seconds`, `max_memory_mb`, `max_cost_usd`, `sandbox_mode` (`"readonly_fixture"` | `"isolated_tempdir"` | `"container"`)
-- `authorization_policy_digest`
-- `signature_algorithm` (`"Ed25519"`), `key_id`, `signature` (128-hex)
+Single-use Ed25519-signed execution grant. All fields below are **required** (`additionalProperties: false`):
 
-### 4.3 `ExecutionReceipt v1` (Frozen W5-S0) + `ExecutionTelemetryEnvelope v2` (`factory.w5.execution-telemetry-envelope@2`)
-- **`ExecutionReceipt v1`** MUST pass frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` + `UPKB/tools/validate_w5_contracts.py` verbatim.
-- **S3 semantic rule (without editing W5-S0 schema):** `ExecutionReceipt.evidence_provenance_receipt_sha256` is **MANDATORY** in S3 and MUST equal `sha256(jcs_canonical_utf8(telemetry_envelope))`.
-- **`ExecutionTelemetryEnvelope v2`** contains:
-  - `contract`: `"factory.w5.execution-telemetry-envelope"`, `contract_version`: `2`
-  - `execution_id`, `experiment_id`, `project_id`, `executor_id`, `attestor_id`
-  - `authorization_id`, `nonce`, `authorization_digest`
-  - `experiment_spec_digest`, `protocol_digest`, `tool_registry_digest`, `execution_request_digest`
-  - `sandbox_policy_digest`, `resource_policy_digest`
-  - `termination_reason` (`"COMPLETED"` | `"TIMEOUT"` | `"RESOURCE_LIMIT_EXCEEDED"` | `"CRASH"` | `"CANCELLED"` | `"SANDBOX_UNAVAILABLE"` | `"SUPERVISOR_ABORTED"`)
-  - `exit_status` (integer matching `ExecutionReceipt.exit_status`), `execution_succeeded` (`bool`, strictly `True` ONLY if `exit_status == 0` AND `termination_reason == "COMPLETED"` AND all artifact digests verified)
-  - `resource_usage` (`wall_seconds`, `cpu_seconds`, `peak_memory_mb`, `output_bytes`, `artifact_count`)
-  - `artifact_manifests[]` (`relative_path`, `size_bytes`, `sha256`) and `output_digest` (matching `ExecutionReceipt.output_digest`)
-  - `authorization_verification_result` (`verified`, `key_id`, `trust_bundle_version`, `revocation_snapshot_version`, `checked_at`)
-  - `sandbox_capability_report` (`os`, `backend_id`, `sandbox_mode`, `trust_tier`, `enforced_controls[]`, `unenforced_controls[]`)
-  - `signature_algorithm` (`"Ed25519"`), `key_id`, `signature` (128-hex signed by `attestor_id`)
-- **Mutual binding:** Receipt and Envelope MUST carry identical `execution_id`, `experiment_id`, `project_id`, `executor_id`, `output_digest`, and `exit_status`.
+| Field | Type / Constraint | Purpose |
+|---|---|---|
+| `contract` | const `"factory.w5.execution-authorization"` | Contract identifier |
+| `contract_version` | const `1` | Schema version |
+| `authorization_id` | string `^[A-Z0-9][A-Z0-9._:-]{1,119}$` | Unique single-use grant ID |
+| `nonce` | string `^[0-9a-f]{32,128}$` | >= 128-bit single-use anti-replay nonce |
+| `issued_by` | non-empty agent ID (`!= executor_id`, `!= attestor_id`) | Authorizer identity |
+| `issued_at`, `expires_at` | RFC 3339 UTC timestamps (`expires_at > issued_at`) | Bounded grant validity window |
+| `audience` | non-empty string | Explicit target runtime/environment audience |
+| `executor_id` | non-empty agent ID | Authorized Executor identity |
+| `attestor_id`, `attestor_policy_digest` | non-empty agent ID + 64-hex SHA-256 | Explicit authorized Supervisor/Attestor identity and selection policy (must match `ExecutionBindingManifest v1` and `ExecutionTelemetryEnvelope v2`) |
+| `execution_request_digest` | 64-hex SHA-256 | Exact match to `ExecutionBindingManifest.execution_request_digest` |
+| `project_id`, `experiment_id`, `experiment_spec_digest`, `protocol_digest` | exact IDs and 64-hex digests | Immutable experiment binding |
+| `tool_id`, `tool_version`, `tool_code_revision`, `tool_registry_digest` | exact tool identity + 40-hex commit + 64-hex digest | Immutable tool binding |
+| `max_wall_seconds` (`> 0` finite), `max_memory_mb` (`int >= 16`), `max_cost_usd` (`>= 0` finite) | numeric resource caps (non-`bool`) | Tier-3 authorization resource ceiling |
+| `sandbox_mode` | enum `"readonly_fixture"` \| `"isolated_tempdir"` \| `"container"` | Authorized sandbox mode |
+| `authorization_policy_digest` | 64-hex SHA-256 | Versioned authorization policy digest |
+| `signature_algorithm`, `key_id`, `signature` | `"Ed25519"`, non-empty `key_id`, 128-hex signature | Cryptographic authentication |
+
+### 4.3 Explicit Separation: `ExecutionReceipt v1` vs. `factory.evidence-provenance-receipt v2` vs. `ExecutionTelemetryEnvelope v2`
+Frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` (`additionalProperties: false`) is **NOT modified**. Its existing `evidence_provenance_receipt_sha256` field retains its exact `W5-S0` / `G3` (`T07`/`T08`) semantics and MUST NOT be silently conflated with `ExecutionTelemetryEnvelope v2`. Instead, the three artifacts form an explicit, bidirectionally linked triad:
+
+1. **`ExecutionReceipt v1` (`factory.w5.execution-receipt@1`, frozen W5-S0):**
+   - Must pass frozen `UPKB/SCHEMA/w5/execution_receipt.schema.json` + `UPKB/tools/validate_w5_contracts.py` verbatim.
+   - S3 semantic validator additionally requires `evidence_provenance_receipt_sha256` to be present (64-hex SHA-256), pointing strictly to the canonical SHA-256 of the companion **`factory.evidence-provenance-receipt` v2** artifact.
+2. **`factory.evidence-provenance-receipt` v2 (existing W5-S0 / G3 artifact):**
+   - Retains its exact `W5-S0` Ed25519 provenance semantics for `T07`/`T08` (`build_evidence_provenance_receipt`), and embeds `execution_telemetry_envelope_sha256` (64-hex SHA-256 of JCS(`ExecutionTelemetryEnvelope v2`)) inside its bound context metadata.
+3. **`ExecutionTelemetryEnvelope v2` (`factory.w5.execution-telemetry-envelope@2`, Attestor-signed):**
+   - All fields below are **required** (`additionalProperties: false` recursively on root and every nested object):
+     - `contract`: const `"factory.w5.execution-telemetry-envelope"`, `contract_version`: const `2`
+     - `execution_id`, `experiment_id`, `project_id`, `executor_id`, `attestor_id`
+     - `authorization_id`, `nonce`, `authorization_digest` (64-hex)
+     - `experiment_spec_digest`, `protocol_digest`, `tool_registry_digest`, `execution_request_digest` (all 64-hex)
+     - `sandbox_policy_digest`, `resource_policy_digest`, `attestor_policy_digest` (all 64-hex)
+     - `input_digest` (64-hex, **MUST equal `ExecutionReceipt.input_digest`**), `output_digest` (64-hex, **MUST equal `ExecutionReceipt.output_digest`**)
+     - `evidence_provenance_receipt_sha256` (64-hex, **MUST equal `ExecutionReceipt.evidence_provenance_receipt_sha256`** and the canonical SHA-256 of the companion `factory.evidence-provenance-receipt` v2)
+     - `termination_reason` (`"COMPLETED"` | `"TIMEOUT"` | `"RESOURCE_LIMIT_EXCEEDED"` | `"CRASH"` | `"CANCELLED"` | `"SANDBOX_UNAVAILABLE"` | `"SUPERVISOR_ABORTED"`)
+     - `exit_status` (integer, **MUST equal `ExecutionReceipt.exit_status`**), `execution_succeeded` (`bool`, strictly `True` ONLY if `exit_status == 0` AND `termination_reason == "COMPLETED"` AND all input/output artifact digests verified)
+     - `started_at`, `finished_at` (RFC 3339 UTC, `finished_at >= started_at`, **MUST equal `ExecutionReceipt.started_at` / `finished_at`**)
+     - `resource_usage`: closed object `{wall_seconds, cpu_seconds, peak_memory_mb, output_bytes, artifact_count}` (all non-negative finite numbers/ints)
+     - `artifact_manifests`: array of closed objects `{relative_path, size_bytes, sha256}` (sorted lexicographically by `relative_path`)
+     - `authorization_verification_result`: closed object `{verified: bool, key_id: str, trust_bundle_version: str, revocation_snapshot_version: str, checked_at: RFC3339}`
+     - `sandbox_capability_report`: closed object `{os: str, backend_id: str, sandbox_mode: str, trust_tier: "ci_same_host_supervisor"|"isolated_privileged_supervisor", external_anti_rollback: bool, enforced_controls: list[str], unenforced_controls: list[str]}`
+     - `signature_algorithm` (`"Ed25519"`), `key_id`, `signature` (128-hex signed by `attestor_id` via pinned external key)
+
+- **Mutual verification triad rule:** S3 receipt verification succeeds ONLY when ALL THREE artifacts validate against their schemas, both Ed25519 signatures verify against pinned non-revoked external keys, `ExecutionReceipt.evidence_provenance_receipt_sha256 == sha256(provenance_receipt) == ExecutionTelemetryEnvelope.evidence_provenance_receipt_sha256`, `provenance_receipt.execution_telemetry_envelope_sha256 == sha256(jcs(telemetry_envelope))`, AND `execution_id`, `experiment_id`, `project_id`, `executor_id`, `input_digest`, `output_digest`, `started_at`, `finished_at`, and `exit_status` match across Receipt and Envelope!
 
 ---
 
 ## 5. Persistent Anti-Replay Ledger & Crash Recovery Semantics
 
 1. **Persistent Local Execution Ledger (`ExecutionLedgerStore`):**
-   - **MUST NOT** be purely in-memory (`:memory:` forbidden for production anti-replay guarantees; persistent SQLite file with `WAL` + `synchronous=FULL` + `BEGIN IMMEDIATE` required).
+   - **MUST NOT** be purely in-memory for anti-replay guarantees; persistent SQLite file with `WAL` + `synchronous=FULL` + `BEGIN IMMEDIATE` required.
    - Strictly isolated from authoritative UPKB SQL Core (`0001–0006`) and World Intelligence DBs via read-only `?mode=ro` preflight check (same fail-closed isolation boundary as `EphemeralW5S2Store`).
    - Enforces `UNIQUE(authorization_id)` and `UNIQUE(nonce)` plus a single-active lock table `w5_s3_active_locks(experiment_id PRIMARY KEY, execution_id, owner_pid, owner_token, acquired_at)` (`T05`).
 2. **Grant Lifecycle States (Monotonic, Irreversible):**
@@ -126,43 +157,56 @@ Single-use Ed25519-signed execution grant:
    - **Crash recovery:** On startup after a supervisor crash, any stale `RESERVED` or `STARTED` record whose owner process is dead transitions monotonically to `BURNED` / `SUPERVISOR_ABORTED` (`exit_status != 0`, `execution_succeeded = False`) and releases the dead active lock safely (verifying owner token, never stealing a live process lock).
 3. **Snapshot / Backup Rollback Threat Model:**
    - SQLite `BEGIN IMMEDIATE` prevents concurrent double-spend within one database instance, but local SQLite alone CANNOT defend against an adversary who restores an older filesystem snapshot of the ledger DB.
-   - Protecting against DB rollback requires an external monotonic anti-rollback checkpoint or external authorization consumption service (`S3-13`). When no external anti-rollback service is configured, the ledger MUST record `external_anti_rollback=False` in `sandbox_capability_report` and never claim snapshot-rollback immunity.
+   - Protecting against DB rollback requires an external monotonic anti-rollback checkpoint or external authorization consumption service (`S3-13`). When no external anti-rollback service is configured, `sandbox_capability_report.external_anti_rollback` MUST be `False` and snapshot-rollback immunity MUST NOT be claimed.
 
 ---
 
-## 6. Canonical Dataset Manifest & Cross-Platform Sandbox Isolation
+## 6. Canonical Dataset Manifest, TOCTOU Mitigation & Cross-Platform Sandbox Isolation
 
-### 6.1 Canonical `dataset_manifest` (`dataset_fingerprint`)
+### 6.1 Canonical `dataset_manifest` (`dataset_fingerprint`) & TOCTOU Defense
 `dataset_fingerprint` is computed as `sha256(jcs_canonical_utf8(dataset_manifest))` over:
 - `schema_version`: `1`
 - `entries[]`: sorted lexicographically by normalized POSIX `relative_path`, each with `{relative_path, size_bytes, sha256}`
 - `total_size_bytes`, `entry_count`
-- **Mandatory fail-closed rules before launch:**
-  - POSIX `/` separators only; reject absolute paths, `..` traversal, symlinks, hardlinks (`st_nlink > 1` where detectable), Windows reparse points, FIFOs/devices/sockets, file-count or total-byte quota violations, and unverified archive extraction (zip-slip / decompression bomb protection).
-  - Re-hash all dataset files immediately before spawning the sandbox process and assert exact match against `ExperimentSpec.dataset_fingerprint`.
+
+**Mandatory fail-closed integrity & TOCTOU rules (preventing check-then-modify windows):**
+1. POSIX `/` separators only; reject absolute paths, `..` traversal, symlinks, hardlinks (`st_nlink > 1` where detectable), Windows reparse points/junctions, FIFOs/devices/sockets, file-count or total-byte quota violations.
+2. **Untrusted archive prohibition:** Never extract untrusted archives inside the sandbox or after initial manifest verification; any archive extraction outside S3 must pass explicit zip-slip, symlink, and decompression-bomb checks before dataset manifest creation.
+3. **Immutable read-only staging (eliminating check/use TOCTOU):** Re-hashing a shared mutable directory alone is NOT sufficient. Before launching the worker, the Supervisor MUST freeze the dataset into an immutable view:
+   - **Linux:** Copy verified regular files via `O_NOFOLLOW` descriptor reads into a private Supervisor-owned staging directory (rejecting symlinks/hardlinks/special files), compute and verify `dataset_fingerprint` over the frozen staging copy, and expose it to the worker strictly via a **read-only bind mount inside the worker's isolated mount namespace** (so neither the worker nor external peers sharing the mount namespace can modify bytes between check and use).
+   - **Windows:** Stage verified regular files via handle-based inspection (rejecting symlinks, hardlinks, and reparse points) into a dedicated Supervisor-owned staging directory with explicit OS read-only ACLs denying write/delete/modify to the worker's low-privilege security context, verify `dataset_fingerprint` on the frozen staging copy, and re-verify staging integrity post-run (failing closed if any file changed).
+   - **Fail-closed on unsupported host:** If the host backend cannot establish an immutable read-only dataset view, abort with `termination_reason="SANDBOX_UNAVAILABLE"` — never run against a mutable shared directory.
 
 ### 6.2 Platform-Specific Sandbox Backends (No False Equivalence, No Weak Fallback)
 `python -I -S`, stripped environment variables, and a dedicated temporary `cwd` are **defense-in-depth hardening ONLY** — they are **NOT** a security sandbox.
 
 | Security Control | Linux Sandbox Backend (`W5-S3-B`) | Windows Sandbox Backend (`W5-S3-C`) |
 |---|---|---|
-| Filesystem isolation | Mount namespace (`unshare`/bubblewrap) or read-only bind mounts + dedicated writable `output_dir` | Restricted working dir + ACL/handle-based path validation + reparse-point / junction rejection |
+| Filesystem isolation | **Isolated mount namespace** (`unshare`/bubblewrap) with read-only bind mounts for frozen dataset/runtime and a single writable `output_dir` (read-only mounts are never treated as standalone isolation outside a mount namespace) | **Low-privilege security context** (restricted token / AppContainer) with explicit OS-enforced ACLs denying writes outside the dedicated `output_dir` + handle-based reparse-point / junction rejection |
 | Memory limit | `cgroups v2` (`memory.max`) + `RLIMIT_AS` defense-in-depth | Windows Job Object (`JOB_OBJECT_LIMIT_JOB_MEMORY` / `PROCESS_MEMORY`) |
 | CPU limit | `cgroups v2` (`cpu.max`) + `RLIMIT_CPU` | Windows Job Object CPU rate control + Supervisor watchdog |
 | Process-tree termination | New process group (`setsid`) + `cgroup.kill` / `os.killpg(SIGKILL)` | Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned suspended BEFORE resume) + `TerminateJobObject` |
-| Network isolation | Network namespace (`CLONE_NEWNET`, loopback/no-egress) / OS policy | AppContainer / Windows Filtering Platform or firewall policy |
+| Network isolation | Network namespace (`CLONE_NEWNET`, no external egress) / OS firewall policy | AppContainer network capability denial / Windows Filtering Platform or firewall policy |
 | Handler dispatch | Static pinned runtime bundle only; zero user Python/shell; zero imports from writable `output_dir`; zero host secrets/tokens/signing keys in `env` | Same strict static handler dispatch & zero-secret `env` contract |
 
-**Fail-closed backend policy (`S3-22`):** If a required OS control for the requested `sandbox_mode` / security profile is unavailable on the current host, execution MUST abort with `termination_reason="SANDBOX_UNAVAILABLE"` — **NEVER** silently downgrade to an unisolated subprocess!
+**Fail-closed backend policy (`S3-22`):** If any required OS control for the requested `sandbox_mode` / security profile is unavailable on the current host, execution MUST abort with `termination_reason="SANDBOX_UNAVAILABLE"` — **NEVER** silently downgrade to an unisolated subprocess.
 
 ---
 
-## 7. Three-Tier Resource Limits & `$0.00` Offline Cost Policy
+## 7. Four-Tier Resource Limits & `$0.00` Offline Cost Policy
 
-Effective limits are computed per resource as the exact `min(...)` across all three tiers (using exact numeric comparison, rejecting `NaN`/`Infinity`/`bool`/negative values):
-1. **`ExperimentSpec.budget`:** `max_wall_seconds`, `max_memory_mb`, `max_cost_usd`.
-2. **`ToolAllowlistEntry.limits`:** `max_wall_seconds`, `max_memory_mb`, `max_cost_usd`, plus S3 tool execution caps (`max_processes`, `max_output_bytes`, `max_input_bytes`, `allowed_sandbox_modes`).
-3. **Platform / Policy caps:** `max_cpu_seconds`, `max_processes`, `max_disk_bytes`, `max_single_file_bytes`, `max_artifact_count`, `max_open_files`, `network_egress="DENY"`, `max_concurrent_experiments`.
+Effective execution limits are computed **per resource independently** as the exact `min(...)` across all applicable tiers (using exact `Decimal` / `int` comparison with zero implicit rounding, rejecting `NaN`/`Infinity`/`bool`/negative values):
+
+| Resource | Tier 1: `ExperimentSpec.budget` | Tier 2: `ToolAllowlistEntry.limits` | Tier 3: `ExecutionAuthorization v1` | Tier 4: `Platform / Policy` | Effective Formula |
+|---|---|---|---|---|---|
+| `max_wall_seconds` | Yes | Yes | Yes | Yes | `min(Spec, Tool, Auth, Platform)` |
+| `max_memory_mb` | Yes | Yes | Yes | Yes | `min(Spec, Tool, Auth, Platform)` |
+| `max_cost_usd` | Yes | Yes | Yes | Yes | `min(Spec, Tool, Auth, Platform)` |
+| `max_processes` | — | Yes (S3 cap) | — | Yes | `min(Tool, Platform)` |
+| `max_input_bytes` / `max_output_bytes` | — | Yes (S3 cap) | — | Yes | `min(Tool, Platform)` |
+| `allowed_sandbox_modes` | — | Yes | Exact `sandbox_mode` | Yes | `sandbox_mode in (Tool ∩ Platform)` |
+| `max_cpu_seconds`, `max_disk_bytes`, `max_single_file_bytes`, `max_artifact_count`, `max_open_files`, `max_concurrent_experiments` | — | — | — | Yes | `Platform` cap enforced by Supervisor |
+| `network_egress` | — | — | — | `"DENY"` | Mandatory offline profile |
 
 **`$0.00` Cost Policy:**
 - `$0.00` is enforced strictly by running ONLY in the verified offline profile (`network_egress="DENY"`, zero external paid APIs). If a tool or request requires external network/metered APIs without an authoritative cost-enforcement meter, execution fails closed.
@@ -173,7 +217,7 @@ Effective limits are computed per resource as the exact `min(...)` across all th
 
 - `T06_RUNNING_TO_EXECUTED` in frozen `state_transitions.json` records that execution terminated and emitted a schema-valid `ExecutionReceipt v1`. It does **NOT** assert scientific or operational success.
 - **Outcome semantics:**
-  - `exit_status == 0` AND `termination_reason == "COMPLETED"` AND verified receipt + envelope + artifact digests → `execution_succeeded = True` (eligible for subsequent independent Critic & Verifier review in `W5-S4`).
+  - `exit_status == 0` AND `termination_reason == "COMPLETED"` AND verified `ExecutionReceipt v1` + `factory.evidence-provenance-receipt v2` + `ExecutionTelemetryEnvelope v2` + artifact digests → `execution_succeeded = True` (eligible for subsequent independent Critic & Verifier review in `W5-S4`).
   - `TIMEOUT`, `CRASH`, `CANCELLED`, `RESOURCE_LIMIT_EXCEEDED`, `SUPERVISOR_ABORTED`, or `exit_status != 0` → `execution_succeeded = False` (never treated as success).
   - Pre-launch authorization/binding failure → no execution occurs, no `ExecutionReceipt` emitted.
 - **Absolute Prohibitions (even after S3 completion):**
@@ -193,19 +237,19 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 ### 9.1 Authorization & Anti-Replay (`S3-01` – `S3-13`)
 | ID | Check | Required Fail-Closed Behavior | Target PR |
 |---|---|---|---|
-| `S3-01` | Valid Ed25519 signature + valid trust bundle | Grant accepted | `W5-S3-A` |
+| `S3-01` | Valid Ed25519 signature + valid fresh trust bundle | Grant accepted | `W5-S3-A` |
 | `S3-02` | Single-field mutation of signed grant | Signature verification fails | `W5-S3-A` |
 | `S3-03` | Unknown authorizer key / unpinned key | Fail-closed reject | `W5-S3-A` |
 | `S3-04` | Revoked authorizer key (`revoked_key_ids` / `revoked_pubkeys`) | Fail-closed reject | `W5-S3-A` |
 | `S3-05` | Revoked `authorization_id` (valid key) | Fail-closed reject | `W5-S3-A` |
 | `S3-06` | Expired grant (`now > expires_at`) | Fail-closed reject | `W5-S3-A` |
 | `S3-07` | `issued_at` in future beyond allowed skew | Fail-closed reject | `W5-S3-A` |
-| `S3-08` | `issued_by == executor_id` (or `== attestor_id`) | Fail-closed reject | `W5-S3-A` |
-| `S3-09` | Mismatched `audience` or `executor_id` | Fail-closed reject | `W5-S3-A` |
+| `S3-08` | `issued_by == executor_id` or `issued_by == attestor_id` or `attestor_id == executor_id` | Fail-closed reject | `W5-S3-A` |
+| `S3-09` | Mismatched `audience`, `executor_id`, `attestor_id`, or `attestor_policy_digest` | Fail-closed reject | `W5-S3-A` |
 | `S3-10` | Duplicate `authorization_id` or `nonce` replay | Fail-closed reject | `W5-S3-A` |
 | `S3-11` | Concurrent multi-process race on same grant | Exactly one `RESERVED` succeeds | `W5-S3-D` |
 | `S3-12` | Process restart after `RESERVED` | Grant stays burned/unusable | `W5-S3-D` |
-| `S3-13` | Restored old ledger snapshot | Blocked by external anti-rollback or explicitly disclosed in capability report | `W5-S3-D` |
+| `S3-13` | Restored old ledger snapshot | Blocked by external anti-rollback or explicitly disclosed (`external_anti_rollback=False`) | `W5-S3-D` |
 
 ### 9.2 Immutable Binding (`S3-14` – `S3-21`)
 | ID | Check | Required Fail-Closed Behavior | Target PR |
@@ -215,16 +259,16 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 | `S3-16` | `tool_registry_digest` mismatch | Execution refused | `W5-S3-A` |
 | `S3-17` | `tool_version` or `tool_code_revision` mismatch | Execution refused | `W5-S3-A` |
 | `S3-18` | Altered `tool_parameters` vs. `execution_request_digest` | Execution refused | `W5-S3-A` |
-| `S3-19` | Altered dataset file vs. `dataset_fingerprint` / manifest | Execution refused | `W5-S3-A` |
-| `S3-20` | Budget exceeds any tier limit (`Spec`, `Tool`, `Auth`, `Platform`) | Execution refused | `W5-S3-A` |
-| `S3-21` | Modified `sandbox_policy_digest` or `resource_policy_digest` post-auth | Execution refused | `W5-S3-A` |
+| `S3-19` | Altered dataset file vs. `dataset_fingerprint` / immutable staged manifest | Execution refused | `W5-S3-A` / `B` / `C` |
+| `S3-20` | Budget exceeds any of the 4 tiers (`Spec`, `Tool`, `Auth`, `Platform`) | Execution refused | `W5-S3-A` |
+| `S3-21` | Modified `sandbox_policy_digest`, `resource_policy_digest`, or `attestor_policy_digest` post-auth | Execution refused | `W5-S3-A` |
 
 ### 9.3 OS Sandbox Isolation & Resource Limits (`S3-22` – `S3-28`)
 | ID | Check | Required Fail-Closed Behavior | Target PR |
 |---|---|---|---|
-| `S3-22` | Required sandbox backend unavailable | `SANDBOX_UNAVAILABLE`, zero downgrade | `W5-S3-B` / `C` |
+| `S3-22` | Required sandbox backend or immutable dataset view unavailable | `SANDBOX_UNAVAILABLE`, zero downgrade | `W5-S3-B` / `C` |
 | `S3-23` | Outbound network attempt from worker | Blocked at OS level (not Python mock) | `W5-S3-B` / `C` |
-| `S3-24` | Path traversal / symlink / hardlink / Windows reparse point | Rejected fail-closed | `W5-S3-B` / `C` |
+| `S3-24` | Path traversal / symlink / hardlink / Windows reparse point / TOCTOU swap | Rejected fail-closed | `W5-S3-B` / `C` |
 | `S3-25` | Write attempt outside dedicated `output_dir` | Blocked at OS level | `W5-S3-B` / `C` |
 | `S3-26` | Wall-clock timeout exceeded | Entire process tree killed; `TIMEOUT` | `W5-S3-B` / `C` |
 | `S3-27` | Memory / CPU / PIDs / disk limit exceeded | Force-terminated at OS level; non-zero exit | `W5-S3-B` / `C` |
@@ -233,7 +277,7 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 ### 9.4 Receipt Verification, Recovery & Lifecycle (`S3-29` – `S3-32`)
 | ID | Check | Required Fail-Closed Behavior | Target PR |
 |---|---|---|---|
-| `S3-29` | Valid execution emits `ExecutionReceipt v1` + signed `TelemetryEnvelope v2` | All digests, signatures, and mutual bindings verify | `W5-S3-A` / `D` |
+| `S3-29` | Valid execution emits `ExecutionReceipt v1` + `factory.evidence-provenance-receipt v2` + signed `ExecutionTelemetryEnvelope v2` | All digests, signatures, and mutual bindings (`input_digest`, `output_digest`, `evidence_provenance_receipt_sha256`, IDs, timestamps, `exit_status`) verify | `W5-S3-A` / `D` |
 | `S3-30` | Output artifact tampered after execution | `output_digest` / manifest verification fails | `W5-S3-A` / `D` |
 | `S3-31` | Worker crash / cancellation / supervisor restart | Zero false success; grant permanently `BURNED` | `W5-S3-D` |
 | `S3-32` | Attempted authoritative UPKB write or `VERIFIED`/`PROMOTED` commit | Zero writes; strictly forbidden | `W5-S3-A` / `D` |
@@ -243,7 +287,7 @@ Every conformance test for `S3-01`–`S3-32` MUST emit a structured test record 
 ## 10. Five-PR Sequential Delivery Plan
 
 1. **`W5-S3-0` (This PR — Design & Security Freeze):** Documentation only; zero runtime code; audited & merged first.
-2. **`W5-S3-A` (Authorization, Binding & Receipt Verification):** RFC 8785 JCS canonicalizer, `TrustBundle`, `ExecutionAuthorization v1` verifier, `ExecutionBindingManifest v1` verifier, `ExecutionLedgerStore` (anti-replay + active locks), `ExecutionReceipt v1` + `ExecutionTelemetryEnvelope v2` verifier. **Zero subprocess execution.**
-3. **`W5-S3-B` (Linux Sandbox Backend):** Linux OS-enforced isolation, process-tree cleanup, real OS tests for `S3-22`–`S3-27`.
-4. **`W5-S3-C` (Windows Sandbox Backend):** Independent Windows Job Object (`KILL_ON_JOB_CLOSE`), ACL/reparse checks, real Windows CI tests for `S3-22`–`S3-27`.
+2. **`W5-S3-A` (Authorization, Binding & Receipt Verification):** RFC 8785 JCS canonicalizer, immutable `TrustBundle`, `ExecutionAuthorization v1` verifier, `ExecutionBindingManifest v1` verifier, persistent `ExecutionLedgerStore` (anti-replay + active locks), and triad `ExecutionReceipt v1` ↔ `factory.evidence-provenance-receipt v2` ↔ `ExecutionTelemetryEnvelope v2` verifier. **Strictly ZERO subprocess, shell, Python handler invocation, or experiment execution.**
+3. **`W5-S3-B` (Linux Sandbox Backend):** Linux OS-enforced isolation (isolated mount namespace + read-only staged dataset + netns/cgroups/RLIMIT + process-tree cleanup), real OS tests for `S3-22`–`S3-27`.
+4. **`W5-S3-C` (Windows Sandbox Backend):** Independent Windows Job Object (`KILL_ON_JOB_CLOSE`), low-privilege security context, read-only ACL staged dataset + reparse-point checks, real Windows CI tests for `S3-22`–`S3-27`.
 5. **`W5-S3-D` (Lifecycle, Recovery & Cross-Platform Conformance):** End-to-end crash recovery, timeout, cancellation, multi-process race (`S3-11`), restart anti-replay (`S3-12`), single-active lock (`S3-28`), and full `S3-01`–`S3-32` conformance evidence report.
