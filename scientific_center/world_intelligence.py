@@ -32,7 +32,7 @@ import random
 import re
 import sqlite3
 import time
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
 from .ed25519_pure import generate_keypair as generate_ed25519_keypair
 from .ed25519_pure import sign_bytes as _ed25519_sign
@@ -87,6 +87,22 @@ KNOWLEDGE_CATEGORIES = frozenset({"fact", "hypothesis", "prediction", "normative
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_iso_utc(timestamp: str, label: str) -> datetime:
+    """Parse a timezone-aware ISO-8601 timestamp into UTC, failing closed otherwise."""
+    if not isinstance(timestamp, str) or not timestamp.strip():
+        raise ValueError(f"{label} must be a non-empty ISO-8601 timestamp")
+    raw = timestamp.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(f"{label} is not a valid ISO-8601 timestamp: {timestamp!r}") from exc
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(f"{label} must include an explicit timezone offset: {timestamp!r}")
+    return dt.astimezone(timezone.utc)
 
 
 def _sha256_text(text: str) -> str:
@@ -162,6 +178,10 @@ class WorldAssertion:
             "superseded_by": self.superseded_by,
             "evidence_sha256": self.evidence_sha256,
         }
+
+    def canonical_digest(self) -> str:
+        """Compute canonical SHA-256 binding all content and epistemic lifecycle fields."""
+        return WorldKnowledgeStore.assertion_content_sha256(self)
 
 
 @dataclass(frozen=True)
@@ -542,6 +562,7 @@ class WorldKnowledgeStore:
             version = prev_ver + 1
 
             retracted_ids: list[str] = []
+            retracted_content_sha256: dict[str, str] = {}
             if supersede_active:
                 prev_rows = conn.execute(
                     """
@@ -561,6 +582,15 @@ class WorldKnowledgeStore:
                     """,
                     (new_id, subj, pred),
                 )
+                for old_id in retracted_ids:
+                    retracted_row = conn.execute(
+                        "SELECT * FROM world_assertions WHERE assertion_id = ?",
+                        (old_id,),
+                    ).fetchone()
+                    if retracted_row is not None:
+                        retracted_content_sha256[old_id] = self.assertion_content_sha256(
+                            self._row_to_assertion(retracted_row)
+                        )
 
             conn.execute(
                 """
@@ -594,6 +624,8 @@ class WorldKnowledgeStore:
                 predicate=pred,
                 object_value=obj_val,
                 layer=layer,
+                status=status,
+                knowledge_category=category,
                 version=version,
                 confidence=conf,
                 uncertainty=unc,
@@ -601,6 +633,7 @@ class WorldKnowledgeStore:
                 method=method.strip(),
                 valid_time=vt,
                 observed_time=ot,
+                superseded_by=None,
                 evidence_sha256=ev_digest,
             )
             self._append_event_tx(
@@ -618,6 +651,7 @@ class WorldKnowledgeStore:
                     "evidence_sha256": ev_digest,
                     "assertion_content_sha256": content_sha,
                     "retracted_ids": retracted_ids,
+                    "retracted_content_sha256": retracted_content_sha256,
                 },
             )
             row = conn.execute("SELECT * FROM world_assertions WHERE assertion_id = ?", (new_id,)).fetchone()
@@ -631,6 +665,8 @@ class WorldKnowledgeStore:
         predicate: str,
         object_value: str,
         layer: str,
+        status: str,
+        knowledge_category: str,
         version: int,
         confidence: float,
         uncertainty: float,
@@ -638,6 +674,7 @@ class WorldKnowledgeStore:
         method: str,
         valid_time: str,
         observed_time: str,
+        superseded_by: str | None,
         evidence_sha256: str,
     ) -> str:
         return _sha256_text(
@@ -648,6 +685,8 @@ class WorldKnowledgeStore:
                     "predicate": predicate,
                     "object_value": object_value,
                     "layer": layer,
+                    "status": status,
+                    "knowledge_category": knowledge_category,
                     "version": int(version),
                     "confidence": round(float(confidence), 4),
                     "uncertainty": round(float(uncertainty), 4),
@@ -655,9 +694,32 @@ class WorldKnowledgeStore:
                     "method": method,
                     "valid_time": valid_time,
                     "observed_time": observed_time,
+                    "superseded_by": superseded_by,
                     "evidence_sha256": evidence_sha256.lower(),
                 }
             )
+        )
+
+    @classmethod
+    def assertion_content_sha256(cls, assertion: WorldAssertion) -> str:
+        """Compute canonical SHA-256 over all assertion fields including lifecycle state."""
+        return cls._assertion_content_sha256(
+            assertion_id=assertion.assertion_id,
+            subject=assertion.subject,
+            predicate=assertion.predicate,
+            object_value=assertion.object_value,
+            layer=assertion.layer,
+            status=assertion.status,
+            knowledge_category=assertion.knowledge_category,
+            version=assertion.version,
+            confidence=assertion.confidence,
+            uncertainty=assertion.uncertainty,
+            source=assertion.source,
+            method=assertion.method,
+            valid_time=assertion.valid_time,
+            observed_time=assertion.observed_time,
+            superseded_by=assertion.superseded_by,
+            evidence_sha256=assertion.evidence_sha256,
         )
 
     def verified_snapshot(
@@ -725,14 +787,37 @@ class WorldKnowledgeStore:
                                 "content_sha": content_sha,
                                 "status": str(ev.payload.get("status", "")),
                                 "knowledge_category": str(ev.payload.get("knowledge_category", "")),
+                                "version": int(ev.payload.get("version", 0)),
                                 "superseded_by": None,
                             }
+                        retracted_digests = ev.payload.get("retracted_content_sha256")
                         for old_id in ev.payload.get("retracted_ids") or []:
                             old_key = str(old_id)
                             if old_key in replayed:
                                 replayed[old_key]["status"] = "retracted"
                                 replayed[old_key]["knowledge_category"] = "retracted"
                                 replayed[old_key]["superseded_by"] = aid
+                                if not isinstance(retracted_digests, dict) or old_key not in retracted_digests:
+                                    conn.execute("COMMIT")
+                                    return (
+                                        False,
+                                        f"missing_retracted_assertion_digest:{old_key}",
+                                        (),
+                                        (),
+                                    )
+                                try:
+                                    replayed[old_key]["content_sha"] = validate_sha256_hex(
+                                        str(retracted_digests[old_key]),
+                                        label="retracted_content_sha256",
+                                    )
+                                except ValueError:
+                                    conn.execute("COMMIT")
+                                    return (
+                                        False,
+                                        f"invalid_retracted_assertion_digest:{old_key}",
+                                        (),
+                                        (),
+                                    )
 
                 assertion_rows = conn.execute(
                     "SELECT * FROM world_assertions ORDER BY seq ASC"
@@ -757,30 +842,52 @@ class WorldKnowledgeStore:
                     if expected is None:
                         conn.execute("COMMIT")
                         return False, f"unlogged_assertion:{assertion.assertion_id}", (), ()
-                    actual = self._assertion_content_sha256(
-                        assertion_id=assertion.assertion_id,
-                        subject=assertion.subject,
-                        predicate=assertion.predicate,
-                        object_value=assertion.object_value,
-                        layer=assertion.layer,
-                        version=assertion.version,
-                        confidence=assertion.confidence,
-                        uncertainty=assertion.uncertainty,
-                        source=assertion.source,
-                        method=assertion.method,
-                        valid_time=assertion.valid_time,
-                        observed_time=assertion.observed_time,
-                        evidence_sha256=assertion.evidence_sha256,
-                    )
+                    actual = self.assertion_content_sha256(assertion)
                     if actual != expected["content_sha"]:
                         conn.execute("COMMIT")
-                        return False, f"tampered_assertion_row:{assertion.assertion_id}", (), ()
+                        if assertion.status != expected["status"]:
+                            return (
+                                False,
+                                f"tampered_assertion_status:digest_mismatch:{assertion.assertion_id}",
+                                (),
+                                (),
+                            )
+                        if assertion.knowledge_category != expected["knowledge_category"]:
+                            return (
+                                False,
+                                f"tampered_assertion_category:digest_mismatch:{assertion.assertion_id}",
+                                (),
+                                (),
+                            )
+                        if assertion.version != expected["version"]:
+                            return (
+                                False,
+                                f"tampered_assertion_version:digest_mismatch:{assertion.assertion_id}",
+                                (),
+                                (),
+                            )
+                        if assertion.superseded_by != expected["superseded_by"]:
+                            return (
+                                False,
+                                f"tampered_assertion_superseded_by:digest_mismatch:{assertion.assertion_id}",
+                                (),
+                                (),
+                            )
+                        return (
+                            False,
+                            f"tampered_assertion_row:digest_mismatch:{assertion.assertion_id}",
+                            (),
+                            (),
+                        )
                     if assertion.status != expected["status"]:
                         conn.execute("COMMIT")
                         return False, f"tampered_assertion_status:{assertion.assertion_id}", (), ()
                     if assertion.knowledge_category != expected["knowledge_category"]:
                         conn.execute("COMMIT")
                         return False, f"tampered_assertion_category:{assertion.assertion_id}", (), ()
+                    if assertion.version != expected["version"]:
+                        conn.execute("COMMIT")
+                        return False, f"tampered_assertion_version:{assertion.assertion_id}", (), ()
                     if assertion.superseded_by != expected["superseded_by"]:
                         conn.execute("COMMIT")
                         return False, f"tampered_assertion_superseded_by:{assertion.assertion_id}", (), ()
@@ -1030,9 +1137,15 @@ class UPKBSQLBridge:
         allowed_projects: frozenset[str],
         pinned_verifier_pubkeys: dict[str, str] | None = None,
         revoked_verifier_pubkeys: frozenset[str] = frozenset(),
+        max_attestation_age_s: float = 86400.0,
+        max_future_skew_s: float = 300.0,
     ) -> None:
         if not allowed_projects:
             raise PermissionError("access_denied: allowed_projects must be non-empty")
+        if not math.isfinite(max_attestation_age_s) or max_attestation_age_s <= 0.0:
+            raise ValueError("max_attestation_age_s must be a positive finite number")
+        if not math.isfinite(max_future_skew_s) or max_future_skew_s < 0.0:
+            raise ValueError("max_future_skew_s must be a non-negative finite number")
         self.db_path = Path(upkb_db_path)
         self.allowed_projects = frozenset(allowed_projects)
         self.pinned_verifier_pubkeys: dict[str, str] = {
@@ -1042,6 +1155,8 @@ class UPKBSQLBridge:
         self.revoked_verifier_pubkeys: frozenset[str] = frozenset(
             validate_sha256_hex(v, label="revoked_pubkey") for v in revoked_verifier_pubkeys
         )
+        self.max_attestation_age_s = float(max_attestation_age_s)
+        self.max_future_skew_s = float(max_future_skew_s)
 
     def _check_project(self, project_id: str) -> None:
         if project_id not in self.allowed_projects:
@@ -1133,16 +1248,19 @@ class UPKBSQLBridge:
         project_id: str,
         research_id: str,
         attestations: tuple[VerificationAttestation, ...] = (),
+        reference_time: str | None = None,
+        disallowed_verifier_ids_by_assertion: Mapping[str, frozenset[str]] | None = None,
     ) -> dict[str, int]:
         """Project versioned assertions from WorldKnowledgeStore into UPKB SQL Core tables.
 
-        Strict trust rules (P0-B):
+        Strict trust rules (P0-B / G3):
         1. `observed`/`derived` assertions are NEVER auto-promoted to `'VERIFIED'`; they default to `'REPORTED'`.
         2. This bridge NEVER auto-registers or creates verifier agents in the `agents` table.
-        3. Promoting an assertion to `'VERIFIED'` requires a valid `VerificationAttestation` whose
-           `attestation_sha256` and `evidence_sha256` match, issued by a PRE-REGISTERED agent in
-           `agents` with `agent_kind = 'verifier'` AND `trust_level = 'verified'`, and independent
-           from both the assertion's `source` and recording `actor_id`.
+        3. Promoting an assertion to `'VERIFIED'` requires a fresh, Ed25519-signed `VerificationAttestation`
+           matching the assertion's `evidence_sha256`, issued by a PRE-REGISTERED agent in `agents` with
+           `agent_kind = 'verifier'` AND `trust_level = 'verified'`, externally pinned, non-revoked,
+           and independent from the assertion's `source`, recording `actor_id`, and any caller-supplied
+           executor/critic/author identities.
         """
         self._check_project(project_id)
         # Verify and capture assertions plus their event ledger in one read snapshot.
@@ -1151,6 +1269,7 @@ class UPKBSQLBridge:
             raise ValueError(f"world_store_integrity_failed:{integrity_detail}")
 
         now = _utc_now_iso()
+        ref_dt = _parse_iso_utc(reference_time or now, "reference_time")
 
         # Map assertion_id -> recording actor_id from the same verified snapshot.
         assertion_actors: dict[str, str] = {}
@@ -1162,6 +1281,7 @@ class UPKBSQLBridge:
 
         assertion_ids = {assertion.assertion_id for assertion in assertions}
         attest_by_id: dict[str, VerificationAttestation] = {}
+        attest_checked_dt: dict[str, datetime] = {}
         for att in attestations:
             if att.assertion_id in attest_by_id:
                 raise ValueError(
@@ -1171,7 +1291,23 @@ class UPKBSQLBridge:
                 raise ValueError(
                     f"unknown_attestation_assertion_id: {att.assertion_id!r}"
                 )
+            try:
+                checked_dt = _parse_iso_utc(att.checked_at, "attestation.checked_at")
+            except ValueError as exc:
+                raise PermissionError(f"invalid_attestation_timestamp: {exc}") from exc
+            age_s = (ref_dt - checked_dt).total_seconds()
+            if age_s > self.max_attestation_age_s:
+                raise PermissionError(
+                    f"stale_attestation: attestation for {att.assertion_id!r} "
+                    f"age {age_s:.1f}s exceeds max {self.max_attestation_age_s:.1f}s"
+                )
+            if -age_s > self.max_future_skew_s:
+                raise PermissionError(
+                    f"future_dated_attestation: attestation for {att.assertion_id!r} "
+                    f"is {-age_s:.1f}s in the future"
+                )
             attest_by_id[att.assertion_id] = att
+            attest_checked_dt[att.assertion_id] = checked_dt
 
         conn = sqlite3.connect(str(self.db_path), timeout=15)
         conn.row_factory = sqlite3.Row
@@ -1337,6 +1473,7 @@ class UPKBSQLBridge:
                         INSERT INTO claims(claim_id, research_id, statement, status, confidence, created_at)
                         VALUES (?, ?, ?, ?, ?, ?)
                         ON CONFLICT(claim_id) DO UPDATE SET
+                            statement = excluded.statement,
                             status = excluded.status,
                             confidence = excluded.confidence
                         """,
@@ -1350,8 +1487,23 @@ class UPKBSQLBridge:
                             raise ValueError(
                                 f"attestation_evidence_mismatch: {a.assertion_id} digest does not match assertion"
                             )
+                        try:
+                            observed_dt = _parse_iso_utc(a.observed_time, "assertion.observed_time")
+                        except ValueError:
+                            observed_dt = None
+                        if observed_dt is not None and attest_checked_dt[a.assertion_id] < observed_dt:
+                            raise PermissionError(
+                                f"stale_attestation_predates_assertion: attestation for {a.assertion_id!r} "
+                                f"predates assertion observed_time"
+                            )
                         recording_actor = assertion_actors.get(a.assertion_id, "")
-                        if att.verifier_agent_id in (a.source, recording_actor):
+                        extra_disallowed = (
+                            disallowed_verifier_ids_by_assertion.get(a.assertion_id, frozenset())
+                            if disallowed_verifier_ids_by_assertion is not None
+                            else frozenset()
+                        )
+                        forbidden_identities = {a.source, recording_actor, *extra_disallowed}
+                        if att.verifier_agent_id in forbidden_identities:
                             raise PermissionError(
                                 f"self_verification_forbidden: verifier {att.verifier_agent_id!r} "
                                 f"cannot verify own assertion {a.assertion_id}"
@@ -1375,10 +1527,20 @@ class UPKBSQLBridge:
                     ev_role = "contradicts" if a.status in ("disputed", "retracted") else "supports"
                     conn.execute(
                         """
-                        INSERT OR REPLACE INTO evidence(
+                        INSERT INTO evidence(
                             evidence_id, claim_id, source_id, evidence_role,
                             excerpt, locator, verifier_agent_id, verification_status, observed_at, artifact_sha256
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(evidence_id) DO UPDATE SET
+                            claim_id = excluded.claim_id,
+                            source_id = excluded.source_id,
+                            evidence_role = excluded.evidence_role,
+                            excerpt = excluded.excerpt,
+                            locator = excluded.locator,
+                            verifier_agent_id = excluded.verifier_agent_id,
+                            verification_status = excluded.verification_status,
+                            observed_at = excluded.observed_at,
+                            artifact_sha256 = excluded.artifact_sha256
                         """,
                         (
                             evidence_id,
