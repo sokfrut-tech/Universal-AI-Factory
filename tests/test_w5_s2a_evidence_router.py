@@ -444,6 +444,8 @@ class TestW5S2AEvidenceRouter(unittest.TestCase):
             ("denied_revoked", "LicenseRef-Revoked", None, ("research_analysis",)),
             ("conflicting_doc_license", "MIT", "Proprietary", ("research_analysis",)),
             ("disallowed_use_cc_by_sa", "CC-BY-SA-4.0", None, ("derivative_summary",)),
+            ("empty_required_uses", "MIT", None, ()),
+            ("blank_required_use", "MIT", None, ("   ",)),
         ]
         for label, lic_id, doc_lic, uses in rejected_cases:
             with self.subTest(case=label):
@@ -501,6 +503,106 @@ class TestW5S2AEvidenceRouter(unittest.TestCase):
         self.assertEqual(LICENSE_POLICY_VERSION, "license-policy:v1")
         self.assertNotEqual(r_v1.provenance_digest, r_v2.provenance_digest)
         self.assertEqual(validate_w5_contract(r_v2.bundle), [])
+
+    def test_s2_05_license_policy_registry_immutability_and_required_uses_guard(self) -> None:
+        # 1. Passing mutable lists into LicensePolicyEntry must be defensively frozen into tuples
+        mutable_uses = ["research_analysis"]
+        mutable_constraints = ["attribution_required"]
+        entry = LicensePolicyEntry(
+            license_id="LicenseRef-Custom-Immutable",
+            decision="ALLOW",
+            allowed_uses=mutable_uses,  # type: ignore[arg-type]
+            redistribution_constraints=mutable_constraints,  # type: ignore[arg-type]
+        )
+        registry = LicensePolicyRegistry(entries=[entry])  # type: ignore[arg-type]
+        digest_before = registry.policy_digest
+
+        # Mutate caller's original lists AFTER construction -> MUST NOT affect entry or registry!
+        mutable_uses.append("commercial_resale")
+        mutable_uses.remove("research_analysis")
+        mutable_constraints.append("tampered_constraint")
+        self.assertEqual(entry.allowed_uses, ("research_analysis",))
+        self.assertEqual(entry.redistribution_constraints, ("attribution_required",))
+        self.assertEqual(registry.policy_digest, digest_before)
+        with self.assertRaisesRegex(PermissionError, "license_policy_rejected"):
+            registry.check_admissible(
+                license_id="LicenseRef-Custom-Immutable",
+                source_id="SRC-MUT",
+                required_uses=("commercial_resale",),
+            )
+
+        # 2. Internal mapping and attributes MUST be strictly immutable
+        with self.assertRaises(TypeError):
+            registry.entries["Injected-License"] = entry  # type: ignore[index]
+        with self.assertRaises(TypeError):
+            registry._entries["Injected-License"] = entry  # type: ignore[index]
+        with self.assertRaises(AttributeError):
+            registry.policy_digest = "0" * 64  # type: ignore[misc]
+        with self.assertRaises(AttributeError):
+            registry._entries = {}  # type: ignore[misc]
+        with self.assertRaises(AttributeError):
+            del registry.policy_digest  # type: ignore[misc]
+
+        # 3. Direct check_admissible with empty required_uses MUST fail closed
+        with self.assertRaisesRegex(PermissionError, "license_policy_rejected"):
+            registry.check_admissible(
+                license_id="LicenseRef-Custom-Immutable",
+                source_id="SRC-EMPTY-USE",
+                required_uses=(),
+            )
+
+        # 4. EvidenceRouter always enforces baseline "research_analysis" even if caller omits it
+        task, hset = _make_s1_fixtures()
+        target_hyp = hset["hypotheses"][0]["hypothesis_id"]
+        cite_only_registry = LicensePolicyRegistry(
+            entries=(
+                LicensePolicyEntry(
+                    license_id="LicenseRef-Cite-Only",
+                    decision="ALLOW",
+                    allowed_uses=("citation_excerpt",),
+                    redistribution_constraints=(),
+                ),
+            )
+        )
+        s1, _ = _valid_sources()
+        cite_only_src = SourceCandidate(
+            source_id=s1.source_id,
+            project_id=s1.project_id,
+            source_type=s1.source_type,
+            canonical_uri=s1.canonical_uri,
+            observed_at=s1.observed_at,
+            content_sha256=s1.content_sha256,
+            license_id="LicenseRef-Cite-Only",
+            required_uses=("citation_excerpt",),
+        )
+        router = EvidenceRouter(license_registry=cite_only_registry)
+        with self.assertRaisesRegex(PermissionError, "research_analysis"):
+            router.route_evidence(
+                EvidenceRouteRequest(
+                    research_task=task,
+                    hypothesis_set=hset,
+                    target_hypothesis_id=target_hyp,
+                    sources=(cite_only_src,),
+                    evidence_items=(_valid_items(target_hyp)[0],),
+                    assembled_at=FIXED_ASSEMBLED_TS,
+                )
+            )
+
+        # 5. DENY entry cannot declare allowed_uses; ALLOW entry cannot pass string instead of sequence
+        with self.assertRaises(ValueError):
+            LicensePolicyEntry(
+                license_id="LicenseRef-Bad-Deny",
+                decision="DENY",
+                allowed_uses=("research_analysis",),
+                redistribution_constraints=(),
+            )
+        with self.assertRaises(ValueError):
+            LicensePolicyEntry(
+                license_id="LicenseRef-Bad-Str",
+                decision="ALLOW",
+                allowed_uses="research_analysis",  # type: ignore[arg-type]
+                redistribution_constraints=(),
+            )
 
     def test_s2_06_independence_groups_deduplicate_mirrors_and_byte_copies(self) -> None:
         task, hset = _make_s1_fixtures()

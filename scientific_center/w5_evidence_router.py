@@ -24,6 +24,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+from types import MappingProxyType
 from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
@@ -154,9 +155,26 @@ def _bundle_semantic_digest(bundle: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _freeze_str_tuple(items: Any, label: str, *, allow_empty: bool = False) -> tuple[str, ...]:
+    """Validate and defensively copy a non-string iterable of trimmed non-empty strings."""
+    if isinstance(items, (str, bytes)) or not hasattr(items, "__iter__"):
+        raise ValueError(f"{label} must be a sequence of non-empty strings")
+    frozen: list[str] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        if not isinstance(item, str) or not item or item != item.strip():
+            raise ValueError(f"{label}[{idx}] must be a non-empty trimmed string, got {item!r}")
+        if item not in seen:
+            seen.add(item)
+            frozen.append(item)
+    if not allow_empty and not frozen:
+        raise ValueError(f"{label} must be non-empty")
+    return tuple(frozen)
+
+
 @dataclass(frozen=True)
 class LicensePolicyEntry:
-    """Versioned license admissibility rule for S2-05 fail-closed enforcement."""
+    """Immutable versioned license admissibility rule for S2-05 fail-closed enforcement."""
 
     license_id: str
     decision: str  # "ALLOW" or "DENY"
@@ -169,14 +187,33 @@ class LicensePolicyEntry:
             raise ValueError(f"invalid license_id in policy entry: {self.license_id!r}")
         if self.decision not in {"ALLOW", "DENY"}:
             raise ValueError(f"invalid license policy decision: {self.decision!r}")
-        if self.decision == "ALLOW" and not self.allowed_uses:
-            raise ValueError(f"ALLOW license policy entry {self.license_id!r} must declare allowed_uses")
-        if not isinstance(self.policy_version, str) or not self.policy_version.strip():
-            raise ValueError("policy_version must be a non-empty string")
+        if not isinstance(self.policy_version, str) or not self.policy_version or self.policy_version != self.policy_version.strip():
+            raise ValueError("policy_version must be a non-empty trimmed string")
+        frozen_uses = _freeze_str_tuple(
+            self.allowed_uses,
+            f"entry({self.license_id}).allowed_uses",
+            allow_empty=(self.decision == "DENY"),
+        )
+        frozen_constraints = _freeze_str_tuple(
+            self.redistribution_constraints,
+            f"entry({self.license_id}).redistribution_constraints",
+            allow_empty=True,
+        )
+        if self.decision == "DENY" and frozen_uses:
+            raise ValueError(f"DENY license policy entry {self.license_id!r} must not declare allowed_uses")
+        object.__setattr__(self, "allowed_uses", frozen_uses)
+        object.__setattr__(self, "redistribution_constraints", frozen_constraints)
 
 
 class LicensePolicyRegistry:
-    """Immutable, versioned fail-closed license registry for EvidenceRouter (S2-05)."""
+    """Strictly immutable, versioned fail-closed license registry for EvidenceRouter (S2-05).
+
+    All nested collections are defensively copied into tuples and wrapped inside a read-only
+    `MappingProxyType`; post-initialization attribute mutation raises `AttributeError`,
+    guaranteeing that `policy_digest` always matches the active enforced rules.
+    """
+
+    __slots__ = ("_policy_version", "_entries", "_policy_digest", "_frozen")
 
     def __init__(
         self,
@@ -184,12 +221,17 @@ class LicensePolicyRegistry:
         *,
         policy_version: str = LICENSE_POLICY_VERSION,
     ) -> None:
-        if not entries:
+        if isinstance(entries, (str, bytes)) or not hasattr(entries, "__iter__"):
+            raise ValueError("LicensePolicyRegistry entries must be an iterable of LicensePolicyEntry")
+        entries_tuple = tuple(entries)
+        if not entries_tuple:
             raise ValueError("LicensePolicyRegistry requires at least one policy entry")
-        if not isinstance(policy_version, str) or not policy_version.strip():
-            raise ValueError("policy_version must be non-empty")
+        if not isinstance(policy_version, str) or not policy_version or policy_version != policy_version.strip():
+            raise ValueError("policy_version must be a non-empty trimmed string")
         mapping: dict[str, LicensePolicyEntry] = {}
-        for entry in entries:
+        for entry in entries_tuple:
+            if not isinstance(entry, LicensePolicyEntry):
+                raise ValueError(f"expected LicensePolicyEntry, got {type(entry).__name__}")
             if entry.policy_version != policy_version:
                 raise ValueError(
                     f"license policy entry {entry.license_id!r} version {entry.policy_version!r} "
@@ -198,11 +240,10 @@ class LicensePolicyRegistry:
             if entry.license_id in mapping:
                 raise ValueError(f"duplicate license_id in policy registry: {entry.license_id!r}")
             mapping[entry.license_id] = entry
-        self.policy_version = policy_version
-        self._entries = mapping
-        self.policy_digest = _sha256_canonical(
+        frozen_entries = MappingProxyType(mapping)
+        digest = _sha256_canonical(
             {
-                "policy_version": self.policy_version,
+                "policy_version": policy_version,
                 "entries": [
                     {
                         "license_id": e.license_id,
@@ -210,10 +251,32 @@ class LicensePolicyRegistry:
                         "allowed_uses": list(e.allowed_uses),
                         "redistribution_constraints": list(e.redistribution_constraints),
                     }
-                    for _, e in sorted(self._entries.items())
+                    for _, e in sorted(frozen_entries.items())
                 ],
             }
         )
+        object.__setattr__(self, "_policy_version", policy_version)
+        object.__setattr__(self, "_entries", frozen_entries)
+        object.__setattr__(self, "_policy_digest", digest)
+        object.__setattr__(self, "_frozen", True)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError(f"LicensePolicyRegistry is immutable; cannot set attribute {name!r}")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"LicensePolicyRegistry is immutable; cannot delete attribute {name!r}")
+
+    @property
+    def policy_version(self) -> str:
+        return self._policy_version
+
+    @property
+    def policy_digest(self) -> str:
+        return self._policy_digest
+
+    @property
+    def entries(self) -> Mapping[str, LicensePolicyEntry]:
+        return self._entries
 
     def check_admissible(
         self,
@@ -242,6 +305,12 @@ class LicensePolicyRegistry:
                     f"license_policy_conflict: source {source_id!r} metadata license_id {license_id!r} "
                     f"conflicts with document_license_id {document_license_id!r}"
                 )
+        try:
+            validated_uses = _freeze_str_tuple(required_uses, "required_uses", allow_empty=False)
+        except ValueError as exc:
+            raise PermissionError(
+                f"license_policy_rejected: source {source_id!r} has invalid or empty required_uses: {exc}"
+            ) from exc
         entry = self._entries.get(license_id)
         if entry is None:
             raise PermissionError(
@@ -251,7 +320,7 @@ class LicensePolicyRegistry:
             raise PermissionError(
                 f"license_policy_rejected: source {source_id!r} license_id {license_id!r} is DENIED by {self.policy_version}"
             )
-        for use in required_uses:
+        for use in validated_uses:
             if use not in entry.allowed_uses:
                 raise PermissionError(
                     f"license_policy_rejected: source {source_id!r} license_id {license_id!r} "
@@ -574,6 +643,10 @@ class SourceCandidate:
     freshness_max_age_seconds: float | None = None
     required_uses: tuple[str, ...] = ("research_analysis",)
     raw_content_bytes: bytes | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.required_uses, (str, bytes)) and hasattr(self.required_uses, "__iter__"):
+            object.__setattr__(self, "required_uses", tuple(self.required_uses))
 
 
 @dataclass(frozen=True)
@@ -986,11 +1059,19 @@ class EvidenceRouter:
                 )
 
             # S2-05: Strict fail-closed license admissibility check.
+            # Reject empty/malformed required_uses AND always require baseline "research_analysis".
+            try:
+                candidate_uses = _freeze_str_tuple(cand.required_uses, "required_uses", allow_empty=False)
+            except ValueError as exc:
+                raise PermissionError(
+                    f"license_policy_rejected: source {sid!r} has invalid or empty required_uses: {exc}"
+                ) from exc
+            effective_uses = tuple(dict.fromkeys(("research_analysis", *candidate_uses)))
             self.license_registry.check_admissible(
                 license_id=cand.license_id,
                 source_id=sid,
                 document_license_id=cand.document_license_id,
-                required_uses=cand.required_uses,
+                required_uses=effective_uses,
             )
 
             # S2-06: Deterministic origin:v1 fingerprint.
