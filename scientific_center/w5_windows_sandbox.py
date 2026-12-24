@@ -45,6 +45,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,7 @@ _CONFORMANCE_PROBES: frozenset[str] = frozenset(
         "probe_pid_limit_exceeded",
         "probe_multi_file_disk_quota_exceeded",
         "probe_env_secrets_absent",
+        "probe_inherited_handle_blocked",
     }
 )
 
@@ -112,7 +114,17 @@ _CREATE_SUSPENDED = 0x00000004
 _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400
 _CREATE_NO_WINDOW = 0x08000000
+_PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
 _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+
+_FILE_FULL_DIRECTORY_INFO = 14
+_FILE_FULL_DIRECTORY_RESTART_INFO = 15
+_ERROR_NO_MORE_FILES = 18
+_FILE_READ_DATA = 0x0001
+_FILE_READ_ATTRIBUTES = 0x0080
+_SYNCHRONIZE = 0x00100000
+_FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020
+_OBJ_CASE_INSENSITIVE = 0x00000040
 
 _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
 _JOB_OBJECT_BASIC_UI_RESTRICTIONS = 4
@@ -262,6 +274,29 @@ if IS_WINDOWS:
 
     class _JOBOBJECT_BASIC_UI_RESTRICTIONS(ctypes.Structure):
         _fields_ = [("UIRestrictionsClass", wintypes.DWORD)]
+
+    class _UNICODE_STRING(ctypes.Structure):
+        _fields_ = [
+            ("Length", wintypes.USHORT),
+            ("MaximumLength", wintypes.USHORT),
+            ("Buffer", wintypes.LPWSTR),
+        ]
+
+    class _OBJECT_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [
+            ("Length", wintypes.ULONG),
+            ("RootDirectory", wintypes.HANDLE),
+            ("ObjectName", ctypes.POINTER(_UNICODE_STRING)),
+            ("Attributes", wintypes.ULONG),
+            ("SecurityDescriptor", ctypes.c_void_p),
+            ("SecurityQualityOfService", ctypes.c_void_p),
+        ]
+
+    class _IO_STATUS_BLOCK(ctypes.Structure):
+        _fields_ = [
+            ("Status", ctypes.c_void_p),
+            ("Information", ctypes.c_size_t),
+        ]
 
 
 _STATIC_WINDOWS_WORKER_ENTRYPOINT = r'''"""Pinned read-only W5-S3-C Windows sandbox worker entrypoint (zero arbitrary code/shell)."""
@@ -484,6 +519,43 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
         )
         return 0
 
+    if probe_id == "probe_inherited_handle_blocked":
+        # P1-1: Verify an explicitly inheritable parent host handle is NOT inherited into AppContainer worker!
+        import _winapi
+
+        leaked_handle = int(params["parent_handle_value"])
+        try:
+            data, _ = _winapi.ReadFile(leaked_handle, 128)
+            (output_dir / "probe.json").write_text(
+                json.dumps(
+                    {
+                        "handle_blocked": False,
+                        "read_ok": True,
+                        "bytes_read": len(data),
+                        "winerror": 0,
+                    },
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            (output_dir / "probe.json").write_text(
+                json.dumps(
+                    {
+                        "handle_blocked": True,
+                        "read_ok": False,
+                        "bytes_read": 0,
+                        "winerror": int(getattr(exc, "winerror", 0) or 0),
+                        "error": str(exc),
+                    },
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+        return 0
+
     return 2
 
 
@@ -516,8 +588,29 @@ _STATIC_WINDOWS_WORKER_SHA256 = hashlib.sha256(_STATIC_WINDOWS_WORKER_ENTRYPOINT
 # ---------------------------------------------------------------------------
 
 
+def _win_verify_open_handle(handle: int, label: str) -> Any:
+    """Verify an already-open Win32 handle is FILE_TYPE_DISK and NOT a reparse point (S3-24)."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    GetFileInformationByHandle = k32.GetFileInformationByHandle
+    GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.POINTER(_BY_HANDLE_FILE_INFORMATION)]
+    GetFileInformationByHandle.restype = wintypes.BOOL
+    GetFileType = k32.GetFileType
+    GetFileType.argtypes = [wintypes.HANDLE]
+    GetFileType.restype = wintypes.DWORD
+
+    bhfi = _BY_HANDLE_FILE_INFORMATION()
+    if not GetFileInformationByHandle(handle, ctypes.byref(bhfi)):
+        err = ctypes.get_last_error()
+        raise OSError(err, ctypes.FormatError(err), label)
+    if bhfi.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PermissionError(f"reparse_point_rejected: {label} has FILE_ATTRIBUTE_REPARSE_POINT (S3-24)")
+    if GetFileType(handle) != _FILE_TYPE_DISK:
+        raise PermissionError(f"forbidden_handle_type_rejected: {label} is not FILE_TYPE_DISK (S3-24)")
+    return bhfi
+
+
 def _win_open_verified_handle(path: Path) -> tuple[int, Any]:
-    """Open path with FILE_FLAG_OPEN_REPARSE_POINT and reject reparse points / non-disk handles."""
+    """Open root path once with FILE_FLAG_OPEN_REPARSE_POINT and reject reparse points / non-disk handles."""
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     CreateFileW = k32.CreateFileW
     CreateFileW.argtypes = [
@@ -530,12 +623,6 @@ def _win_open_verified_handle(path: Path) -> tuple[int, Any]:
         wintypes.HANDLE,
     ]
     CreateFileW.restype = wintypes.HANDLE
-    GetFileInformationByHandle = k32.GetFileInformationByHandle
-    GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.POINTER(_BY_HANDLE_FILE_INFORMATION)]
-    GetFileInformationByHandle.restype = wintypes.BOOL
-    GetFileType = k32.GetFileType
-    GetFileType.argtypes = [wintypes.HANDLE]
-    GetFileType.restype = wintypes.DWORD
     CloseHandle = k32.CloseHandle
     CloseHandle.argtypes = [wintypes.HANDLE]
 
@@ -551,22 +638,99 @@ def _win_open_verified_handle(path: Path) -> tuple[int, Any]:
     if handle == _INVALID_HANDLE_VALUE or not handle:
         err = ctypes.get_last_error()
         raise OSError(err, ctypes.FormatError(err), str(path))
-
-    bhfi = _BY_HANDLE_FILE_INFORMATION()
-    if not GetFileInformationByHandle(handle, ctypes.byref(bhfi)):
-        err = ctypes.get_last_error()
+    try:
+        bhfi = _win_verify_open_handle(int(handle), str(path))
+        return int(handle), bhfi
+    except Exception:
         CloseHandle(handle)
-        raise OSError(err, ctypes.FormatError(err), str(path))
+        raise
 
-    if bhfi.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
-        CloseHandle(handle)
-        raise PermissionError(f"reparse_point_rejected: {path!s} has FILE_ATTRIBUTE_REPARSE_POINT (S3-24)")
 
-    if GetFileType(handle) != _FILE_TYPE_DISK:
-        CloseHandle(handle)
-        raise PermissionError(f"forbidden_handle_type_rejected: {path!s} is not FILE_TYPE_DISK (S3-24)")
+def _win_list_dir_from_handle(dir_handle: int) -> list[str]:
+    """Enumerate child names directly from an OPEN verified directory handle (zero path re-resolution, P1-2)."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    GetFileInformationByHandleEx = k32.GetFileInformationByHandleEx
+    GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    GetFileInformationByHandleEx.restype = wintypes.BOOL
 
-    return int(handle), bhfi
+    names: list[str] = []
+    buf = ctypes.create_string_buffer(65536)
+    info_class = _FILE_FULL_DIRECTORY_RESTART_INFO
+    while True:
+        ctypes.set_last_error(0)
+        ok = GetFileInformationByHandleEx(dir_handle, info_class, buf, len(buf))
+        info_class = _FILE_FULL_DIRECTORY_INFO
+        if not ok:
+            err = ctypes.get_last_error()
+            if err == _ERROR_NO_MORE_FILES:
+                break
+            raise OSError(err, ctypes.FormatError(err))
+        offset = 0
+        raw_bytes = buf.raw
+        while True:
+            (next_off, _fidx, _ct, _lat, _lwt, _cht, _eof, _alloc, _attrs, name_len, _ea) = struct.unpack_from(
+                "<IIqqqqqqIII", raw_bytes, offset
+            )
+            name_start = offset + 68
+            name = raw_bytes[name_start : name_start + name_len].decode("utf-16-le")
+            if name not in (".", ".."):
+                names.append(name)
+            if next_off == 0:
+                break
+            offset += next_off
+    names.sort()
+    return names
+
+
+def _win_open_relative_verified_handle(parent_handle: int, segment: str, label: str) -> tuple[int, Any]:
+    """Open single child segment strictly relative to an OPEN parent handle via ntdll!NtOpenFile (P1-2, S3-24)."""
+    if not segment or "/" in segment or "\\" in segment or ":" in segment or "\x00" in segment or segment in {".", ".."}:
+        raise PermissionError(f"path_traversal_rejected: invalid Windows segment {segment!r}")
+    ntdll = ctypes.WinDLL("ntdll")
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    NtOpenFile = ntdll.NtOpenFile
+    NtOpenFile.argtypes = [
+        ctypes.POINTER(wintypes.HANDLE),
+        wintypes.ULONG,
+        ctypes.POINTER(_OBJECT_ATTRIBUTES),
+        ctypes.POINTER(_IO_STATUS_BLOCK),
+        wintypes.ULONG,
+        wintypes.ULONG,
+    ]
+    NtOpenFile.restype = ctypes.c_long
+    CloseHandle = k32.CloseHandle
+    CloseHandle.argtypes = [wintypes.HANDLE]
+
+    u_buf = ctypes.create_unicode_buffer(segment)
+    us = _UNICODE_STRING()
+    us.Length = len(segment.encode("utf-16-le"))
+    us.MaximumLength = us.Length + 2
+    us.Buffer = ctypes.cast(u_buf, wintypes.LPWSTR)
+
+    oa = _OBJECT_ATTRIBUTES()
+    oa.Length = ctypes.sizeof(_OBJECT_ATTRIBUTES)
+    oa.RootDirectory = wintypes.HANDLE(parent_handle)
+    oa.ObjectName = ctypes.pointer(us)
+    oa.Attributes = _OBJ_CASE_INSENSITIVE
+
+    iosb = _IO_STATUS_BLOCK()
+    out_h = wintypes.HANDLE()
+    status = NtOpenFile(
+        ctypes.byref(out_h),
+        _FILE_READ_DATA | _FILE_READ_ATTRIBUTES | _SYNCHRONIZE,
+        ctypes.byref(oa),
+        ctypes.byref(iosb),
+        _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE,
+        _FILE_FLAG_OPEN_REPARSE_POINT | _FILE_SYNCHRONOUS_IO_NONALERT,
+    )
+    if status < 0 or not out_h.value:
+        raise OSError(status, f"NtOpenFile failed for {label!r} NTSTATUS={hex(status & 0xFFFFFFFF)}")
+    try:
+        bhfi = _win_verify_open_handle(int(out_h.value), label)
+        return int(out_h.value), bhfi
+    except Exception:
+        CloseHandle(out_h)
+        raise
 
 
 def _win_read_handle_bytes(handle: int, *, max_single_file_bytes: int, remaining_total: int, label: str) -> bytes:
@@ -609,50 +773,43 @@ def _collect_regular_files_windows_handles(
     max_files: int,
     copy_to_dir: Path | None = None,
 ) -> dict[str, bytes]:
-    """Walk root_dir verifying EVERY directory and file handle against reparse points, hardlinks, and quotas."""
+    """Race-resistant handle-relative Windows tree traversal (P1-2, S3-24).
+
+    Keeps EVERY ancestor directory handle OPEN during subtree traversal, enumerates children via
+    `GetFileInformationByHandleEx`, opens every child strictly relative to its open parent handle via
+    `ntdll!NtOpenFile(RootDirectory=parent_handle, FILE_OPEN_REPARSE_POINT)`, verifies every handle
+    against `FILE_ATTRIBUTE_REPARSE_POINT` / `nNumberOfLinks > 1` / `FILE_TYPE_DISK`, and streams
+    bytes directly from the open file handle without ever re-resolving full paths.
+    """
     if not IS_WINDOWS:
         raise PermissionError("windows_handle_staging_unavailable_on_non_windows")
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     CloseHandle = k32.CloseHandle
     CloseHandle.argtypes = [wintypes.HANDLE]
 
-    root_h, root_info = _win_open_verified_handle(root_dir)
-    try:
-        if not (root_info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY):
-            raise PermissionError(f"root_not_directory_rejected: {root_dir!s}")
-    finally:
-        CloseHandle(root_h)
-
     collected: dict[str, bytes] = {}
     visited_dirs: set[tuple[int, int, int]] = set()
     total_bytes = 0
 
-    def _walk(cur_dir: Path, rel_prefix: str) -> None:
+    def _walk_open_dir(dir_handle: int, dir_info: Any, rel_prefix: str) -> None:
         nonlocal total_bytes
-        dh, dinfo = _win_open_verified_handle(cur_dir)
-        try:
-            if not (dinfo.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY):
-                raise PermissionError(f"non_directory_rejected: {cur_dir!s}")
-            key = (dinfo.dwVolumeSerialNumber, dinfo.nFileIndexHigh, dinfo.nFileIndexLow)
-            if key in visited_dirs:
-                raise PermissionError(f"directory_cycle_rejected: {cur_dir!s}")
-            visited_dirs.add(key)
-        finally:
-            CloseHandle(dh)
+        if not (dir_info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY):
+            raise PermissionError(f"non_directory_rejected: {rel_prefix or '<root>'}")
+        key = (dir_info.dwVolumeSerialNumber, dir_info.nFileIndexHigh, dir_info.nFileIndexLow)
+        if key in visited_dirs:
+            raise PermissionError(f"directory_cycle_rejected: {rel_prefix or '<root>'}")
+        visited_dirs.add(key)
 
-        for name in sorted(os.listdir(cur_dir)):
+        for name in _win_list_dir_from_handle(dir_handle):
             if not name or "/" in name or "\\" in name or ":" in name or name in {".", ".."}:
                 raise PermissionError(f"unsafe_filename_rejected: {name!r}")
-            child = cur_dir / name
             rel = f"{rel_prefix}/{name}" if rel_prefix else name
-            ch, cinfo = _win_open_verified_handle(child)
+            ch, cinfo = _win_open_relative_verified_handle(dir_handle, name, rel)
             try:
                 if cinfo.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
                     if copy_to_dir is not None:
                         (copy_to_dir / rel).mkdir(parents=True, exist_ok=True)
-                    CloseHandle(ch)
-                    ch = 0
-                    _walk(child, rel)
+                    _walk_open_dir(ch, cinfo, rel)
                 else:
                     if cinfo.nNumberOfLinks > 1:
                         raise PermissionError(
@@ -673,10 +830,15 @@ def _collect_regular_files_windows_handles(
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         dest.write_bytes(raw)
             finally:
-                if ch:
-                    CloseHandle(ch)
+                CloseHandle(ch)
 
-    _walk(root_dir, "")
+    root_h, root_info = _win_open_verified_handle(root_dir)
+    try:
+        if not (root_info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY):
+            raise PermissionError(f"root_not_directory_rejected: {root_dir!s}")
+        _walk_open_dir(root_h, root_info, "")
+    finally:
+        CloseHandle(root_h)
     return collected
 
 
@@ -690,7 +852,7 @@ class WindowsStagedDatasetResult:
     staged_bytes_map: Mapping[str, bytes]
     total_size_bytes: int
     file_count: int
-    traversal_method: str = "win32_handle_open_reparse_point"
+    traversal_method: str = "win32_ntopenfile_handle_relative"
 
 
 def _wipe_windows_tree(path: Path) -> None:
@@ -1002,6 +1164,7 @@ def probe_windows_sandbox_capabilities(*, force_unavailable: bool = False) -> Wi
         enforced_controls=(
             "appcontainer_zero_capability",
             "appcontainer_network_denial",
+            "explicit_handle_inheritance_allowlist",
             "ntfs_explicit_acl_isolation",
             "ro_staged_dataset_acl",
             "sanitized_unicode_env",
@@ -1011,7 +1174,7 @@ def probe_windows_sandbox_capabilities(*, force_unavailable: bool = False) -> Wi
             "win32_job_active_process_limit",
             "win32_job_ui_restrictions",
             "runtime_output_disk_quota_watchdog",
-            "handle_reparse_point_staging",
+            "handle_relative_ntopenfile_staging",
         ),
         unenforced_controls=("external_anti_rollback", "hardware_tee"),
     )
@@ -1373,11 +1536,26 @@ class WindowsSandboxBackend:
             sc.CapabilityCount = 0
             sc.Reserved = 0
 
+            # P1-1: Strictly restrict handle inheritance to ONLY [out_w, err_w] via PROC_THREAD_ATTRIBUTE_HANDLE_LIST!
+            allowed_handles = (wintypes.HANDLE * 2)(out_w, err_w)
+
             attr_size = ctypes.c_size_t(0)
-            InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(attr_size))
+            InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(attr_size))
             attr_buf = ctypes.create_string_buffer(attr_size.value)
-            InitializeProcThreadAttributeList(attr_buf, 1, 0, ctypes.byref(attr_size))
-            UpdateProcThreadAttribute(
+            if not InitializeProcThreadAttributeList(attr_buf, 2, 0, ctypes.byref(attr_size)):
+                err = ctypes.get_last_error()
+                CloseHandle(out_w)
+                CloseHandle(err_w)
+                CloseHandle(out_r)
+                CloseHandle(err_r)
+                return _fail_result(
+                    "SANDBOX_UNAVAILABLE",
+                    -1,
+                    input_digest=staged.dataset_fingerprint,
+                    traversal=staged.traversal_method,
+                    stderr_s=f"InitializeProcThreadAttributeList_failed:{err}",
+                )
+            ok_attr_cap = UpdateProcThreadAttribute(
                 attr_buf,
                 0,
                 _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
@@ -1386,6 +1564,29 @@ class WindowsSandboxBackend:
                 None,
                 None,
             )
+            ok_attr_hl = UpdateProcThreadAttribute(
+                attr_buf,
+                0,
+                _PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                allowed_handles,
+                ctypes.sizeof(allowed_handles),
+                None,
+                None,
+            )
+            if not (ok_attr_cap and ok_attr_hl):
+                err = ctypes.get_last_error()
+                DeleteProcThreadAttributeList(attr_buf)
+                CloseHandle(out_w)
+                CloseHandle(err_w)
+                CloseHandle(out_r)
+                CloseHandle(err_r)
+                return _fail_result(
+                    "SANDBOX_UNAVAILABLE",
+                    -1,
+                    input_digest=staged.dataset_fingerprint,
+                    traversal=staged.traversal_method,
+                    stderr_s=f"UpdateProcThreadAttribute_failed:{err}",
+                )
 
             si = _STARTUPINFOEXW()
             si.StartupInfo.cb = ctypes.sizeof(_STARTUPINFOEXW)

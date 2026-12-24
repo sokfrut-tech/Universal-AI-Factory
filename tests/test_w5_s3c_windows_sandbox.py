@@ -35,6 +35,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -171,6 +173,7 @@ class TestW5S3CWindowsOSIsolation(unittest.TestCase):
         for ctrl in (
             "appcontainer_zero_capability",
             "appcontainer_network_denial",
+            "explicit_handle_inheritance_allowlist",
             "ntfs_explicit_acl_isolation",
             "ro_staged_dataset_acl",
             "win32_job_kill_on_close",
@@ -178,7 +181,7 @@ class TestW5S3CWindowsOSIsolation(unittest.TestCase):
             "win32_job_cpu_time_limit",
             "win32_job_active_process_limit",
             "runtime_output_disk_quota_watchdog",
-            "handle_reparse_point_staging",
+            "handle_relative_ntopenfile_staging",
         ):
             self.assertIn(ctrl, caps.enforced_controls)
         self.assertEqual(set(caps.enforced_controls) & set(caps.unenforced_controls), set())
@@ -254,6 +257,147 @@ class TestW5S3CWindowsOSIsolation(unittest.TestCase):
                     max_input_bytes=10,
                     max_single_file_bytes=512 * 1024,
                 )
+
+    def test_p1_1_inheritable_host_handle_blocked_by_handle_list(self) -> None:
+        """P1-1: Parent creates an inheritable Win32 handle to a secret host file; worker MUST NOT inherit it."""
+        import ctypes
+        from ctypes import wintypes
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ds_dir = _write_sample_dataset(tmp)
+            secret_file = tmp / "host_only_secret.txt"
+            secret_file.write_bytes(b"HOST_SECRET_MUST_NEVER_BE_INHERITED")
+
+            class _SA(ctypes.Structure):
+                _fields_ = [
+                    ("nLength", wintypes.DWORD),
+                    ("lpSecurityDescriptor", ctypes.c_void_p),
+                    ("bInheritHandle", wintypes.BOOL),
+                ]
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            CreateFileW = k32.CreateFileW
+            CreateFileW.argtypes = [
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                ctypes.POINTER(_SA),
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.HANDLE,
+            ]
+            CreateFileW.restype = wintypes.HANDLE
+            CloseHandle = k32.CloseHandle
+            CloseHandle.argtypes = [wintypes.HANDLE]
+
+            sa = _SA(ctypes.sizeof(_SA), None, True)  # Explicitly INHERITABLE handle in parent!
+            h_secret = CreateFileW(str(secret_file), 0x80000000, 0x7, ctypes.byref(sa), 3, 0x80, None)
+            self.assertNotEqual(h_secret, ctypes.c_void_p(-1).value)
+            try:
+                backend = WindowsSandboxBackend()
+                res = backend.run_conformance_probe(
+                    probe_id="probe_inherited_handle_blocked",
+                    dataset_source_dir=ds_dir,
+                    expected_dataset_fingerprint=SAMPLE_DATASET_FP,
+                    effective_limits=_default_limits(),
+                    probe_params={"parent_handle_value": int(h_secret)},
+                )
+                # Windows kernel MUST block access to the parent's inheritable handle either by:
+                # 1) AppContainer Strict Handle Check terminating the worker with STATUS_INVALID_HANDLE (0xC0000008), OR
+                # 2) ReadFile failing with OSError (ERROR_INVALID_HANDLE = 6) and zero bytes read.
+                self.assertNotIn("HOST_SECRET_MUST_NEVER_BE_INHERITED", res.stdout)
+                self.assertNotIn("HOST_SECRET_MUST_NEVER_BE_INHERITED", res.stderr)
+                if res.termination_reason == "COMPLETED":
+                    probe = json.loads(res.output_artifacts["probe.json"].decode("utf-8"))
+                    self.assertTrue(probe["handle_blocked"], f"Inheritable host handle leaked into AppContainer: {probe}")
+                    self.assertFalse(probe["read_ok"])
+                    self.assertEqual(probe["bytes_read"], 0)
+                    self.assertEqual(probe["winerror"], 6)
+                else:
+                    self.assertEqual(
+                        res.exit_status & 0xFFFFFFFF,
+                        0xC0000008,
+                        f"Expected STATUS_INVALID_HANDLE (0xC0000008) on blocked handle, got rc={hex(res.exit_status & 0xFFFFFFFF)} stderr={res.stderr!r}",
+                    )
+                    self.assertFalse(res.execution_succeeded)
+            finally:
+                CloseHandle(h_secret)
+
+    def test_p1_2_concurrent_toctou_junction_swap_never_escapes_source_root(self) -> None:
+        """P1-2 (S3-24): Concurrent attacker swapping intermediate subdirs to NTFS junctions MUST NEVER leak outside bytes."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            outside = tmp / "outside_secret"
+            outside.mkdir()
+            leaked_marker = b"TOCTOU_ESCAPED_OUTSIDE_SECRET_DATA"
+            (outside / "pwned.csv").write_bytes(leaked_marker)
+
+            src = tmp / "race_dataset"
+            src.mkdir()
+            for idx in range(12):
+                sub = src / f"sub_{idx:02d}"
+                sub.mkdir()
+                (sub / "data.csv").write_bytes(f"ts,x,y\n{idx},0.5,1\n".encode("utf-8"))
+
+            stop_flag = threading.Event()
+            swap_events = {"swaps": 0}
+
+            def _attacker() -> None:
+                i = 0
+                while not stop_flag.is_set():
+                    target = src / f"sub_{i % 12:02d}"
+                    backup = tmp / f"bak_{i % 12:02d}"
+                    try:
+                        if target.exists() and not backup.exists():
+                            target.rename(backup)
+                            mk = subprocess.run(
+                                ["cmd", "/c", "mklink", "/J", str(target), str(outside)],
+                                capture_output=True,
+                                check=False,
+                            )
+                            if mk.returncode == 0:
+                                swap_events["swaps"] += 1
+                            time.sleep(0.005)
+                            subprocess.run(["cmd", "/c", "rmdir", str(target)], capture_output=True, check=False)
+                            backup.rename(target)
+                    except OSError:
+                        pass
+                    i += 1
+
+            t = threading.Thread(target=_attacker, daemon=True)
+            t.start()
+            reparse_rejections = 0
+            try:
+                for run_idx in range(25):
+                    staging_target = tmp / f"staged_race_{run_idx}"
+                    try:
+                        staged = stage_dataset_windows_handle_verified(
+                            source_root=src,
+                            staging_dir=staging_target,
+                            max_input_bytes=1024 * 1024,
+                            max_single_file_bytes=512 * 1024,
+                        )
+                        self.assertEqual(staged.traversal_method, "win32_ntopenfile_handle_relative")
+                        # Regardless of timing, outside_secret bytes MUST NEVER enter staged dataset!
+                        for rel, raw in staged.staged_bytes_map.items():
+                            self.assertNotIn(leaked_marker, raw, f"TOCTOU junction escape leaked {rel!r}!")
+                            self.assertNotIn("pwned.csv", rel)
+                    except PermissionError as exc:
+                        self.assertIn("reparse_point_rejected", str(exc))
+                        reparse_rejections += 1
+                    except OSError:
+                        # Concurrent rename/disappearance during open is also fail-closed (no staged output)
+                        pass
+            finally:
+                stop_flag.set()
+                t.join(timeout=5.0)
+            self.assertGreater(swap_events["swaps"], 0, "Attacker thread must execute at least one junction swap")
+            self.assertGreater(
+                reparse_rejections,
+                0,
+                "Handle-relative NtOpenFile traversal should catch and reject active junction swaps",
+            )
 
     def test_s3_23_outbound_network_blocked_by_windows_appcontainer(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
