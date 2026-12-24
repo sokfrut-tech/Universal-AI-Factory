@@ -419,8 +419,8 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
 
         task, hset, bundle, target_hyp, _ = _make_s1_and_s2a_fixtures()
         req = ExperimentScheduleRequest(**_valid_schedule_kwargs(task, hset, bundle, target_hyp))
-        res_a = ExperimentScheduler(tool_registry=reg_a).schedule_experiment(req)
-        res_b = ExperimentScheduler(tool_registry=reg_b).schedule_experiment(req)
+        res_a = ExperimentScheduler(store=EphemeralW5S2Store(), tool_registry=reg_a).schedule_experiment(req)
+        res_b = ExperimentScheduler(store=EphemeralW5S2Store(), tool_registry=reg_b).schedule_experiment(req)
         self.assertNotEqual(res_a.protocol_digest, res_b.protocol_digest)
         self.assertNotEqual(res_a.spec_digest, res_b.spec_digest)
 
@@ -428,11 +428,14 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
         tampered_reg = ToolAllowlistRegistry(entries=(reg_a.entries["scientific_center.chronological_holdout_eval"],))
         object.__setattr__(tampered_reg, "_registry_digest", "f" * 64)
         with self.assertRaisesRegex(RuntimeError, "registry_integrity_mismatch"):
-            ExperimentScheduler(tool_registry=tampered_reg).schedule_experiment(req)
+            ExperimentScheduler(store=EphemeralW5S2Store(), tool_registry=tampered_reg).schedule_experiment(req)
 
     def test_s2_01_02_contracts_versions_extra_fields_and_identifier_bindings(self) -> None:
         task, hset, bundle, target_hyp, _ = _make_s1_and_s2a_fixtures()
-        scheduler = ExperimentScheduler(allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}))
+        scheduler = ExperimentScheduler(
+            store=EphemeralW5S2Store(),
+            allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+        )
 
         # Valid happy path
         valid_res = scheduler.schedule_experiment(
@@ -494,7 +497,7 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
 
     def test_s2_11_budget_bounds_and_invalid_numeric_values_fail_closed(self) -> None:
         task, hset, bundle, target_hyp, _ = _make_s1_and_s2a_fixtures()
-        scheduler = ExperimentScheduler()
+        scheduler = ExperimentScheduler(store=EphemeralW5S2Store())
 
         bad_budgets = [
             ("exceeds_task_wall", {"max_wall_seconds": 180.0001, "max_memory_mb": 256, "max_cost_usd": 0.0}),
@@ -537,7 +540,7 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
 
     def test_s2_09_10_12_controls_metrics_fingerprint_seed_stops_and_security_policy(self) -> None:
         task, hset, bundle, target_hyp, _ = _make_s1_and_s2a_fixtures()
-        scheduler = ExperimentScheduler()
+        scheduler = ExperimentScheduler(store=EphemeralW5S2Store())
 
         # S2-09: Empty controls fail closed
         with self.assertRaises(ValueError):
@@ -625,6 +628,10 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
             "Invoke vbscript:msgbox(1) macro",
             "Embed data:text/html,payload callback URI",
             "Fetch protocol-relative //example.org/callback/path",
+            "Fetch single-letter scheme x://host/path",
+            "Fetch IPv6 authority //[::1]/callback",
+            "Fetch userinfo authority //user@host/path",
+            "Fetch IPv6 userinfo authority //user:pass@[::1]:8080/hook",
             "Send telemetry to custom+cb://internal.service/hook",
             "Email results to mailto:exfil@example.org",
             "Invoke /usr/bin/env runner on split",
@@ -659,6 +666,10 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
             "https://evil.example/cb",
             "javascript:alert(1)",
             "//example.org/path",
+            "x://host/path",
+            "//[::1]/callback",
+            "//user@host/path",
+            "//user:pass@[::1]:8080/hook",
             "custom+proto://host/x",
             "data:text/plain,abc",
             "eval(payload)",
@@ -709,6 +720,35 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 store.close()
 
     def test_s2_11_research_task_max_experiments_cap_enforced_and_replays_allowed(self) -> None:
+        # 0. ExperimentScheduler MUST fail closed without a store (prevents bypassing max_experiments!)
+        with self.assertRaisesRegex(ValueError, "store_required"):
+            ExperimentScheduler(store=None)  # type: ignore[arg-type]
+
+        # 0b. Legacy disposable SQLite DB missing research_task_id column MUST fail closed clearly
+        with tempfile.TemporaryDirectory() as legacy_tmp:
+            legacy_db = Path(legacy_tmp) / "legacy_s2.sqlite"
+            lconn = sqlite3.connect(legacy_db)
+            lconn.execute(
+                """
+                CREATE TABLE w5_s2_experiment_specs (
+                    idempotency_key TEXT PRIMARY KEY,
+                    experiment_id TEXT NOT NULL UNIQUE,
+                    project_id TEXT NOT NULL,
+                    hypothesis_id TEXT NOT NULL,
+                    spec_digest TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+            lconn.commit()
+            lconn.close()
+            legacy_store = EphemeralW5S2Store(db_path=legacy_db)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "incompatible_ephemeral_schema"):
+                    ExperimentScheduler(store=legacy_store)
+            finally:
+                legacy_store.close()
+
         # Build a ResearchTask with max_experiments=2
         s1 = run_w5_s1_readonly_slice(
             ResearchTaskRequest(

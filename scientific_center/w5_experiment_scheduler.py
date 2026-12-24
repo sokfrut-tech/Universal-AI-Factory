@@ -24,6 +24,7 @@ import re
 import sys
 from types import MappingProxyType
 from typing import Any, Mapping
+from urllib.parse import unquote, urlsplit
 
 from .w5_evidence_router import (
     EphemeralW5S2Store,
@@ -78,14 +79,40 @@ _PYTHON_EXEC_RE = re.compile(
     r"\b(?:subprocess|os\.system|os\.popen|importlib)\b|^\s*import\s+\w+|\blambda\s+\w*\s*:)",
     re.IGNORECASE,
 )
-# Generic RFC 3986 scheme:// URI, protocol-relative //host, and dangerous/callback schemes (S2-12).
-_GENERIC_URI_SCHEME_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{1,24}://", re.IGNORECASE)
-_DANGEROUS_URI_SCHEME_RE = re.compile(
-    r"\b(?:javascript|vbscript|livescript|mocha|data|blob|about|mailto|tel|file|filesystem|jar|dict|gopher|ldap|ldaps|chrome|view-source)\s*:",
-    re.IGNORECASE,
+# Generic RFC 3986 scheme:// URI (including single-letter schemes), dangerous schemes, and authority tokens (S2-12).
+_GENERIC_URI_SCHEME_RE = re.compile(r"(?:^|[\s'\"(\[])[a-zA-Z][a-zA-Z0-9+.-]*://", re.IGNORECASE)
+_DANGEROUS_URI_SCHEMES = frozenset(
+    {
+        "javascript",
+        "vbscript",
+        "livescript",
+        "mocha",
+        "data",
+        "blob",
+        "about",
+        "mailto",
+        "tel",
+        "file",
+        "filesystem",
+        "jar",
+        "dict",
+        "gopher",
+        "ldap",
+        "ldaps",
+        "chrome",
+        "view-source",
+        "http",
+        "https",
+        "ftp",
+        "sftp",
+        "ws",
+        "wss",
+        "ssh",
+    }
 )
-_PROTOCOL_RELATIVE_URL_RE = re.compile(
-    r"(?:^|[\s'\"(=])//[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?(?::\d{1,5})?(?:/|\?|#|$|\s)"
+_DANGEROUS_URI_SCHEME_RE = re.compile(
+    r"(?:^|[\s'\"(\[])(?:" + "|".join(sorted(_DANGEROUS_URI_SCHEMES)) + r")\s*:",
+    re.IGNORECASE,
 )
 _ENCODED_SMUGGLE_RE = re.compile(r"%(?:2f|5c|3b|7c|26|60|24|0a|0d|3a)", re.IGNORECASE)
 _EXEC_PATH_RE = re.compile(
@@ -201,6 +228,47 @@ def _thaw_for_json(value: Any) -> Any:
     raise TypeError(f"cannot serialize {type(value).__name__}")
 
 
+def _reject_uri_or_callback_tokens(text: str, label: str) -> None:
+    """RFC 3986 URI / authority / callback parser rejecting schemes, userinfo, IPv6, and protocol-relative URLs."""
+    candidates = (text, unquote(text))
+    for variant in candidates:
+        if _GENERIC_URI_SCHEME_RE.search(variant) or _DANGEROUS_URI_SCHEME_RE.search(variant):
+            raise ValueError(f"unsafe_declarative_content: {label} contains prohibited URI/callback syntax")
+        # Inspect every whitespace/delimiter-separated token via RFC 3986 urlsplit
+        for raw_token in re.split(r"[\s'\"(),]+", variant):
+            tok = raw_token.strip("<>[]{}")
+            if not tok:
+                continue
+            # Also inspect substrings starting at protocol-relative "//" (handles //[::1], //user@host, etc.)
+            probe_tokens = [tok]
+            dbl_idx = tok.find("//")
+            if dbl_idx > 0:
+                probe_tokens.append(tok[dbl_idx:])
+            for probe in probe_tokens:
+                if probe.startswith("//"):
+                    try:
+                        parsed = urlsplit(probe)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"unsafe_declarative_content: {label} contains malformed URI authority"
+                        ) from exc
+                    if parsed.netloc:
+                        raise ValueError(
+                            f"unsafe_declarative_content: {label} contains prohibited protocol-relative URI authority"
+                        )
+                elif ":" in probe:
+                    try:
+                        parsed = urlsplit(probe)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"unsafe_declarative_content: {label} contains malformed URI syntax"
+                        ) from exc
+                    if parsed.scheme and (parsed.netloc or parsed.scheme.lower() in _DANGEROUS_URI_SCHEMES):
+                        raise ValueError(
+                            f"unsafe_declarative_content: {label} contains prohibited URI scheme {parsed.scheme!r}"
+                        )
+
+
 def _validate_declarative_text(text: str, label: str, *, min_len: int = 5, max_len: int = 500) -> str:
     """Enforce structured prohibition policy against shell, code, URLs, and executable paths (S2-12)."""
     if not isinstance(text, str):
@@ -216,14 +284,9 @@ def _validate_declarative_text(text: str, label: str, *, min_len: int = 5, max_l
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited shell command invocation")
     if _PYTHON_EXEC_RE.search(clean):
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited Python execution syntax")
-    if (
-        _GENERIC_URI_SCHEME_RE.search(clean)
-        or _DANGEROUS_URI_SCHEME_RE.search(clean)
-        or _PROTOCOL_RELATIVE_URL_RE.search(clean)
-    ):
-        raise ValueError(f"unsafe_declarative_content: {label} contains prohibited URI/callback syntax")
     if _ENCODED_SMUGGLE_RE.search(clean):
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited percent-encoded smuggling sequence")
+    _reject_uri_or_callback_tokens(clean, label)
     if _EXEC_PATH_RE.search(clean):
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited executable file path")
     return clean
@@ -735,8 +798,21 @@ class W5S2DesignSliceResult:
 # ---------------------------------------------------------------------------
 
 
+_REQUIRED_EXPERIMENT_SPEC_COLUMNS = frozenset(
+    {
+        "idempotency_key",
+        "experiment_id",
+        "research_task_id",
+        "project_id",
+        "hypothesis_id",
+        "spec_digest",
+        "payload_json",
+    }
+)
+
+
 def _ensure_experiment_spec_table(store: EphemeralW5S2Store) -> None:
-    """Initialize ephemeral w5_s2_experiment_specs table inside an already-verified disposable store."""
+    """Initialize and schema-verify ephemeral w5_s2_experiment_specs inside an isolated disposable store."""
     with store._connect(write=True) as conn:
         conn.execute(
             """
@@ -751,6 +827,16 @@ def _ensure_experiment_spec_table(store: EphemeralW5S2Store) -> None:
             )
             """
         )
+        existing_cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(w5_s2_experiment_specs)").fetchall()
+        }
+        missing_cols = sorted(_REQUIRED_EXPERIMENT_SPEC_COLUMNS - existing_cols)
+        if missing_cols:
+            raise RuntimeError(
+                "incompatible_ephemeral_schema: existing w5_s2_experiment_specs table is missing "
+                f"required columns {missing_cols!r}; recreate the disposable W5-S2 store"
+            )
 
 
 def _put_experiment_spec(
@@ -835,15 +921,19 @@ class ExperimentScheduler:
     def __init__(
         self,
         *,
+        store: EphemeralW5S2Store,
         allowed_projects: frozenset[str] | None = None,
         tool_registry: ToolAllowlistRegistry | None = None,
-        store: EphemeralW5S2Store | None = None,
     ) -> None:
+        if store is None or not isinstance(store, EphemeralW5S2Store):
+            raise ValueError(
+                "store_required: ExperimentScheduler requires an EphemeralW5S2Store "
+                "to enforce ResearchTask.budget.max_experiments and idempotency fail-closed"
+            )
         self.allowed_projects = allowed_projects
         self.tool_registry = tool_registry or DEFAULT_TOOL_ALLOWLIST_REGISTRY
         self.store = store
-        if self.store is not None:
-            _ensure_experiment_spec_table(self.store)
+        _ensure_experiment_spec_table(self.store)
 
     def schedule_experiment(self, request: ExperimentScheduleRequest) -> ScheduledExperimentResult:
         # 1. Fail-closed validation of ALL THREE v1 input contracts (S2-01).
@@ -1140,7 +1230,7 @@ class ExperimentScheduler:
         # 7. Fail-closed validation against frozen W5-S0 ExperimentSpec v1 JSON Schema + semantics.
         spec_digest = validator.require_valid_w5_contract(spec_doc)
 
-        # 8. Idempotent ephemeral storage (S2-13, S2-14).
+        # 8. Idempotent ephemeral storage + mandatory ResearchTask.budget.max_experiments cap (S2-11, S2-13, S2-14).
         idem_key = (
             validate_sha256_hex(request.idempotency_key, label="idempotency_key")
             if request.idempotency_key is not None
@@ -1153,20 +1243,18 @@ class ExperimentScheduler:
                 }
             )
         )
-        replayed = False
-        if self.store is not None:
-            task_max_experiments = task_budget["max_experiments"]
-            if isinstance(task_max_experiments, bool) or not isinstance(task_max_experiments, int) or task_max_experiments < 1:
-                raise ValueError("task.budget.max_experiments must be an integer >= 1")
-            spec_doc, spec_digest, replayed = _put_experiment_spec(
-                self.store,
-                idempotency_key=idem_key,
-                research_task_id=task_id,
-                max_experiments=task_max_experiments,
-                spec=spec_doc,
-                spec_digest=spec_digest,
-            )
-            protocol_digest = str(spec_doc["protocol"]["protocol_digest"])
+        task_max_experiments = task_budget["max_experiments"]
+        if isinstance(task_max_experiments, bool) or not isinstance(task_max_experiments, int) or task_max_experiments < 1:
+            raise ValueError("task.budget.max_experiments must be an integer >= 1")
+        spec_doc, spec_digest, replayed = _put_experiment_spec(
+            self.store,
+            idempotency_key=idem_key,
+            research_task_id=task_id,
+            max_experiments=task_max_experiments,
+            spec=spec_doc,
+            spec_digest=spec_digest,
+        )
+        protocol_digest = str(spec_doc["protocol"]["protocol_digest"])
 
         return ScheduledExperimentResult(
             spec=spec_doc,
