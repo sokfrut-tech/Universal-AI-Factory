@@ -1134,40 +1134,7 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 clock=lambda: "2026-12-24T10:25:01Z",
             )
 
-            # 1. Section 3.2 pre-spawn expiry re-check: valid at receipt, expired before spawn -> BURNED, lock released!
-            auth_prespawn_exp = sign_execution_authorization(
-                authorization_id="AUTH-S3D-PRESPAWN-EXP",
-                nonce="05050505050505050505050505050505",
-                issued_by="W5-AUTHORIZER-1",
-                issued_at=FIXED_AUTH_ISSUED,
-                expires_at=FIXED_AUTH_EXPIRES,
-                audience="factory.w5.sandbox.ci",
-                executor_id="W5-EXECUTOR-1",
-                manifest=manifest_ok,
-                max_wall_seconds=15.0,
-                max_memory_mb=384,
-                max_cost_usd=0.0,
-                authorization_policy_digest=AUTH_POL_SHA,
-                key_id="auth-k1",
-                authorizer_private_key_seed_hex=auth_priv,
-            )
-            with self.assertRaises(PermissionError):
-                supervisor.execute_authorized_experiment(
-                    execution_id="EXEC-S3D-PRESPAWN-EXP",
-                    authorization=auth_prespawn_exp,
-                    manifest=manifest_ok,
-                    experiment_spec=spec_ok,
-                    dataset_source_dir=ds_dir,
-                    reference_time=FIXED_NOW,
-                    pre_spawn_reference_time="2026-12-24T11:25:00Z",  # 5m past FIXED_AUTH_EXPIRES
-                    expected_sandbox_policy_digest=SANDBOX_POL_SHA,
-                    expected_attestor_policy_digest=ATTESTOR_POL_SHA,
-                    expected_authorization_policy_digest=AUTH_POL_SHA,
-                )
-            self.assertEqual(ledger.get_grant_state("AUTH-S3D-PRESPAWN-EXP"), "BURNED")
-            self.assertFalse(ledger.is_experiment_locked(spec_ok["experiment_id"]))
-
-            # 2. S3-31: Timeout run -> TIMEOUT, execution_succeeded=False, grant permanently BURNED, lock released!
+            # 1. S3-31: Timeout run -> TIMEOUT, execution_succeeded=False, grant permanently BURNED, lock released!
             auth_timeout = sign_execution_authorization(
                 authorization_id="AUTH-S3D-TIMEOUT-1",
                 nonce="10101010101010101010101010101010",
@@ -1190,7 +1157,6 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 manifest=manifest_timeout,
                 experiment_spec=spec_timeout,
                 dataset_source_dir=ds_dir,
-                reference_time=FIXED_NOW,
                 probe_id="probe_timeout_process_tree",
                 expected_sandbox_policy_digest=SANDBOX_POL_SHA,
                 expected_attestor_policy_digest=ATTESTOR_POL_SHA,
@@ -1211,10 +1177,9 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                     manifest=manifest_timeout,
                     experiment_spec=spec_timeout,
                     dataset_source_dir=ds_dir,
-                    reference_time=FIXED_NOW,
                 )
 
-            # 3. Fresh newly-signed authorization -> real OS sandbox runs allowlisted tool -> CONSUMED + verified DAG!
+            # 2. Fresh newly-signed authorization -> real OS sandbox runs allowlisted tool -> CONSUMED + verified DAG!
             auth_ok = sign_execution_authorization(
                 authorization_id="AUTH-S3D-OK-2",
                 nonce="20202020202020202020202020202020",
@@ -1237,7 +1202,6 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 manifest=manifest_ok,
                 experiment_spec=spec_ok,
                 dataset_source_dir=ds_dir,
-                reference_time=FIXED_NOW,
                 expected_sandbox_policy_digest=SANDBOX_POL_SHA,
                 expected_attestor_policy_digest=ATTESTOR_POL_SHA,
                 expected_authorization_policy_digest=AUTH_POL_SHA,
@@ -1260,7 +1224,6 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                     manifest=manifest_ok,
                     experiment_spec=spec_ok,
                     dataset_source_dir=ds_dir,
-                    reference_time=FIXED_NOW,
                 )
 
     def test_s3_12_full_signed_authorization_path_after_subprocess_crash_recovery(self) -> None:
@@ -1522,7 +1485,6 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                     manifest=manifest,
                     experiment_spec=spec,
                     dataset_source_dir=ds_dir,
-                    reference_time=FIXED_NOW,
                     expected_sandbox_policy_digest=SANDBOX_POL_SHA,
                     expected_attestor_policy_digest=ATTESTOR_POL_SHA,
                     expected_authorization_policy_digest=AUTH_POL_SHA,
@@ -1551,7 +1513,6 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 manifest=manifest,
                 experiment_spec=spec,
                 dataset_source_dir=ds_dir,
-                reference_time=FIXED_NOW,
                 expected_sandbox_policy_digest=SANDBOX_POL_SHA,
                 expected_attestor_policy_digest=ATTESTOR_POL_SHA,
                 expected_authorization_policy_digest=AUTH_POL_SHA,
@@ -1703,10 +1664,37 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                     self.spawn_calls += 1
                     raise AssertionError("Sandbox MUST NOT be spawned when grant expires before spawn!")
 
-            # Scenario A: Neither reference_time nor pre_spawn_reference_time passed; clock advances past expires_at!
-            ticks_a = iter(["2026-12-24T10:25:00Z", "2026-12-24T11:25:00Z"])
+            # Scenario A: Caller CANNOT supply stale pre_spawn_reference_time (e.g. 10:26Z > 10:25Z while real clock is 11:25Z)
+            # or spoof reference_time — those parameters do not exist on ControlledSandboxSupervisor!
+            import inspect
+
+            for method in (
+                ControlledSandboxSupervisor.execute_authorized_experiment,
+                ControlledSandboxSupervisor.execute_authorized_conformance_probe,
+            ):
+                params = inspect.signature(method).parameters
+                self.assertNotIn("pre_spawn_reference_time", params)
+                self.assertNotIn("reference_time", params)
+
             spy_backend = _NeverSpawnBackend()
             ledger = ExecutionLedgerStore(tmp / "prespawn_ledger.sqlite3")
+            auth_spoof = sign_execution_authorization(
+                authorization_id="AUTH-PRESPAWN-SPOOF-REJECT",
+                nonce="98989898989898989898989898989898",
+                issued_by="W5-AUTHORIZER-1",
+                issued_at=FIXED_AUTH_ISSUED,
+                expires_at=FIXED_AUTH_EXPIRES,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                manifest=manifest,
+                max_wall_seconds=15.0,
+                max_memory_mb=384,
+                max_cost_usd=0.0,
+                authorization_policy_digest=AUTH_POL_SHA,
+                key_id="auth-k1",
+                authorizer_private_key_seed_hex=auth_priv,
+            )
+            ticks_a = iter(["2026-12-24T10:25:00Z", "2026-12-24T11:25:00Z"])
             sup_a = ControlledSandboxSupervisor(
                 ledger=ledger,
                 trust_bundle=tb,
@@ -1722,8 +1710,31 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 sandbox_backend=spy_backend,  # type: ignore[arg-type]
                 clock=lambda: next(ticks_a),
             )
-            auth_a = sign_execution_authorization(
-                authorization_id="AUTH-PRESPAWN-CLOCK-A",
+            # Attempting to spoof stale pre_spawn_reference_time="2026-12-24T10:26:00Z" fails with TypeError!
+            with self.assertRaises(TypeError):
+                sup_a.execute_authorized_experiment(  # type: ignore[call-arg]
+                    execution_id="EXEC-SPOOF-PRESPAWN",
+                    authorization=auth_spoof,
+                    manifest=manifest,
+                    experiment_spec=spec,
+                    dataset_source_dir=ds_dir,
+                    pre_spawn_reference_time="2026-12-24T10:26:00Z",
+                )
+            with self.assertRaises(TypeError):
+                sup_a.execute_authorized_experiment(  # type: ignore[call-arg]
+                    execution_id="EXEC-SPOOF-RECEIPT",
+                    authorization=auth_spoof,
+                    manifest=manifest,
+                    experiment_spec=spec,
+                    dataset_source_dir=ds_dir,
+                    reference_time="2026-12-24T10:25:00Z",
+                )
+            self.assertEqual(spy_backend.spawn_calls, 0)
+
+            # Scenario B: Grant valid at receipt (10:25Z, expires 11:20Z), trusted Supervisor clock reads 11:25Z
+            # immediately before spawn -> authorization_expired_before_spawn, spawn_calls == 0, BURNED, lock released!
+            auth_b = sign_execution_authorization(
+                authorization_id="AUTH-PRESPAWN-CLOCK-EXPIRED",
                 nonce="12121212121212121212121212121212",
                 issued_by="W5-AUTHORIZER-1",
                 issued_at=FIXED_AUTH_ISSUED,
@@ -1738,10 +1749,10 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 key_id="auth-k1",
                 authorizer_private_key_seed_hex=auth_priv,
             )
-            with self.assertRaises(PermissionError) as ctx_a:
+            with self.assertRaises(PermissionError) as ctx_b:
                 sup_a.execute_authorized_experiment(
-                    execution_id="EXEC-PRESPAWN-A",
-                    authorization=auth_a,
+                    execution_id="EXEC-PRESPAWN-EXPIRED",
+                    authorization=auth_b,
                     manifest=manifest,
                     experiment_spec=spec,
                     dataset_source_dir=ds_dir,
@@ -1749,14 +1760,14 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                     expected_attestor_policy_digest=ATTESTOR_POL_SHA,
                     expected_authorization_policy_digest=AUTH_POL_SHA,
                 )
-            self.assertIn("authorization_expired_before_spawn", str(ctx_a.exception))
+            self.assertIn("authorization_expired_before_spawn", str(ctx_b.exception))
             self.assertEqual(spy_backend.spawn_calls, 0)
-            self.assertEqual(ledger.get_grant_state("AUTH-PRESPAWN-CLOCK-A"), "BURNED")
+            self.assertEqual(ledger.get_grant_state("AUTH-PRESPAWN-CLOCK-EXPIRED"), "BURNED")
             self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
 
-            # Scenario B: Caller passes valid receipt reference_time WITHOUT pre_spawn_reference_time;
-            # second check MUST query fresh clock (11:25Z) and NEVER fall back to stale reference_time (10:25Z)!
-            sup_b = ControlledSandboxSupervisor(
+            # Scenario C: Supervisor clock regressing between receipt (10:25Z) and pre-spawn (10:24Z) -> fail closed!
+            ticks_c = iter(["2026-12-24T10:25:00Z", "2026-12-24T10:24:00Z"])
+            sup_c = ControlledSandboxSupervisor(
                 ledger=ledger,
                 trust_bundle=tb,
                 tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
@@ -1769,42 +1780,8 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
                 provenance_issuer_private_key_seed_hex=prov_priv,
                 sandbox_backend=spy_backend,  # type: ignore[arg-type]
-                clock=lambda: "2026-12-24T11:25:00Z",
+                clock=lambda: next(ticks_c),
             )
-            auth_b = sign_execution_authorization(
-                authorization_id="AUTH-PRESPAWN-NO-FALLBACK-B",
-                nonce="34343434343434343434343434343434",
-                issued_by="W5-AUTHORIZER-1",
-                issued_at=FIXED_AUTH_ISSUED,
-                expires_at=FIXED_AUTH_EXPIRES,
-                audience="factory.w5.sandbox.ci",
-                executor_id="W5-EXECUTOR-1",
-                manifest=manifest,
-                max_wall_seconds=15.0,
-                max_memory_mb=384,
-                max_cost_usd=0.0,
-                authorization_policy_digest=AUTH_POL_SHA,
-                key_id="auth-k1",
-                authorizer_private_key_seed_hex=auth_priv,
-            )
-            with self.assertRaises(PermissionError) as ctx_b:
-                sup_b.execute_authorized_experiment(
-                    execution_id="EXEC-PRESPAWN-B",
-                    authorization=auth_b,
-                    manifest=manifest,
-                    experiment_spec=spec,
-                    dataset_source_dir=ds_dir,
-                    reference_time=FIXED_NOW,  # valid at receipt, but pre_spawn_reference_time omitted!
-                    expected_sandbox_policy_digest=SANDBOX_POL_SHA,
-                    expected_attestor_policy_digest=ATTESTOR_POL_SHA,
-                    expected_authorization_policy_digest=AUTH_POL_SHA,
-                )
-            self.assertIn("authorization_expired_before_spawn", str(ctx_b.exception))
-            self.assertEqual(spy_backend.spawn_calls, 0)
-            self.assertEqual(ledger.get_grant_state("AUTH-PRESPAWN-NO-FALLBACK-B"), "BURNED")
-            self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
-
-            # Scenario C: Backdated pre_spawn_reference_time < reference_time MUST fail closed (clock regression)!
             auth_c = sign_execution_authorization(
                 authorization_id="AUTH-PRESPAWN-REGRESS-C",
                 nonce="56565656565656565656565656565656",
@@ -1822,14 +1799,12 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 authorizer_private_key_seed_hex=auth_priv,
             )
             with self.assertRaises(PermissionError) as ctx_c:
-                sup_b.execute_authorized_experiment(
+                sup_c.execute_authorized_experiment(
                     execution_id="EXEC-PRESPAWN-C",
                     authorization=auth_c,
                     manifest=manifest,
                     experiment_spec=spec,
                     dataset_source_dir=ds_dir,
-                    reference_time="2026-12-24T10:25:00Z",
-                    pre_spawn_reference_time="2026-12-24T10:24:00Z",
                     expected_sandbox_policy_digest=SANDBOX_POL_SHA,
                     expected_attestor_policy_digest=ATTESTOR_POL_SHA,
                     expected_authorization_policy_digest=AUTH_POL_SHA,

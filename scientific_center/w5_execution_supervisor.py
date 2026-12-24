@@ -339,23 +339,19 @@ class ControlledSandboxSupervisor:
         manifest: Mapping[str, Any],
         experiment_spec: Mapping[str, Any],
         dataset_source_dir: Path | str,
-        reference_time: str | None = None,
-        pre_spawn_reference_time: str | None = None,
         expected_sandbox_policy_digest: str | None = None,
         expected_attestor_policy_digest: str | None = None,
         expected_authorization_policy_digest: str | None = None,
         critic_id: str = "W5-CRITIC-PENDING",
         author_id: str = "W5-PLANNER-S3",
     ) -> SupervisedExecutionResult:
-        """Production entry: verify auth+binding, reserve grant+lock, run allowlisted tool in OS sandbox, verify Receipt DAG."""
+        """Production entry: verify auth+binding via trusted Supervisor clock, reserve grant+lock, run allowlisted tool in OS sandbox, verify Receipt DAG."""
         return self._execute_supervised(
             execution_id=execution_id,
             authorization=authorization,
             manifest=manifest,
             experiment_spec=experiment_spec,
             dataset_source_dir=dataset_source_dir,
-            reference_time=reference_time,
-            pre_spawn_reference_time=pre_spawn_reference_time,
             expected_sandbox_policy_digest=expected_sandbox_policy_digest,
             expected_attestor_policy_digest=expected_attestor_policy_digest,
             expected_authorization_policy_digest=expected_authorization_policy_digest,
@@ -374,9 +370,7 @@ class ControlledSandboxSupervisor:
         experiment_spec: Mapping[str, Any],
         dataset_source_dir: Path | str,
         probe_id: str,
-        reference_time: str | None = None,
         probe_params: Mapping[str, Any] | None = None,
-        pre_spawn_reference_time: str | None = None,
         expected_sandbox_policy_digest: str | None = None,
         expected_attestor_policy_digest: str | None = None,
         expected_authorization_policy_digest: str | None = None,
@@ -388,8 +382,6 @@ class ControlledSandboxSupervisor:
             manifest=manifest,
             experiment_spec=experiment_spec,
             dataset_source_dir=dataset_source_dir,
-            reference_time=reference_time,
-            pre_spawn_reference_time=pre_spawn_reference_time,
             expected_sandbox_policy_digest=expected_sandbox_policy_digest,
             expected_attestor_policy_digest=expected_attestor_policy_digest,
             expected_authorization_policy_digest=expected_authorization_policy_digest,
@@ -407,8 +399,6 @@ class ControlledSandboxSupervisor:
         manifest: Mapping[str, Any],
         experiment_spec: Mapping[str, Any],
         dataset_source_dir: Path | str,
-        reference_time: str | None,
-        pre_spawn_reference_time: str | None,
         expected_sandbox_policy_digest: str | None,
         expected_attestor_policy_digest: str | None,
         expected_authorization_policy_digest: str | None,
@@ -417,13 +407,9 @@ class ControlledSandboxSupervisor:
         conformance_probe_id: str | None,
         conformance_probe_params: Mapping[str, Any] | None,
     ) -> SupervisedExecutionResult:
-        # 1. Pre-launch fail-closed verification #1 (upon receipt; zero ledger mutation, zero process spawn on failure!)
-        receipt_ts = (
-            reference_time.strip()
-            if isinstance(reference_time, str) and reference_time.strip()
-            else self._clock()
-        )
-        receipt_dt = _parse_iso_utc(receipt_ts, "reference_time")
+        # 1. Pre-launch fail-closed verification #1 (strictly from trusted Supervisor clock; zero caller spoof!)
+        receipt_ts = self._clock()
+        receipt_dt = _parse_iso_utc(receipt_ts, "supervisor_clock.receipt_time")
         verified_auth: VerifiedAuthorizationResult = verify_execution_authorization(
             authorization=authorization,
             manifest=manifest,
@@ -461,14 +447,9 @@ class ControlledSandboxSupervisor:
         grant_finalized = False
         try:
             # 3a. Mandatory second timestamp + revocation check immediately before spawn (Section 3.2):
-            # NEVER falls back to stale `reference_time`; always queries a fresh clock reading unless an explicit
-            # `pre_spawn_reference_time` is provided, and rejects clock regression (`spawn_dt < receipt_dt`)!
-            if pre_spawn_reference_time is not None:
-                if not isinstance(pre_spawn_reference_time, str) or not pre_spawn_reference_time.strip():
-                    raise ValueError("pre_spawn_reference_time must be a non-empty RFC 3339 UTC timestamp")
-                spawn_check_ts = pre_spawn_reference_time.strip()
-            else:
-                spawn_check_ts = self._clock()
+            # ALWAYS queries a fresh reading from the trusted Supervisor clock (no caller-supplied override
+            # parameter exists), and fails closed if the clock regressed (`spawn_dt < receipt_dt`)!
+            spawn_check_ts = self._clock()
             spawn_dt = self.trust_bundle.assert_fresh(reference_time=spawn_check_ts)
             if spawn_dt < receipt_dt:
                 raise PermissionError(
