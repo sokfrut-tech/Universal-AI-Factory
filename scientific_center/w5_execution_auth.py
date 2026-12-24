@@ -1863,10 +1863,47 @@ def _validate_sandbox_capability_report(
     }
 
 
+def compute_canonical_dataset_manifest(
+    input_artifacts: Mapping[str, bytes],
+) -> tuple[dict[str, Any], str]:
+    """Compute canonical Section 6.1 dataset_manifest and its JCS SHA-256 digest from actual input bytes."""
+    if not isinstance(input_artifacts, Mapping):
+        raise TypeError("input_artifacts must be a mapping of POSIX relative_path -> bytes")
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    total_size_bytes = 0
+    for rel_raw, raw_bytes in input_artifacts.items():
+        rel = _validate_safe_posix_relpath(rel_raw, "input_artifacts.relative_path")
+        if rel in seen:
+            raise ValueError(f"duplicate relative_path in input_artifacts: {rel!r}")
+        seen.add(rel)
+        if not isinstance(raw_bytes, bytes):
+            raise TypeError(f"input_artifacts[{rel!r}] must be bytes, got {type(raw_bytes).__name__}")
+        sz = len(raw_bytes)
+        total_size_bytes += sz
+        entries.append(
+            {
+                "relative_path": rel,
+                "size_bytes": sz,
+                "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            }
+        )
+    entries.sort(key=lambda e: e["relative_path"])
+    manifest: dict[str, Any] = {
+        "schema_version": 1,
+        "entries": entries,
+        "total_size_bytes": total_size_bytes,
+        "entry_count": len(entries),
+    }
+    return manifest, jcs_sha256(manifest)
+
+
 class VerifiedArtifactBundle:
-    """Deeply immutable proof that actual output artifact bytes were hashed and verified (P1-1)."""
+    """Deeply immutable proof that actual staged input AND output artifact bytes were hashed and verified (P1-1)."""
 
     __slots__ = (
+        "_input_entries",
+        "_input_total_size_bytes",
         "_input_digest",
         "_artifact_manifests",
         "_output_digest",
@@ -1876,13 +1913,16 @@ class VerifiedArtifactBundle:
     def __init__(
         self,
         *,
-        input_digest: str,
+        input_artifacts: Mapping[str, bytes],
         output_artifacts: Mapping[str, bytes],
     ) -> None:
-        in_sha = validate_sha256_hex(input_digest, label="verified_artifact_bundle.input_digest")
+        in_manifest, in_sha = compute_canonical_dataset_manifest(input_artifacts)
+        frozen_in_entries = tuple(MappingProxyType(dict(e)) for e in in_manifest["entries"])
+        in_total = int(in_manifest["total_size_bytes"])
+
         if not isinstance(output_artifacts, Mapping):
             raise TypeError("output_artifacts must be a mapping of POSIX relative_path -> bytes")
-        entries: list[dict[str, Any]] = []
+        out_entries: list[dict[str, Any]] = []
         seen: set[str] = set()
         for rel_raw, raw_bytes in output_artifacts.items():
             rel = _validate_safe_posix_relpath(rel_raw, "output_artifacts.relative_path")
@@ -1891,25 +1931,28 @@ class VerifiedArtifactBundle:
             seen.add(rel)
             if not isinstance(raw_bytes, bytes):
                 raise TypeError(f"output_artifacts[{rel!r}] must be bytes, got {type(raw_bytes).__name__}")
-            entries.append(
+            out_entries.append(
                 {
                     "relative_path": rel,
                     "size_bytes": len(raw_bytes),
                     "sha256": hashlib.sha256(raw_bytes).hexdigest(),
                 }
             )
-        entries.sort(key=lambda e: e["relative_path"])
-        out_sha = jcs_sha256(entries)
-        frozen_entries = tuple(MappingProxyType(dict(e)) for e in entries)
+        out_entries.sort(key=lambda e: e["relative_path"])
+        out_sha = jcs_sha256(out_entries)
+        frozen_out_entries = tuple(MappingProxyType(dict(e)) for e in out_entries)
         verif_sha = jcs_sha256(
             {
+                "input_manifest": in_manifest,
                 "input_digest": in_sha,
                 "output_digest": out_sha,
-                "artifact_manifests": entries,
+                "artifact_manifests": out_entries,
             }
         )
+        object.__setattr__(self, "_input_entries", frozen_in_entries)
+        object.__setattr__(self, "_input_total_size_bytes", in_total)
         object.__setattr__(self, "_input_digest", in_sha)
-        object.__setattr__(self, "_artifact_manifests", frozen_entries)
+        object.__setattr__(self, "_artifact_manifests", frozen_out_entries)
         object.__setattr__(self, "_output_digest", out_sha)
         object.__setattr__(self, "_verification_digest", verif_sha)
 
@@ -1918,6 +1961,10 @@ class VerifiedArtifactBundle:
 
     def __delattr__(self, name: str) -> None:
         raise AttributeError(f"VerifiedArtifactBundle is immutable; cannot delete attribute {name!r}")
+
+    @property
+    def input_entries(self) -> tuple[Mapping[str, Any], ...]:
+        return self._input_entries
 
     @property
     def input_digest(self) -> str:
@@ -1935,19 +1982,33 @@ class VerifiedArtifactBundle:
     def verification_digest(self) -> str:
         return self._verification_digest
 
+    def to_input_manifest(self) -> dict[str, Any]:
+        plain_in = [dict(e) for e in self._input_entries]
+        return {
+            "schema_version": 1,
+            "entries": plain_in,
+            "total_size_bytes": self._input_total_size_bytes,
+            "entry_count": len(plain_in),
+        }
+
     def to_manifest_list(self) -> list[dict[str, Any]]:
         return [dict(e) for e in self._artifact_manifests]
 
     def verify_integrity(self) -> str:
-        plain = self.to_manifest_list()
-        recomputed_out = jcs_sha256(plain)
+        in_manifest = self.to_input_manifest()
+        recomputed_in = jcs_sha256(in_manifest)
+        if recomputed_in != self._input_digest:
+            raise PermissionError("artifact_bundle_tamper: input_digest mismatch")
+        plain_out = self.to_manifest_list()
+        recomputed_out = jcs_sha256(plain_out)
         if recomputed_out != self._output_digest:
             raise PermissionError("artifact_bundle_tamper: output_digest mismatch")
         recomputed_verif = jcs_sha256(
             {
-                "input_digest": self._input_digest,
+                "input_manifest": in_manifest,
+                "input_digest": recomputed_in,
                 "output_digest": recomputed_out,
-                "artifact_manifests": plain,
+                "artifact_manifests": plain_out,
             }
         )
         if recomputed_verif != self._verification_digest:
@@ -1957,11 +2018,11 @@ class VerifiedArtifactBundle:
 
 def build_verified_artifact_bundle(
     *,
-    input_digest: str,
+    input_artifacts: Mapping[str, bytes],
     output_artifacts: Mapping[str, bytes],
 ) -> VerifiedArtifactBundle:
-    """Hash actual output artifact bytes and return an immutable VerifiedArtifactBundle proof (P1-1)."""
-    return VerifiedArtifactBundle(input_digest=input_digest, output_artifacts=output_artifacts)
+    """Hash actual staged input AND output artifact bytes into an immutable VerifiedArtifactBundle proof (P1-1)."""
+    return VerifiedArtifactBundle(input_artifacts=input_artifacts, output_artifacts=output_artifacts)
 
 
 def sign_execution_telemetry_envelope(
@@ -2121,6 +2182,7 @@ def verify_execution_receipt_dag(
     expected_authorization_digest: str,
     expected_input_digest: str,
     expected_provenance_issuer_id: str | None = None,
+    expected_input_artifacts: Mapping[str, bytes] | None = None,
     expected_output_artifacts: Mapping[str, bytes] | None = None,
     require_production_crypto: bool = False,
 ) -> VerifiedReceiptDAGResult:
@@ -2327,11 +2389,25 @@ def verify_execution_receipt_dag(
             "invalid_execution_outcome_semantics: execution_succeeded inconsistent with exit_status/termination_reason"
         )
 
-    # 5. Mandatory independent verification of output artifact bytes for execution_succeeded=True (P1-1, S3-30)
+    # 5. Mandatory independent verification of BOTH staged input AND output artifact bytes for execution_succeeded=True (P1-1, S3-19, S3-30)
+    if exec_ok and expected_input_artifacts is None:
+        raise PermissionError(
+            "missing_input_artifact_verification: cannot verify execution_succeeded=True without expected_input_artifacts bytes (P1-1)"
+        )
     if exec_ok and expected_output_artifacts is None:
         raise PermissionError(
-            "missing_artifact_verification: cannot verify execution_succeeded=True without expected_output_artifacts bytes (P1-1)"
+            "missing_output_artifact_verification: cannot verify execution_succeeded=True without expected_output_artifacts bytes (P1-1)"
         )
+    if expected_input_artifacts is not None:
+        _, recomputed_input_digest = compute_canonical_dataset_manifest(expected_input_artifacts)
+        if (
+            recomputed_input_digest != expected_input_digest.lower()
+            or recomputed_input_digest != execution_receipt["input_digest"]
+            or recomputed_input_digest != telemetry_envelope["input_digest"]
+        ):
+            raise PermissionError(
+                "input_artifact_tamper_detected: recomputed canonical input dataset digest does not match expected/receipt input_digest (P1-1, S3-19)"
+            )
     if expected_output_artifacts is not None:
         if not isinstance(expected_output_artifacts, Mapping):
             raise TypeError("expected_output_artifacts must be a mapping of POSIX relative_path -> bytes")

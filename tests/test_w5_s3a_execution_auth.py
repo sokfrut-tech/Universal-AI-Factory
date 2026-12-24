@@ -79,6 +79,7 @@ from scientific_center import (  # noqa: E402
     build_evidence_provenance_receipt,
     build_execution_binding_manifest,
     build_verified_artifact_bundle,
+    compute_canonical_dataset_manifest,
     compute_four_tier_effective_limits,
     generate_ed25519_keypair,
     jcs_canonical_utf8,
@@ -106,7 +107,11 @@ FIXED_STARTED = "2026-12-24T10:25:05Z"
 FIXED_FINISHED = "2026-12-24T10:25:45Z"
 FIXED_PROV_ISSUED = "2026-12-24T10:25:46Z"
 
-DATASET_FP = hashlib.sha256(b"w5-s3a-dataset-manifest-v1").hexdigest()
+DATASET_INPUT_ARTIFACTS = {
+    "dataset/train.csv": b"ts,x,y\n1,0.1,0\n2,0.9,1\n",
+    "dataset/holdout.csv": b"ts,x,y\n3,0.2,0\n4,0.8,1\n",
+}
+_, DATASET_FP = compute_canonical_dataset_manifest(DATASET_INPUT_ARTIFACTS)
 SANDBOX_POL_SHA = hashlib.sha256(b"w5-s3a-sandbox-policy-v1").hexdigest()
 ATTESTOR_POL_SHA = hashlib.sha256(b"w5-s3a-attestor-policy-v1").hexdigest()
 AUTH_POL_SHA = hashlib.sha256(b"w5-s3a-auth-policy-v1").hexdigest()
@@ -329,7 +334,7 @@ def _build_valid_receipt_dag(ctx: dict, verified_auth, *, execution_id: str = "E
 
     # Step 1 (DAG root): ExecutionTelemetryEnvelope v2 signed FIRST by attestor_id
     verified_artifacts = build_verified_artifact_bundle(
-        input_digest=input_digest,
+        input_artifacts=DATASET_INPUT_ARTIFACTS,
         output_artifacts=out_artifacts,
     )
     telemetry = sign_execution_telemetry_envelope(
@@ -1260,11 +1265,12 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                 expected_input_digest=DATASET_FP,
             )
 
-            # S3-29: Happy path verifies full acyclic DAG + output artifact bytes
+            # S3-29: Happy path verifies full acyclic DAG + staged input & output artifact bytes
             dag_res = verify_execution_receipt_dag(
                 execution_receipt=receipt,
                 raw_provenance_receipt=raw_prov,
                 telemetry_envelope=telemetry,
+                expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                 expected_output_artifacts=out_artifacts,
                 **expected_anchors,
             )
@@ -1328,6 +1334,7 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     execution_receipt=receipt,
                     raw_provenance_receipt=raw_prov,
                     telemetry_envelope=telemetry,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts=tampered_outputs,
                     **expected_anchors,
                 )
@@ -1458,13 +1465,19 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                 expected_input_digest=DATASET_FP,
             )
 
-            # 0. VerifiedArtifactBundle immutability check
-            bundle = build_verified_artifact_bundle(input_digest=DATASET_FP, output_artifacts=out_artifacts)
+            # 0. VerifiedArtifactBundle immutability check (both input_entries and artifact_manifests)
+            bundle = build_verified_artifact_bundle(
+                input_artifacts=DATASET_INPUT_ARTIFACTS,
+                output_artifacts=out_artifacts,
+            )
             self.assertIsInstance(bundle, VerifiedArtifactBundle)
+            self.assertEqual(bundle.input_digest, DATASET_FP)
             with self.assertRaises(AttributeError):
                 bundle.output_digest = "0" * 64  # type: ignore[misc]
             with self.assertRaises(TypeError):
                 bundle.artifact_manifests[0]["sha256"] = "0" * 64  # type: ignore[index]
+            with self.assertRaises(TypeError):
+                bundle.input_entries[0]["sha256"] = "0" * 64  # type: ignore[index]
 
             # 1. P1-1 (Signer): exit_status==0 + COMPLETED WITHOUT verified_artifact_bundle MUST fail closed
             common_sign_kwargs = dict(
@@ -1550,13 +1563,63 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     }
                 )
 
-            # 4. P1-1 (Verifier): execution_succeeded=True WITHOUT expected_output_artifacts MUST fail closed!
+            # 3b. P1-1 (Signer): input bytes modified by 1 byte while claimed input_digest unchanged -> MUST fail!
+            tampered_inputs = dict(DATASET_INPUT_ARTIFACTS)
+            tampered_inputs["dataset/holdout.csv"] = b"ts,x,y\n3,0.2,1\n4,0.8,1\n"
+            tampered_input_bundle = build_verified_artifact_bundle(
+                input_artifacts=tampered_inputs,
+                output_artifacts=out_artifacts,
+            )
+            with self.assertRaises(PermissionError):
+                sign_execution_telemetry_envelope(
+                    **{
+                        **common_sign_kwargs,
+                        "verified_artifact_bundle": tampered_input_bundle,
+                    }
+                )
+
+            # 4a. P1-1 (Verifier): execution_succeeded=True WITHOUT expected_input_artifacts MUST fail closed!
             with self.assertRaises(PermissionError):
                 verify_execution_receipt_dag(
                     execution_receipt=receipt,
                     raw_provenance_receipt=raw_prov,
                     telemetry_envelope=telemetry,
+                    expected_input_artifacts=None,
+                    expected_output_artifacts=out_artifacts,
+                    **expected_anchors,
+                )
+
+            # 4b. P1-1 (Verifier): execution_succeeded=True WITHOUT expected_output_artifacts MUST fail closed!
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts=None,
+                    **expected_anchors,
+                )
+
+            # 4c. P1-1 (Verifier): staged input bytes tampered while claimed input_digest unchanged -> MUST fail!
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_input_artifacts=tampered_inputs,
+                    expected_output_artifacts=out_artifacts,
+                    **expected_anchors,
+                )
+
+            # 4d. P1-1 (Verifier): missing input file while claimed input_digest unchanged -> MUST fail!
+            missing_input = {"dataset/train.csv": DATASET_INPUT_ARTIFACTS["dataset/train.csv"]}
+            with self.assertRaises(PermissionError):
+                verify_execution_receipt_dag(
+                    execution_receipt=receipt,
+                    raw_provenance_receipt=raw_prov,
+                    telemetry_envelope=telemetry,
+                    expected_input_artifacts=missing_input,
+                    expected_output_artifacts=out_artifacts,
                     **expected_anchors,
                 )
 
@@ -1567,6 +1630,7 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     execution_receipt=receipt,
                     raw_provenance_receipt=raw_prov,
                     telemetry_envelope=telemetry,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts=missing_file,
                     **expected_anchors,
                 )
@@ -1579,6 +1643,7 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     execution_receipt=receipt,
                     raw_provenance_receipt=raw_prov,
                     telemetry_envelope=telemetry,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts=wrong_size_bytes,
                     **expected_anchors,
                 )
@@ -1593,6 +1658,7 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     execution_receipt=receipt,
                     raw_provenance_receipt=raw_prov,
                     telemetry_envelope=telemetry,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts=same_size_tamper,
                     **expected_anchors,
                 )
@@ -1697,6 +1763,7 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     execution_receipt=forged_receipt,
                     raw_provenance_receipt=forged_prov,
                     telemetry_envelope=forged_telem,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts={},
                     **expected_anchors,
                 )
@@ -1712,6 +1779,7 @@ class TestW5S3APersistentLedgerAndReceiptDAG(unittest.TestCase):
                     execution_receipt=non_canon_receipt,
                     raw_provenance_receipt=non_canonical_prov,
                     telemetry_envelope=telemetry,
+                    expected_input_artifacts=DATASET_INPUT_ARTIFACTS,
                     expected_output_artifacts=out_artifacts,
                     **expected_anchors,
                 )
