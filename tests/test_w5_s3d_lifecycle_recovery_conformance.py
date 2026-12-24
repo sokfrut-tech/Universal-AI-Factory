@@ -60,13 +60,22 @@ from scientific_center import (  # noqa: E402
     TrustBundle,
     VerifiedAuthorizationResult,
     build_conformance_evidence_report,
+    build_default_s3_criterion_specs,
     build_execution_binding_manifest,
     compute_canonical_dataset_manifest,
+    execute_conformance_evidence_matrix,
     generate_ed25519_keypair,
     is_os_pid_alive,
+    probe_linux_sandbox_capabilities,
+    probe_windows_sandbox_capabilities,
     recover_stale_executions,
+    resolve_git_head_sha,
     run_w5_s1_readonly_slice,
     sign_execution_authorization,
+    verify_evidence_artifact,
+)
+from scientific_center.w5_execution_supervisor import (  # noqa: E402
+    _classify_win32_open_process_error,
 )
 
 HAS_JSONSCHEMA = importlib.util.find_spec("jsonschema") is not None
@@ -341,7 +350,9 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
                         reserved_at="2026-12-24T10:26:05Z",
                     )
 
-                # Fresh newly-signed authorization for EXP-CRASH-1 succeeds cleanly after recovery!
+                # Ledger-level reservation with a fresh authorization_id/nonce succeeds after recovery
+                # (full Ed25519 signed authorization + sandbox execution after crash recovery is verified in
+                # TestW5S3DEndToEndSupervisedExecution.test_s3_12_full_signed_authorization_path_after_subprocess_crash_recovery)
                 reopened.reserve_authorization_and_lock(
                     verified_auth=_make_verified_auth_stub(
                         "AUTH-CRASH-FRESH-2",
@@ -366,6 +377,55 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
                     p_crash_started.kill()
                     p_crash_started.wait(timeout=10)
 
+    def test_p1_1_windows_pid_liveness_fails_safe_on_unknown_os_errors(self) -> None:
+        """P1-1: Win32 OpenProcess errors other than ERROR_INVALID_PARAMETER (87) MUST fail-safe as alive."""
+        # ONLY ERROR_INVALID_PARAMETER (87) reliably means PID does not exist
+        self.assertFalse(_classify_win32_open_process_error(87))
+        # ERROR_ACCESS_DENIED (5) means process exists under another privilege context -> ALIVE
+        self.assertTrue(_classify_win32_open_process_error(5))
+        # EVERY unknown / transient Win32 system error MUST fail-safe to ALIVE (never steal active lock!)
+        for err_code in (0, 1, 6, 8, 14, 1450, 9999):
+            self.assertTrue(
+                _classify_win32_open_process_error(err_code),
+                f"Win32 error {err_code} must fail-safe as ALIVE",
+            )
+
+        # Verify recover_stale_executions preserves grant & lock when OS error is uncertain (e.g. 1450)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ExecutionLedgerStore(Path(tmpdir) / "uncertain_err.sqlite3")
+            store.reserve_authorization_and_lock(
+                verified_auth=_make_verified_auth_stub(
+                    "AUTH-WIN-UNCERTAIN",
+                    "abcdef1234567890abcdef1234567890",
+                    experiment_id="EXP-WIN-UNCERTAIN",
+                ),
+                experiment_id="EXP-WIN-UNCERTAIN",
+                project_id="UNIVERSAL_AI_FACTORY",
+                execution_id="EXEC-WIN-UNCERTAIN",
+                owner_pid=424242,
+                owner_token="tok-win-uncertain",
+                reserved_at=FIXED_NOW,
+            )
+            rep = recover_stale_executions(
+                store,
+                recovered_at="2026-12-24T10:27:00Z",
+                pid_alive_fn=lambda _pid: _classify_win32_open_process_error(1450),
+            )
+            self.assertEqual(rep.burned_authorization_ids, ())
+            self.assertEqual(rep.released_experiment_ids, ())
+            self.assertEqual(rep.skipped_live_authorization_ids, ("AUTH-WIN-UNCERTAIN",))
+            self.assertEqual(store.get_grant_state("AUTH-WIN-UNCERTAIN"), "RESERVED")
+            self.assertTrue(store.is_experiment_locked("EXP-WIN-UNCERTAIN"))
+
+    def test_s3_13_honest_external_anti_rollback_disclosure(self) -> None:
+        """S3-13: Local SQLite ledger & OS sandbox capabilities honestly disclose external_anti_rollback=False."""
+        if sys.platform == "win32":
+            caps = probe_windows_sandbox_capabilities()
+        else:
+            caps = probe_linux_sandbox_capabilities()
+        self.assertIn("external_anti_rollback", caps.unenforced_controls)
+        self.assertNotIn("external_anti_rollback", caps.enforced_controls)
+
     def test_s3_32_authoritative_upkb_database_rejected_and_untouched(self) -> None:
         """S3-32: ExecutionLedgerStore & Supervisor refuse authoritative UPKB SQLite DBs without modifying them."""
         import sqlite3
@@ -386,66 +446,147 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
             after_sha = _sha(auth_db.read_bytes())
             self.assertEqual(before_sha, after_sha)
 
-    def test_s3_01_to_s3_32_structured_conformance_evidence_matrix_report(self) -> None:
-        """Section 9 conformance report enforces all 32 criteria S3-01..S3-32 and honest S3-13 disclosure."""
+    def test_p1_2_conformance_report_rejects_unverified_missing_tampered_and_failed_evidence(self) -> None:
+        """P1-2: build_conformance_evidence_report rejects fake/missing/tampered artifacts and never fakes all_passed."""
         platform_label = "windows" if sys.platform == "win32" else sys.platform
-        records = [
+        head_sha = resolve_git_head_sha(ROOT)
+        specs = build_default_s3_criterion_specs(platform_label)
+        real_records = [
             ConformanceEvidenceRecord(
-                criterion_id=f"S3-{i:02d}",
-                attack_scenario=f"Verified security invariant scenario for S3-{i:02d}",
-                test_input=f"deterministic-fixture-s3-{i:02d}",
-                expected_invariant=f"Fail-closed enforcement for S3-{i:02d}",
-                observed_outcome=f"PASS (verified on {platform_label})",
-                evidence_artifact=f"tests/test_w5_s3_conformance::S3-{i:02d}",
+                criterion_id=s["criterion_id"],
+                attack_scenario=s["attack_scenario"],
+                test_input=s["test_input"],
+                expected_invariant=s["expected_invariant"],
+                observed_outcome="PASS (verified)",
+                evidence_artifact=s["evidence_artifact"],
+                evidence_sha256=verify_evidence_artifact(s["evidence_artifact"], repo_root=ROOT),
                 platform=platform_label,
-                environment_limitations=(
-                    "Local SQLite anti-replay without external anti-rollback service (external_anti_rollback=False)"
-                    if i == 13
-                    else "ci_same_host_supervisor trust tier; hardware TEE unavailable on standard CI runners"
-                ),
+                environment_limitations=s["environment_limitations"],
                 passed=True,
             )
-            for i in range(1, 33)
+            for s in specs
         ]
 
-        report = build_conformance_evidence_report(
-            records,
+        # 1. Without repo_root verification, all_passed MUST be False (unverified evidence cannot claim all_passed!)
+        unverified = build_conformance_evidence_report(
+            real_records,
             generated_at="2026-12-24T12:00:00Z",
-            git_revision="01b4bdcab85211632f1caf380ac1ab405f8d2112",
+            git_revision=head_sha,
             platform=platform_label,
+            repo_root=None,
         )
-        self.assertEqual(report["total_criteria"], 32)
-        self.assertEqual(report["passed_criteria"], 32)
-        self.assertEqual(report["failed_criteria"], 0)
-        self.assertTrue(report["all_passed"])
-        self.assertFalse(report["external_anti_rollback"])
-        self.assertEqual(len(report["report_digest"]), 64)
+        self.assertFalse(unverified["evidence_verified"])
+        self.assertFalse(unverified["all_passed"])
 
-        # Deterministic JCS digest regardless of input record ordering
-        report_rev = build_conformance_evidence_report(
-            list(reversed(records)),
-            generated_at="2026-12-24T12:00:00Z",
-            git_revision="01b4bdcab85211632f1caf380ac1ab405f8d2112",
+        # 2. Fake / nonexistent evidence file MUST fail closed when repo_root is provided
+        fake_file_rec = ConformanceEvidenceRecord(
+            criterion_id="S3-01",
+            attack_scenario="fake",
+            test_input="fake",
+            expected_invariant="fake",
+            observed_outcome="PASS",
+            evidence_artifact="tests/test_nonexistent_conformance.py::FakeClass.test_fake",
+            evidence_sha256="a" * 64,
             platform=platform_label,
+            environment_limitations="none",
+            passed=True,
         )
-        self.assertEqual(report["report_digest"], report_rev["report_digest"])
-
-        # Missing any criterion (e.g. only 31 records) MUST fail closed when require_complete_matrix=True
         with self.assertRaises(ValueError):
             build_conformance_evidence_report(
-                records[:-1],
+                [fake_file_rec] + real_records[1:],
                 generated_at="2026-12-24T12:00:00Z",
-                git_revision="01b4bdcab85211632f1caf380ac1ab405f8d2112",
+                git_revision=head_sha,
                 platform=platform_label,
+                repo_root=ROOT,
+            )
+
+        # 3. Real file but nonexistent test method MUST fail closed
+        real_file_sha = real_records[0].evidence_sha256
+        fake_method_rec = ConformanceEvidenceRecord(
+            criterion_id="S3-01",
+            attack_scenario="fake method",
+            test_input="fake",
+            expected_invariant="fake",
+            observed_outcome="PASS",
+            evidence_artifact="tests/test_w5_s3a_execution_auth.py::TestW5S3AAuthorizationAndBinding.test_does_not_exist",
+            evidence_sha256=real_file_sha,
+            platform=platform_label,
+            environment_limitations="none",
+            passed=True,
+        )
+        with self.assertRaises(ValueError):
+            build_conformance_evidence_report(
+                [fake_method_rec] + real_records[1:],
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision=head_sha,
+                platform=platform_label,
+                repo_root=ROOT,
+            )
+
+        # 4. Tampered evidence_sha256 MUST fail closed
+        tampered_sha_rec = ConformanceEvidenceRecord(
+            criterion_id=real_records[0].criterion_id,
+            attack_scenario=real_records[0].attack_scenario,
+            test_input=real_records[0].test_input,
+            expected_invariant=real_records[0].expected_invariant,
+            observed_outcome=real_records[0].observed_outcome,
+            evidence_artifact=real_records[0].evidence_artifact,
+            evidence_sha256="0" * 64,
+            platform=platform_label,
+            environment_limitations=real_records[0].environment_limitations,
+            passed=True,
+        )
+        with self.assertRaises(ValueError):
+            build_conformance_evidence_report(
+                [tampered_sha_rec] + real_records[1:],
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision=head_sha,
+                platform=platform_label,
+                repo_root=ROOT,
+            )
+
+        # 5. If even 1 criterion has passed=False, all_passed MUST be False
+        failed_rec = ConformanceEvidenceRecord(
+            criterion_id=real_records[0].criterion_id,
+            attack_scenario=real_records[0].attack_scenario,
+            test_input=real_records[0].test_input,
+            expected_invariant=real_records[0].expected_invariant,
+            observed_outcome="FAIL (failures=1)",
+            evidence_artifact=real_records[0].evidence_artifact,
+            evidence_sha256=real_records[0].evidence_sha256,
+            platform=platform_label,
+            environment_limitations=real_records[0].environment_limitations,
+            passed=False,
+        )
+        partial_fail = build_conformance_evidence_report(
+            [failed_rec] + real_records[1:],
+            generated_at="2026-12-24T12:00:00Z",
+            git_revision=head_sha,
+            platform=platform_label,
+            repo_root=ROOT,
+        )
+        self.assertTrue(partial_fail["evidence_verified"])
+        self.assertFalse(partial_fail["all_passed"])
+        self.assertEqual(partial_fail["passed_criteria"], 31)
+        self.assertEqual(partial_fail["failed_criteria"], 1)
+
+        # 6. Missing criterion (31/32) or duplicate criterion MUST fail closed
+        with self.assertRaises(ValueError):
+            build_conformance_evidence_report(
+                real_records[:-1],
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision=head_sha,
+                platform=platform_label,
+                repo_root=ROOT,
                 require_complete_matrix=True,
             )
-        # Duplicate criterion_id MUST fail closed
         with self.assertRaises(ValueError):
             build_conformance_evidence_report(
-                records + [records[0]],
+                real_records + [real_records[0]],
                 generated_at="2026-12-24T12:00:00Z",
-                git_revision="01b4bdcab85211632f1caf380ac1ab405f8d2112",
+                git_revision=head_sha,
                 platform=platform_label,
+                repo_root=ROOT,
             )
 
 
@@ -763,6 +904,350 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                     dataset_source_dir=ds_dir,
                     reference_time=FIXED_NOW,
                 )
+
+    def test_s3_12_full_signed_authorization_path_after_subprocess_crash_recovery(self) -> None:
+        """S3-12 (P2): Subprocess verifies+reserves+starts a real Ed25519 grant, crashes, recovers to BURNED,
+        rejects replay of the crashed signed grant, and succeeds with a newly signed Ed25519 grant end-to-end."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ds_dir = _write_sample_dataset(tmp)
+
+            s1 = run_w5_s1_readonly_slice(
+                ResearchTaskRequest(
+                    question="Does full signed authorization succeed cleanly after subprocess crash recovery?",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                    domains=("technological",),
+                    out_of_scope=("production_writes",),
+                    constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                    success_criteria=(
+                        {"criterion_id": "SC-1", "metric": "holdout_f1", "threshold": 0.85, "direction": "gte"},
+                    ),
+                    budget={"max_wall_seconds": 30.0, "max_experiments": 2, "max_cost_usd": 0.0},
+                    created_by="W5-PLANNER-S3D-CRASH",
+                    seed=77,
+                    created_at=FIXED_TASK_TS,
+                )
+            )
+            task = s1.planned.task
+            hset = s1.hypotheses.hypothesis_set
+            target_hyp = hset["hypotheses"][0]["hypothesis_id"]
+
+            s2_store = EphemeralW5S2Store(tmp / "s2_crash_ephemeral.sqlite3")
+            bundle = EvidenceRouter(store=s2_store).route_evidence(
+                EvidenceRouteRequest(
+                    research_task=task,
+                    hypothesis_set=hset,
+                    target_hypothesis_id=target_hyp,
+                    sources=(
+                        SourceCandidate(
+                            source_id="SRC-S3D-CRASH-1",
+                            project_id="UNIVERSAL_AI_FACTORY",
+                            source_type="paper",
+                            canonical_uri="https://doi.org/10.1234/factory.2026.s3d.crash",
+                            observed_at=FIXED_OBS_TS,
+                            content_sha256=_sha(b"s3d crash recovery paper"),
+                            license_id="CC-BY-4.0",
+                            origin=OriginIdentity(kind="doi", identifier="10.1234/factory.2026.s3d.crash"),
+                        ),
+                    ),
+                    evidence_items=(
+                        EvidenceItemCandidate(
+                            evidence_id="EV-S3D-CRASH-1",
+                            source_id="SRC-S3D-CRASH-1",
+                            evidence_role="supports",
+                            excerpt="Signed crash recovery requires a newly signed grant.",
+                            locator="sec:2",
+                            artifact_sha256=_sha(b"s3d crash excerpt"),
+                            hypothesis_id=target_hyp,
+                        ),
+                    ),
+                    seed=77,
+                    assembled_at=FIXED_ASSEMBLED_TS,
+                )
+            ).bundle
+
+            tool_params = {"holdout_fraction": 0.25, "negative_control_mode": "shuffled_labels"}
+            spec = ExperimentScheduler(
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                store=s2_store,
+            ).schedule_experiment(
+                ExperimentScheduleRequest(
+                    research_task=task,
+                    hypothesis_set=hset,
+                    evidence_bundle=bundle,
+                    target_hypothesis_id=target_hyp,
+                    protocol_id="PROTO-S3D-SIGNED-CRASH",
+                    design_type="interventional",
+                    steps=("Run deterministic chronological holdout evaluation.",),
+                    controls=(
+                        {"control_id": "CTRL-NEG-1", "control_kind": "negative_control", "description": "Shuffled labels."},
+                    ),
+                    metrics=(
+                        {"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "primary": True},
+                    ),
+                    dataset_fingerprint=SAMPLE_DATASET_FP,
+                    budget={"max_wall_seconds": 15.0, "max_memory_mb": 256, "max_cost_usd": 0.0},
+                    stop_conditions=("Stop after 15 seconds.",),
+                    seed=2028,
+                    allowlisted_tool_id="scientific_center.chronological_holdout_eval",
+                    tool_parameters=tool_params,
+                )
+            ).spec
+
+            platform_policy = PlatformResourcePolicy(
+                max_wall_seconds=30.0,
+                max_memory_mb=512,
+                max_cost_usd=0.0,
+                max_cpu_seconds=15.0,
+            )
+            auth_priv, auth_pub = generate_ed25519_keypair()
+            att_priv, att_pub = generate_ed25519_keypair()
+            prov_priv, prov_pub = generate_ed25519_keypair()
+            tb = TrustBundle(
+                trust_bundle_version="tb-s3d-crash-v1",
+                issued_at=FIXED_BUNDLE_ISSUED,
+                expires_at=FIXED_BUNDLE_EXPIRES,
+                max_age_seconds=3600.0,
+                pinned_authorizer_pubkeys={"W5-AUTHORIZER-1": {"auth-k1": auth_pub}},
+                pinned_attestor_pubkeys={"W5-ATTESTOR-1": {"att-k1": att_pub}},
+                pinned_provenance_issuer_pubkeys={"W5-PROVENANCE-ISSUER-1": prov_pub},
+                revocation_snapshot_version="rev-s3d-crash-001",
+                revocation_snapshot_observed_at=FIXED_REV_OBS,
+            )
+            manifest = build_execution_binding_manifest(
+                research_task=task,
+                hypothesis_set=hset,
+                evidence_bundle=bundle,
+                experiment_spec=spec,
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                tool_parameters=tool_params,
+                dataset_manifest_digest=SAMPLE_DATASET_FP,
+                attestor_id="W5-ATTESTOR-1",
+                attestor_policy_digest=ATTESTOR_POL_SHA,
+                sandbox_mode="isolated_tempdir",
+                sandbox_policy_digest=SANDBOX_POL_SHA,
+                resource_policy_digest=platform_policy.digest(),
+            )
+
+            auth_crashed = sign_execution_authorization(
+                authorization_id="AUTH-S3D-SIGNED-CRASH-1",
+                nonce="a1b2c3d4e5f60718293a4b5c6d7e8f90",
+                issued_by="W5-AUTHORIZER-1",
+                issued_at=FIXED_AUTH_ISSUED,
+                expires_at=FIXED_AUTH_EXPIRES,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                manifest=manifest,
+                max_wall_seconds=15.0,
+                max_memory_mb=384,
+                max_cost_usd=0.0,
+                authorization_policy_digest=AUTH_POL_SHA,
+                key_id="auth-k1",
+                authorizer_private_key_seed_hex=auth_priv,
+            )
+
+            ledger_db = tmp / "signed_crash_ledger.sqlite3"
+            ExecutionLedgerStore(ledger_db)
+            payload_path = tmp / "signed_crash_payload.json"
+            payload_path.write_text(
+                json.dumps(
+                    {
+                        "auth": auth_crashed,
+                        "manifest": manifest,
+                        "spec": spec,
+                        "auth_pub": auth_pub,
+                        "att_pub": att_pub,
+                        "prov_pub": prov_pub,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ready_file = tmp / "signed_crash.ready"
+            crash_worker = tmp / "signed_crash_supervisor.py"
+            crash_worker.write_text(
+                "import json, os, sys, time\n"
+                "from pathlib import Path\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                f"sys.path.insert(0, {str(TOOLS_DIR)!r})\n"
+                "from scientific_center import (\n"
+                "    DEFAULT_TOOL_ALLOWLIST_REGISTRY, ExecutionLedgerStore,\n"
+                "    PlatformResourcePolicy, TrustBundle, verify_execution_authorization,\n"
+                ")\n"
+                "db_path, payload_file, ready_path = sys.argv[1:4]\n"
+                "d = json.loads(Path(payload_file).read_text(encoding='utf-8'))\n"
+                "pol = PlatformResourcePolicy(max_wall_seconds=30.0, max_memory_mb=512, max_cost_usd=0.0, max_cpu_seconds=15.0)\n"
+                "tb = TrustBundle(\n"
+                "    trust_bundle_version='tb-s3d-crash-v1',\n"
+                f"    issued_at={FIXED_BUNDLE_ISSUED!r}, expires_at={FIXED_BUNDLE_EXPIRES!r},\n"
+                "    max_age_seconds=3600.0,\n"
+                "    pinned_authorizer_pubkeys={'W5-AUTHORIZER-1': {'auth-k1': d['auth_pub']}},\n"
+                "    pinned_attestor_pubkeys={'W5-ATTESTOR-1': {'att-k1': d['att_pub']}},\n"
+                "    pinned_provenance_issuer_pubkeys={'W5-PROVENANCE-ISSUER-1': d['prov_pub']},\n"
+                f"    revocation_snapshot_version='rev-s3d-crash-001', revocation_snapshot_observed_at={FIXED_REV_OBS!r},\n"
+                ")\n"
+                "va = verify_execution_authorization(\n"
+                "    authorization=d['auth'], manifest=d['manifest'], experiment_spec=d['spec'],\n"
+                "    tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY, trust_bundle=tb, platform_policy=pol,\n"
+                "    expected_audience='factory.w5.sandbox.ci', expected_executor_id='W5-EXECUTOR-1',\n"
+                f"    expected_attestor_id='W5-ATTESTOR-1', reference_time={FIXED_NOW!r},\n"
+                "    expected_dataset_manifest_digest=d['manifest']['dataset_manifest_digest'],\n"
+                f"    expected_sandbox_policy_digest={SANDBOX_POL_SHA!r},\n"
+                "    expected_resource_policy_digest=pol.digest(),\n"
+                f"    expected_attestor_policy_digest={ATTESTOR_POL_SHA!r},\n"
+                f"    expected_authorization_policy_digest={AUTH_POL_SHA!r},\n"
+                ")\n"
+                "store = ExecutionLedgerStore(db_path)\n"
+                "store.reserve_authorization_and_lock(\n"
+                "    verified_auth=va, experiment_id=va.experiment_id, project_id=va.project_id,\n"
+                "    execution_id='EXEC-SIGNED-CRASH-1', owner_pid=os.getpid(), owner_token='tok-signed-crash-1',\n"
+                f"    reserved_at={FIXED_NOW!r},\n"
+                ")\n"
+                "store.transition_grant_state(\n"
+                "    authorization_id=va.authorization_id, new_state='STARTED',\n"
+                "    owner_token='tok-signed-crash-1', updated_at='2026-12-24T10:25:05Z',\n"
+                ")\n"
+                "Path(ready_path).write_text(str(os.getpid()), encoding='utf-8')\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+
+            proc = subprocess.Popen(
+                [sys.executable, str(crash_worker), str(ledger_db), str(payload_path), str(ready_file)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 20.0
+                while not ready_file.exists():
+                    if proc.poll() is not None:
+                        _, err = proc.communicate(timeout=5)
+                        self.fail(f"signed crash worker exited prematurely: {err}")
+                    self.assertLess(time.monotonic(), deadline, "signed crash worker timed out acquiring lock")
+                    time.sleep(0.02)
+                proc.kill()
+                proc.wait(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=10)
+
+            # Restarted Supervisor recovers stale STARTED signed grant -> BURNED & lock released
+            ledger = ExecutionLedgerStore(ledger_db)
+            rec_report = recover_stale_executions(ledger, recovered_at="2026-12-24T10:26:00Z")
+            self.assertEqual(rec_report.burned_authorization_ids, ("AUTH-S3D-SIGNED-CRASH-1",))
+            self.assertEqual(rec_report.released_experiment_ids, (spec["experiment_id"],))
+            self.assertEqual(ledger.get_grant_state("AUTH-S3D-SIGNED-CRASH-1"), "BURNED")
+            self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
+
+            supervisor = ControlledSandboxSupervisor(
+                ledger=ledger,
+                trust_bundle=tb,
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                platform_policy=platform_policy,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                attestor_id="W5-ATTESTOR-1",
+                attestor_key_id="att-k1",
+                attestor_private_key_seed_hex=att_priv,
+                provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
+                provenance_issuer_private_key_seed_hex=prov_priv,
+            )
+
+            # Replaying the crashed signed authorization MUST fail closed through full Supervisor path!
+            with self.assertRaises(PermissionError):
+                supervisor.execute_authorized_experiment(
+                    execution_id="EXEC-SIGNED-CRASH-REPLAY",
+                    authorization=auth_crashed,
+                    manifest=manifest,
+                    experiment_spec=spec,
+                    dataset_source_dir=ds_dir,
+                    reference_time=FIXED_NOW,
+                    expected_sandbox_policy_digest=SANDBOX_POL_SHA,
+                    expected_attestor_policy_digest=ATTESTOR_POL_SHA,
+                    expected_authorization_policy_digest=AUTH_POL_SHA,
+                )
+
+            # Newly signed Ed25519 grant succeeds through FULL verification + real OS sandbox + Receipt DAG!
+            auth_fresh = sign_execution_authorization(
+                authorization_id="AUTH-S3D-SIGNED-FRESH-2",
+                nonce="f0e1d2c3b4a5968778695a4b3c2d1e0f",
+                issued_by="W5-AUTHORIZER-1",
+                issued_at=FIXED_AUTH_ISSUED,
+                expires_at=FIXED_AUTH_EXPIRES,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                manifest=manifest,
+                max_wall_seconds=15.0,
+                max_memory_mb=384,
+                max_cost_usd=0.0,
+                authorization_policy_digest=AUTH_POL_SHA,
+                key_id="auth-k1",
+                authorizer_private_key_seed_hex=auth_priv,
+            )
+            res = supervisor.execute_authorized_experiment(
+                execution_id="EXEC-SIGNED-FRESH-2",
+                authorization=auth_fresh,
+                manifest=manifest,
+                experiment_spec=spec,
+                dataset_source_dir=ds_dir,
+                reference_time=FIXED_NOW,
+                expected_sandbox_policy_digest=SANDBOX_POL_SHA,
+                expected_attestor_policy_digest=ATTESTOR_POL_SHA,
+                expected_authorization_policy_digest=AUTH_POL_SHA,
+            )
+            self.assertEqual(res.termination_reason, "COMPLETED", res.sandbox_result.stderr)
+            self.assertEqual(res.exit_status, 0)
+            self.assertTrue(res.execution_succeeded)
+            self.assertEqual(res.final_grant_state, "CONSUMED")
+            self.assertFalse(res.state_committed)
+            self.assertTrue(res.verified_dag.execution_succeeded)
+            self.assertEqual(ledger.get_grant_state("AUTH-S3D-SIGNED-FRESH-2"), "CONSUMED")
+            self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
+
+    def test_s3_01_to_s3_32_live_conformance_evidence_matrix_execution(self) -> None:
+        """P1-2: Live execution of all 32 mapped S3-01..S3-32 tests with real AST/SHA-256 verification & actual HEAD SHA."""
+        expected_head = resolve_git_head_sha(ROOT)
+        report = execute_conformance_evidence_matrix(
+            repo_root=ROOT,
+            generated_at="2026-12-24T12:30:00Z",
+        )
+        self.assertEqual(report["git_revision"], expected_head)
+        self.assertEqual(report["total_criteria"], 32)
+        self.assertEqual(report["passed_criteria"], 32, [r for r in report["records"] if not r["passed"]])
+        self.assertEqual(report["failed_criteria"], 0)
+        self.assertTrue(report["evidence_verified"])
+        self.assertTrue(report["all_passed"])
+        self.assertFalse(report["external_anti_rollback"])
+        self.assertEqual(len(report["report_digest"]), 64)
+
+        seen_ids = set()
+        for rec in report["records"]:
+            seen_ids.add(rec["criterion_id"])
+            self.assertTrue(rec["passed"], rec)
+            self.assertTrue(
+                rec["observed_outcome"].startswith("PASS (ran=1, failures=0, errors=0, skipped=0,"),
+                rec,
+            )
+            verified_sha = verify_evidence_artifact(
+                rec["evidence_artifact"],
+                repo_root=ROOT,
+                expected_sha256=rec["evidence_sha256"],
+            )
+            self.assertEqual(verified_sha, rec["evidence_sha256"])
+        self.assertEqual(seen_ids, {f"S3-{i:02d}" for i in range(1, 33)})
+
+        # Rebuilding with reversed records must produce the exact same JCS report_digest
+        rebuilt_objs = [ConformanceEvidenceRecord(**r) for r in reversed(report["records"])]
+        report_rev = build_conformance_evidence_report(
+            rebuilt_objs,
+            generated_at="2026-12-24T12:30:00Z",
+            git_revision=expected_head,
+            platform=report["platform"],
+            repo_root=ROOT,
+        )
+        self.assertEqual(report["report_digest"], report_rev["report_digest"])
 
 
 def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:

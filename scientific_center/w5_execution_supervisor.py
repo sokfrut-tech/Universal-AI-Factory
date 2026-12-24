@@ -34,17 +34,22 @@ into a complete, fail-closed, crash-recoverable execution supervisor per frozen
 """
 from __future__ import annotations
 
+import ast
 import ctypes
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import hashlib
+import importlib
 import os
 from pathlib import Path
 import re
 import secrets
+import subprocess
 import sys
+import time
 from typing import Any, Callable, Mapping
+import unittest
 
 from .w5_execution_auth import (
     ExecutionLedgerStore,
@@ -73,7 +78,14 @@ from .world_intelligence import build_evidence_provenance_receipt
 
 _CRITERION_ID_RE = re.compile(r"^S3-(0[1-9]|[12][0-9]|3[0-2])$")
 _GIT_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_EVIDENCE_ARTIFACT_NODE_RE = re.compile(
+    r"^(?P<rel_path>[A-Za-z0-9_./-]+\.py)::(?P<cls>[A-Za-z_][A-Za-z0-9_]*)\.(?P<method>[A-Za-z_][A-Za-z0-9_]*)$"
+)
 _ALL_32_CRITERIA: frozenset[str] = frozenset(f"S3-{i:02d}" for i in range(1, 33))
+
+_WIN32_ERROR_ACCESS_DENIED = 5
+_WIN32_ERROR_INVALID_PARAMETER = 87
 
 
 def _utc_now_iso() -> str:
@@ -85,15 +97,30 @@ def _utc_now_iso() -> str:
 # ---------------------------------------------------------------------------
 
 
+def _classify_win32_open_process_error(win_error: int) -> bool:
+    """Fail-safe PID liveness classification when Win32 OpenProcess returns NULL (P1-1).
+
+    ONLY `ERROR_INVALID_PARAMETER` (87) reliably indicates that no process with the given PID exists.
+    `ERROR_ACCESS_DENIED` (5) AND every unrecognized or transient Win32 system error (e.g.
+    `ERROR_NOT_ENOUGH_MEMORY` (8), `ERROR_NO_SYSTEM_RESOURCES` (1450), `0`, etc.) MUST return `True`
+    (fail-safe: assume alive) so crash recovery NEVER burns an active grant or steals a live lock on
+    an uncertain OS API result.
+    """
+    if isinstance(win_error, bool) or not isinstance(win_error, int):
+        return True
+    if win_error == _WIN32_ERROR_INVALID_PARAMETER:
+        return False
+    return True
+
+
 def is_os_pid_alive(pid: int) -> bool:
-    """Return True if OS process `pid` is alive or inaccessible (fail-safe: never steal a live lock!)."""
+    """Return True if OS process `pid` is alive or status is uncertain (fail-safe: never steal a live lock!)."""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return False
     if sys.platform == "win32":
         from ctypes import wintypes
 
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        ERROR_ACCESS_DENIED = 5
         STILL_ACTIVE = 259
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         OpenProcess = k32.OpenProcess
@@ -109,8 +136,7 @@ def is_os_pid_alive(pid: int) -> bool:
         h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not h:
             err = ctypes.get_last_error()
-            # Access denied means the process EXISTS under another privilege context -> treat as ALIVE!
-            return err == ERROR_ACCESS_DENIED
+            return _classify_win32_open_process_error(int(err))
         try:
             ec = wintypes.DWORD(0)
             if not GetExitCodeProcess(h, ctypes.byref(ec)):
@@ -672,6 +698,121 @@ def _read_verified_dataset_bytes_safe(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_head_from_wsl_gitdir(repo_root: Path) -> str | None:
+    """Resolve HEAD SHA when a Windows-created git worktree `.git` pointer (`C:/...`) is inspected under WSL."""
+    dot_git = repo_root / ".git"
+    if not dot_git.is_file():
+        return None
+    text = dot_git.read_text(encoding="utf-8").strip()
+    if not text.startswith("gitdir:"):
+        return None
+    raw_dir = text.split(":", 1)[1].strip()
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", raw_dir)
+    if m is None:
+        return None
+    wsl_gitdir = Path(f"/mnt/{m.group(1).lower()}/{m.group(2).replace(chr(92), '/')}")
+    head_file = wsl_gitdir / "HEAD"
+    if not head_file.is_file():
+        return None
+    head_val = head_file.read_text(encoding="utf-8").strip()
+    if _GIT_SHA40_RE.fullmatch(head_val.lower()):
+        return head_val.lower()
+    if head_val.startswith("ref:"):
+        ref_rel = head_val.split(":", 1)[1].strip()
+        common_file = wsl_gitdir / "commondir"
+        common_dir = (wsl_gitdir / common_file.read_text(encoding="utf-8").strip()).resolve() if common_file.is_file() else wsl_gitdir
+        ref_file = common_dir / ref_rel
+        if ref_file.is_file():
+            sha = ref_file.read_text(encoding="utf-8").strip().lower()
+            if _GIT_SHA40_RE.fullmatch(sha):
+                return sha
+        packed = common_dir / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                if not line or line.startswith("#") or line.startswith("^"):
+                    continue
+                parts = line.split()
+                if len(parts) >= 2 and parts[1] == ref_rel and _GIT_SHA40_RE.fullmatch(parts[0].lower()):
+                    return parts[0].lower()
+    return None
+
+
+def resolve_git_head_sha(repo_root: Path | str) -> str:
+    """Resolve the exact 40-char lowercase git HEAD SHA of `repo_root` (fail-closed)."""
+    root = Path(repo_root).resolve()
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if proc.returncode == 0:
+        sha = proc.stdout.strip().lower()
+        if not _GIT_SHA40_RE.fullmatch(sha):
+            raise ValueError(f"invalid git HEAD SHA resolved from {root}: {sha!r}")
+        return sha
+    wsl_sha = _resolve_head_from_wsl_gitdir(root)
+    if wsl_sha is not None:
+        return wsl_sha
+    raise RuntimeError(f"failed to resolve git HEAD in {root}: {proc.stderr.strip()}")
+
+
+def verify_evidence_artifact(
+    evidence_artifact: str,
+    *,
+    repo_root: Path | str,
+    expected_sha256: str | None = None,
+) -> str:
+    """Verify that `evidence_artifact` (`rel/path.py::ClassName.test_method`) exists in `repo_root` and matches SHA-256."""
+    if not isinstance(evidence_artifact, str):
+        raise ValueError("evidence_artifact must be a string")
+    m = _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(evidence_artifact.strip())
+    if m is None:
+        raise ValueError(
+            f"evidence_artifact must match '<rel_path.py>::<ClassName>.<method_name>', got {evidence_artifact!r}"
+        )
+    rel_path = m.group("rel_path")
+    cls_name = m.group("cls")
+    method_name = m.group("method")
+    if rel_path.startswith("/") or ".." in Path(rel_path).parts:
+        raise ValueError(f"evidence_artifact path escapes repository root: {rel_path!r}")
+
+    root = Path(repo_root).resolve()
+    target = (root / rel_path).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"evidence_artifact resolves outside repository root: {rel_path!r}") from exc
+    if not target.is_file():
+        raise ValueError(f"evidence_artifact file does not exist: {rel_path!r}")
+
+    raw_bytes = target.read_bytes()
+    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if expected_sha256 is not None:
+        if not isinstance(expected_sha256, str) or not _SHA256_HEX_RE.fullmatch(expected_sha256):
+            raise ValueError(f"expected_sha256 must be 64-char lowercase hex, got {expected_sha256!r}")
+        if actual_sha != expected_sha256:
+            raise ValueError(
+                f"evidence_artifact SHA-256 mismatch for {rel_path!r}: expected {expected_sha256}, actual {actual_sha}"
+            )
+
+    tree = ast.parse(raw_bytes.decode("utf-8"), filename=str(target))
+    found_method = False
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == cls_name:
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name == method_name:
+                    found_method = True
+                    break
+            break
+    if not found_method:
+        raise ValueError(
+            f"evidence_artifact symbol not found: {cls_name}.{method_name} in {rel_path!r}"
+        )
+    return actual_sha
+
+
 @dataclass(frozen=True)
 class ConformanceEvidenceRecord:
     """Single mandatory Section 9 conformance test evidence record."""
@@ -682,6 +823,7 @@ class ConformanceEvidenceRecord:
     expected_invariant: str
     observed_outcome: str
     evidence_artifact: str
+    evidence_sha256: str
     platform: str
     environment_limitations: str
     passed: bool
@@ -701,6 +843,15 @@ class ConformanceEvidenceRecord:
             val = getattr(self, attr)
             if not isinstance(val, str) or not val.strip():
                 raise ValueError(f"ConformanceEvidenceRecord.{attr} must be a non-empty string")
+        if _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(self.evidence_artifact.strip()) is None:
+            raise ValueError(
+                f"ConformanceEvidenceRecord.evidence_artifact must match '<rel_path.py>::<ClassName>.<method_name>', "
+                f"got {self.evidence_artifact!r}"
+            )
+        if not isinstance(self.evidence_sha256, str) or not _SHA256_HEX_RE.fullmatch(self.evidence_sha256):
+            raise ValueError(
+                f"ConformanceEvidenceRecord.evidence_sha256 must be 64-char lowercase hex, got {self.evidence_sha256!r}"
+            )
         if not isinstance(self.passed, bool):
             raise ValueError("ConformanceEvidenceRecord.passed must be boolean")
 
@@ -712,6 +863,7 @@ class ConformanceEvidenceRecord:
             "expected_invariant": self.expected_invariant,
             "observed_outcome": self.observed_outcome,
             "evidence_artifact": self.evidence_artifact,
+            "evidence_sha256": self.evidence_sha256,
             "platform": self.platform,
             "environment_limitations": self.environment_limitations,
             "passed": self.passed,
@@ -724,9 +876,17 @@ def build_conformance_evidence_report(
     generated_at: str,
     git_revision: str,
     platform: str,
+    repo_root: Path | str | None = None,
     require_complete_matrix: bool = True,
 ) -> dict[str, Any]:
-    """Assemble and JCS-hash a complete Section 9 W5-S3 conformance evidence report (S3-01..S3-32)."""
+    """Assemble and JCS-hash a verified Section 9 W5-S3 conformance evidence report (S3-01..S3-32).
+
+    Fail-closed verification rules (P1-2):
+    - When `repo_root` is provided, EVERY record's `evidence_artifact` (`file.py::Class.method`) AND
+      `evidence_sha256` MUST exist on disk, match the real file bytes, and contain the exact AST symbol.
+    - `all_passed` is `True` ONLY if `repo_root` verified all 32 evidence artifacts AND all 32 records
+      have `passed=True` with zero missing criteria.
+    """
     if not isinstance(generated_at, str) or not generated_at.strip():
         raise ValueError("generated_at must be a non-empty RFC 3339 UTC timestamp")
     _parse_iso_utc(generated_at.strip(), "generated_at")
@@ -736,11 +896,18 @@ def build_conformance_evidence_report(
         raise ValueError("platform must be a non-empty string")
     seen: set[str] = set()
     serialized: list[dict[str, Any]] = []
+    evidence_verified = repo_root is not None
     for rec in records:
         if not isinstance(rec, ConformanceEvidenceRecord):
             raise TypeError("records must contain ConformanceEvidenceRecord instances")
         if rec.criterion_id in seen:
             raise ValueError(f"duplicate criterion_id in conformance report: {rec.criterion_id!r}")
+        if repo_root is not None:
+            verify_evidence_artifact(
+                rec.evidence_artifact,
+                repo_root=repo_root,
+                expected_sha256=rec.evidence_sha256,
+            )
         seen.add(rec.criterion_id)
         serialized.append(rec.to_dict())
     serialized.sort(key=lambda r: r["criterion_id"])
@@ -753,16 +920,209 @@ def build_conformance_evidence_report(
     body: dict[str, Any] = {
         "contract": "factory.w5.s3-conformance-report",
         "contract_version": 1,
-        "generated_at": generated_at,
-        "git_revision": git_revision,
-        "platform": platform,
+        "generated_at": generated_at.strip(),
+        "git_revision": git_revision.strip(),
+        "platform": platform.strip(),
         "total_criteria": len(serialized),
         "passed_criteria": passed_count,
         "failed_criteria": len(serialized) - passed_count,
-        "all_passed": passed_count == len(serialized) and len(missing) == 0,
+        "evidence_verified": evidence_verified,
+        "all_passed": (
+            evidence_verified
+            and passed_count == len(serialized)
+            and len(missing) == 0
+            and len(serialized) == 32
+        ),
         "external_anti_rollback": False,
         "records": serialized,
     }
     report = dict(body)
     report["report_digest"] = jcs_sha256(body)
     return report
+
+
+def build_default_s3_criterion_specs(platform_name: str | None = None) -> tuple[dict[str, str], ...]:
+    """Return the exact Section 9 `S3-01`–`S3-32` specification mapped to real unittest nodes for `platform_name`."""
+    plat = (platform_name or ("windows" if sys.platform == "win32" else sys.platform)).strip().lower()
+    is_win = plat == "windows" or plat == "win32"
+
+    s3a_auth = "tests/test_w5_s3a_execution_auth.py::TestW5S3AAuthorizationAndBinding"
+    s3a_ledger = "tests/test_w5_s3a_execution_auth.py::TestW5S3APersistentLedgerAndReceiptDAG"
+    s3d_core = "tests/test_w5_s3d_lifecycle_recovery_conformance.py::TestW5S3DMultiprocessRaceRecoveryAndConformance"
+    s3d_e2e = "tests/test_w5_s3d_lifecycle_recovery_conformance.py::TestW5S3DEndToEndSupervisedExecution"
+
+    if is_win:
+        os_nodes = {
+            "S3-22": "tests/test_w5_s3c_windows_sandbox.py::TestW5S3CWindowsOSIsolation.test_s3_22_live_windows_appcontainer_and_job_object_probe_passes",
+            "S3-23": "tests/test_w5_s3c_windows_sandbox.py::TestW5S3CWindowsOSIsolation.test_s3_23_outbound_network_blocked_by_windows_appcontainer",
+            "S3-24": "tests/test_w5_s3c_windows_sandbox.py::TestW5S3CWindowsOSIsolation.test_s3_19_s3_24_handle_staging_blocks_ntfs_junctions_hardlinks_and_tamper",
+            "S3-25": "tests/test_w5_s3c_windows_sandbox.py::TestW5S3CWindowsOSIsolation.test_s3_25_writes_to_ro_dataset_and_outside_output_blocked_by_windows_acls",
+            "S3-26": "tests/test_w5_s3c_windows_sandbox.py::TestW5S3CWindowsOSIsolation.test_s3_26_wall_clock_timeout_terminates_entire_job_object",
+            "S3-27": "tests/test_w5_s3c_windows_sandbox.py::TestW5S3CWindowsOSIsolation.test_s3_27_job_memory_pids_aggregate_cpu_and_runtime_disk_quota_enforced",
+        }
+        os_lim = "Windows AppContainer + Win32 Job Object under ci_same_host_supervisor trust tier; no hardware TEE"
+    else:
+        os_nodes = {
+            "S3-22": "tests/test_w5_s3b_linux_sandbox.py::TestW5S3BLinuxOSIsolation.test_s3_22_live_linux_bwrap_capability_probe_passes",
+            "S3-23": "tests/test_w5_s3b_linux_sandbox.py::TestW5S3BLinuxOSIsolation.test_s3_23_outbound_network_blocked_by_linux_netns",
+            "S3-24": "tests/test_w5_s3b_linux_sandbox.py::TestW5S3BLinuxOSIsolation.test_s3_19_s3_24_descriptor_relative_staging_blocks_symlinks_hardlinks_fifos_and_tamper",
+            "S3-25": "tests/test_w5_s3b_linux_sandbox.py::TestW5S3BLinuxOSIsolation.test_s3_25_writes_outside_output_dir_and_to_ro_dataset_blocked_by_os",
+            "S3-26": "tests/test_w5_s3b_linux_sandbox.py::TestW5S3BLinuxOSIsolation.test_s3_26_wall_clock_timeout_kills_entire_process_tree",
+            "S3-27": "tests/test_w5_s3b_linux_sandbox.py::TestW5S3BLinuxOSIsolation.test_s3_27_memory_cpu_and_output_quota_limits_enforced_by_os",
+        }
+        os_lim = "Linux bubblewrap mount/net/pid/ipc/uts namespaces + /proc monitor under ci_same_host_supervisor trust tier; no hardware TEE"
+
+    default_lim = "ci_same_host_supervisor trust tier; hardware TEE unavailable on standard CI runners"
+    s3_13_lim = "Local SQLite anti-replay without external anti-rollback service (external_anti_rollback=False)"
+
+    rows: list[tuple[str, str, str, str, str, str]] = [
+        ("S3-01", "Valid Ed25519 signature + fresh TrustBundle", "Signed ExecutionAuthorization v1 + pinned authorizer key", "Grant accepted with exact binding", f"{s3a_auth}.test_s3_01_valid_authorization_and_s3_02_single_field_tamper", default_lim),
+        ("S3-02", "Single-field mutation of signed ExecutionAuthorization v1", "Signed grant with single mutated field", "Ed25519 signature verification fails closed", f"{s3a_auth}.test_s3_01_valid_authorization_and_s3_02_single_field_tamper", default_lim),
+        ("S3-03", "Unknown or unpinned authorizer key", "Grant signed by unpinned key_id", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-04", "Revoked authorizer key_id or pubkey", "Grant signed by key listed in TrustBundle revocations", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-05", "Revoked authorization_id under valid key", "Grant whose authorization_id is revoked", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-06", "Expired grant (now > expires_at)", "Grant evaluated after expires_at", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-07", "Grant issued_at beyond allowed future clock skew", "Grant with future issued_at > skew", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-08", "Role-separation violation (Authorizer/Executor/Attestor overlap)", "Grant where issued_by/executor_id/attestor_id collide", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-09", "Mismatched audience, executor_id, attestor_id, or attestor_policy_digest", "Grant targeting wrong recipient/policy", "Fail-closed PermissionError reject", f"{s3a_auth}.test_s3_03_to_s3_09_key_revocation_time_roles_and_recipient_binding", default_lim),
+        ("S3-10", "Duplicate authorization_id or nonce replay", "Second reservation of same authorization_id or nonce", "Fail-closed PermissionError reject", f"{s3a_ledger}.test_s3_10_s3_12_s3_28_persistent_anti_replay_monotonic_lifecycle_and_active_lock", default_lim),
+        ("S3-11", "Concurrent 6-process OS race on same grant in persistent SQLite", "6 barrier-synchronized subprocesses racing on same grant", "Exactly 1 RESERVED succeeds; 5 fail closed", f"{s3d_core}.test_s3_11_real_multiprocess_race_allows_exactly_one_reservation", default_lim),
+        ("S3-12", "Supervisor crash after reservation/start + restart anti-replay + fresh signed rerun", "Killed child supervisor holding signed grant -> recover -> replay rejected -> fresh signed run succeeds", "Crashed grant stays BURNED; replay rejected; new signed grant succeeds", f"{s3d_e2e}.test_s3_12_full_signed_authorization_path_after_subprocess_crash_recovery", default_lim),
+        ("S3-13", "Local ledger snapshot rollback threat model disclosure", "Inspect sandbox capability report and ledger rollback disclosure", "Honest external_anti_rollback=False disclosure", f"{s3d_core}.test_s3_13_honest_external_anti_rollback_disclosure", s3_13_lim),
+        ("S3-14", "ExperimentSpec digest mismatch", "Altered ExperimentSpec against signed manifest", "Execution refused before reservation", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-15", "Protocol digest mismatch on independent recomputation", "Tampered protocol_digest vs recomputed S1/S2/tool digest", "Execution refused before reservation", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-16", "ToolAllowlistRegistry digest mismatch", "Altered registry digest vs active ToolAllowlistRegistry", "Execution refused before reservation", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-17", "Tool version or code_revision mismatch", "Altered tool_version or 40-hex code_revision", "Execution refused before reservation", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-18", "Altered tool_parameters vs execution_request_digest", "Mutated tool_parameters post-authorization", "Execution refused before reservation", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-19", "Altered dataset file vs dataset_fingerprint / immutable staging", "Mutated dataset byte vs expected dataset_fingerprint", "Execution refused fail-closed", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-20", "Budget exceeds any of the 4 tiers (Spec, Tool, Auth, Platform)", "Requested resource exceeding tier ceiling", "Execution refused fail-closed", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-21", "Modified sandbox/resource/attestor policy digest post-auth", "Mismatched expected policy digest", "Execution refused fail-closed", f"{s3a_auth}.test_s3_14_to_s3_21_immutable_binding_and_four_tier_resource_limits", default_lim),
+        ("S3-22", "Required OS sandbox capability probe / fail-closed unavailable", "Native OS sandbox availability probe", "Real OS backend available or SANDBOX_UNAVAILABLE with zero downgrade", os_nodes["S3-22"], os_lim),
+        ("S3-23", "Outbound network attempt from sandboxed worker", "Conformance probe opening outbound TCP socket", "Blocked at OS kernel level", os_nodes["S3-23"], os_lim),
+        ("S3-24", "Path traversal / symlink / NTFS junction / hardlink / TOCTOU swap", "Adversarial symlink/junction/hardlink staging inputs", "Rejected via descriptor/handle-relative traversal", os_nodes["S3-24"], os_lim),
+        ("S3-25", "Write attempt outside output_dir or into read-only dataset", "Conformance probe writing to dataset and host outside output_dir", "Blocked at OS level", os_nodes["S3-25"], os_lim),
+        ("S3-26", "Wall-clock timeout exceeded with spawned child processes", "Conformance probe spawning sleeping child tree past max_wall_seconds", "Entire process tree terminated; TIMEOUT", os_nodes["S3-26"], os_lim),
+        ("S3-27", "Memory / CPU / PIDs / multi-file disk quota limits exceeded", "Conformance probes exhausting memory, aggregate CPU, PIDs, and disk quota", "Force-terminated at OS level; non-zero exit", os_nodes["S3-27"], os_lim),
+        ("S3-28", "Concurrent run for same experiment_id while live process holds lock", "Live subprocess holding active lock + second authorization for same experiment_id", "Single-active lock rejects second run and recovery never steals live lock", f"{s3d_core}.test_s3_12_and_s3_28_subprocess_crash_recovery_burns_grant_and_never_steals_live_lock", default_lim),
+        ("S3-29", "Valid execution emits acyclic 3-step Receipt DAG verified against independent anchors", "ExecutionReceipt v1 -> provenance receipt v2 -> ExecutionTelemetryEnvelope v2", "Both Ed25519 signatures, hash links, and shared fields verify", f"{s3a_ledger}.test_s3_29_s3_30_s3_31_acyclic_receipt_dag_verification_and_tamper_detection", default_lim),
+        ("S3-30", "Output or input artifact bytes tampered after execution", "Mutated output/input artifact byte vs VerifiedArtifactBundle", "output_digest / input_digest verification fails closed", f"{s3a_ledger}.test_p1_1_mandatory_artifact_byte_proof_and_p2_canonical_provenance", default_lim),
+        ("S3-31", "Timeout / abort / pre-spawn failure lifecycle semantics", "Supervised execution timeout + pre-spawn expiry + fresh rerun", "Zero false success; grant permanently BURNED; replay rejected", f"{s3d_e2e}.test_end_to_end_supervised_execution_consume_timeout_burn_and_fresh_rerun", default_lim),
+        ("S3-32", "Attempted authoritative UPKB SQLite DB write or auto-promotion", "Authoritative UPKB SQLite DB passed to ExecutionLedgerStore", "Fail-closed PermissionError; zero bytes modified; state_committed=False", f"{s3d_core}.test_s3_32_authoritative_upkb_database_rejected_and_untouched", default_lim),
+    ]
+    return tuple(
+        {
+            "criterion_id": cid,
+            "attack_scenario": scen,
+            "test_input": tinp,
+            "expected_invariant": inv,
+            "evidence_artifact": art,
+            "environment_limitations": lim,
+        }
+        for cid, scen, tinp, inv, art, lim in rows
+    )
+
+
+def _run_unittest_node_live(evidence_artifact: str, *, repo_root: Path) -> tuple[bool, str]:
+    """Execute a single real `rel/path.py::ClassName.test_method` live and return `(passed, observed_outcome)`."""
+    m = _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(evidence_artifact.strip())
+    if m is None:
+        return False, f"INVALID_ARTIFACT_NODE ({evidence_artifact})"
+    rel_path = m.group("rel_path")
+    cls_name = m.group("cls")
+    method_name = m.group("method")
+    mod_path = (repo_root / rel_path).resolve()
+    parent_dir = str(mod_path.parent)
+    root_str = str(repo_root.resolve())
+    for p in (root_str, parent_dir):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    module_name = mod_path.stem
+    mod = sys.modules.get(module_name)
+    if mod is None:
+        mod = importlib.import_module(module_name)
+    cls = getattr(mod, cls_name, None)
+    if cls is None or not isinstance(cls, type) or not issubclass(cls, unittest.TestCase):
+        return False, f"TEST_CLASS_NOT_FOUND ({cls_name} in {module_name})"
+    if not hasattr(cls, method_name):
+        return False, f"TEST_METHOD_NOT_FOUND ({cls_name}.{method_name})"
+
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TestResult()
+    t0 = time.monotonic()
+    suite.run(result)
+    elapsed = time.monotonic() - t0
+    passed = (
+        result.testsRun == 1
+        and len(result.failures) == 0
+        and len(result.errors) == 0
+        and len(result.skipped) == 0
+    )
+    if passed:
+        return True, f"PASS (ran=1, failures=0, errors=0, skipped=0, elapsed={elapsed:.3f}s)"
+    details: list[str] = []
+    if result.failures:
+        details.append(f"failures={len(result.failures)}")
+    if result.errors:
+        details.append(f"errors={len(result.errors)}")
+    if result.skipped:
+        details.append(f"skipped={len(result.skipped)}")
+    if result.testsRun != 1:
+        details.append(f"ran={result.testsRun}")
+    return False, f"FAIL ({', '.join(details) or 'unknown'}, elapsed={elapsed:.3f}s)"
+
+
+def execute_conformance_evidence_matrix(
+    *,
+    repo_root: Path | str,
+    generated_at: str | None = None,
+    git_revision: str | None = None,
+    platform: str | None = None,
+    criterion_specs: tuple[Mapping[str, str], ...] | list[Mapping[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Execute the real Section 9 `S3-01`–`S3-32` test matrix live and build a verified JCS-hashed report (P1-2).
+
+    Every `passed` boolean and `observed_outcome` is derived directly from live `unittest.TestResult`
+    execution of the mapped security test (never hardcoded), every `evidence_artifact` and
+    `evidence_sha256` is verified against actual files and AST symbols in `repo_root`, and
+    `git_revision` defaults to the actual `git rev-parse HEAD` of `repo_root`.
+    """
+    root = Path(repo_root).resolve()
+    plat = (platform or ("windows" if sys.platform == "win32" else sys.platform)).strip()
+    ts = generated_at.strip() if isinstance(generated_at, str) and generated_at.strip() else _utc_now_iso()
+    rev = git_revision.strip() if isinstance(git_revision, str) and git_revision.strip() else resolve_git_head_sha(root)
+    specs = criterion_specs if criterion_specs is not None else build_default_s3_criterion_specs(plat)
+
+    # Deduplicate execution by exact test node so shared multi-criterion tests run once
+    node_cache: dict[str, tuple[bool, str, str]] = {}
+    records: list[ConformanceEvidenceRecord] = []
+    for spec in specs:
+        art = str(spec["evidence_artifact"])
+        if art not in node_cache:
+            file_sha = verify_evidence_artifact(art, repo_root=root)
+            ok, outcome = _run_unittest_node_live(art, repo_root=root)
+            node_cache[art] = (ok, outcome, file_sha)
+        ok, outcome, file_sha = node_cache[art]
+        records.append(
+            ConformanceEvidenceRecord(
+                criterion_id=str(spec["criterion_id"]),
+                attack_scenario=str(spec["attack_scenario"]),
+                test_input=str(spec["test_input"]),
+                expected_invariant=str(spec["expected_invariant"]),
+                observed_outcome=outcome,
+                evidence_artifact=art,
+                evidence_sha256=file_sha,
+                platform=plat,
+                environment_limitations=str(spec["environment_limitations"]),
+                passed=ok,
+            )
+        )
+
+    return build_conformance_evidence_report(
+        records,
+        generated_at=ts,
+        git_revision=rev,
+        platform=plat,
+        repo_root=root,
+        require_complete_matrix=True,
+    )
