@@ -1,8 +1,8 @@
 # W5 — Verified Cognitive Integration (Specification Only)
 
-**Status:** `DESIGN_COMPLETE / NOT_IMPLEMENTED / NOT_VERIFIED`  
+**Status:** `W5_S0_CONTRACT_FREEZE / NOT_IMPLEMENTED / NOT_VERIFIED`  
 **Date:** 2026-12-24  
-**Baseline:** `main@fd0e564d830c574c79180f6470debaa3fb2e76ce`  
+**Baseline:** `main@f8431641e6bc11e88928bafbd2b1907d45235eb0`  
 **Scope:** integrate the existing Scientific Center / World Intelligence W0–W4 foundation, UPKB SQL Core and opt-in Task Evidence v2 into one controlled research cycle. This document does not authorize implementation, autonomous writes, model promotion, or production activation.
 
 ## 1. Purpose and non-goals
@@ -29,8 +29,8 @@ The design is constrained to reuse:
 Important current boundaries:
 1. `WorldKnowledgeStore` still has a standalone SQLite persistence boundary. `UPKBSQLBridge` projects verified assertions into UPKB SQL Core; this is not yet proof that all W5 operations are transactionally atomic across the two stores.
 2. UPKB SQL Core migration tests prove that migrations `0001`–`0006` apply and are idempotent. The W5 implementation gate additionally requires a bridge integration test against a database created by the authoritative migration runner, not only a reduced compatibility schema.
-3. Task Evidence v2 remains opt-in. PR #66 was merged into `main@fd0e564d830c574c79180f6470debaa3fb2e76ce`, and both post-merge `push` observer runs (`51529192341`, `51529219988`) passed `collect` and `verify` live (with `context` intentionally skipped on `push` events). A live `pull_request`-triggered observer run completing all three jobs (`collect` → `verify` → `context`) is still required before closing `G0`.
-4. GitHub-reported runner IDs are platform metadata, not cryptographic runner attestation. Ed25519 verifier signatures and workflow execution evidence are separate trust claims and must not be conflated.
+3. Task Evidence v2 remains opt-in (`evidence_mode="v1"` by default). PR #66 was merged into `main@fd0e564d830c574c79180f6470debaa3fb2e76ce`, and PR #68 (`HEAD c175bb4bd9f258e59555ccc3eb130e6d86f26239`, merged in `main@f8431641e6bc11e88928bafbd2b1907d45235eb0`) proved the live `pull_request`-triggered default-branch observer run `51538487498` completing all three jobs (`collect` → `verify` → `context`) with `success`.
+4. GitHub-reported runner IDs are platform metadata, not cryptographic runner attestation. Ed25519 verifier/provenance-issuer signatures and workflow execution evidence are separate trust claims and must not be conflated. For production Ed25519 signing, the constant-time `cryptography` backend or an isolated signing service is required (the pure-Python fallback is non-constant-time and must not hold production secrets).
 
 ## 3. Verified cognitive cycle
 
@@ -127,15 +127,15 @@ A result without enough information to reproduce or independently audit it remai
 
 | Gate | Required evidence | Current status |
 |---|---|---|
-| G0 — P3 evidence transport | PR #66 merged and real default-branch observer completes collect → verify → context on a real eligible `pull_request` event | **PARTIAL / OPEN** — PR #66 merged in `main@fd0e564d`; live `push` observer runs `51529192341` and `51529219988` passed `collect` (7 steps) and `verify` (8 steps) while `context` was skipped as designed for `push`; full `collect` → `verify` → `context` on a live `pull_request` event is still pending |
-| G1 — assertion integrity | Canonical assertion digest binds `status`, `knowledge_category`, `version` and `superseded_by`; tamper tests independently mutate each field | **NOT PROVEN** — status/category/supersession are compared to event replay, but current content digest does not include all of them |
-| G2 — SQL authority | Run migrations `0001`–`0006` on a fresh temporary DB, then exercise `UPKBSQLBridge` export, replay, retraction, project isolation, idempotency and rollback against that exact migrated schema | **PARTIAL** — migration chain is tested; full bridge conformance against the authoritative migrated DB is not demonstrated by the current adapter tests |
-| G3 — verifier trust | Positive and negative Ed25519 tests for preregistered verifier, wrong role/trust, source/actor collision, revoked key, altered evidence, malformed signature and stale attestation | **PARTIAL** — W0–W4 includes Ed25519 and key-revocation coverage; W5 must prove the full independent-critic / verifier boundary end-to-end |
-| G4 — Task Evidence v2 compatibility | Exercise the actual `task_evidence_v2_coordinator` against a live-format trusted context, fail closed on missing/stale context, and verify no default-mode behavior changes | **NOT PROVEN** — opt-in path exists; live `push` `collect`/`verify` succeeded after PR #66, but a live `pull_request` `context` job output has not yet been exercised end-to-end |
+| G0 — P3 evidence transport | PR #66 merged and real default-branch observer completes collect → verify → context on a real eligible `pull_request` event | **PASS** — PR #66 merged (`fd0e564d`); PR #68 (`c175bb4`, merged `f8431641`) triggered live default-branch observer `51538487498` (source `pull_request` run `51538383579`) completing `collect` (`159281415232`), `verify` (`159281674507`), and `context` (`159281798877`) all `success` |
+| G1 — assertion integrity | Canonical assertion digest binds `status`, `knowledge_category`, `version` and `superseded_by`; tamper tests independently mutate each field | **PASS** — PR #68 (`c175bb4`, merged `f8431641`): versioned v2 digest binds all four epistemic fields + `retracted_content_sha256`, preserves v1 backward compatibility without rewriting append-only ledgers, and verifies per-field tamper rejection on active, retracted, and legacy v1 rows |
+| G2 — SQL authority | Run migrations `0001`–`0006` on a fresh temporary DB, then exercise `UPKBSQLBridge` export, replay, retraction, project isolation, idempotency and rollback against that exact migrated schema | **PASS** — PR #68 (`c175bb4`, merged `f8431641`): full `UPKBSQLBridge` conformance verified against fresh DB created by `UPKB/SQL/migrate.py` (`0001`–`0006`) across Ubuntu & Windows (`UPKB SQL Migration Tests` `51538383549`) |
+| G3 — verifier trust | Positive and negative Ed25519 tests for preregistered verifier, wrong role/trust, source/actor collision, revoked key, altered evidence, malformed signature and stale attestation | **PASS** — PR #68 (`c175bb4`, merged `f8431641`): fail-closed timestamp/freshness checks, ledger-verified participant tracking, and mandatory Ed25519-signed context-bound provenance receipts (`factory.evidence-provenance-receipt` v2) verified against trusted issuer registry + mandatory external pin + revocation checks |
+| G4 — Task Evidence v2 compatibility | Exercise the actual `task_evidence_v2_coordinator` against a live-format trusted context, fail closed on missing/stale context, and verify no default-mode behavior changes | **PASS** — PR #68 (`c175bb4`, merged `f8431641`): live-format `build_trusted_task_evidence_context` → `task_evidence_v2_coordinator` → `run_scientific_center_mvp(evidence_mode="v2")` with mandatory `86400s` freshness enforcement (`51538383579`); offline `v1` remains default |
 | G5 — lifecycle and recovery | State-machine property tests, duplicate/replay tests, process-kill recovery and no self-verification/promotion tests | **DESIGNED — NOT EXECUTED** |
 | G6 — research quality | Independent benchmark plan for calibration, abstention, falsification, source independence, controls, counterfactuals and unseen entities/tasks/domains | **DESIGNED — NOT EXECUTED** |
 
-No W5 runtime implementation begins until G0–G4 are proven and reviewed. G5–G6 must pass before any non-read-only pilot. No production publication or model promotion is authorized by this specification.
+Prerequisite gates G0–G4 are closed (`PASS` on `main@f8431641`, verified by CI `51538383579`, `51538383549`, `51538383599` and live observer `51538487498`). W5-S0 Contract Freeze artifacts are frozen in `docs/W5_S0_CONTRACT_FREEZE_2026-12-24.md` and `UPKB/SCHEMA/w5/`. No W5 runtime implementation begins until W5-S0 Contract Freeze is reviewed and merged. G5–G6 must pass before any non-read-only pilot. No production publication or model promotion is authorized by this specification.
 
 ## 9. Conformance acceptance matrix
 
@@ -176,9 +176,10 @@ The following tests are design requirements only. They have **not** been execute
 
 ## 11. Decision record
 
-- **Current W5 status:** specification-only.
-- **Current implementation status:** not started.
-- **Current conformance status:** designed, not executed.
-- **Current production status:** not enabled.
-- **Next permitted engineering work:** close and verify the prerequisite gates; after that, begin W5-S0 contract freeze and the read-only slice.
+- **Current W5 status:** W5-S0 Contract Freeze (`DESIGN / CONTRACT ONLY`, see `docs/W5_S0_CONTRACT_FREEZE_2026-12-24.md` and `UPKB/SCHEMA/w5/`).
+- **Prerequisite gates G0–G4:** `PASS` (`PR #68` merged in `main@f8431641e6bc11e88928bafbd2b1907d45235eb0`).
+- **Current implementation status:** not started (zero W5 runtime code).
+- **Current conformance status:** schema/contract tests executed for W5-S0; runtime conformance `W5-C01–C20` designed, not executed.
+- **Current production status:** not enabled (`evidence_mode="v1"` remains default).
+- **Next permitted engineering work:** complete independent review and merge of W5-S0 Contract Freeze; only after W5-S0 merges, begin `W5-S1` read-only planner slice (no writes to authoritative UPKB).
 - **Forbidden shortcut:** treating successful unit tests, GitHub job conclusions, SHA-256 digests, a self-issued critic report or a platform-reported runner ID as proof of scientific truth or independent attestation.

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/execution_receipt.schema.json",
+  "title": "W5 ExecutionReceipt Contract",
+  "description": "Execution receipt emitted by an allowlisted Execution Adapter. Reports execution telemetry and digests only; never self-certifies verification or truth.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "execution_id",
+    "experiment_id",
+    "project_id",
+    "executor_id",
+    "tool_identity",
+    "input_digest",
+    "output_digest",
+    "environment_manifest",
+    "started_at",
+    "finished_at",
+    "exit_status"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.execution-receipt" },
+    "contract_version": { "const": 1 },
+    "execution_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "experiment_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "executor_id": { "type": "string", "minLength": 1 },
+    "tool_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool_id", "version", "code_revision"],
+      "properties": {
+        "tool_id": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "code_revision": { "type": "string", "pattern": "^[0-9a-fA-F]{40}$" }
+      }
+    },
+    "input_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "output_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "environment_manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "runtime", "seed", "sandbox_mode"],
+      "properties": {
+        "os": { "type": "string", "minLength": 1 },
+        "runtime": { "type": "string", "minLength": 1 },
+        "seed": { "type": "integer" },
+        "sandbox_mode": { "enum": ["isolated_tempdir", "container", "readonly_fixture"] }
+      }
+    },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "exit_status": { "type": "integer" },
+    "evidence_provenance_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

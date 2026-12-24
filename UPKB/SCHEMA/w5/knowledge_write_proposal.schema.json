@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/knowledge_write_proposal.schema.json",
+  "title": "W5 KnowledgeWriteProposal Contract",
+  "description": "Proposal-only epistemic knowledge update emitted by Knowledge Publisher. Enforces World Intelligence status-to-category mapping and prohibits direct authoritative UPKB writes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "proposal_id",
+    "project_id",
+    "proposal_only",
+    "assertion_candidate",
+    "target_status",
+    "target_category",
+    "source_lineage",
+    "evidence_digest",
+    "critic_report_id",
+    "attestation_id",
+    "created_at"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.knowledge-write-proposal" },
+    "contract_version": { "const": 1 },
+    "proposal_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "proposal_only": { "const": true },
+    "assertion_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "predicate",
+        "object_value",
+        "layer",
+        "version",
+        "confidence",
+        "uncertainty",
+        "valid_time",
+        "observed_time"
+      ],
+      "properties": {
+        "subject": { "type": "string", "minLength": 1 },
+        "predicate": { "type": "string", "minLength": 1 },
+        "object_value": { "type": "string", "minLength": 1 },
+        "layer": {
+          "enum": [
+            "physical",
+            "chemical",
+            "biological",
+            "cognitive",
+            "social",
+            "technological",
+            "ecological",
+            "abstract"
+          ]
+        },
+        "version": { "type": "integer", "minimum": 1 },
+        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "uncertainty": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "valid_time": { "type": "string", "format": "date-time" },
+        "observed_time": { "type": "string", "format": "date-time" },
+        "supersedes_assertion_id": { "type": ["string", "null"] }
+      }
+    },
+    "target_status": {
+      "enum": [
+        "observed",
+        "derived",
+        "inferred",
+        "predicted",
+        "counterfactual",
+        "normative",
+        "disputed",
+        "retracted"
+      ]
+    },
+    "target_category": {
+      "enum": ["fact", "hypothesis", "prediction", "normative_rule", "retracted"]
+    },
+    "source_lineage": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "evidence_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "critic_report_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "attestation_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "target_status": { "enum": ["observed", "derived"] } } },
+      "then": { "properties": { "target_category": { "const": "fact" } } }
+    },
+    {
+      "if": { "properties": { "target_status": { "enum": ["inferred", "disputed"] } } },
+      "then": { "properties": { "target_category": { "const": "hypothesis" } } }
+    },
+    {
+      "if": { "properties": { "target_status": { "enum": ["predicted", "counterfactual"] } } },
+      "then": { "properties": { "target_category": { "const": "prediction" } } }
+    },
+    {
+      "if": { "properties": { "target_status": { "const": "normative" } } },
+      "then": { "properties": { "target_category": { "const": "normative_rule" } } }
+    },
+    {
+      "if": { "properties": { "target_status": { "const": "retracted" } } },
+      "then": { "properties": { "target_category": { "const": "retracted" } } }
+    }
+  ]
+}

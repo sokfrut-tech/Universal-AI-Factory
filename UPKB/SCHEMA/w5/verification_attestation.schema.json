@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/verification_attestation.schema.json",
+  "title": "W5 VerificationAttestation Contract",
+  "description": "Ed25519-signed independent verification attestation bound to exact subject/evidence digests, pre-registered pinned verifier key, revocation check, and Ed25519-signed provenance receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "attestation_id",
+    "project_id",
+    "subject_digest",
+    "evidence_digest",
+    "verifier_agent_id",
+    "verifier_key_id",
+    "verdict",
+    "signature_algorithm",
+    "signature",
+    "verified_at",
+    "revocation_check"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.verification-attestation" },
+    "contract_version": { "const": 1 },
+    "attestation_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "subject_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "evidence_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "provenance_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "verifier_agent_id": { "type": "string", "minLength": 1 },
+    "verifier_key_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "verdict": { "enum": ["VERIFIED", "REJECTED"] },
+    "signature_algorithm": { "const": "Ed25519" },
+    "signature": { "type": "string", "pattern": "^[0-9a-fA-F]{128}$" },
+    "verified_at": { "type": "string", "format": "date-time" },
+    "max_age_seconds": { "type": "number", "exclusiveMinimum": 0 },
+    "revocation_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checked_at", "external_pin_verified", "key_revoked"],
+      "properties": {
+        "checked_at": { "type": "string", "format": "date-time" },
+        "external_pin_verified": { "type": "boolean" },
+        "key_revoked": { "type": "boolean" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "verdict": { "const": "VERIFIED" } },
+        "required": ["verdict"]
+      },
+      "then": {
+        "required": ["provenance_receipt_sha256"],
+        "properties": {
+          "revocation_check": {
+            "properties": {
+              "external_pin_verified": { "const": true },
+              "key_revoked": { "const": false }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
