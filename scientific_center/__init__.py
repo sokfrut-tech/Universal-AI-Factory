@@ -83,6 +83,14 @@ from .w5_linux_sandbox import (
     probe_linux_sandbox_capabilities,
     stage_dataset_descriptor_relative,
 )
+from .w5_windows_sandbox import (
+    WindowsSandboxBackend,
+    WindowsSandboxCapabilities,
+    WindowsSandboxExecutionResult,
+    WindowsStagedDatasetResult,
+    probe_windows_sandbox_capabilities,
+    stage_dataset_windows_handle_verified,
+)
 from .w5_planner import (
     EphemeralW5S1Store,
     HypothesisEngine,
@@ -219,6 +227,10 @@ __all__ = [
     "W2TrainingReport",
     "W5S1SliceResult",
     "W5S2DesignSliceResult",
+    "WindowsSandboxBackend",
+    "WindowsSandboxCapabilities",
+    "WindowsSandboxExecutionResult",
+    "WindowsStagedDatasetResult",
     "WorldAssertion",
     "WorldCognitionAgent",
     "WorldEvent",
@@ -240,6 +252,7 @@ __all__ = [
     "jcs_sha256",
     "parse_strict_json",
     "probe_linux_sandbox_capabilities",
+    "probe_windows_sandbox_capabilities",
     "run_multi_seed_w1_suite",
     "run_scientific_center_mvp",
     "run_w2_outcome_training_experiment",
@@ -249,6 +262,7 @@ __all__ = [
     "sign_execution_authorization",
     "sign_execution_telemetry_envelope",
     "stage_dataset_descriptor_relative",
+    "stage_dataset_windows_handle_verified",
     "validate_sha256_hex",
     "verify_execution_authorization",
     "verify_execution_binding_manifest",
