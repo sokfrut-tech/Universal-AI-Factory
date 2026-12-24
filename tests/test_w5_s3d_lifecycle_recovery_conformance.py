@@ -1131,6 +1131,7 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 attestor_private_key_seed_hex=att_priv,
                 provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
                 provenance_issuer_private_key_seed_hex=prov_priv,
+                clock=lambda: "2026-12-24T10:25:01Z",
             )
 
             # 1. Section 3.2 pre-spawn expiry re-check: valid at receipt, expired before spawn -> BURNED, lock released!
@@ -1510,6 +1511,7 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
                 attestor_private_key_seed_hex=att_priv,
                 provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
                 provenance_issuer_private_key_seed_hex=prov_priv,
+                clock=lambda: "2026-12-24T10:25:01Z",
             )
 
             # Replaying the crashed signed authorization MUST fail closed through full Supervisor path!
@@ -1561,6 +1563,280 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
             self.assertFalse(res.state_committed)
             self.assertTrue(res.verified_dag.execution_succeeded)
             self.assertEqual(ledger.get_grant_state("AUTH-S3D-SIGNED-FRESH-2"), "CONSUMED")
+            self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
+
+    def test_p1_pre_spawn_timestamp_never_reuses_receipt_time_and_burns_expired_grant(self) -> None:
+        """P1: Omitting pre_spawn_reference_time MUST query a fresh clock (never reuse receipt reference_time),
+        rejecting grants that expire before spawn, burning them, releasing lock, and NEVER launching sandbox."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ds_dir = _write_sample_dataset(tmp)
+
+            s1 = run_w5_s1_readonly_slice(
+                ResearchTaskRequest(
+                    question="Does pre-spawn timestamp check always read fresh clock instead of reusing receipt time?",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                    domains=("technological",),
+                    out_of_scope=("production_writes",),
+                    constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                    success_criteria=(
+                        {"criterion_id": "SC-1", "metric": "holdout_f1", "threshold": 0.85, "direction": "gte"},
+                    ),
+                    budget={"max_wall_seconds": 30.0, "max_experiments": 2, "max_cost_usd": 0.0},
+                    created_by="W5-PLANNER-PRESPAWN",
+                    seed=91,
+                    created_at=FIXED_TASK_TS,
+                )
+            )
+            task = s1.planned.task
+            hset = s1.hypotheses.hypothesis_set
+            target_hyp = hset["hypotheses"][0]["hypothesis_id"]
+
+            s2_store = EphemeralW5S2Store(tmp / "s2_prespawn.sqlite3")
+            bundle = EvidenceRouter(store=s2_store).route_evidence(
+                EvidenceRouteRequest(
+                    research_task=task,
+                    hypothesis_set=hset,
+                    target_hypothesis_id=target_hyp,
+                    sources=(
+                        SourceCandidate(
+                            source_id="SRC-PRESPAWN-1",
+                            project_id="UNIVERSAL_AI_FACTORY",
+                            source_type="paper",
+                            canonical_uri="https://doi.org/10.1234/factory.2026.prespawn",
+                            observed_at=FIXED_OBS_TS,
+                            content_sha256=_sha(b"prespawn paper"),
+                            license_id="CC-BY-4.0",
+                            origin=OriginIdentity(kind="doi", identifier="10.1234/factory.2026.prespawn"),
+                        ),
+                    ),
+                    evidence_items=(
+                        EvidenceItemCandidate(
+                            evidence_id="EV-PRESPAWN-1",
+                            source_id="SRC-PRESPAWN-1",
+                            evidence_role="supports",
+                            excerpt="Fresh pre-spawn timestamp enforcement.",
+                            locator="sec:3.2",
+                            artifact_sha256=_sha(b"prespawn excerpt"),
+                            hypothesis_id=target_hyp,
+                        ),
+                    ),
+                    seed=91,
+                    assembled_at=FIXED_ASSEMBLED_TS,
+                )
+            ).bundle
+
+            tool_params = {"holdout_fraction": 0.25, "negative_control_mode": "shuffled_labels"}
+            spec = ExperimentScheduler(
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                store=s2_store,
+            ).schedule_experiment(
+                ExperimentScheduleRequest(
+                    research_task=task,
+                    hypothesis_set=hset,
+                    evidence_bundle=bundle,
+                    target_hypothesis_id=target_hyp,
+                    protocol_id="PROTO-PRESPAWN-1",
+                    design_type="interventional",
+                    steps=("Evaluate chronological holdout.",),
+                    controls=(
+                        {"control_id": "CTRL-NEG-1", "control_kind": "negative_control", "description": "Shuffled labels."},
+                    ),
+                    metrics=(
+                        {"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "primary": True},
+                    ),
+                    dataset_fingerprint=SAMPLE_DATASET_FP,
+                    budget={"max_wall_seconds": 15.0, "max_memory_mb": 256, "max_cost_usd": 0.0},
+                    stop_conditions=("Stop after 15 seconds.",),
+                    seed=2029,
+                    allowlisted_tool_id="scientific_center.chronological_holdout_eval",
+                    tool_parameters=tool_params,
+                )
+            ).spec
+
+            platform_policy = PlatformResourcePolicy(
+                max_wall_seconds=30.0,
+                max_memory_mb=512,
+                max_cost_usd=0.0,
+                max_cpu_seconds=15.0,
+            )
+            auth_priv, auth_pub = generate_ed25519_keypair()
+            att_priv, att_pub = generate_ed25519_keypair()
+            prov_priv, prov_pub = generate_ed25519_keypair()
+            # Keep TrustBundle valid across both receipt (10:25Z) and expired-grant pre-spawn check (11:25Z)
+            tb = TrustBundle(
+                trust_bundle_version="tb-prespawn-v1",
+                issued_at=FIXED_BUNDLE_ISSUED,
+                expires_at=FIXED_BUNDLE_EXPIRES,
+                max_age_seconds=7200.0,
+                pinned_authorizer_pubkeys={"W5-AUTHORIZER-1": {"auth-k1": auth_pub}},
+                pinned_attestor_pubkeys={"W5-ATTESTOR-1": {"att-k1": att_pub}},
+                pinned_provenance_issuer_pubkeys={"W5-PROVENANCE-ISSUER-1": prov_pub},
+                revocation_snapshot_version="rev-prespawn-001",
+                revocation_snapshot_observed_at=FIXED_REV_OBS,
+            )
+            manifest = build_execution_binding_manifest(
+                research_task=task,
+                hypothesis_set=hset,
+                evidence_bundle=bundle,
+                experiment_spec=spec,
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                tool_parameters=tool_params,
+                dataset_manifest_digest=SAMPLE_DATASET_FP,
+                attestor_id="W5-ATTESTOR-1",
+                attestor_policy_digest=ATTESTOR_POL_SHA,
+                sandbox_mode="isolated_tempdir",
+                sandbox_policy_digest=SANDBOX_POL_SHA,
+                resource_policy_digest=platform_policy.digest(),
+            )
+
+            class _NeverSpawnBackend:
+                def __init__(self) -> None:
+                    self.spawn_calls = 0
+
+                def execute_allowlisted_tool(self, *args: object, **kwargs: object) -> object:
+                    self.spawn_calls += 1
+                    raise AssertionError("Sandbox MUST NOT be spawned when grant expires before spawn!")
+
+                def run_conformance_probe(self, *args: object, **kwargs: object) -> object:
+                    self.spawn_calls += 1
+                    raise AssertionError("Sandbox MUST NOT be spawned when grant expires before spawn!")
+
+            # Scenario A: Neither reference_time nor pre_spawn_reference_time passed; clock advances past expires_at!
+            ticks_a = iter(["2026-12-24T10:25:00Z", "2026-12-24T11:25:00Z"])
+            spy_backend = _NeverSpawnBackend()
+            ledger = ExecutionLedgerStore(tmp / "prespawn_ledger.sqlite3")
+            sup_a = ControlledSandboxSupervisor(
+                ledger=ledger,
+                trust_bundle=tb,
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                platform_policy=platform_policy,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                attestor_id="W5-ATTESTOR-1",
+                attestor_key_id="att-k1",
+                attestor_private_key_seed_hex=att_priv,
+                provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
+                provenance_issuer_private_key_seed_hex=prov_priv,
+                sandbox_backend=spy_backend,  # type: ignore[arg-type]
+                clock=lambda: next(ticks_a),
+            )
+            auth_a = sign_execution_authorization(
+                authorization_id="AUTH-PRESPAWN-CLOCK-A",
+                nonce="12121212121212121212121212121212",
+                issued_by="W5-AUTHORIZER-1",
+                issued_at=FIXED_AUTH_ISSUED,
+                expires_at=FIXED_AUTH_EXPIRES,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                manifest=manifest,
+                max_wall_seconds=15.0,
+                max_memory_mb=384,
+                max_cost_usd=0.0,
+                authorization_policy_digest=AUTH_POL_SHA,
+                key_id="auth-k1",
+                authorizer_private_key_seed_hex=auth_priv,
+            )
+            with self.assertRaises(PermissionError) as ctx_a:
+                sup_a.execute_authorized_experiment(
+                    execution_id="EXEC-PRESPAWN-A",
+                    authorization=auth_a,
+                    manifest=manifest,
+                    experiment_spec=spec,
+                    dataset_source_dir=ds_dir,
+                    expected_sandbox_policy_digest=SANDBOX_POL_SHA,
+                    expected_attestor_policy_digest=ATTESTOR_POL_SHA,
+                    expected_authorization_policy_digest=AUTH_POL_SHA,
+                )
+            self.assertIn("authorization_expired_before_spawn", str(ctx_a.exception))
+            self.assertEqual(spy_backend.spawn_calls, 0)
+            self.assertEqual(ledger.get_grant_state("AUTH-PRESPAWN-CLOCK-A"), "BURNED")
+            self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
+
+            # Scenario B: Caller passes valid receipt reference_time WITHOUT pre_spawn_reference_time;
+            # second check MUST query fresh clock (11:25Z) and NEVER fall back to stale reference_time (10:25Z)!
+            sup_b = ControlledSandboxSupervisor(
+                ledger=ledger,
+                trust_bundle=tb,
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                platform_policy=platform_policy,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                attestor_id="W5-ATTESTOR-1",
+                attestor_key_id="att-k1",
+                attestor_private_key_seed_hex=att_priv,
+                provenance_issuer_id="W5-PROVENANCE-ISSUER-1",
+                provenance_issuer_private_key_seed_hex=prov_priv,
+                sandbox_backend=spy_backend,  # type: ignore[arg-type]
+                clock=lambda: "2026-12-24T11:25:00Z",
+            )
+            auth_b = sign_execution_authorization(
+                authorization_id="AUTH-PRESPAWN-NO-FALLBACK-B",
+                nonce="34343434343434343434343434343434",
+                issued_by="W5-AUTHORIZER-1",
+                issued_at=FIXED_AUTH_ISSUED,
+                expires_at=FIXED_AUTH_EXPIRES,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                manifest=manifest,
+                max_wall_seconds=15.0,
+                max_memory_mb=384,
+                max_cost_usd=0.0,
+                authorization_policy_digest=AUTH_POL_SHA,
+                key_id="auth-k1",
+                authorizer_private_key_seed_hex=auth_priv,
+            )
+            with self.assertRaises(PermissionError) as ctx_b:
+                sup_b.execute_authorized_experiment(
+                    execution_id="EXEC-PRESPAWN-B",
+                    authorization=auth_b,
+                    manifest=manifest,
+                    experiment_spec=spec,
+                    dataset_source_dir=ds_dir,
+                    reference_time=FIXED_NOW,  # valid at receipt, but pre_spawn_reference_time omitted!
+                    expected_sandbox_policy_digest=SANDBOX_POL_SHA,
+                    expected_attestor_policy_digest=ATTESTOR_POL_SHA,
+                    expected_authorization_policy_digest=AUTH_POL_SHA,
+                )
+            self.assertIn("authorization_expired_before_spawn", str(ctx_b.exception))
+            self.assertEqual(spy_backend.spawn_calls, 0)
+            self.assertEqual(ledger.get_grant_state("AUTH-PRESPAWN-NO-FALLBACK-B"), "BURNED")
+            self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
+
+            # Scenario C: Backdated pre_spawn_reference_time < reference_time MUST fail closed (clock regression)!
+            auth_c = sign_execution_authorization(
+                authorization_id="AUTH-PRESPAWN-REGRESS-C",
+                nonce="56565656565656565656565656565656",
+                issued_by="W5-AUTHORIZER-1",
+                issued_at=FIXED_AUTH_ISSUED,
+                expires_at=FIXED_AUTH_EXPIRES,
+                audience="factory.w5.sandbox.ci",
+                executor_id="W5-EXECUTOR-1",
+                manifest=manifest,
+                max_wall_seconds=15.0,
+                max_memory_mb=384,
+                max_cost_usd=0.0,
+                authorization_policy_digest=AUTH_POL_SHA,
+                key_id="auth-k1",
+                authorizer_private_key_seed_hex=auth_priv,
+            )
+            with self.assertRaises(PermissionError) as ctx_c:
+                sup_b.execute_authorized_experiment(
+                    execution_id="EXEC-PRESPAWN-C",
+                    authorization=auth_c,
+                    manifest=manifest,
+                    experiment_spec=spec,
+                    dataset_source_dir=ds_dir,
+                    reference_time="2026-12-24T10:25:00Z",
+                    pre_spawn_reference_time="2026-12-24T10:24:00Z",
+                    expected_sandbox_policy_digest=SANDBOX_POL_SHA,
+                    expected_attestor_policy_digest=ATTESTOR_POL_SHA,
+                    expected_authorization_policy_digest=AUTH_POL_SHA,
+                )
+            self.assertIn("pre_spawn_clock_regression", str(ctx_c.exception))
+            self.assertEqual(spy_backend.spawn_calls, 0)
+            self.assertEqual(ledger.get_grant_state("AUTH-PRESPAWN-REGRESS-C"), "BURNED")
             self.assertFalse(ledger.is_experiment_locked(spec["experiment_id"]))
 
     def test_s3_01_to_s3_32_live_conformance_evidence_matrix_execution(self) -> None:

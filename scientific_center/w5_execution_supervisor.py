@@ -300,6 +300,7 @@ class ControlledSandboxSupervisor:
         provenance_issuer_id: str,
         provenance_issuer_private_key_seed_hex: str,
         sandbox_backend: LinuxSandboxBackend | WindowsSandboxBackend | None = None,
+        clock: Callable[[], str] = _utc_now_iso,
     ) -> None:
         if not isinstance(ledger, ExecutionLedgerStore):
             raise TypeError("ledger must be an ExecutionLedgerStore")
@@ -309,6 +310,8 @@ class ControlledSandboxSupervisor:
             raise TypeError("tool_registry must be a ToolAllowlistRegistry")
         if not isinstance(platform_policy, PlatformResourcePolicy):
             raise TypeError("platform_policy must be a PlatformResourcePolicy")
+        if not callable(clock):
+            raise TypeError("clock must be a callable returning an RFC 3339 UTC timestamp")
         self.ledger = ledger
         self.trust_bundle = trust_bundle
         self.tool_registry = tool_registry
@@ -320,6 +323,7 @@ class ControlledSandboxSupervisor:
         self._attestor_priv = attestor_private_key_seed_hex
         self.provenance_issuer_id = provenance_issuer_id
         self._prov_priv = provenance_issuer_private_key_seed_hex
+        self._clock = clock
         if sandbox_backend is not None:
             self.sandbox_backend: LinuxSandboxBackend | WindowsSandboxBackend = sandbox_backend
         elif sys.platform == "win32":
@@ -335,7 +339,7 @@ class ControlledSandboxSupervisor:
         manifest: Mapping[str, Any],
         experiment_spec: Mapping[str, Any],
         dataset_source_dir: Path | str,
-        reference_time: str,
+        reference_time: str | None = None,
         pre_spawn_reference_time: str | None = None,
         expected_sandbox_policy_digest: str | None = None,
         expected_attestor_policy_digest: str | None = None,
@@ -369,8 +373,8 @@ class ControlledSandboxSupervisor:
         manifest: Mapping[str, Any],
         experiment_spec: Mapping[str, Any],
         dataset_source_dir: Path | str,
-        reference_time: str,
         probe_id: str,
+        reference_time: str | None = None,
         probe_params: Mapping[str, Any] | None = None,
         pre_spawn_reference_time: str | None = None,
         expected_sandbox_policy_digest: str | None = None,
@@ -403,7 +407,7 @@ class ControlledSandboxSupervisor:
         manifest: Mapping[str, Any],
         experiment_spec: Mapping[str, Any],
         dataset_source_dir: Path | str,
-        reference_time: str,
+        reference_time: str | None,
         pre_spawn_reference_time: str | None,
         expected_sandbox_policy_digest: str | None,
         expected_attestor_policy_digest: str | None,
@@ -414,6 +418,12 @@ class ControlledSandboxSupervisor:
         conformance_probe_params: Mapping[str, Any] | None,
     ) -> SupervisedExecutionResult:
         # 1. Pre-launch fail-closed verification #1 (upon receipt; zero ledger mutation, zero process spawn on failure!)
+        receipt_ts = (
+            reference_time.strip()
+            if isinstance(reference_time, str) and reference_time.strip()
+            else self._clock()
+        )
+        receipt_dt = _parse_iso_utc(receipt_ts, "reference_time")
         verified_auth: VerifiedAuthorizationResult = verify_execution_authorization(
             authorization=authorization,
             manifest=manifest,
@@ -424,7 +434,7 @@ class ControlledSandboxSupervisor:
             expected_audience=self.audience,
             expected_executor_id=self.executor_id,
             expected_attestor_id=self.attestor_id,
-            reference_time=reference_time,
+            reference_time=receipt_ts,
             expected_dataset_manifest_digest=str(manifest["dataset_manifest_digest"]),
             expected_sandbox_policy_digest=expected_sandbox_policy_digest,
             expected_resource_policy_digest=self.platform_policy.digest(),
@@ -445,18 +455,25 @@ class ControlledSandboxSupervisor:
             execution_id=execution_id,
             owner_pid=owner_pid,
             owner_token=owner_token,
-            reserved_at=reference_time,
+            reserved_at=receipt_ts,
         )
 
         grant_finalized = False
         try:
-            # 3a. Mandatory second timestamp + revocation check immediately before spawn (Section 3.2)
-            spawn_check_ts = (
-                pre_spawn_reference_time
-                if isinstance(pre_spawn_reference_time, str) and pre_spawn_reference_time.strip()
-                else reference_time
-            )
+            # 3a. Mandatory second timestamp + revocation check immediately before spawn (Section 3.2):
+            # NEVER falls back to stale `reference_time`; always queries a fresh clock reading unless an explicit
+            # `pre_spawn_reference_time` is provided, and rejects clock regression (`spawn_dt < receipt_dt`)!
+            if pre_spawn_reference_time is not None:
+                if not isinstance(pre_spawn_reference_time, str) or not pre_spawn_reference_time.strip():
+                    raise ValueError("pre_spawn_reference_time must be a non-empty RFC 3339 UTC timestamp")
+                spawn_check_ts = pre_spawn_reference_time.strip()
+            else:
+                spawn_check_ts = self._clock()
             spawn_dt = self.trust_bundle.assert_fresh(reference_time=spawn_check_ts)
+            if spawn_dt < receipt_dt:
+                raise PermissionError(
+                    "pre_spawn_clock_regression: pre-spawn timestamp precedes initial authorization receipt time"
+                )
             self.trust_bundle.resolve_authorizer_pubkey(
                 agent_id=str(authorization["issued_by"]),
                 key_id=str(authorization["key_id"]),
@@ -613,7 +630,7 @@ class ControlledSandboxSupervisor:
                 raw_provenance_receipt=raw_prov,
                 telemetry_envelope=telemetry,
                 trust_bundle=self.trust_bundle,
-                reference_time=reference_time,
+                reference_time=spawn_check_ts,
                 expected_project_id=proj_id,
                 expected_experiment_id=exp_id,
                 expected_executor_id=self.executor_id,
