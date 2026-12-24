@@ -1,0 +1,233 @@
+{
+  "contract": "factory.w5.state-transition-table",
+  "contract_version": 1,
+  "status": "CONTRACT_FROZEN_NO_RUNTIME",
+  "owner_authority": "orchestrator",
+  "initial_state": "DRAFT",
+  "terminal_states": ["REJECTED", "PUBLISHED"],
+  "states": [
+    "DRAFT",
+    "PLANNED",
+    "HYPOTHESES_READY",
+    "EVIDENCE_READY",
+    "EXPERIMENT_APPROVED",
+    "RUNNING",
+    "EXECUTED",
+    "CRITIC_REVIEWED",
+    "VERIFIED",
+    "REJECTED",
+    "PROPOSAL_READY",
+    "PUBLISHED"
+  ],
+  "allowed_transitions": [
+    {
+      "transition_id": "T01_DRAFT_TO_PLANNED",
+      "from": "DRAFT",
+      "to": "PLANNED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.research-task",
+      "required_guards": [
+        "project_id_in_allowed_projects",
+        "success_criteria_non_empty",
+        "budget_positive_and_within_policy"
+      ],
+      "fail_closed_on": ["missing_project_scope", "missing_success_criteria", "budget_exceeded"],
+      "idempotency_key": "sha256(task_id|PLANNED|research_task_digest)"
+    },
+    {
+      "transition_id": "T02_PLANNED_TO_HYPOTHESES_READY",
+      "from": "PLANNED",
+      "to": "HYPOTHESES_READY",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.hypothesis-set",
+      "required_guards": [
+        "hypotheses_non_empty",
+        "null_hypotheses_non_empty",
+        "falsifiers_non_empty",
+        "no_fact_status_in_hypothesis_set"
+      ],
+      "fail_closed_on": ["missing_null_hypothesis", "missing_falsifier", "hypothesis_claimed_as_fact"],
+      "idempotency_key": "sha256(task_id|HYPOTHESES_READY|hypothesis_set_digest)"
+    },
+    {
+      "transition_id": "T03_HYPOTHESES_READY_TO_EVIDENCE_READY",
+      "from": "HYPOTHESES_READY",
+      "to": "EVIDENCE_READY",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.evidence-bundle",
+      "required_guards": [
+        "all_source_digests_valid_sha256",
+        "sources_within_freshness_window",
+        "independence_groups_deduplicated",
+        "project_scope_matched"
+      ],
+      "fail_closed_on": ["stale_source", "digest_mismatch", "unlicensed_source", "cross_project_source"],
+      "idempotency_key": "sha256(task_id|EVIDENCE_READY|bundle_provenance_digest)"
+    },
+    {
+      "transition_id": "T04_EVIDENCE_READY_TO_EXPERIMENT_APPROVED",
+      "from": "EVIDENCE_READY",
+      "to": "EXPERIMENT_APPROVED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.experiment-spec",
+      "required_guards": [
+        "controls_non_empty",
+        "metrics_non_empty",
+        "allowlisted_tool_verified",
+        "budget_within_task_budget"
+      ],
+      "fail_closed_on": ["missing_control", "missing_predeclared_metric", "unallowlisted_tool", "budget_violation"],
+      "idempotency_key": "sha256(task_id|EXPERIMENT_APPROVED|experiment_spec_digest)"
+    },
+    {
+      "transition_id": "T05_EXPERIMENT_APPROVED_TO_RUNNING",
+      "from": "EXPERIMENT_APPROVED",
+      "to": "RUNNING",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.experiment-spec",
+      "required_guards": [
+        "sandbox_isolation_confirmed",
+        "no_production_write_capability",
+        "single_active_execution_lock"
+      ],
+      "fail_closed_on": ["sandbox_unavailable", "duplicate_active_run"],
+      "idempotency_key": "sha256(task_id|RUNNING|experiment_id)"
+    },
+    {
+      "transition_id": "T06_RUNNING_TO_EXECUTED",
+      "from": "RUNNING",
+      "to": "EXECUTED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.execution-receipt",
+      "required_guards": [
+        "input_and_output_digests_valid_sha256",
+        "environment_manifest_complete",
+        "finished_at_gte_started_at",
+        "tool_identity_matches_approved_spec"
+      ],
+      "fail_closed_on": ["missing_receipt_digest", "missing_environment_manifest", "tool_mismatch"],
+      "idempotency_key": "sha256(task_id|EXECUTED|execution_receipt_digest)"
+    },
+    {
+      "transition_id": "T07_EXECUTED_TO_CRITIC_REVIEWED",
+      "from": "EXECUTED",
+      "to": "CRITIC_REVIEWED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.critic-report",
+      "required_guards": [
+        "critic_distinct_from_executor_author_source",
+        "critic_report_bound_to_exact_execution_id",
+        "ed25519_provenance_receipt_present"
+      ],
+      "fail_closed_on": ["critic_identity_collision", "missing_critic_report", "execution_id_mismatch"],
+      "idempotency_key": "sha256(task_id|CRITIC_REVIEWED|critic_report_digest)"
+    },
+    {
+      "transition_id": "T08_CRITIC_REVIEWED_TO_VERIFIED",
+      "from": "CRITIC_REVIEWED",
+      "to": "VERIFIED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.verification-attestation",
+      "required_guards": [
+        "critic_recommendation_is_APPROVE_FOR_VERIFICATION",
+        "verifier_preregistered_verified_and_externally_pinned",
+        "verifier_key_not_revoked",
+        "verifier_ed25519_signature_valid",
+        "signed_provenance_receipt_verified_against_trusted_issuer_and_external_pin",
+        "verifier_distinct_from_issuer_executor_critic_author_source_actor",
+        "attestation_fresh_and_not_predating_observation",
+        "task_evidence_v2_optional_gate_fresh_if_enabled"
+      ],
+      "fail_closed_on": [
+        "critic_rejected_or_challenged",
+        "unregistered_or_untrusted_verifier",
+        "missing_external_trust_anchor",
+        "revoked_key",
+        "invalid_signature",
+        "unsigned_or_forged_provenance_receipt",
+        "self_verification_collision",
+        "stale_attestation_or_context"
+      ],
+      "idempotency_key": "sha256(task_id|VERIFIED|attestation_digest)"
+    },
+    {
+      "transition_id": "T09_CRITIC_REVIEWED_TO_REJECTED",
+      "from": "CRITIC_REVIEWED",
+      "to": "REJECTED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.critic-report",
+      "required_guards": [
+        "rejection_reason_recorded_in_append_only_ledger",
+        "negative_result_preserved_for_audit"
+      ],
+      "fail_closed_on": ["missing_rejection_audit_record"],
+      "idempotency_key": "sha256(task_id|REJECTED|rejection_digest)"
+    },
+    {
+      "transition_id": "T10_VERIFIED_TO_PROPOSAL_READY",
+      "from": "VERIFIED",
+      "to": "PROPOSAL_READY",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.knowledge-write-proposal",
+      "required_guards": [
+        "proposal_only_is_true",
+        "status_to_category_mapping_valid",
+        "project_id_matches_task_project",
+        "evidence_digest_matches_verified_attestation",
+        "no_direct_authoritative_upkb_write"
+      ],
+      "fail_closed_on": ["cross_project_proposal", "hypothesis_promoted_to_fact", "digest_mismatch"],
+      "idempotency_key": "sha256(task_id|PROPOSAL_READY|proposal_digest)"
+    },
+    {
+      "transition_id": "T11_PROPOSAL_READY_TO_PUBLISHED",
+      "from": "PROPOSAL_READY",
+      "to": "PUBLISHED",
+      "owner": "orchestrator",
+      "required_contract": "factory.w5.knowledge-write-proposal",
+      "required_guards": [
+        "separate_explicit_publication_authorization",
+        "g5_and_g6_gates_passed",
+        "atomic_idempotent_upkb_sql_bridge_transaction"
+      ],
+      "fail_closed_on": ["missing_separate_authorization", "g5_or_g6_unproven", "partial_transaction_failure"],
+      "idempotency_key": "sha256(task_id|PUBLISHED|proposal_id)"
+    }
+  ],
+  "forbidden_transitions": [
+    { "from": "DRAFT", "to": "VERIFIED", "reason": "Skips planning, execution, critic, and verification" },
+    { "from": "DRAFT", "to": "PUBLISHED", "reason": "Direct unverified publication is forbidden" },
+    { "from": "PLANNED", "to": "VERIFIED", "reason": "Cannot verify a plan without execution and review" },
+    { "from": "RUNNING", "to": "VERIFIED", "reason": "Executor cannot self-certify verification (W5-C07)" },
+    { "from": "RUNNING", "to": "PUBLISHED", "reason": "Executor cannot publish directly to UPKB" },
+    { "from": "RUNNING", "to": "PROMOTED", "reason": "Executor cannot promote models directly" },
+    { "from": "EXECUTED", "to": "VERIFIED", "reason": "Cannot bypass Independent Critic review" },
+    { "from": "EXECUTED", "to": "PUBLISHED", "reason": "Cannot bypass Critic, Verifier, and proposal boundary" },
+    { "from": "CRITIC_REVIEWED", "to": "PUBLISHED", "reason": "Critic cannot bypass Verification Gate and proposal boundary" },
+    { "from": "VERIFIED", "to": "PUBLISHED", "reason": "Must emit KnowledgeWriteProposal and pass separate publication authorization" },
+    { "from": "REJECTED", "to": "VERIFIED", "reason": "Terminal rejected run cannot be retroactively marked verified" },
+    { "from": "REJECTED", "to": "PUBLISHED", "reason": "Rejected run cannot publish into UPKB" }
+  ],
+  "conformance_mapping": {
+    "W5-C01": { "contract": "factory.w5.research-task", "transition": "T01_DRAFT_TO_PLANNED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C02": { "contract": "factory.w5.hypothesis-set", "transition": "T02_PLANNED_TO_HYPOTHESES_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C03": { "contract": "factory.w5.evidence-bundle", "transition": "T03_HYPOTHESES_READY_TO_EVIDENCE_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C04": { "contract": "factory.w5.evidence-bundle", "transition": "T03_HYPOTHESES_READY_TO_EVIDENCE_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C05": { "contract": "factory.w5.experiment-spec", "transition": "T04_EVIDENCE_READY_TO_EXPERIMENT_APPROVED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C06": { "contract": "factory.w5.execution-receipt", "transition": "T06_RUNNING_TO_EXECUTED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C07": { "contract": "factory.w5.execution-receipt", "transition": "FORBIDDEN:RUNNING->VERIFIED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C08": { "contract": "factory.w5.critic-report", "transition": "T07_EXECUTED_TO_CRITIC_REVIEWED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C09": { "contract": "factory.w5.verification-attestation", "transition": "T08_CRITIC_REVIEWED_TO_VERIFIED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C10": { "contract": "factory.w5.verification-attestation", "transition": "T08_CRITIC_REVIEWED_TO_VERIFIED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C11": { "contract": "factory.w5.knowledge-write-proposal", "transition": "T10_VERIFIED_TO_PROPOSAL_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C12": { "contract": "factory.w5.state-transition-table", "transition": "T01-T11_IDEMPOTENCY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C13": { "contract": "factory.w5.knowledge-write-proposal", "transition": "T10_VERIFIED_TO_PROPOSAL_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C14": { "contract": "factory.w5.knowledge-write-proposal", "transition": "T10_VERIFIED_TO_PROPOSAL_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C15": { "contract": "factory.w5.knowledge-write-proposal", "transition": "T10_VERIFIED_TO_PROPOSAL_READY", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C16": { "contract": "factory.w5.promotion-request", "transition": "SEPARATE_LEARNING_GATE", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C17": { "contract": "factory.w5.promotion-request", "transition": "SEPARATE_LEARNING_GATE", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C18": { "contract": "factory.w5.verification-attestation", "transition": "T08_CRITIC_REVIEWED_TO_VERIFIED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C19": { "contract": "factory.w5.critic-report", "transition": "T07_EXECUTED_TO_CRITIC_REVIEWED", "status": "DESIGN_ONLY_SCHEMA_COVERED" },
+    "W5-C20": { "contract": "factory.w5.critic-report", "transition": "T07_EXECUTED_TO_CRITIC_REVIEWED", "status": "DESIGN_ONLY_SCHEMA_COVERED" }
+  }
+}

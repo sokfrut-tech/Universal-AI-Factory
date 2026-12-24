@@ -1,0 +1,455 @@
+"""W5-S0 Contract Freeze schema and state-transition conformance tests (design/schema only).
+
+No W5 runtime code is imported or executed here. This suite verifies:
+1. All 9 W5 Draft 2020-12 JSON Schemas are valid schemas and enforce additionalProperties=false.
+2. Positive fixtures validate cleanly against every W5 contract schema.
+3. Fail-closed negative fixtures (unknown fields, missing required fields, illegal status/category
+   combinations, missing controls/falsifiers/null hypotheses, unverified pins, revoked keys,
+   non-proposal writes, missing auto-rollback) are rejected by the schemas.
+4. UPKB/SCHEMA/w5/state_transitions.json is internally consistent, orchestrator-owned, covers
+   all 12 states and W5-C01..W5-C20, and forbids illegal shortcuts (RUNNING->VERIFIED/PUBLISHED/PROMOTED).
+"""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import unittest
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+ROOT = Path(__file__).resolve().parents[1]
+W5_SCHEMA_DIR = ROOT / "UPKB" / "SCHEMA" / "w5"
+
+W5_SCHEMA_FILES = (
+    "research_task.schema.json",
+    "hypothesis_set.schema.json",
+    "evidence_bundle.schema.json",
+    "experiment_spec.schema.json",
+    "execution_receipt.schema.json",
+    "critic_report.schema.json",
+    "verification_attestation.schema.json",
+    "knowledge_write_proposal.schema.json",
+    "promotion_request.schema.json",
+)
+
+SHA_A = "a" * 64
+SHA_B = "b" * 64
+SHA_C = "c" * 64
+SHA40 = "d" * 40
+SIG_128 = "e" * 128
+TS_1 = "2026-12-24T08:00:00Z"
+TS_2 = "2026-12-24T08:05:00Z"
+
+
+def _load_schema(filename: str) -> dict:
+    return json.loads((W5_SCHEMA_DIR / filename).read_text(encoding="utf-8"))
+
+
+def _validate(schema_file: str, instance: dict) -> list[str]:
+    schema = _load_schema(schema_file)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    return [
+        f"{'.'.join(str(p) for p in err.absolute_path) or '<root>'}: {err.message}"
+        for err in sorted(validator.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path)))
+    ]
+
+
+def _valid_fixtures() -> dict[str, dict]:
+    return {
+        "research_task.schema.json": {
+            "contract": "factory.w5.research-task",
+            "contract_version": 1,
+            "task_id": "W5-TASK-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "research_id": "RES-W5-001",
+            "question": "Does strict chronological splitting eliminate timestamp leakage on E0?",
+            "scope": {
+                "allowed_projects": ["UNIVERSAL_AI_FACTORY"],
+                "domains": ["technological"],
+                "out_of_scope": ["production_deployment"],
+            },
+            "constraints": ["no_authoritative_upkb_writes", "budget_zero_usd"],
+            "success_criteria": [
+                {"criterion_id": "SC-1", "metric": "holdout_f1", "threshold": 0.85, "direction": "gte"}
+            ],
+            "budget": {"max_wall_seconds": 120.0, "max_experiments": 3, "max_cost_usd": 0.0},
+            "created_by": "PLANNER-1",
+            "created_at": TS_1,
+            "idempotency_key": SHA_A,
+        },
+        "hypothesis_set.schema.json": {
+            "contract": "factory.w5.hypothesis-set",
+            "contract_version": 1,
+            "hypothesis_set_id": "HYPSET-001",
+            "research_task_id": "W5-TASK-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "hypotheses": [
+                {
+                    "hypothesis_id": "HYP-001",
+                    "statement": "Chronological split keeps negative control false discoveries at zero.",
+                    "epistemic_status": "inferred",
+                    "knowledge_category": "hypothesis",
+                    "prior_confidence": 0.6,
+                }
+            ],
+            "null_hypotheses": [
+                {
+                    "null_hypothesis_id": "NULL-001",
+                    "statement": "Chronological split has no effect on false discovery rate.",
+                }
+            ],
+            "assumptions": ["Synthetic generator timestamps are strictly monotonic."],
+            "falsifiers": [
+                {
+                    "falsifier_id": "FALS-001",
+                    "target_hypothesis_id": "HYP-001",
+                    "condition": "Negative control false discovery count exceeds 0 on held-out split.",
+                }
+            ],
+            "version": 1,
+            "supersedes_hypothesis_set_id": None,
+            "author_id": "AUTHOR-1",
+            "created_at": TS_1,
+        },
+        "evidence_bundle.schema.json": {
+            "contract": "factory.w5.evidence-bundle",
+            "contract_version": 1,
+            "bundle_id": "BUNDLE-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "hypothesis_id": "HYP-001",
+            "sources": [
+                {
+                    "source_id": "SRC-001",
+                    "source_type": "repository",
+                    "canonical_uri": "https://github.com/sokfrut-tech/Universal-AI-Factory",
+                    "observed_at": TS_1,
+                    "content_sha256": SHA_A,
+                    "independence_group_id": "GRP-001",
+                    "license_id": "MIT",
+                    "freshness_max_age_seconds": 86400.0,
+                }
+            ],
+            "evidence_items": [
+                {
+                    "evidence_id": "EV-001",
+                    "source_id": "SRC-001",
+                    "evidence_role": "supports",
+                    "excerpt": "Holdout split preserves chronological separation.",
+                    "locator": "research/EVENT_INTELLIGENCE/e0_prototype/src/event_intelligence.py#L1-L40",
+                    "artifact_sha256": SHA_B,
+                }
+            ],
+            "independence_groups": [
+                {
+                    "group_id": "GRP-001",
+                    "origin_fingerprint": "github:sokfrut-tech/Universal-AI-Factory",
+                    "source_ids": ["SRC-001"],
+                }
+            ],
+            "provenance_digest": SHA_C,
+            "assembled_at": TS_1,
+        },
+        "experiment_spec.schema.json": {
+            "contract": "factory.w5.experiment-spec",
+            "contract_version": 1,
+            "experiment_id": "EXP-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "hypothesis_id": "HYP-001",
+            "protocol": {
+                "protocol_id": "PROTO-E0-1",
+                "design_type": "interventional",
+                "steps": ["Generate E0 synthetic events", "Evaluate on held-out test split"],
+                "protocol_digest": SHA_A,
+            },
+            "controls": [
+                {
+                    "control_id": "CTRL-NEG-1",
+                    "control_kind": "negative_control",
+                    "description": "Paired negative_control scenario with zero true causal effect",
+                }
+            ],
+            "metrics": [
+                {"metric_id": "M-1", "name": "holdout_f1", "unit": "ratio", "primary": True}
+            ],
+            "dataset_fingerprint": SHA_B,
+            "budget": {"max_wall_seconds": 60.0, "max_memory_mb": 512, "max_cost_usd": 0.0},
+            "stop_conditions": ["wall_clock_exceeded", "negative_control_false_discovery"],
+            "seed": 42,
+            "allowlisted_tool_id": "event_intelligence_e0_runner",
+        },
+        "execution_receipt.schema.json": {
+            "contract": "factory.w5.execution-receipt",
+            "contract_version": 1,
+            "execution_id": "EXEC-001",
+            "experiment_id": "EXP-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "executor_id": "EXECUTOR-1",
+            "tool_identity": {
+                "tool_id": "event_intelligence_e0_runner",
+                "version": "1.0.0",
+                "code_revision": SHA40,
+            },
+            "input_digest": SHA_A,
+            "output_digest": SHA_B,
+            "environment_manifest": {
+                "os": "linux",
+                "runtime": "python-3.12",
+                "seed": 42,
+                "sandbox_mode": "isolated_tempdir",
+            },
+            "started_at": TS_1,
+            "finished_at": TS_2,
+            "exit_status": 0,
+            "evidence_provenance_receipt_sha256": SHA_C,
+        },
+        "critic_report.schema.json": {
+            "contract": "factory.w5.critic-report",
+            "contract_version": 1,
+            "critic_report_id": "CRIT-001",
+            "execution_id": "EXEC-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "reviewer_identity": "CRITIC-1",
+            "protocol_findings": [],
+            "confounders": [],
+            "overclaim_findings": [],
+            "recommendation": "APPROVE_FOR_VERIFICATION",
+            "reviewed_at": TS_2,
+        },
+        "verification_attestation.schema.json": {
+            "contract": "factory.w5.verification-attestation",
+            "contract_version": 1,
+            "attestation_id": "ATT-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "subject_digest": SHA_A,
+            "evidence_digest": SHA_B,
+            "provenance_receipt_sha256": SHA_C,
+            "verifier_agent_id": "VERIFIER-1",
+            "verifier_key_id": SHA_A,
+            "verdict": "VERIFIED",
+            "signature_algorithm": "Ed25519",
+            "signature": SIG_128,
+            "verified_at": TS_2,
+            "max_age_seconds": 86400.0,
+            "revocation_check": {
+                "checked_at": TS_2,
+                "external_pin_verified": True,
+                "key_revoked": False,
+            },
+        },
+        "knowledge_write_proposal.schema.json": {
+            "contract": "factory.w5.knowledge-write-proposal",
+            "contract_version": 1,
+            "proposal_id": "PROP-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "proposal_only": True,
+            "assertion_candidate": {
+                "subject": "event_intelligence_e0",
+                "predicate": "negative_control_false_discoveries",
+                "object_value": "0",
+                "layer": "technological",
+                "version": 1,
+                "confidence": 0.92,
+                "uncertainty": 0.08,
+                "valid_time": TS_2,
+                "observed_time": TS_2,
+                "supersedes_assertion_id": None,
+            },
+            "target_status": "observed",
+            "target_category": "fact",
+            "source_lineage": ["SRC-001", "EXEC-001"],
+            "evidence_digest": SHA_B,
+            "critic_report_id": "CRIT-001",
+            "attestation_id": "ATT-001",
+            "created_at": TS_2,
+        },
+        "promotion_request.schema.json": {
+            "contract": "factory.w5.promotion-request",
+            "contract_version": 1,
+            "promotion_id": "PROMO-001",
+            "project_id": "UNIVERSAL_AI_FACTORY",
+            "candidate_digest": SHA_A,
+            "champion_digest": SHA_B,
+            "evaluation_manifest": {
+                "manifest_sha256": SHA_C,
+                "dataset_fingerprint": SHA_A,
+                "seed": 42,
+                "candidate_brier": 0.09,
+                "champion_brier": 0.14,
+            },
+            "domain_metrics": {
+                "physical": {"champion_score": 0.90, "candidate_score": 0.92, "protected": True},
+                "technological": {"champion_score": 0.85, "candidate_score": 0.91, "protected": True},
+            },
+            "independent_approval": {
+                "approved": True,
+                "approver_agent_id": "VERIFIER-1",
+                "attestation_id": "ATT-001",
+                "approved_at": TS_2,
+            },
+            "rollback_plan": {
+                "champion_backup_sha256": SHA_B,
+                "post_switch_verifier_id": "POST-SWITCH-VERIFIER-1",
+                "auto_rollback_on_failure": True,
+            },
+            "requested_at": TS_2,
+        },
+    }
+
+
+class TestW5S0ContractSchemas(unittest.TestCase):
+    """Meta-validation, positive fixtures, and fail-closed negative tests for all 9 W5 schemas."""
+
+    def test_all_nine_schemas_are_valid_draft_2020_12_and_fail_closed_on_unknown_fields(self) -> None:
+        fixtures = _valid_fixtures()
+        for filename in W5_SCHEMA_FILES:
+            with self.subTest(schema=filename):
+                schema = _load_schema(filename)
+                self.assertEqual(schema.get("$schema"), "https://json-schema.org/draft/2020-12/schema")
+                self.assertFalse(schema.get("additionalProperties", True))
+                Draft202012Validator.check_schema(schema)
+
+                # Positive fixture passes cleanly
+                self.assertEqual(_validate(filename, fixtures[filename]), [])
+
+                # Unknown extra top-level field MUST fail closed
+                with_unknown = copy.deepcopy(fixtures[filename])
+                with_unknown["unexpected_extension_field"] = "forbidden"
+                self.assertTrue(_validate(filename, with_unknown))
+
+    def test_fail_closed_contract_invariants_across_all_nine_schemas(self) -> None:
+        fixtures = _valid_fixtures()
+
+        # W5-C01: ResearchTask missing success_criteria fails
+        rt = copy.deepcopy(fixtures["research_task.schema.json"])
+        rt["success_criteria"] = []
+        self.assertTrue(_validate("research_task.schema.json", rt))
+
+        # W5-C02: HypothesisSet missing null_hypotheses or falsifiers fails; hypothesis cannot be "observed"/"fact"
+        hs1 = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs1["null_hypotheses"] = []
+        self.assertTrue(_validate("hypothesis_set.schema.json", hs1))
+        hs2 = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs2["falsifiers"] = []
+        self.assertTrue(_validate("hypothesis_set.schema.json", hs2))
+        hs3 = copy.deepcopy(fixtures["hypothesis_set.schema.json"])
+        hs3["hypotheses"][0]["knowledge_category"] = "fact"
+        self.assertTrue(_validate("hypothesis_set.schema.json", hs3))
+
+        # W5-C03/C04: EvidenceBundle invalid SHA-256 or empty independence_groups fails
+        eb = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb["sources"][0]["content_sha256"] = "not-sha256"
+        self.assertTrue(_validate("evidence_bundle.schema.json", eb))
+        eb2 = copy.deepcopy(fixtures["evidence_bundle.schema.json"])
+        eb2["independence_groups"] = []
+        self.assertTrue(_validate("evidence_bundle.schema.json", eb2))
+
+        # W5-C05: ExperimentSpec without controls or metrics fails
+        es1 = copy.deepcopy(fixtures["experiment_spec.schema.json"])
+        es1["controls"] = []
+        self.assertTrue(_validate("experiment_spec.schema.json", es1))
+        es2 = copy.deepcopy(fixtures["experiment_spec.schema.json"])
+        es2["metrics"] = []
+        self.assertTrue(_validate("experiment_spec.schema.json", es2))
+
+        # W5-C06: ExecutionReceipt missing output_digest or environment_manifest fails
+        er = copy.deepcopy(fixtures["execution_receipt.schema.json"])
+        del er["environment_manifest"]
+        self.assertTrue(_validate("execution_receipt.schema.json", er))
+
+        # CriticReport cannot APPROVE_FOR_VERIFICATION while unresolved findings/confounders exist
+        cr = copy.deepcopy(fixtures["critic_report.schema.json"])
+        cr["confounders"] = ["unmeasured_confounder"]
+        self.assertTrue(_validate("critic_report.schema.json", cr))
+        cr["recommendation"] = "CHALLENGE"
+        self.assertEqual(_validate("critic_report.schema.json", cr), [])
+
+        # W5-C09/C10: VERIFIED attestation requires provenance_receipt_sha256, external_pin_verified=True, key_revoked=False
+        va1 = copy.deepcopy(fixtures["verification_attestation.schema.json"])
+        del va1["provenance_receipt_sha256"]
+        self.assertTrue(_validate("verification_attestation.schema.json", va1))
+        va2 = copy.deepcopy(fixtures["verification_attestation.schema.json"])
+        va2["revocation_check"]["key_revoked"] = True
+        self.assertTrue(_validate("verification_attestation.schema.json", va2))
+        va3 = copy.deepcopy(fixtures["verification_attestation.schema.json"])
+        va3["revocation_check"]["external_pin_verified"] = False
+        self.assertTrue(_validate("verification_attestation.schema.json", va3))
+
+        # W5-C15: KnowledgeWriteProposal forbids direct write (proposal_only=False) and status/category mismatch
+        kp1 = copy.deepcopy(fixtures["knowledge_write_proposal.schema.json"])
+        kp1["proposal_only"] = False
+        self.assertTrue(_validate("knowledge_write_proposal.schema.json", kp1))
+        kp2 = copy.deepcopy(fixtures["knowledge_write_proposal.schema.json"])
+        kp2["target_status"] = "inferred"
+        kp2["target_category"] = "fact"
+        self.assertTrue(_validate("knowledge_write_proposal.schema.json", kp2))
+
+        # W5-C17: PromotionRequest requires auto_rollback_on_failure=True
+        pr = copy.deepcopy(fixtures["promotion_request.schema.json"])
+        pr["rollback_plan"]["auto_rollback_on_failure"] = False
+        self.assertTrue(_validate("promotion_request.schema.json", pr))
+
+
+class TestW5S0StateTransitionTable(unittest.TestCase):
+    """Validates structural integrity and security invariants of UPKB/SCHEMA/w5/state_transitions.json."""
+
+    def test_state_transition_table_completeness_ownership_and_forbidden_shortcuts(self) -> None:
+        table = json.loads((W5_SCHEMA_DIR / "state_transitions.json").read_text(encoding="utf-8"))
+        self.assertEqual(table["contract"], "factory.w5.state-transition-table")
+        self.assertEqual(table["status"], "CONTRACT_FROZEN_NO_RUNTIME")
+        self.assertEqual(table["owner_authority"], "orchestrator")
+
+        states = set(table["states"])
+        self.assertEqual(len(states), 12)
+        self.assertIn(table["initial_state"], states)
+        for term in table["terminal_states"]:
+            self.assertIn(term, states)
+
+        allowed_pairs: set[tuple[str, str]] = set()
+        adjacency: dict[str, set[str]] = {s: set() for s in states}
+        for tr in table["allowed_transitions"]:
+            self.assertEqual(tr["owner"], "orchestrator")
+            self.assertIn(tr["from"], states)
+            self.assertIn(tr["to"], states)
+            self.assertTrue(tr["required_guards"])
+            self.assertTrue(tr["fail_closed_on"])
+            self.assertTrue(tr["idempotency_key"])
+            pair = (tr["from"], tr["to"])
+            self.assertNotIn(pair, allowed_pairs)
+            allowed_pairs.add(pair)
+            adjacency[tr["from"]].add(tr["to"])
+
+        # Every declared state must be reachable from initial_state (DRAFT)
+        visited = {table["initial_state"]}
+        frontier = [table["initial_state"]]
+        while frontier:
+            cur = frontier.pop()
+            for nxt in adjacency[cur]:
+                if nxt not in visited:
+                    visited.add(nxt)
+                    frontier.append(nxt)
+        self.assertEqual(visited, states)
+
+        # Zero overlap between allowed and forbidden transitions
+        forbidden_pairs = {(tr["from"], tr["to"]) for tr in table["forbidden_transitions"]}
+        self.assertEqual(allowed_pairs & forbidden_pairs, set())
+
+        # Mandatory forbidden shortcuts from W5 specification
+        for required_forbidden in (
+            ("RUNNING", "VERIFIED"),
+            ("RUNNING", "PUBLISHED"),
+            ("RUNNING", "PROMOTED"),
+            ("DRAFT", "VERIFIED"),
+            ("EXECUTED", "VERIFIED"),
+            ("VERIFIED", "PUBLISHED"),
+            ("REJECTED", "VERIFIED"),
+        ):
+            self.assertIn(required_forbidden, forbidden_pairs)
+
+        # All 20 conformance criteria W5-C01..W5-C20 are explicitly mapped
+        expected_ids = {f"W5-C{idx:02d}" for idx in range(1, 21)}
+        self.assertEqual(set(table["conformance_mapping"].keys()), expected_ids)
+
+
+if __name__ == "__main__":
+    unittest.main()

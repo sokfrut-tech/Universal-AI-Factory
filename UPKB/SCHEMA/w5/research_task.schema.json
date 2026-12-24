@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/research_task.schema.json",
+  "title": "W5 ResearchTask Contract",
+  "description": "Bounded research task emitted by Research Planner. Must specify project scope, constraints, measurable success criteria, and resource budget without asserting that the question is answered.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "task_id",
+    "project_id",
+    "question",
+    "scope",
+    "constraints",
+    "success_criteria",
+    "budget",
+    "created_by",
+    "created_at"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.research-task" },
+    "contract_version": { "const": 1 },
+    "task_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "research_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "question": { "type": "string", "minLength": 5, "maxLength": 2000 },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_projects", "domains", "out_of_scope"],
+      "properties": {
+        "allowed_projects": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "domains": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "physical",
+              "chemical",
+              "biological",
+              "cognitive",
+              "social",
+              "technological",
+              "ecological",
+              "abstract"
+            ]
+          }
+        },
+        "out_of_scope": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "success_criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["criterion_id", "metric", "threshold", "direction"],
+        "properties": {
+          "criterion_id": { "type": "string", "minLength": 1 },
+          "metric": { "type": "string", "minLength": 1 },
+          "threshold": { "type": "number" },
+          "direction": { "enum": ["gte", "lte", "eq"] }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_wall_seconds", "max_experiments", "max_cost_usd"],
+      "properties": {
+        "max_wall_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_experiments": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "max_cost_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "created_by": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "idempotency_key": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

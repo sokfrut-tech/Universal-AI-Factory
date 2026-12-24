@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/promotion_request.schema.json",
+  "title": "W5 PromotionRequest Contract",
+  "description": "Gated model promotion request emitted by Learning Gate. Requires candidate/champion digests, domain metrics with zero protected-domain regression, independent approval, and automatic rollback plan.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "promotion_id",
+    "project_id",
+    "candidate_digest",
+    "champion_digest",
+    "evaluation_manifest",
+    "domain_metrics",
+    "independent_approval",
+    "rollback_plan",
+    "requested_at"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.promotion-request" },
+    "contract_version": { "const": 1 },
+    "promotion_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "candidate_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "champion_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "evaluation_manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest_sha256", "dataset_fingerprint", "seed", "candidate_brier", "champion_brier"],
+      "properties": {
+        "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "dataset_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "seed": { "type": "integer" },
+        "candidate_brier": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "champion_brier": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "domain_metrics": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["champion_score", "candidate_score", "protected"],
+        "properties": {
+          "champion_score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "candidate_score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "protected": { "type": "boolean" }
+        }
+      }
+    },
+    "independent_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approved", "approver_agent_id", "attestation_id", "approved_at"],
+      "properties": {
+        "approved": { "type": "boolean" },
+        "approver_agent_id": { "type": "string", "minLength": 1 },
+        "attestation_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+        "approved_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "rollback_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["champion_backup_sha256", "post_switch_verifier_id", "auto_rollback_on_failure"],
+      "properties": {
+        "champion_backup_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "post_switch_verifier_id": { "type": "string", "minLength": 1 },
+        "auto_rollback_on_failure": { "const": true }
+      }
+    },
+    "requested_at": { "type": "string", "format": "date-time" }
+  }
+}

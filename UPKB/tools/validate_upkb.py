@@ -43,7 +43,34 @@ def require_array(document: dict | None, key: str, source: str) -> list:
     return document[key]
 
 
-SCHEMA_NAMES = ("document", "checkpoint", "environment", "task", "research", "experiment", "verification_report", "critic_report", "agent", "pull_request", "agent_report", "task_verification_evidence", "task_verification_evidence_v2", "verifier_run_manifest", "github_actions_evidence", "independent_verification_result", "task_evidence_v2_trusted_context")
+SCHEMA_NAMES = (
+    "document",
+    "checkpoint",
+    "environment",
+    "task",
+    "research",
+    "experiment",
+    "verification_report",
+    "critic_report",
+    "agent",
+    "pull_request",
+    "agent_report",
+    "task_verification_evidence",
+    "task_verification_evidence_v2",
+    "verifier_run_manifest",
+    "github_actions_evidence",
+    "independent_verification_result",
+    "task_evidence_v2_trusted_context",
+    "w5/research_task",
+    "w5/hypothesis_set",
+    "w5/evidence_bundle",
+    "w5/experiment_spec",
+    "w5/execution_receipt",
+    "w5/critic_report",
+    "w5/verification_attestation",
+    "w5/knowledge_write_proposal",
+    "w5/promotion_request",
+)
 SCHEMAS: dict[str, dict] = {}
 for name in SCHEMA_NAMES:
     schema = load(f"SCHEMA/{name}.schema.json")

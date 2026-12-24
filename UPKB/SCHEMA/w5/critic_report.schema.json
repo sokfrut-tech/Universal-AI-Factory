@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/critic_report.schema.json",
+  "title": "W5 CriticReport Contract",
+  "description": "Independent protocol, confounder, and overclaim review emitted by Independent Critic. Reviewer identity must be distinct from executor, source actor, and hypothesis author.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "critic_report_id",
+    "execution_id",
+    "project_id",
+    "reviewer_identity",
+    "protocol_findings",
+    "confounders",
+    "overclaim_findings",
+    "recommendation",
+    "reviewed_at"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.critic-report" },
+    "contract_version": { "const": 1 },
+    "critic_report_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "execution_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "reviewer_identity": { "type": "string", "minLength": 1 },
+    "protocol_findings": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "confounders": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "overclaim_findings": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "recommendation": {
+      "enum": ["APPROVE_FOR_VERIFICATION", "CHALLENGE", "REJECT", "ABSTAIN"]
+    },
+    "reviewed_at": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "recommendation": { "const": "APPROVE_FOR_VERIFICATION" } },
+        "required": ["recommendation"]
+      },
+      "then": {
+        "properties": {
+          "protocol_findings": { "maxItems": 0 },
+          "confounders": { "maxItems": 0 },
+          "overclaim_findings": { "maxItems": 0 }
+        }
+      }
+    }
+  ]
+}

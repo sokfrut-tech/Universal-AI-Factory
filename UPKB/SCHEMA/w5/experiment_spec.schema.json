@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w5/experiment_spec.schema.json",
+  "title": "W5 ExperimentSpec Contract",
+  "description": "Bounded experiment protocol emitted by Experiment Scheduler. Must specify predeclared controls, metrics, dataset fingerprint, budget, and stop conditions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "experiment_id",
+    "project_id",
+    "hypothesis_id",
+    "protocol",
+    "controls",
+    "metrics",
+    "dataset_fingerprint",
+    "budget",
+    "stop_conditions",
+    "seed",
+    "allowlisted_tool_id"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w5.experiment-spec" },
+    "contract_version": { "const": 1 },
+    "experiment_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "hypothesis_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "protocol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol_id", "design_type", "steps", "protocol_digest"],
+      "properties": {
+        "protocol_id": { "type": "string", "minLength": 1 },
+        "design_type": { "enum": ["observational", "interventional", "counterfactual", "ablation"] },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "protocol_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "controls": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control_id", "control_kind", "description"],
+        "properties": {
+          "control_id": { "type": "string", "minLength": 1 },
+          "control_kind": { "enum": ["negative_control", "baseline_control", "placebo", "held_out_split"] },
+          "description": { "type": "string", "minLength": 3 }
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["metric_id", "name", "unit", "primary"],
+        "properties": {
+          "metric_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "unit": { "type": "string" },
+          "primary": { "type": "boolean" }
+        }
+      }
+    },
+    "dataset_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_wall_seconds", "max_memory_mb", "max_cost_usd"],
+      "properties": {
+        "max_wall_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_memory_mb": { "type": "integer", "minimum": 16 },
+        "max_cost_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "stop_conditions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "seed": { "type": "integer" },
+    "allowlisted_tool_id": { "type": "string", "minLength": 1 }
+  }
+}
