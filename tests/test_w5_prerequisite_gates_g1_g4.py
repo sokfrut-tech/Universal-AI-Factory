@@ -51,6 +51,7 @@ from scientific_center import (  # noqa: E402
     UPKBSQLBridge,
     VerificationAttestation,
     WorldKnowledgeStore,
+    build_evidence_provenance_receipt,
     generate_ed25519_keypair,
     run_scientific_center_mvp,
 )
@@ -805,13 +806,19 @@ class TestGateG2AuthoritativeSQLAuthority(unittest.TestCase):
             )
 
             store = WorldKnowledgeStore(db_path=world_db)
+            a1_receipt = build_evidence_provenance_receipt(
+                executor_id="EXECUTOR-1",
+                critic_id="CRITIC-RB",
+                author_id="AUTHOR-RB",
+                evidence_payload="tx_step_1",
+            )
             a1 = store.record(
                 subject="tx",
                 predicate="step_1",
                 object_value="ok",
                 layer="technological",
                 status="observed",
-                raw_evidence="tx_step_1",
+                raw_evidence=a1_receipt,
                 actor_id="EXECUTOR-1",
             )
             a2 = store.record(
@@ -851,6 +858,7 @@ class TestGateG2AuthoritativeSQLAuthority(unittest.TestCase):
                     project_id="PROJECT-RB",
                     research_id="RES-RB-1",
                     attestations=(att1, att2_bad_digest),
+                    provenance_receipts_by_assertion={a1.assertion_id: a1_receipt},
                 )
 
             conn = sqlite3.connect(str(upkb_db))
@@ -912,6 +920,13 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
         self.observed_iso = (self.ref_dt - timedelta(minutes=10)).isoformat(timespec="seconds")
 
         self.store = WorldKnowledgeStore(db_path=self.world_db)
+        self.provenance_receipt = build_evidence_provenance_receipt(
+            executor_id="EXECUTOR-1",
+            critic_id="CRITIC-1",
+            author_id="AUTHOR-1",
+            evidence_payload="g3_experiment_stdout_artifact",
+            source_actor_id="SOURCE-ACTOR-1",
+        )
         self.assertion = self.store.record(
             subject="g3_experiment",
             predicate="holdout_f1",
@@ -920,7 +935,7 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
             status="observed",
             source="SOURCE-ACTOR-1",
             observed_time=self.observed_iso,
-            raw_evidence="g3_experiment_stdout_artifact",
+            raw_evidence=self.provenance_receipt,
             actor_id="RECORDING-ACTOR-1",
         )
 
@@ -1024,8 +1039,8 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
             research_id="RES-G3-OK",
             attestations=(att,),
             reference_time=self.ref_iso,
-            disallowed_verifier_ids_by_assertion={
-                self.assertion.assertion_id: frozenset({"EXECUTOR-1", "CRITIC-1"})
+            provenance_receipts_by_assertion={
+                self.assertion.assertion_id: self.provenance_receipt
             },
         )
         self.assertEqual(counts, {"claims": 1, "evidence": 1})
@@ -1397,6 +1412,13 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger_world = WorldKnowledgeStore(db_path=Path(tmp) / "ledger_participants.sqlite")
             try:
+                ledger_receipt = build_evidence_provenance_receipt(
+                    executor_id="EXECUTOR-1",
+                    critic_id="CRITIC-LEDGER",
+                    author_id="AUTHOR-LEDGER",
+                    evidence_payload="ledger_verified_participants",
+                    source_actor_id="SOURCE-ACTOR-1",
+                )
                 assertion = ledger_world.record(
                     subject="ledger_independence",
                     predicate="score",
@@ -1405,7 +1427,7 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
                     status="observed",
                     source="SOURCE-ACTOR-1",
                     observed_time=self.observed_iso,
-                    raw_evidence="ledger_verified_participants",
+                    raw_evidence=ledger_receipt,
                     actor_id="RECORDING-ACTOR-1",
                     executor_id="EXECUTOR-1",
                     critic_id="CRITIC-LEDGER",
@@ -1436,6 +1458,7 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
                                 research_id=f"RES-G3-LEDGER-{colliding_id}",
                                 attestations=(att,),
                                 reference_time=self.ref_iso,
+                                provenance_receipts_by_assertion={assertion.assertion_id: ledger_receipt},
                             )
 
                 # Truly independent verifier succeeds without needing caller hints.
@@ -1453,10 +1476,174 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
                     research_id="RES-G3-LEDGER-OK",
                     attestations=(att_ok,),
                     reference_time=self.ref_iso,
+                    provenance_receipts_by_assertion={assertion.assertion_id: ledger_receipt},
                 )
                 self.assertEqual(counts, {"claims": 1, "evidence": 1})
             finally:
                 ledger_world.close()
+
+    def test_g3_provenance_receipt_mandatory_and_blocks_omitted_record_participants(self) -> None:
+        # Register hidden executor, critic, and author as verified verifiers with pinned Ed25519 keys.
+        hidden_keys = {
+            "HIDDEN-EXECUTOR": generate_ed25519_keypair(),
+            "HIDDEN-CRITIC": generate_ed25519_keypair(),
+            "HIDDEN-AUTHOR": generate_ed25519_keypair(),
+        }
+        for aid, (_priv, pub) in hidden_keys.items():
+            _register_agent(
+                self.upkb_db,
+                agent_id=aid,
+                agent_kind="verifier",
+                trust_level="verified",
+                public_key_hex=pub,
+            )
+        all_pinned = dict(self.pinned)
+        for aid, (_priv, pub) in hidden_keys.items():
+            all_pinned[aid] = pub
+        bridge = UPKBSQLBridge(
+            self.upkb_db,
+            allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+            pinned_verifier_pubkeys=all_pinned,
+            max_attestation_age_s=3600.0,
+            max_future_skew_s=60.0,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Missing provenance receipt for VERIFIED promotion MUST fail closed.
+            att_no_receipt = self._sign("VERIFIER-1")
+            with self.assertRaisesRegex(PermissionError, "missing_verified_provenance_receipt"):
+                bridge.export_store_to_upkb(
+                    self.store,
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    research_id="RES-G3-NO-RECEIPT",
+                    attestations=(att_no_receipt,),
+                    reference_time=self.ref_iso,
+                )
+
+            # 2. Tampered / mismatched provenance receipt (SHA-256 != evidence_sha256) MUST fail closed.
+            tampered_receipt = build_evidence_provenance_receipt(
+                executor_id="OTHER-EXEC",
+                critic_id="OTHER-CRITIC",
+                author_id="OTHER-AUTHOR",
+                evidence_payload="tampered_payload",
+            )
+            with self.assertRaisesRegex(PermissionError, "provenance_receipt_digest_mismatch"):
+                bridge.export_store_to_upkb(
+                    self.store,
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    research_id="RES-G3-BAD-RECEIPT-SHA",
+                    attestations=(att_no_receipt,),
+                    reference_time=self.ref_iso,
+                    provenance_receipts_by_assertion={self.assertion.assertion_id: tampered_receipt},
+                )
+
+            # 3. Incomplete provenance receipt (matching evidence_sha256, but omitting required field)
+            #    MUST fail closed.
+            for omitted_field in ("executor_id", "critic_id", "author_id"):
+                with self.subTest(omitted_field=omitted_field):
+                    inc_obj = {
+                        "executor_id": "EXEC-X",
+                        "critic_id": "CRITIC-X",
+                        "author_id": "AUTHOR-X",
+                        "evidence_payload": "inc_payload",
+                    }
+                    del inc_obj[omitted_field]
+                    inc_raw = json.dumps(inc_obj, sort_keys=True, separators=(",", ":"))
+                    inc_store = WorldKnowledgeStore(db_path=root / f"inc_{omitted_field}.sqlite")
+                    try:
+                        inc_a = inc_store.record(
+                            subject="incomplete_prov",
+                            predicate="val",
+                            object_value="1",
+                            layer="technological",
+                            status="observed",
+                            observed_time=self.observed_iso,
+                            raw_evidence=inc_raw,
+                        )
+                        inc_att = VerificationAttestation.sign(
+                            assertion_id=inc_a.assertion_id,
+                            verifier_agent_id="VERIFIER-1",
+                            verdict="VERIFIED",
+                            evidence_sha256=inc_a.evidence_sha256,
+                            private_key_seed_hex=self.keys["VERIFIER-1"][0],
+                            checked_at=self.ref_iso,
+                        )
+                        with self.assertRaisesRegex(PermissionError, "incomplete_provenance_receipt"):
+                            bridge.export_store_to_upkb(
+                                inc_store,
+                                project_id="UNIVERSAL_AI_FACTORY",
+                                research_id=f"RES-G3-INC-{omitted_field}",
+                                attestations=(inc_att,),
+                                reference_time=self.ref_iso,
+                                provenance_receipts_by_assertion={inc_a.assertion_id: inc_raw},
+                            )
+                    finally:
+                        inc_store.close()
+
+            # 4. Actual participants OMITTED from record() parameters AND omitted from
+            #    disallowed_verifier_ids_by_assertion, present ONLY inside the content-addressed
+            #    provenance receipt: EVERY ONE of them is blocked fail-closed!
+            hidden_receipt = build_evidence_provenance_receipt(
+                executor_id="HIDDEN-EXECUTOR",
+                critic_id="HIDDEN-CRITIC",
+                author_id="HIDDEN-AUTHOR",
+                evidence_payload="real_experiment_output",
+            )
+            omitted_store = WorldKnowledgeStore(db_path=root / "omitted_record_params.sqlite")
+            try:
+                # Intentionally DO NOT pass executor_id, critic_id, or author_id to record()!
+                omitted_a = omitted_store.record(
+                    subject="omitted_params",
+                    predicate="accuracy",
+                    object_value="0.97",
+                    layer="technological",
+                    status="observed",
+                    source="NEUTRAL-SOURCE",
+                    observed_time=self.observed_iso,
+                    raw_evidence=hidden_receipt,
+                    actor_id="NEUTRAL-RECORDER",
+                )
+                for hidden_id, (priv, _pub) in hidden_keys.items():
+                    with self.subTest(omitted_from_record=hidden_id):
+                        att_hidden = VerificationAttestation.sign(
+                            assertion_id=omitted_a.assertion_id,
+                            verifier_agent_id=hidden_id,
+                            verdict="VERIFIED",
+                            evidence_sha256=omitted_a.evidence_sha256,
+                            private_key_seed_hex=priv,
+                            checked_at=self.ref_iso,
+                        )
+                        with self.assertRaisesRegex(PermissionError, "self_verification_forbidden"):
+                            bridge.export_store_to_upkb(
+                                omitted_store,
+                                project_id="UNIVERSAL_AI_FACTORY",
+                                research_id=f"RES-G3-OMITTED-{hidden_id}",
+                                attestations=(att_hidden,),
+                                reference_time=self.ref_iso,
+                                provenance_receipts_by_assertion={omitted_a.assertion_id: hidden_receipt},
+                            )
+
+                # Truly independent verifier succeeds with the same verified provenance receipt.
+                att_ind = VerificationAttestation.sign(
+                    assertion_id=omitted_a.assertion_id,
+                    verifier_agent_id="VERIFIER-1",
+                    verdict="VERIFIED",
+                    evidence_sha256=omitted_a.evidence_sha256,
+                    private_key_seed_hex=self.keys["VERIFIER-1"][0],
+                    checked_at=self.ref_iso,
+                )
+                counts = bridge.export_store_to_upkb(
+                    omitted_store,
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    research_id="RES-G3-OMITTED-OK",
+                    attestations=(att_ind,),
+                    reference_time=self.ref_iso,
+                    provenance_receipts_by_assertion={omitted_a.assertion_id: hidden_receipt},
+                )
+                self.assertEqual(counts, {"claims": 1, "evidence": 1})
+            finally:
+                omitted_store.close()
 
 
 class TestGateG4TaskEvidenceV2Compatibility(unittest.TestCase):

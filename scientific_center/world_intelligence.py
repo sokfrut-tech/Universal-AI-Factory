@@ -118,6 +118,98 @@ def action_fingerprint(action_repr: str) -> str:
     return hashlib.sha256(action_repr.strip().encode("utf-8")).hexdigest()[:24]
 
 
+def build_evidence_provenance_receipt(
+    *,
+    executor_id: str,
+    critic_id: str,
+    author_id: str,
+    evidence_payload: Any,
+    source_actor_id: str | None = None,
+    participant_ids: tuple[str, ...] | list[str] = (),
+) -> str:
+    """Build a canonical JSON provenance receipt content-addressed by assertion.evidence_sha256.
+
+    Passing this receipt as `raw_evidence` to `WorldKnowledgeStore.record()` cryptographically
+    binds executor, critic, author, and source identities to `evidence_sha256` and to any
+    subsequent Ed25519 `VerificationAttestation`.
+    """
+    exec_clean = executor_id.strip() if isinstance(executor_id, str) else ""
+    critic_clean = critic_id.strip() if isinstance(critic_id, str) else ""
+    author_clean = author_id.strip() if isinstance(author_id, str) else ""
+    if not exec_clean or not critic_clean or not author_clean:
+        raise ValueError("executor_id, critic_id, and author_id must be non-empty strings")
+    receipt: dict[str, Any] = {
+        "contract": "factory.evidence-provenance-receipt",
+        "contract_version": 1,
+        "executor_id": exec_clean,
+        "critic_id": critic_clean,
+        "author_id": author_clean,
+        "evidence_payload": evidence_payload,
+    }
+    if isinstance(source_actor_id, str) and source_actor_id.strip():
+        receipt["source_actor_id"] = source_actor_id.strip()
+    extra_parts = sorted({p.strip() for p in participant_ids if isinstance(p, str) and p.strip()})
+    if extra_parts:
+        receipt["participant_ids"] = extra_parts
+    return _canonical_json(receipt)
+
+
+def _extract_verified_provenance_identities(
+    raw_receipt: str | bytes,
+    *,
+    expected_evidence_sha256: str,
+    assertion_id: str,
+) -> set[str]:
+    """Verify content-addressed provenance receipt digest and extract participant identities."""
+    if isinstance(raw_receipt, str):
+        receipt_bytes = raw_receipt.encode("utf-8")
+    elif isinstance(raw_receipt, bytes):
+        receipt_bytes = raw_receipt
+    else:
+        raise PermissionError(
+            f"invalid_provenance_receipt_type: provenance receipt for {assertion_id!r} must be str or bytes"
+        )
+    actual_sha = hashlib.sha256(receipt_bytes).hexdigest()
+    if actual_sha != expected_evidence_sha256.lower():
+        raise PermissionError(
+            f"provenance_receipt_digest_mismatch: provenance receipt SHA-256 for {assertion_id!r} "
+            f"does not match assertion evidence_sha256"
+        )
+    try:
+        parsed = json.loads(receipt_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise PermissionError(
+            f"invalid_provenance_receipt_json: provenance receipt for {assertion_id!r} is not valid UTF-8 JSON"
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise PermissionError(
+            f"invalid_provenance_receipt_json: provenance receipt for {assertion_id!r} must be a JSON object"
+        )
+    identities: set[str] = set()
+    for required_field in ("executor_id", "critic_id", "author_id"):
+        val = parsed.get(required_field)
+        if not isinstance(val, str) or not val.strip():
+            raise PermissionError(
+                f"incomplete_provenance_receipt: provenance receipt for {assertion_id!r} "
+                f"missing required non-empty {required_field!r}"
+            )
+        identities.add(val.strip())
+    for optional_field in ("source_actor_id", "source", "actor_id"):
+        val = parsed.get(optional_field)
+        if isinstance(val, str) and val.strip():
+            identities.add(val.strip())
+    raw_participants = parsed.get("participant_ids")
+    if raw_participants is not None:
+        if not isinstance(raw_participants, list):
+            raise PermissionError(
+                f"invalid_provenance_receipt_json: participant_ids for {assertion_id!r} must be a list"
+            )
+        for item in raw_participants:
+            if isinstance(item, str) and item.strip():
+                identities.add(item.strip())
+    return identities
+
+
 def _reject_upkb_sql_core_connection(
     connection: sqlite3.Connection,
     *,
@@ -1368,6 +1460,7 @@ class UPKBSQLBridge:
         attestations: tuple[VerificationAttestation, ...] = (),
         reference_time: str | None = None,
         disallowed_verifier_ids_by_assertion: Mapping[str, frozenset[str]] | None = None,
+        provenance_receipts_by_assertion: Mapping[str, str | bytes] | None = None,
     ) -> dict[str, int]:
         """Project versioned assertions from WorldKnowledgeStore into UPKB SQL Core tables.
 
@@ -1643,6 +1736,26 @@ class UPKBSQLBridge:
                                 f"cannot verify own assertion {a.assertion_id}"
                             )
                         if att.verdict == "VERIFIED" and a.status != "retracted":
+                            raw_receipt = (
+                                provenance_receipts_by_assertion.get(a.assertion_id)
+                                if provenance_receipts_by_assertion is not None
+                                else None
+                            )
+                            if raw_receipt is None:
+                                raise PermissionError(
+                                    f"missing_verified_provenance_receipt: VERIFIED promotion for {a.assertion_id!r} "
+                                    f"requires a content-addressed provenance receipt matching evidence_sha256"
+                                )
+                            receipt_identities = _extract_verified_provenance_identities(
+                                raw_receipt,
+                                expected_evidence_sha256=ev_sha,
+                                assertion_id=a.assertion_id,
+                            )
+                            if att.verifier_agent_id in receipt_identities:
+                                raise PermissionError(
+                                    f"self_verification_forbidden: verifier {att.verifier_agent_id!r} "
+                                    f"collides with verified provenance receipt participant for {a.assertion_id}"
+                                )
                             ver_status = "VERIFIED"
                             ver_actor: str | None = att.verifier_agent_id
                         else:

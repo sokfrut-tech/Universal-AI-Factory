@@ -29,6 +29,7 @@ from scientific_center import (
     UPKBSQLBridge,
     VerificationAttestation,
     WorldKnowledgeStore,
+    build_evidence_provenance_receipt,
     generate_ed25519_keypair,
     validate_sha256_hex,
 )
@@ -202,13 +203,19 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 conn.close()
 
             store = WorldKnowledgeStore(db_path=world_db)
+            obs_receipt = build_evidence_provenance_receipt(
+                executor_id="BENCH-EXECUTOR-1",
+                critic_id="BENCH-CRITIC-1",
+                author_id="BENCH-AUTHOR-1",
+                evidence_payload="bench_stdout_1",
+            )
             a_obs = store.record(
                 subject="engine_core",
                 predicate="latency_ms",
                 object_value="12.4",
                 layer="technological",
                 status="observed",
-                raw_evidence="bench_stdout_1",
+                raw_evidence=obs_receipt,
             )
             a_inf = store.record(
                 subject="engine_core",
@@ -391,6 +398,7 @@ class PR61P0P1FixesTests(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 research_id="RES-PR60",
                 attestations=(att_valid,),
+                provenance_receipts_by_assertion={a_obs.assertion_id: obs_receipt},
             )
             rows2 = {r["claim_id"]: r for r in bridge.read_project_claims("UNIVERSAL_AI_FACTORY")}
             self.assertEqual(rows2[f"UNIVERSAL_AI_FACTORY:{a_obs.assertion_id}"]["verification_status"], "VERIFIED")
