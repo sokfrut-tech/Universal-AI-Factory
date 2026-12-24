@@ -87,20 +87,6 @@ _ALL_32_CRITERIA: frozenset[str] = frozenset(f"S3-{i:02d}" for i in range(1, 33)
 _WIN32_ERROR_ACCESS_DENIED = 5
 _WIN32_ERROR_INVALID_PARAMETER = 87
 
-# Module-private sentinel proving a conformance report came strictly from live execution of the canonical Section 9 matrix
-_LIVE_EXECUTION_SENTINEL = object()
-
-
-@dataclass(frozen=True)
-class _LiveMatrixExecutionProof:
-    """Sealed proof produced exclusively by `execute_conformance_evidence_matrix` (P1-2a)."""
-
-    _sentinel: object
-    git_revision: str
-    platform: str
-    canonical_matrix_digest: str
-    executed_records_digest: str
-
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -712,64 +698,112 @@ def _read_verified_dataset_bytes_safe(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_head_from_wsl_gitdir(repo_root: Path) -> str | None:
-    """Resolve HEAD SHA when a Windows-created git worktree `.git` pointer (`C:/...`) is inspected under WSL."""
-    dot_git = repo_root / ".git"
-    if not dot_git.is_file():
-        return None
-    text = dot_git.read_text(encoding="utf-8").strip()
-    if not text.startswith("gitdir:"):
-        return None
-    raw_dir = text.split(":", 1)[1].strip()
-    m = re.match(r"^([A-Za-z]):[\\/](.*)$", raw_dir)
-    if m is None:
-        return None
-    wsl_gitdir = Path(f"/mnt/{m.group(1).lower()}/{m.group(2).replace(chr(92), '/')}")
-    head_file = wsl_gitdir / "HEAD"
-    if not head_file.is_file():
-        return None
-    head_val = head_file.read_text(encoding="utf-8").strip()
-    if _GIT_SHA40_RE.fullmatch(head_val.lower()):
-        return head_val.lower()
-    if head_val.startswith("ref:"):
-        ref_rel = head_val.split(":", 1)[1].strip()
-        common_file = wsl_gitdir / "commondir"
-        common_dir = (wsl_gitdir / common_file.read_text(encoding="utf-8").strip()).resolve() if common_file.is_file() else wsl_gitdir
-        ref_file = common_dir / ref_rel
-        if ref_file.is_file():
-            sha = ref_file.read_text(encoding="utf-8").strip().lower()
-            if _GIT_SHA40_RE.fullmatch(sha):
-                return sha
-        packed = common_dir / "packed-refs"
-        if packed.is_file():
-            for line in packed.read_text(encoding="utf-8").splitlines():
-                if not line or line.startswith("#") or line.startswith("^"):
-                    continue
-                parts = line.split()
-                if len(parts) >= 2 and parts[1] == ref_rel and _GIT_SHA40_RE.fullmatch(parts[0].lower()):
-                    return parts[0].lower()
-    return None
+def _git_cmd_prefix(repo_root: Path) -> list[str]:
+    """Return the exact git command prefix for `repo_root` (supporting Windows-created worktrees under WSL)."""
+    root = repo_root.resolve()
+    if sys.platform != "win32":
+        dot_git = root / ".git"
+        if dot_git.is_file():
+            text = dot_git.read_text(encoding="utf-8").strip()
+            if text.startswith("gitdir:"):
+                raw_dir = text.split(":", 1)[1].strip()
+                m = re.match(r"^([A-Za-z]):[\\/](.*)$", raw_dir)
+                if m is not None:
+                    wsl_gitdir = Path(f"/mnt/{m.group(1).lower()}/{m.group(2).replace(chr(92), '/')}")
+                    if wsl_gitdir.exists():
+                        return [
+                            "git",
+                            f"--git-dir={wsl_gitdir}",
+                            f"--work-tree={root}",
+                            "-c",
+                            "core.autocrlf=true",
+                        ]
+    return ["git", "-C", str(root)]
 
 
 def resolve_git_head_sha(repo_root: Path | str) -> str:
     """Resolve the exact 40-char lowercase git HEAD SHA of `repo_root` (fail-closed)."""
     root = Path(repo_root).resolve()
-    proc = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "HEAD"],
+    cmd = _git_cmd_prefix(root) + ["rev-parse", "HEAD"]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"failed to resolve git HEAD in {root}: {proc.stderr.strip()}")
+    sha = proc.stdout.strip().lower()
+    if not _GIT_SHA40_RE.fullmatch(sha):
+        raise ValueError(f"invalid git HEAD SHA resolved from {root}: {sha!r}")
+    return sha
+
+
+def verify_git_worktree_clean(repo_root: Path | str) -> str:
+    """Fail closed if `repo_root` has any uncommitted tracked changes or untracked Python files; return exact HEAD SHA."""
+    root = Path(repo_root).resolve()
+    head_sha = resolve_git_head_sha(root)
+    prefix = _git_cmd_prefix(root)
+
+    # 1. Zero uncommitted modifications/staged changes/deletions across ALL tracked files in the repository
+    st_tracked = subprocess.run(
+        prefix + ["status", "--porcelain", "--untracked-files=no"],
         capture_output=True,
         text=True,
+        timeout=20,
+        check=False,
+    )
+    if st_tracked.returncode != 0:
+        raise RuntimeError(f"git status failed in {root}: {st_tracked.stderr.strip()}")
+    dirty_lines = [ln for ln in st_tracked.stdout.splitlines() if ln.strip()]
+    if dirty_lines:
+        raise ValueError(
+            f"dirty_git_worktree: uncommitted tracked modifications present at HEAD {head_sha}: {dirty_lines[:5]!r}"
+        )
+
+    # 2. Zero untracked Python source files inside `scientific_center/` or `tests/` (excluding __pycache__/)
+    st_untracked = subprocess.run(
+        prefix + ["status", "--porcelain", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    if st_untracked.returncode != 0:
+        raise RuntimeError(f"git untracked scan failed in {root}: {st_untracked.stderr.strip()}")
+    rogue_py: list[str] = []
+    for ln in st_untracked.stdout.splitlines():
+        if not ln.startswith("?? "):
+            continue
+        rel = ln[3:].strip().replace("\\", "/")
+        if "__pycache__/" in rel or rel.endswith(".pyc"):
+            continue
+        if rel.endswith(".py") and (rel.startswith("scientific_center/") or rel.startswith("tests/")):
+            rogue_py.append(rel)
+    if rogue_py:
+        raise ValueError(
+            f"dirty_git_worktree: untracked Python files present in source/test trees: {rogue_py[:5]!r}"
+        )
+    return head_sha
+
+
+def _read_git_head_blob_bytes(repo_root: Path, rel_path: str, head_sha: str) -> bytes:
+    """Read the exact committed blob bytes for `head_sha:rel_path` from the Git object database (fail-closed)."""
+    prefix = _git_cmd_prefix(repo_root)
+    proc = subprocess.run(
+        prefix + ["show", f"{head_sha}:{rel_path}"],
+        capture_output=True,
         timeout=15,
         check=False,
     )
-    if proc.returncode == 0:
-        sha = proc.stdout.strip().lower()
-        if not _GIT_SHA40_RE.fullmatch(sha):
-            raise ValueError(f"invalid git HEAD SHA resolved from {root}: {sha!r}")
-        return sha
-    wsl_sha = _resolve_head_from_wsl_gitdir(root)
-    if wsl_sha is not None:
-        return wsl_sha
-    raise RuntimeError(f"failed to resolve git HEAD in {root}: {proc.stderr.strip()}")
+    if proc.returncode != 0:
+        err_msg = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"git_blob_missing: {head_sha}:{rel_path!r} not in Git tree ({err_msg})")
+    return proc.stdout
+
+
+def _disk_bytes_match_git_blob(disk_bytes: bytes, blob_bytes: bytes) -> bool:
+    """Return True iff `disk_bytes` matches committed `blob_bytes` exactly (allowing only pure LF->CRLF Windows checkout)."""
+    if disk_bytes == blob_bytes:
+        return True
+    if b"\r" not in blob_bytes and disk_bytes.replace(b"\r\n", b"\n") == blob_bytes:
+        return True
+    return False
 
 
 def verify_evidence_artifact(
@@ -777,8 +811,9 @@ def verify_evidence_artifact(
     *,
     repo_root: Path | str,
     expected_sha256: str | None = None,
+    verify_git_blob: bool = True,
 ) -> str:
-    """Verify that `evidence_artifact` (`rel/path.py::ClassName.test_method`) exists in `repo_root` and matches SHA-256."""
+    """Verify `evidence_artifact` (`rel/path.py::ClassName.test_method`) exists, matches Git HEAD blob, and contains AST symbol."""
     if not isinstance(evidence_artifact, str):
         raise ValueError("evidence_artifact must be a string")
     m = _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(evidence_artifact.strip())
@@ -801,8 +836,19 @@ def verify_evidence_artifact(
     if not target.is_file():
         raise ValueError(f"evidence_artifact file does not exist: {rel_path!r}")
 
-    raw_bytes = target.read_bytes()
-    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+    disk_bytes = target.read_bytes()
+    if verify_git_blob:
+        head_sha = resolve_git_head_sha(root)
+        blob_bytes = _read_git_head_blob_bytes(root, rel_path, head_sha)
+        if not _disk_bytes_match_git_blob(disk_bytes, blob_bytes):
+            raise ValueError(
+                f"working_tree_file_differs_from_git_head_blob: {rel_path!r} on disk does not match committed {head_sha}"
+            )
+        canonical_bytes = blob_bytes
+    else:
+        canonical_bytes = disk_bytes
+
+    actual_sha = hashlib.sha256(canonical_bytes).hexdigest()
     if expected_sha256 is not None:
         if not isinstance(expected_sha256, str) or not _SHA256_HEX_RE.fullmatch(expected_sha256):
             raise ValueError(f"expected_sha256 must be 64-char lowercase hex, got {expected_sha256!r}")
@@ -811,7 +857,7 @@ def verify_evidence_artifact(
                 f"evidence_artifact SHA-256 mismatch for {rel_path!r}: expected {expected_sha256}, actual {actual_sha}"
             )
 
-    tree = ast.parse(raw_bytes.decode("utf-8"), filename=str(target))
+    tree = ast.parse(canonical_bytes.decode("utf-8"), filename=str(target))
     found_method = False
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == cls_name:
@@ -919,23 +965,19 @@ def build_conformance_evidence_report(
     platform: str,
     repo_root: Path | str | None = None,
     require_complete_matrix: bool = True,
-    _execution_proof: _LiveMatrixExecutionProof | None = None,
 ) -> dict[str, Any]:
-    """Assemble and JCS-hash a verified Section 9 W5-S3 conformance evidence report (S3-01..S3-32).
+    """Assemble and validate a Section 9 W5-S3 conformance evidence report from caller-supplied records.
 
-    Fail-closed verification rules (P1-2a & P1-2b):
+    Fail-closed security invariants (P1-2a, P1-2b, P1-2c):
+    - This builder NEVER accepts an execution proof parameter and NEVER sets `live_execution_verified=True`
+      or `all_passed=True`. Caller-supplied `ConformanceEvidenceRecord` objects are unexecuted claims; ONLY
+      `execute_conformance_evidence_matrix()` can execute the canonical matrix live and emit `all_passed=True`.
     - When `repo_root` is provided:
-      1. `git_revision` MUST match the actual `resolve_git_head_sha(repo_root)` (stale/forged SHAs rejected).
-      2. EVERY record MUST map to the frozen canonical Section 9 test node for `(criterion_id, platform)`
-         (redirecting criteria to a single trivial test fails closed).
-      3. EVERY record's `evidence_artifact` (`file.py::Class.method`) AND `evidence_sha256` MUST exist on
-         disk, match the real file bytes, and contain the exact AST symbol.
-    - `live_execution_verified` is `True` ONLY when accompanied by a sealed `_LiveMatrixExecutionProof`
-      produced exclusively by `execute_conformance_evidence_matrix()` matching the exact HEAD, platform,
-      canonical Section 9 mapping digest, and executed records digest. Hand-crafted records with
-      `passed=True` NEVER yield `live_execution_verified=True` or `all_passed=True`.
-    - `all_passed` is `True` ONLY when `evidence_verified`, `live_execution_verified`, all 32 canonical
-      criteria are present, and all 32 have `passed=True`.
+      1. The Git worktree MUST be clean (`verify_git_worktree_clean(repo_root)`) and `git_revision` MUST
+         equal actual `HEAD`.
+      2. EVERY record MUST map to the frozen canonical Section 9 test node for `(criterion_id, platform)`.
+      3. EVERY record's `evidence_artifact` MUST exist on disk, match the committed Git `HEAD` blob, match
+         `evidence_sha256`, and contain the exact AST symbol.
     """
     if not isinstance(generated_at, str) or not generated_at.strip():
         raise ValueError("generated_at must be a non-empty RFC 3339 UTC timestamp")
@@ -950,11 +992,9 @@ def build_conformance_evidence_report(
     seen: set[str] = set()
     serialized: list[dict[str, Any]] = []
     evidence_verified = repo_root is not None
-    actual_head: str | None = None
-    canonical_digest: str | None = None
 
     if repo_root is not None:
-        actual_head = resolve_git_head_sha(repo_root)
+        actual_head = verify_git_worktree_clean(repo_root)
         if rev_clean != actual_head:
             raise ValueError(
                 f"git_revision_mismatch: report git_revision {rev_clean!r} does not match actual HEAD {actual_head!r}"
@@ -970,30 +1010,18 @@ def build_conformance_evidence_report(
                 rec.evidence_artifact,
                 repo_root=repo_root,
                 expected_sha256=rec.evidence_sha256,
+                verify_git_blob=True,
             )
         seen.add(rec.criterion_id)
         serialized.append(rec.to_dict())
     serialized.sort(key=lambda r: r["criterion_id"])
 
     if repo_root is not None:
-        canonical_digest = _validate_records_against_canonical_matrix(serialized, platform_name=plat_clean)
+        _validate_records_against_canonical_matrix(serialized, platform_name=plat_clean)
 
     missing = sorted(_ALL_32_CRITERIA - seen)
     if require_complete_matrix and missing:
         raise ValueError(f"incomplete_conformance_matrix: missing criteria {missing!r}")
-
-    records_digest = jcs_sha256(serialized)
-    live_execution_verified = (
-        evidence_verified
-        and actual_head is not None
-        and canonical_digest is not None
-        and isinstance(_execution_proof, _LiveMatrixExecutionProof)
-        and _execution_proof._sentinel is _LIVE_EXECUTION_SENTINEL
-        and _execution_proof.git_revision == actual_head
-        and _execution_proof.platform == plat_clean
-        and _execution_proof.canonical_matrix_digest == canonical_digest
-        and _execution_proof.executed_records_digest == records_digest
-    )
 
     passed_count = sum(1 for r in serialized if r["passed"])
     body: dict[str, Any] = {
@@ -1006,14 +1034,8 @@ def build_conformance_evidence_report(
         "passed_criteria": passed_count,
         "failed_criteria": len(serialized) - passed_count,
         "evidence_verified": evidence_verified,
-        "live_execution_verified": live_execution_verified,
-        "all_passed": (
-            evidence_verified
-            and live_execution_verified
-            and passed_count == len(serialized)
-            and len(missing) == 0
-            and len(serialized) == 32
-        ),
+        "live_execution_verified": False,
+        "all_passed": False,
         "external_anti_rollback": False,
         "records": serialized,
     }
@@ -1163,18 +1185,23 @@ def execute_conformance_evidence_matrix(
 ) -> dict[str, Any]:
     """Execute the frozen canonical Section 9 `S3-01`–`S3-32` test matrix live and build a verified JCS-hashed report.
 
-    Security invariants (P1-2a & P1-2b):
+    Security invariants (P1-2a, P1-2b, P1-2c):
+    - Verifies the Git worktree is clean (`verify_git_worktree_clean`) BOTH before AND after test execution,
+      and binds every executed test file to its exact committed Git `HEAD` blob (`verify_git_blob=True`).
     - `git_revision` is ALWAYS bound to actual `resolve_git_head_sha(repo_root)`; passing any differing SHA fails closed.
     - `criterion_specs` CANNOT substitute or redirect any criterion away from the canonical Section 9 mapping for
       `platform`; any missing, duplicate, or substituted mapping fails closed BEFORE test execution.
     - Every `passed` boolean and `observed_outcome` is derived strictly from live `unittest.TestResult` execution.
-    - Only this function can mint the sealed `_LiveMatrixExecutionProof` required for `live_execution_verified=True`
-      and `all_passed=True`.
+    - This function is the sole code path that emits `live_execution_verified=True` and `all_passed=True`;
+      no sentinel or proof object is exposed to callers.
     """
     root = Path(repo_root).resolve()
     plat = (platform or ("windows" if sys.platform == "win32" else sys.platform)).strip()
     ts = generated_at.strip() if isinstance(generated_at, str) and generated_at.strip() else _utc_now_iso()
-    actual_head = resolve_git_head_sha(root)
+    _parse_iso_utc(ts, "generated_at")
+
+    # P1-2c: Fail closed before execution if working tree is dirty or differs from committed HEAD
+    actual_head = verify_git_worktree_clean(root)
     if git_revision is not None:
         if not isinstance(git_revision, str) or not _GIT_SHA40_RE.fullmatch(git_revision.strip()):
             raise ValueError(f"git_revision must be a 40-char lowercase hex SHA, got {git_revision!r}")
@@ -1186,7 +1213,6 @@ def execute_conformance_evidence_matrix(
 
     canonical_specs = build_default_s3_criterion_specs(plat)
     canonical_map = {s["criterion_id"]: s["evidence_artifact"] for s in canonical_specs}
-    canonical_digest = jcs_sha256(canonical_map)
 
     if criterion_specs is not None:
         supplied_map: dict[str, str] = {}
@@ -1216,7 +1242,7 @@ def execute_conformance_evidence_matrix(
     for spec in specs:
         art = str(spec["evidence_artifact"])
         if art not in node_cache:
-            file_sha = verify_evidence_artifact(art, repo_root=root)
+            file_sha = verify_evidence_artifact(art, repo_root=root, verify_git_blob=True)
             ok, outcome = _run_unittest_node_live(art, repo_root=root)
             node_cache[art] = (ok, outcome, file_sha)
         ok, outcome, file_sha = node_cache[art]
@@ -1235,20 +1261,29 @@ def execute_conformance_evidence_matrix(
             )
         )
 
-    serialized_sorted = sorted((r.to_dict() for r in records), key=lambda r: r["criterion_id"])
-    proof = _LiveMatrixExecutionProof(
-        _sentinel=_LIVE_EXECUTION_SENTINEL,
-        git_revision=rev,
-        platform=plat,
-        canonical_matrix_digest=canonical_digest,
-        executed_records_digest=jcs_sha256(serialized_sorted),
-    )
-    return build_conformance_evidence_report(
-        records,
-        generated_at=ts,
-        git_revision=rev,
-        platform=plat,
-        repo_root=root,
-        require_complete_matrix=True,
-        _execution_proof=proof,
-    )
+    # P1-2c: Re-verify clean worktree & unchanged HEAD AFTER execution (closes mid-run tampering!)
+    post_head = verify_git_worktree_clean(root)
+    if post_head != rev:
+        raise ValueError(f"git_head_changed_during_execution: started at {rev}, finished at {post_head}")
+
+    serialized = sorted((r.to_dict() for r in records), key=lambda r: r["criterion_id"])
+    _validate_records_against_canonical_matrix(serialized, platform_name=plat)
+    passed_count = sum(1 for r in serialized if r["passed"])
+    body: dict[str, Any] = {
+        "contract": "factory.w5.s3-conformance-report",
+        "contract_version": 1,
+        "generated_at": ts,
+        "git_revision": rev,
+        "platform": plat,
+        "total_criteria": len(serialized),
+        "passed_criteria": passed_count,
+        "failed_criteria": len(serialized) - passed_count,
+        "evidence_verified": True,
+        "live_execution_verified": True,
+        "all_passed": passed_count == 32 and len(serialized) == 32,
+        "external_anti_rollback": False,
+        "records": serialized,
+    }
+    report = dict(body)
+    report["report_digest"] = jcs_sha256(body)
+    return report

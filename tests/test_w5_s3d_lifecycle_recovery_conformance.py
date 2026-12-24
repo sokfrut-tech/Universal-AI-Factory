@@ -73,7 +73,9 @@ from scientific_center import (  # noqa: E402
     run_w5_s1_readonly_slice,
     sign_execution_authorization,
     verify_evidence_artifact,
+    verify_git_worktree_clean,
 )
+import scientific_center.w5_execution_supervisor as _supervisor_mod  # noqa: E402
 from scientific_center.w5_execution_supervisor import (  # noqa: E402
     _classify_win32_open_process_error,
 )
@@ -669,6 +671,115 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
                 platform=platform_label,
                 repo_root=ROOT,
             )
+
+    def test_p1_2a_no_sentinel_or_proof_bypass_in_builder(self) -> None:
+        """P1-2a: No module sentinel, no proof class, and no _execution_proof bypass exists in builder."""
+        import inspect
+
+        self.assertFalse(hasattr(_supervisor_mod, "_LIVE_EXECUTION_SENTINEL"))
+        self.assertFalse(hasattr(_supervisor_mod, "_LiveMatrixExecutionProof"))
+        sig = inspect.signature(build_conformance_evidence_report)
+        self.assertNotIn("_execution_proof", sig.parameters)
+        with self.assertRaises(TypeError):
+            build_conformance_evidence_report(  # type: ignore[call-arg]
+                [],
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision="0" * 40,
+                platform="linux",
+                _execution_proof=object(),
+            )
+
+    def test_p1_2c_dirty_worktree_or_modified_test_file_rejected_fail_closed(self) -> None:
+        """P1-2c: Modifying a tracked test file without changing HEAD (or adding rogue .py) fails closed."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir) / "mini_repo"
+            repo.mkdir()
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "W5 Test",
+                "GIT_AUTHOR_EMAIL": "w5@example.com",
+                "GIT_COMMITTER_NAME": "W5 Test",
+                "GIT_COMMITTER_EMAIL": "w5@example.com",
+            }
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "W5 Test"],
+                ["git", "-C", str(repo), "config", "user.email", "w5@example.com"],
+            ):
+                res = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            test_file = repo / "tests" / "test_sample_conformance.py"
+            test_file.parent.mkdir(parents=True, exist_ok=True)
+            test_file.write_text(
+                "import unittest\n"
+                "class SampleCase(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            for cmd in (
+                ["git", "-C", str(repo), "add", "tests/test_sample_conformance.py"],
+                ["git", "-C", str(repo), "commit", "-m", "initial clean commit"],
+            ):
+                res = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            head_before = verify_git_worktree_clean(repo)
+            clean_sha = verify_evidence_artifact(
+                "tests/test_sample_conformance.py::SampleCase.test_ok",
+                repo_root=repo,
+                verify_git_blob=True,
+            )
+            self.assertEqual(len(clean_sha), 64)
+
+            # Mutate the tracked test file on disk WITHOUT committing (HEAD unchanged!)
+            test_file.write_text(
+                "import unittest\n"
+                "class SampleCase(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        # tampered uncommitted edit\n"
+                "        self.assertEqual(1, 1)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(resolve_git_head_sha(repo), head_before)
+
+            # 1. Clean worktree check MUST fail closed
+            with self.assertRaises(ValueError):
+                verify_git_worktree_clean(repo)
+            # 2. Git blob check MUST fail closed even if caller passes new disk SHA
+            tampered_disk_sha = _sha(test_file.read_bytes())
+            with self.assertRaises(ValueError):
+                verify_evidence_artifact(
+                    "tests/test_sample_conformance.py::SampleCase.test_ok",
+                    repo_root=repo,
+                    expected_sha256=tampered_disk_sha,
+                    verify_git_blob=True,
+                )
+            # 3. execute_conformance_evidence_matrix MUST fail closed on dirty repo (NEVER returns all_passed=True!)
+            with self.assertRaises(ValueError):
+                execute_conformance_evidence_matrix(
+                    repo_root=repo,
+                    generated_at="2026-12-24T12:30:00Z",
+                )
+            # 4. build_conformance_evidence_report with repo_root MUST also fail closed
+            with self.assertRaises(ValueError):
+                build_conformance_evidence_report(
+                    [],
+                    generated_at="2026-12-24T12:30:00Z",
+                    git_revision=head_before,
+                    platform="linux",
+                    repo_root=repo,
+                    require_complete_matrix=False,
+                )
+
+            # Restore tracked file, then drop an untracked rogue .py file in tests/ -> MUST also fail closed
+            subprocess.run(["git", "-C", str(repo), "checkout", "--", "tests/test_sample_conformance.py"], check=True)
+            self.assertEqual(verify_git_worktree_clean(repo), head_before)
+            rogue = repo / "tests" / "test_rogue_untracked.py"
+            rogue.write_text("x = 1\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                verify_git_worktree_clean(repo)
 
 
 class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):

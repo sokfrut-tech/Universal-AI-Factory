@@ -72,6 +72,7 @@ from .w5_execution_supervisor import (
     recover_stale_executions,
     resolve_git_head_sha,
     verify_evidence_artifact,
+    verify_git_worktree_clean,
 )
 from .w5_experiment_scheduler import (
     DEFAULT_TOOL_ALLOWLIST_REGISTRY,
@@ -291,5 +292,6 @@ __all__ = [
     "verify_execution_authorization",
     "verify_execution_binding_manifest",
     "verify_execution_receipt_dag",
+    "verify_git_worktree_clean",
     "verify_no_split_leakage",
 ]
