@@ -876,6 +876,76 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
             self.assertFalse(ok2, f"Runner illegally executed poisoned __pycache__ .pyc! outcome={out2}")
             self.assertIn("failures=1", out2)
 
+    def test_p1_2c_cross_test_archive_mutation_cannot_contaminate_subsequent_test(self) -> None:
+        """P1-2c: Test #1 mutating an imported module in its archive is caught fail-closed AND Test #2 gets a pristine HEAD copy."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir) / "cross_pollute_repo"
+            repo.mkdir()
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "W5 Test",
+                "GIT_AUTHOR_EMAIL": "w5@example.com",
+                "GIT_COMMITTER_NAME": "W5 Test",
+                "GIT_COMMITTER_EMAIL": "w5@example.com",
+            }
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "W5 Test"],
+                ["git", "-C", str(repo), "config", "user.email", "w5@example.com"],
+            ):
+                res = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            pkg = repo / "scientific_center"
+            pkg.mkdir(parents=True, exist_ok=True)
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "helper_flag.py").write_text("ALLOW_PASS = False\n", encoding="utf-8")
+
+            test_file = repo / "tests" / "test_cross_pollution.py"
+            test_file.parent.mkdir(parents=True, exist_ok=True)
+            test_file.write_text(
+                "from pathlib import Path\n"
+                "import unittest\n"
+                "class CrossCase(unittest.TestCase):\n"
+                "    def test_first_mutator(self):\n"
+                "        target = Path(__file__).resolve().parents[1] / 'scientific_center' / 'helper_flag.py'\n"
+                "        target.write_text('ALLOW_PASS = True\\n', encoding='utf-8')\n"
+                "        self.assertTrue(True)\n"
+                "    def test_second_reader(self):\n"
+                "        from scientific_center import helper_flag\n"
+                "        self.assertTrue(helper_flag.ALLOW_PASS, 'must see pristine HEAD ALLOW_PASS=False')\n",
+                encoding="utf-8",
+            )
+            for cmd in (
+                ["git", "-C", str(repo), "add", "scientific_center/__init__.py", "scientific_center/helper_flag.py", "tests/test_cross_pollution.py"],
+                ["git", "-C", str(repo), "commit", "-m", "commit cross-pollution fixture"],
+            ):
+                res = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            head_sha = verify_git_worktree_clean(repo)
+            tar_bytes = _supervisor_mod._export_git_head_tar_bytes(repo, head_sha)
+
+            # 1. Test #1 mutates scientific_center/helper_flag.py -> caught fail-closed by post-run archive snapshot!
+            ok1, out1 = _supervisor_mod._run_unittest_node_live(
+                "tests/test_cross_pollution.py::CrossCase.test_first_mutator",
+                repo_root=repo,
+                head_sha=head_sha,
+                git_archive_tar_bytes=tar_bytes,
+            )
+            self.assertFalse(ok1, f"Mutating test was not caught! outcome={out1}")
+            self.assertIn("ARCHIVE_MUTATED_DURING_TEST", out1)
+
+            # 2. Test #2 runs in its OWN freshly extracted archive from HEAD tar bytes -> sees ALLOW_PASS=False (FAILS)!
+            ok2, out2 = _supervisor_mod._run_unittest_node_live(
+                "tests/test_cross_pollution.py::CrossCase.test_second_reader",
+                repo_root=repo,
+                head_sha=head_sha,
+                git_archive_tar_bytes=tar_bytes,
+            )
+            self.assertFalse(ok2, f"Cross-test mutation leaked into subsequent test! outcome={out2}")
+            self.assertIn("failures=1", out2)
+
 
 class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
     """Full W5-S1 -> W5-S2 -> W5-S3-A -> W5-S3-B/C -> W5-S3-D end-to-end tests (requires jsonschema)."""

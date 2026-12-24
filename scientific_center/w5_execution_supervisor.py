@@ -1202,8 +1202,8 @@ print("W5_S3D_LIVE_RESULT:" + json.dumps({"ok": passed, "outcome": outcome}))
 """
 
 
-def _extract_git_head_archive(repo_root: Path, head_sha: str, dest_dir: Path) -> Path:
-    """Export committed Git `head_sha` tree via `git archive` into `dest_dir` (zero __pycache__ / .pyc / dirty files)."""
+def _export_git_head_tar_bytes(repo_root: Path, head_sha: str) -> bytes:
+    """Export committed Git `head_sha` tree as raw tar bytes via `git -c core.autocrlf=false archive`."""
     prefix = _git_cmd_prefix(repo_root)
     proc = subprocess.run(
         prefix + ["-c", "core.autocrlf=false", "archive", "--format=tar", head_sha],
@@ -1214,9 +1214,13 @@ def _extract_git_head_archive(repo_root: Path, head_sha: str, dest_dir: Path) ->
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"git archive failed for {head_sha} in {repo_root}: {err}")
+    return proc.stdout
 
+
+def _extract_tar_bytes_to_fresh_dir(tar_bytes: bytes, dest_dir: Path) -> Path:
+    """Extract committed Git archive tar bytes into a fresh private directory (zero __pycache__/.pyc/dirty files)."""
     dest_resolved = dest_dir.resolve()
-    with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tf:
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
         for member in tf.getmembers():
             norm = member.name.replace("\\", "/")
             if norm.startswith("/") or ".." in Path(norm).parts:
@@ -1236,16 +1240,35 @@ def _extract_git_head_archive(repo_root: Path, head_sha: str, dest_dir: Path) ->
     return dest_resolved
 
 
+def _snapshot_archive_python_tree(archive_dir: Path) -> dict[str, str]:
+    """Return `{posix_relpath: sha256}` of all `.py` and `.pyc` files inside `archive_dir` to detect any mutation."""
+    snap: dict[str, str] = {}
+    root = archive_dir.resolve()
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.suffix not in {".py", ".pyc"}:
+            continue
+        rel = p.relative_to(root).as_posix()
+        snap[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return snap
+
+
 def _run_unittest_node_live(
     evidence_artifact: str,
     *,
     repo_root: Path,
     head_sha: str | None = None,
-    archive_root: Path | None = None,
+    git_archive_tar_bytes: bytes | None = None,
 ) -> tuple[bool, str]:
-    """Execute a real `rel/path.py::ClassName.test_method` in a fresh isolated `python -B` subprocess from Git HEAD blobs.
+    """Execute a real `rel/path.py::ClassName.test_method` in a fresh isolated `python -B` subprocess & fresh per-node archive.
 
-    Never reads parent `sys.modules` and never loads `__pycache__/*.pyc` from disk (P1-2c).
+    Guarantees (P1-2c):
+    - Never reads parent `sys.modules` and never loads `__pycache__/*.pyc` from disk.
+    - Every test node runs in its OWN freshly extracted, single-use `TemporaryDirectory` from committed Git `HEAD`
+      tar bytes (zero shared writable archive directory between sequential tests).
+    - Snapshots all `.py`/`.pyc` files in the per-node archive before and after execution; any mutation of imported
+      source files or bytecode during the test fails closed (`ARCHIVE_MUTATED_DURING_TEST`).
     """
     m = _EVIDENCE_ARTIFACT_NODE_RE.fullmatch(evidence_artifact.strip())
     if m is None:
@@ -1257,8 +1280,10 @@ def _run_unittest_node_live(
     sha_commit = head_sha or resolve_git_head_sha(root)
     blob_bytes = _read_git_head_blob_bytes(root, rel_path, sha_commit)
     expected_blob_sha = hashlib.sha256(blob_bytes).hexdigest()
+    tar_data = git_archive_tar_bytes if git_archive_tar_bytes is not None else _export_git_head_tar_bytes(root, sha_commit)
 
-    def _invoke_in_archive(clean_dir: Path) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory(prefix="w5_s3d_node_archive_") as tmp_arch:
+        clean_dir = _extract_tar_bytes_to_fresh_dir(tar_data, Path(tmp_arch))
         archived_file = (clean_dir / rel_path).resolve()
         archived_file.relative_to(clean_dir.resolve())
         if not archived_file.is_file():
@@ -1266,6 +1291,7 @@ def _run_unittest_node_live(
         if archived_file.read_bytes() != blob_bytes:
             return False, f"ARCHIVED_BLOB_MISMATCH ({rel_path})"
 
+        pre_snap = _snapshot_archive_python_tree(clean_dir)
         clean_env = {
             k: v
             for k, v in os.environ.items()
@@ -1292,6 +1318,12 @@ def _run_unittest_node_live(
             timeout=180,
             check=False,
         )
+        post_snap = _snapshot_archive_python_tree(clean_dir)
+        if post_snap != pre_snap:
+            changed = sorted(set(pre_snap.keys()) ^ set(post_snap.keys())) + sorted(
+                k for k in (set(pre_snap.keys()) & set(post_snap.keys())) if pre_snap[k] != post_snap[k]
+            )
+            return False, f"ARCHIVE_MUTATED_DURING_TEST ({changed[:5]})"
         if proc.returncode != 0:
             err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:]
             return False, f"ISOLATED_RUNNER_ERROR (rc={proc.returncode}, {err_tail})"
@@ -1300,12 +1332,6 @@ def _run_unittest_node_live(
                 payload = json.loads(line[len(_ISOLATED_RESULT_PREFIX) :])
                 return bool(payload.get("ok", False)), str(payload.get("outcome", "UNKNOWN"))
         return False, "ISOLATED_RUNNER_NO_RESULT"
-
-    if archive_root is not None:
-        return _invoke_in_archive(archive_root.resolve())
-    with tempfile.TemporaryDirectory(prefix="w5_s3d_git_archive_") as tmp_arch:
-        extracted = _extract_git_head_archive(root, sha_commit, Path(tmp_arch))
-        return _invoke_in_archive(extracted)
 
 
 def execute_conformance_evidence_matrix(
@@ -1369,38 +1395,37 @@ def execute_conformance_evidence_matrix(
     else:
         specs = canonical_specs
 
-    # Export committed HEAD tree ONCE via `git archive` (zero __pycache__/.pyc/dirty files) and run each
-    # unique canonical test node in a fresh isolated `python -B` subprocess compiled directly from Git blobs!
+    # Export immutable committed HEAD tar bytes ONCE in memory; each unique canonical test node gets its OWN
+    # freshly extracted, single-use TemporaryDirectory + fresh `python -B` subprocess + pre/post archive tree check!
+    head_tar_bytes = _export_git_head_tar_bytes(root, rev)
     node_cache: dict[str, tuple[bool, str, str]] = {}
     records: list[ConformanceEvidenceRecord] = []
-    with tempfile.TemporaryDirectory(prefix="w5_s3d_matrix_archive_") as tmp_arch:
-        archive_dir = _extract_git_head_archive(root, rev, Path(tmp_arch))
-        for spec in specs:
-            art = str(spec["evidence_artifact"])
-            if art not in node_cache:
-                file_sha = verify_evidence_artifact(art, repo_root=root, verify_git_blob=True)
-                ok, outcome = _run_unittest_node_live(
-                    art,
-                    repo_root=root,
-                    head_sha=rev,
-                    archive_root=archive_dir,
-                )
-                node_cache[art] = (ok, outcome, file_sha)
-            ok, outcome, file_sha = node_cache[art]
-            records.append(
-                ConformanceEvidenceRecord(
-                    criterion_id=str(spec["criterion_id"]),
-                    attack_scenario=str(spec["attack_scenario"]),
-                    test_input=str(spec["test_input"]),
-                    expected_invariant=str(spec["expected_invariant"]),
-                    observed_outcome=outcome,
-                    evidence_artifact=art,
-                    evidence_sha256=file_sha,
-                    platform=plat,
-                    environment_limitations=str(spec["environment_limitations"]),
-                    passed=ok,
-                )
+    for spec in specs:
+        art = str(spec["evidence_artifact"])
+        if art not in node_cache:
+            file_sha = verify_evidence_artifact(art, repo_root=root, verify_git_blob=True)
+            ok, outcome = _run_unittest_node_live(
+                art,
+                repo_root=root,
+                head_sha=rev,
+                git_archive_tar_bytes=head_tar_bytes,
             )
+            node_cache[art] = (ok, outcome, file_sha)
+        ok, outcome, file_sha = node_cache[art]
+        records.append(
+            ConformanceEvidenceRecord(
+                criterion_id=str(spec["criterion_id"]),
+                attack_scenario=str(spec["attack_scenario"]),
+                test_input=str(spec["test_input"]),
+                expected_invariant=str(spec["expected_invariant"]),
+                observed_outcome=outcome,
+                evidence_artifact=art,
+                evidence_sha256=file_sha,
+                platform=plat,
+                environment_limitations=str(spec["environment_limitations"]),
+                passed=ok,
+            )
+        )
 
     # P1-2c: Re-verify clean worktree & unchanged HEAD AFTER execution (closes mid-run tampering!)
     post_head = verify_git_worktree_clean(root)
