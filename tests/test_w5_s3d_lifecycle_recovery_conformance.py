@@ -476,7 +476,88 @@ class TestW5S3DMultiprocessRaceRecoveryAndConformance(unittest.TestCase):
             repo_root=None,
         )
         self.assertFalse(unverified["evidence_verified"])
+        self.assertFalse(unverified["live_execution_verified"])
         self.assertFalse(unverified["all_passed"])
+
+        # 1b. P1-2a: Hand-crafted 32 records with passed=True, real files, real SHA-256, and real HEAD MUST STILL
+        # NEVER produce all_passed=True (only live execute_conformance_evidence_matrix can mint live proof!)
+        handcrafted_with_root = build_conformance_evidence_report(
+            real_records,
+            generated_at="2026-12-24T12:00:00Z",
+            git_revision=head_sha,
+            platform=platform_label,
+            repo_root=ROOT,
+        )
+        self.assertTrue(handcrafted_with_root["evidence_verified"])
+        self.assertFalse(handcrafted_with_root["live_execution_verified"])
+        self.assertFalse(handcrafted_with_root["all_passed"])
+        # Reversed ordering produces identical deterministic JCS report_digest
+        handcrafted_rev = build_conformance_evidence_report(
+            list(reversed(real_records)),
+            generated_at="2026-12-24T12:00:00Z",
+            git_revision=head_sha,
+            platform=platform_label,
+            repo_root=ROOT,
+        )
+        self.assertEqual(handcrafted_with_root["report_digest"], handcrafted_rev["report_digest"])
+
+        # 1c. P1-2b: 32 criteria all pointing to ONE harmless existing test MUST fail closed in BOTH
+        # execute_conformance_evidence_matrix() AND build_conformance_evidence_report()!
+        single_test_node = (
+            "tests/test_w5_s3d_lifecycle_recovery_conformance.py"
+            "::TestW5S3DMultiprocessRaceRecoveryAndConformance.test_s3_13_honest_external_anti_rollback_disclosure"
+        )
+        single_test_sha = verify_evidence_artifact(single_test_node, repo_root=ROOT)
+        redirected_specs = [
+            {**s, "evidence_artifact": single_test_node}
+            for s in specs
+        ]
+        with self.assertRaises(ValueError):
+            execute_conformance_evidence_matrix(
+                repo_root=ROOT,
+                generated_at="2026-12-24T12:00:00Z",
+                criterion_specs=redirected_specs,
+            )
+        redirected_records = [
+            ConformanceEvidenceRecord(
+                criterion_id=s["criterion_id"],
+                attack_scenario=s["attack_scenario"],
+                test_input=s["test_input"],
+                expected_invariant=s["expected_invariant"],
+                observed_outcome="PASS",
+                evidence_artifact=single_test_node,
+                evidence_sha256=single_test_sha,
+                platform=platform_label,
+                environment_limitations=s["environment_limitations"],
+                passed=True,
+            )
+            for s in specs
+        ]
+        with self.assertRaises(ValueError):
+            build_conformance_evidence_report(
+                redirected_records,
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision=head_sha,
+                platform=platform_label,
+                repo_root=ROOT,
+            )
+
+        # 1d. P1-2b: Passing a git_revision different from actual HEAD MUST fail closed in BOTH functions!
+        stale_sha = "01b4bdcab85211632f1caf380ac1ab405f8d2112" if head_sha != "01b4bdcab85211632f1caf380ac1ab405f8d2112" else "0" * 40
+        with self.assertRaises(ValueError):
+            execute_conformance_evidence_matrix(
+                repo_root=ROOT,
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision=stale_sha,
+            )
+        with self.assertRaises(ValueError):
+            build_conformance_evidence_report(
+                real_records,
+                generated_at="2026-12-24T12:00:00Z",
+                git_revision=stale_sha,
+                platform=platform_label,
+                repo_root=ROOT,
+            )
 
         # 2. Fake / nonexistent evidence file MUST fail closed when repo_root is provided
         fake_file_rec = ConformanceEvidenceRecord(
@@ -1218,6 +1299,7 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
         self.assertEqual(report["passed_criteria"], 32, [r for r in report["records"] if not r["passed"]])
         self.assertEqual(report["failed_criteria"], 0)
         self.assertTrue(report["evidence_verified"])
+        self.assertTrue(report["live_execution_verified"])
         self.assertTrue(report["all_passed"])
         self.assertFalse(report["external_anti_rollback"])
         self.assertEqual(len(report["report_digest"]), 64)
@@ -1238,16 +1320,20 @@ class TestW5S3DEndToEndSupervisedExecution(unittest.TestCase):
             self.assertEqual(verified_sha, rec["evidence_sha256"])
         self.assertEqual(seen_ids, {f"S3-{i:02d}" for i in range(1, 33)})
 
-        # Rebuilding with reversed records must produce the exact same JCS report_digest
+        # Passing the exact same 32 records directly to build_conformance_evidence_report() without
+        # live execution proof MUST NOT produce live_execution_verified=True or all_passed=True (P1-2a)!
         rebuilt_objs = [ConformanceEvidenceRecord(**r) for r in reversed(report["records"])]
-        report_rev = build_conformance_evidence_report(
+        rebuilt_untrusted = build_conformance_evidence_report(
             rebuilt_objs,
             generated_at="2026-12-24T12:30:00Z",
             git_revision=expected_head,
             platform=report["platform"],
             repo_root=ROOT,
         )
-        self.assertEqual(report["report_digest"], report_rev["report_digest"])
+        self.assertTrue(rebuilt_untrusted["evidence_verified"])
+        self.assertFalse(rebuilt_untrusted["live_execution_verified"])
+        self.assertFalse(rebuilt_untrusted["all_passed"])
+        self.assertNotEqual(report["report_digest"], rebuilt_untrusted["report_digest"])
 
 
 def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:

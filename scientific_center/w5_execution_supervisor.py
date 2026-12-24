@@ -87,6 +87,20 @@ _ALL_32_CRITERIA: frozenset[str] = frozenset(f"S3-{i:02d}" for i in range(1, 33)
 _WIN32_ERROR_ACCESS_DENIED = 5
 _WIN32_ERROR_INVALID_PARAMETER = 87
 
+# Module-private sentinel proving a conformance report came strictly from live execution of the canonical Section 9 matrix
+_LIVE_EXECUTION_SENTINEL = object()
+
+
+@dataclass(frozen=True)
+class _LiveMatrixExecutionProof:
+    """Sealed proof produced exclusively by `execute_conformance_evidence_matrix` (P1-2a)."""
+
+    _sentinel: object
+    git_revision: str
+    platform: str
+    canonical_matrix_digest: str
+    executed_records_digest: str
+
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -870,6 +884,33 @@ class ConformanceEvidenceRecord:
         }
 
 
+def _canonical_artifact_map(platform_name: str) -> dict[str, str]:
+    """Return the frozen canonical Section 9 mapping `{criterion_id: evidence_artifact}` for `platform_name`."""
+    return {
+        spec["criterion_id"]: spec["evidence_artifact"]
+        for spec in build_default_s3_criterion_specs(platform_name)
+    }
+
+
+def _validate_records_against_canonical_matrix(
+    records: list[dict[str, Any]],
+    *,
+    platform_name: str,
+) -> str:
+    """Fail closed if any criterion is mapped to a non-canonical test node; return canonical mapping JCS digest."""
+    expected_map = _canonical_artifact_map(platform_name)
+    for rec in records:
+        cid = str(rec["criterion_id"])
+        art = str(rec["evidence_artifact"])
+        expected_art = expected_map.get(cid)
+        if expected_art is None or art != expected_art:
+            raise ValueError(
+                f"non_canonical_conformance_matrix: criterion {cid!r} must map to canonical artifact "
+                f"{expected_art!r}, got {art!r}"
+            )
+    return jcs_sha256(expected_map)
+
+
 def build_conformance_evidence_report(
     records: tuple[ConformanceEvidenceRecord, ...] | list[ConformanceEvidenceRecord],
     *,
@@ -878,14 +919,23 @@ def build_conformance_evidence_report(
     platform: str,
     repo_root: Path | str | None = None,
     require_complete_matrix: bool = True,
+    _execution_proof: _LiveMatrixExecutionProof | None = None,
 ) -> dict[str, Any]:
     """Assemble and JCS-hash a verified Section 9 W5-S3 conformance evidence report (S3-01..S3-32).
 
-    Fail-closed verification rules (P1-2):
-    - When `repo_root` is provided, EVERY record's `evidence_artifact` (`file.py::Class.method`) AND
-      `evidence_sha256` MUST exist on disk, match the real file bytes, and contain the exact AST symbol.
-    - `all_passed` is `True` ONLY if `repo_root` verified all 32 evidence artifacts AND all 32 records
-      have `passed=True` with zero missing criteria.
+    Fail-closed verification rules (P1-2a & P1-2b):
+    - When `repo_root` is provided:
+      1. `git_revision` MUST match the actual `resolve_git_head_sha(repo_root)` (stale/forged SHAs rejected).
+      2. EVERY record MUST map to the frozen canonical Section 9 test node for `(criterion_id, platform)`
+         (redirecting criteria to a single trivial test fails closed).
+      3. EVERY record's `evidence_artifact` (`file.py::Class.method`) AND `evidence_sha256` MUST exist on
+         disk, match the real file bytes, and contain the exact AST symbol.
+    - `live_execution_verified` is `True` ONLY when accompanied by a sealed `_LiveMatrixExecutionProof`
+      produced exclusively by `execute_conformance_evidence_matrix()` matching the exact HEAD, platform,
+      canonical Section 9 mapping digest, and executed records digest. Hand-crafted records with
+      `passed=True` NEVER yield `live_execution_verified=True` or `all_passed=True`.
+    - `all_passed` is `True` ONLY when `evidence_verified`, `live_execution_verified`, all 32 canonical
+      criteria are present, and all 32 have `passed=True`.
     """
     if not isinstance(generated_at, str) or not generated_at.strip():
         raise ValueError("generated_at must be a non-empty RFC 3339 UTC timestamp")
@@ -894,9 +944,22 @@ def build_conformance_evidence_report(
         raise ValueError(f"git_revision must be a 40-char lowercase hex SHA, got {git_revision!r}")
     if not isinstance(platform, str) or not platform.strip():
         raise ValueError("platform must be a non-empty string")
+    rev_clean = git_revision.strip()
+    plat_clean = platform.strip()
+
     seen: set[str] = set()
     serialized: list[dict[str, Any]] = []
     evidence_verified = repo_root is not None
+    actual_head: str | None = None
+    canonical_digest: str | None = None
+
+    if repo_root is not None:
+        actual_head = resolve_git_head_sha(repo_root)
+        if rev_clean != actual_head:
+            raise ValueError(
+                f"git_revision_mismatch: report git_revision {rev_clean!r} does not match actual HEAD {actual_head!r}"
+            )
+
     for rec in records:
         if not isinstance(rec, ConformanceEvidenceRecord):
             raise TypeError("records must contain ConformanceEvidenceRecord instances")
@@ -912,23 +975,41 @@ def build_conformance_evidence_report(
         serialized.append(rec.to_dict())
     serialized.sort(key=lambda r: r["criterion_id"])
 
+    if repo_root is not None:
+        canonical_digest = _validate_records_against_canonical_matrix(serialized, platform_name=plat_clean)
+
     missing = sorted(_ALL_32_CRITERIA - seen)
     if require_complete_matrix and missing:
         raise ValueError(f"incomplete_conformance_matrix: missing criteria {missing!r}")
+
+    records_digest = jcs_sha256(serialized)
+    live_execution_verified = (
+        evidence_verified
+        and actual_head is not None
+        and canonical_digest is not None
+        and isinstance(_execution_proof, _LiveMatrixExecutionProof)
+        and _execution_proof._sentinel is _LIVE_EXECUTION_SENTINEL
+        and _execution_proof.git_revision == actual_head
+        and _execution_proof.platform == plat_clean
+        and _execution_proof.canonical_matrix_digest == canonical_digest
+        and _execution_proof.executed_records_digest == records_digest
+    )
 
     passed_count = sum(1 for r in serialized if r["passed"])
     body: dict[str, Any] = {
         "contract": "factory.w5.s3-conformance-report",
         "contract_version": 1,
         "generated_at": generated_at.strip(),
-        "git_revision": git_revision.strip(),
-        "platform": platform.strip(),
+        "git_revision": rev_clean,
+        "platform": plat_clean,
         "total_criteria": len(serialized),
         "passed_criteria": passed_count,
         "failed_criteria": len(serialized) - passed_count,
         "evidence_verified": evidence_verified,
+        "live_execution_verified": live_execution_verified,
         "all_passed": (
             evidence_verified
+            and live_execution_verified
             and passed_count == len(serialized)
             and len(missing) == 0
             and len(serialized) == 32
@@ -1080,20 +1161,56 @@ def execute_conformance_evidence_matrix(
     platform: str | None = None,
     criterion_specs: tuple[Mapping[str, str], ...] | list[Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Execute the real Section 9 `S3-01`–`S3-32` test matrix live and build a verified JCS-hashed report (P1-2).
+    """Execute the frozen canonical Section 9 `S3-01`–`S3-32` test matrix live and build a verified JCS-hashed report.
 
-    Every `passed` boolean and `observed_outcome` is derived directly from live `unittest.TestResult`
-    execution of the mapped security test (never hardcoded), every `evidence_artifact` and
-    `evidence_sha256` is verified against actual files and AST symbols in `repo_root`, and
-    `git_revision` defaults to the actual `git rev-parse HEAD` of `repo_root`.
+    Security invariants (P1-2a & P1-2b):
+    - `git_revision` is ALWAYS bound to actual `resolve_git_head_sha(repo_root)`; passing any differing SHA fails closed.
+    - `criterion_specs` CANNOT substitute or redirect any criterion away from the canonical Section 9 mapping for
+      `platform`; any missing, duplicate, or substituted mapping fails closed BEFORE test execution.
+    - Every `passed` boolean and `observed_outcome` is derived strictly from live `unittest.TestResult` execution.
+    - Only this function can mint the sealed `_LiveMatrixExecutionProof` required for `live_execution_verified=True`
+      and `all_passed=True`.
     """
     root = Path(repo_root).resolve()
     plat = (platform or ("windows" if sys.platform == "win32" else sys.platform)).strip()
     ts = generated_at.strip() if isinstance(generated_at, str) and generated_at.strip() else _utc_now_iso()
-    rev = git_revision.strip() if isinstance(git_revision, str) and git_revision.strip() else resolve_git_head_sha(root)
-    specs = criterion_specs if criterion_specs is not None else build_default_s3_criterion_specs(plat)
+    actual_head = resolve_git_head_sha(root)
+    if git_revision is not None:
+        if not isinstance(git_revision, str) or not _GIT_SHA40_RE.fullmatch(git_revision.strip()):
+            raise ValueError(f"git_revision must be a 40-char lowercase hex SHA, got {git_revision!r}")
+        if git_revision.strip() != actual_head:
+            raise ValueError(
+                f"git_revision_mismatch: supplied git_revision {git_revision.strip()!r} != actual HEAD {actual_head!r}"
+            )
+    rev = actual_head
 
-    # Deduplicate execution by exact test node so shared multi-criterion tests run once
+    canonical_specs = build_default_s3_criterion_specs(plat)
+    canonical_map = {s["criterion_id"]: s["evidence_artifact"] for s in canonical_specs}
+    canonical_digest = jcs_sha256(canonical_map)
+
+    if criterion_specs is not None:
+        supplied_map: dict[str, str] = {}
+        for s in criterion_specs:
+            cid = str(s.get("criterion_id", ""))
+            art = str(s.get("evidence_artifact", ""))
+            if cid in supplied_map:
+                raise ValueError(f"duplicate criterion_id in criterion_specs: {cid!r}")
+            supplied_map[cid] = art
+        if set(supplied_map.keys()) != _ALL_32_CRITERIA:
+            missing = sorted(_ALL_32_CRITERIA - set(supplied_map.keys()))
+            extra = sorted(set(supplied_map.keys()) - _ALL_32_CRITERIA)
+            raise ValueError(f"non_canonical_conformance_matrix: missing={missing!r}, extra={extra!r}")
+        for cid, expected_art in canonical_map.items():
+            if supplied_map[cid] != expected_art:
+                raise ValueError(
+                    f"non_canonical_conformance_matrix: criterion {cid!r} redirected to {supplied_map[cid]!r}, "
+                    f"expected canonical {expected_art!r}"
+                )
+        specs: tuple[Mapping[str, str], ...] | list[Mapping[str, str]] = criterion_specs
+    else:
+        specs = canonical_specs
+
+    # Deduplicate execution by exact canonical test node so shared multi-criterion tests run once
     node_cache: dict[str, tuple[bool, str, str]] = {}
     records: list[ConformanceEvidenceRecord] = []
     for spec in specs:
@@ -1118,6 +1235,14 @@ def execute_conformance_evidence_matrix(
             )
         )
 
+    serialized_sorted = sorted((r.to_dict() for r in records), key=lambda r: r["criterion_id"])
+    proof = _LiveMatrixExecutionProof(
+        _sentinel=_LIVE_EXECUTION_SENTINEL,
+        git_revision=rev,
+        platform=plat,
+        canonical_matrix_digest=canonical_digest,
+        executed_records_digest=jcs_sha256(serialized_sorted),
+    )
     return build_conformance_evidence_report(
         records,
         generated_at=ts,
@@ -1125,4 +1250,5 @@ def execute_conformance_evidence_matrix(
         platform=plat,
         repo_root=root,
         require_complete_matrix=True,
+        _execution_proof=proof,
     )
