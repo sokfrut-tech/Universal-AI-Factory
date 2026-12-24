@@ -75,6 +75,14 @@ from .w5_experiment_scheduler import (
     count_experiment_specs,
     run_w5_s2_design_slice,
 )
+from .w5_linux_sandbox import (
+    LinuxSandboxBackend,
+    LinuxSandboxCapabilities,
+    LinuxSandboxExecutionResult,
+    StagedDatasetResult,
+    probe_linux_sandbox_capabilities,
+    stage_dataset_descriptor_relative,
+)
 from .w5_planner import (
     EphemeralW5S1Store,
     HypothesisEngine,
@@ -172,6 +180,9 @@ __all__ = [
     "HypothesisGenerationResult",
     "LicensePolicyEntry",
     "LicensePolicyRegistry",
+    "LinuxSandboxBackend",
+    "LinuxSandboxCapabilities",
+    "LinuxSandboxExecutionResult",
     "ModelPromotionManager",
     "NaiveRandomControlAgent",
     "OriginIdentity",
@@ -194,6 +205,7 @@ __all__ = [
     "RoutedEvidenceResult",
     "ScheduledExperimentResult",
     "SourceCandidate",
+    "StagedDatasetResult",
     "ToolAllowlistEntry",
     "ToolAllowlistRegistry",
     "ToolLimits",
@@ -227,6 +239,7 @@ __all__ = [
     "jcs_canonicalize",
     "jcs_sha256",
     "parse_strict_json",
+    "probe_linux_sandbox_capabilities",
     "run_multi_seed_w1_suite",
     "run_scientific_center_mvp",
     "run_w2_outcome_training_experiment",
@@ -235,6 +248,7 @@ __all__ = [
     "run_world_cognition_w1_benchmark",
     "sign_execution_authorization",
     "sign_execution_telemetry_envelope",
+    "stage_dataset_descriptor_relative",
     "validate_sha256_hex",
     "verify_execution_authorization",
     "verify_execution_binding_manifest",
