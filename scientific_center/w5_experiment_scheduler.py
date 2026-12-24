@@ -263,7 +263,13 @@ def _reject_uri_or_callback_tokens(text: str, label: str) -> None:
                         raise ValueError(
                             f"unsafe_declarative_content: {label} contains malformed URI syntax"
                         ) from exc
-                    if parsed.scheme and (parsed.netloc or parsed.scheme.lower() in _DANGEROUS_URI_SCHEMES):
+                    if parsed.scheme and (
+                        parsed.netloc
+                        or parsed.path
+                        or parsed.query
+                        or parsed.fragment
+                        or parsed.scheme.lower() in _DANGEROUS_URI_SCHEMES
+                    ):
                         raise ValueError(
                             f"unsafe_declarative_content: {label} contains prohibited URI scheme {parsed.scheme!r}"
                         )
