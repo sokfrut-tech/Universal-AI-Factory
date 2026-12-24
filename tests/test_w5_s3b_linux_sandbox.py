@@ -199,7 +199,18 @@ class TestW5S3BLinuxOSIsolation(unittest.TestCase):
             f"Real Linux bwrap sandbox MUST be available on Linux test host; reason={caps.reason!r}",
         )
         self.assertEqual(caps.backend_id, "linux-bwrap-v1")
-        for ctrl in ("user_ns", "mount_ns", "ro_root_remount", "ro_dataset_bind_mount", "net_ns", "pid_ns", "rlimit_as"):
+        for ctrl in (
+            "user_ns",
+            "mount_ns",
+            "ro_root_remount",
+            "ro_dataset_bind_mount",
+            "tmpfs_size_output_quota",
+            "net_ns",
+            "pid_ns",
+            "rlimit_as",
+            "pid_ns_tree_pid_limit",
+            "pid_ns_aggregate_cpu_limit",
+        ):
             self.assertIn(ctrl, caps.enforced_controls)
         # Disjoint enforced/unenforced controls & honest external_anti_rollback disclosure
         self.assertEqual(set(caps.enforced_controls) & set(caps.unenforced_controls), set())
@@ -404,7 +415,7 @@ class TestW5S3BLinuxOSIsolation(unittest.TestCase):
             self.assertNotEqual(res_cpu.exit_status, 0)
             self.assertFalse(res_cpu.execution_succeeded)
 
-            # 3. RLIMIT_FSIZE / output quota -> RESOURCE_LIMIT_EXCEEDED
+            # 3. Single-file RLIMIT_FSIZE -> RESOURCE_LIMIT_EXCEEDED
             tight_policy = PlatformResourcePolicy(
                 max_single_file_bytes=64 * 1024,
                 max_output_bytes=128 * 1024,
@@ -420,6 +431,52 @@ class TestW5S3BLinuxOSIsolation(unittest.TestCase):
             self.assertEqual(res_fsize.termination_reason, "RESOURCE_LIMIT_EXCEEDED", res_fsize.stderr)
             self.assertNotEqual(res_fsize.exit_status, 0)
             self.assertFalse(res_fsize.execution_succeeded)
+
+            # 4. P1-1 Runtime multi-file total disk quota via kernel tmpfs `--size` (each file < RLIMIT_FSIZE!)
+            res_disk = tight_backend.run_conformance_probe(
+                probe_id="probe_multi_file_disk_quota_exceeded",
+                dataset_source_dir=ds_dir,
+                expected_dataset_fingerprint=SAMPLE_DATASET_FP,
+                effective_limits=_default_limits(max_output_bytes=128 * 1024),
+                probe_params={"file_count": 10, "per_file_bytes": 32768},
+            )
+            self.assertEqual(res_disk.termination_reason, "RESOURCE_LIMIT_EXCEEDED", res_disk.stderr)
+            self.assertNotEqual(res_disk.exit_status, 0)
+            self.assertFalse(res_disk.execution_succeeded)
+            self.assertIn("No space left on device", res_disk.stderr)
+
+            # 5. P1-1 Process-tree PID count limit (`max_processes`) kills entire tree & leaves 0 survivors!
+            pid_marker = f"w5_s3b_pidlim_{uuid.uuid4().hex}"
+            res_pids = backend.run_conformance_probe(
+                probe_id="probe_pid_limit_exceeded",
+                dataset_source_dir=ds_dir,
+                expected_dataset_fingerprint=SAMPLE_DATASET_FP,
+                effective_limits=_default_limits(max_processes=2, max_wall_seconds=10.0),
+                probe_params={"marker": pid_marker, "spawn_count": 4},
+            )
+            self.assertEqual(res_pids.termination_reason, "RESOURCE_LIMIT_EXCEEDED", res_pids.stderr)
+            self.assertIn("process_tree_pid_limit_exceeded", res_pids.stderr)
+            self.assertGreater(res_pids.peak_process_count, 2)
+            self.assertFalse(res_pids.execution_succeeded)
+            self.assertLess(res_pids.wall_seconds, 5.0)
+            self.assertEqual(_find_proc_with_marker(pid_marker), [])
+
+            # 6. P1-1 Aggregate process-tree CPU-time budget across 4 parallel workers (hits 1.2s aggregate
+            #    BEFORE any single worker reaches per-process RLIMIT_CPU=2s or max_wall_seconds=10s!)
+            cpu_marker = f"w5_s3b_aggcpu_{uuid.uuid4().hex}"
+            res_agg_cpu = backend.run_conformance_probe(
+                probe_id="probe_aggregate_cpu_exhaustion",
+                dataset_source_dir=ds_dir,
+                expected_dataset_fingerprint=SAMPLE_DATASET_FP,
+                effective_limits=_default_limits(max_cpu_seconds=1.2, max_wall_seconds=10.0, max_processes=8),
+                probe_params={"marker": cpu_marker, "workers": 4},
+            )
+            self.assertEqual(res_agg_cpu.termination_reason, "RESOURCE_LIMIT_EXCEEDED", res_agg_cpu.stderr)
+            self.assertIn("aggregate_process_tree_cpu_limit_exceeded", res_agg_cpu.stderr)
+            self.assertGreater(res_agg_cpu.cpu_seconds, 1.2)
+            self.assertLess(res_agg_cpu.wall_seconds, 5.0)
+            self.assertFalse(res_agg_cpu.execution_succeeded)
+            self.assertEqual(_find_proc_with_marker(cpu_marker), [])
 
     def test_output_symlink_escape_and_host_env_secret_stripping(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -6,7 +6,7 @@ Implements real Linux OS-level execution isolation per frozen
 1. **Descriptor-Relative Dataset Staging (`S3-19`, `S3-24`):**
    - Opens source root via `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
    - Traverses strictly descriptor-relative using Linux `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`
-     (syscall 437) or equivalent per-component `openat(dir_fd, segment, O_NOFOLLOW | O_CLOEXEC)`.
+     (syscall 437) or equivalent per-component `openat(dir_fd, segment, O_NOFOLLOW | O_CLOEXEC)` on `ENOSYS`.
    - Verifies every opened FD via `fstat(fd)`: rejects symlinks (leaf & intermediate), hardlinks
      (`st_nlink > 1`), FIFOs, sockets, devices, path traversal, and byte/file quota violations.
    - Streams bytes from the verified open FD into a Supervisor-owned read-only staging directory
@@ -14,19 +14,27 @@ Implements real Linux OS-level execution isolation per frozen
 2. **Real OS-Level Sandbox Isolation (`S3-22`, `S3-23`, `S3-25`, `S3-26`, `S3-27`):**
    - Primary driver: `bwrap` (bubblewrap) with isolated user, mount, network (`CLONE_NEWNET`),
      PID, IPC, and UTS namespaces, `--remount-ro /`, read-only bind mounts for `/sandbox/input`
-     and `/sandbox/runtime`, a single writable bind mount at `/sandbox/output`, `--clearenv`,
-     `--die-with-parent`, and `python -I -S -B`.
-   - Zero silent fallback: if required OS namespace/mount controls are unavailable (or on non-Linux
-     hosts), aborts fail-closed BEFORE launching any worker with `termination_reason="SANDBOX_UNAVAILABLE"`,
-     `exit_status=-1`, `execution_succeeded=False`.
-   - Enforces irreversible kernel `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`,
-     `RLIMIT_CORE=0` inside the worker before handler dispatch, optional delegated `cgroups v2`
-     when explicitly configured and writable, and Supervisor wall-clock watchdog with full
-     process-group termination (`start_new_session=True` + `os.killpg(SIGKILL)`).
+     and `/sandbox/runtime`, kernel-enforced size-capped `--size <max_output_bytes> --tmpfs /sandbox/output`
+     (ZERO host filesystem directories mounted read-write; multi-file disk exhaustion fails mid-run
+     with kernel `ENOSPC`), `--clearenv`, `--die-with-parent`, and `python -I -S -B`.
+   - Zero silent fallback: if required OS namespace/mount/tmpfs-quota controls are unavailable (or on
+     non-Linux hosts), aborts fail-closed BEFORE launching any worker with
+     `termination_reason="SANDBOX_UNAVAILABLE"`, `exit_status=-1`, `execution_succeeded=False`.
+   - Resource enforcement across the entire execution tree (`S3-26`, `S3-27`):
+     - Irreversible kernel `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, `RLIMIT_CORE=0`
+       inside the worker before handler dispatch.
+     - Kernel `--size <max_output_bytes> --tmpfs /sandbox/output` runtime total disk quota across all
+       files combined (`ENOSPC` during execution).
+     - Live Supervisor PID-namespace process-tree monitor enforcing BOTH `max_processes` (live worker
+       PID count across the entire PID-namespace subtree) AND aggregate process-tree CPU-time budget
+       (`max_cpu_seconds` summed across `utime+stime+cutime+cstime` of `bwrap` + all descendants, plus
+       `cgroup v2` `cpu.stat` / `memory.max` / `pids.max` / `cgroup.kill` when delegated) AND wall-clock
+       timeout (`max_wall_seconds`), terminating the entire process tree via `os.killpg(SIGKILL)` + PID
+       namespace teardown.
    - Dispatches strictly to static pinned allowlisted tool handlers (zero arbitrary code/shell).
-   - Collects output artifacts via descriptor-relative `O_NOFOLLOW` traversal (rejecting symlinks,
-     hardlinks, and quota violations), re-verifies frozen dataset integrity post-run, and returns
-     an honest `sandbox_capability_report` + `VerifiedArtifactBundle` on verified completion.
+   - Collects verified output artifacts via an inherited pipe FD with `O_NOFOLLOW` / `fstat` checks
+     (rejecting symlinks, hardlinks, and quota violations), re-verifies frozen dataset integrity
+     post-run, and returns an honest `sandbox_capability_report` + `VerifiedArtifactBundle`.
 """
 from __future__ import annotations
 
@@ -46,6 +54,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import MappingProxyType
 from typing import Any, Mapping
@@ -59,6 +68,7 @@ from .w5_execution_auth import (
     EffectiveResourceLimits,
     PlatformResourcePolicy,
     VerifiedArtifactBundle,
+    _validate_safe_posix_relpath,
     build_verified_artifact_bundle,
     compute_canonical_dataset_manifest,
     jcs_sha256,
@@ -69,6 +79,9 @@ from .world_intelligence import validate_sha256_hex
 _SYS_OPENAT2 = 437
 _RESOLVE_NO_SYMLINKS = 0x04
 _RESOLVE_BENEATH = 0x08
+
+_EXIT_OUTPUT_SECURITY_VIOLATION = 86
+_EXIT_OUTPUT_QUOTA_VIOLATION = 87
 
 _PRODUCTION_ALLOWLISTED_HANDLERS: Mapping[str, str] = MappingProxyType(
     {
@@ -84,7 +97,10 @@ _CONFORMANCE_PROBES: frozenset[str] = frozenset(
         "probe_timeout_process_tree",
         "probe_memory_exhaustion",
         "probe_cpu_exhaustion",
+        "probe_aggregate_cpu_exhaustion",
+        "probe_pid_limit_exceeded",
         "probe_output_quota_exceeded",
+        "probe_multi_file_disk_quota_exceeded",
         "probe_output_symlink_escape",
         "probe_env_secrets_absent",
     }
@@ -93,17 +109,22 @@ _CONFORMANCE_PROBES: frozenset[str] = frozenset(
 _STATIC_WORKER_ENTRYPOINT = r'''#!/usr/bin/env python3
 """Pinned read-only W5-S3-B sandbox worker entrypoint (zero arbitrary code/shell)."""
 import csv
-import hashlib
+import errno
 import json
 import math
 import os
 import random
 import resource
 import socket
+import stat
+import struct
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+_EXIT_OUTPUT_SECURITY_VIOLATION = 86
+_EXIT_OUTPUT_QUOTA_VIOLATION = 87
 
 
 def _apply_irreversible_rlimits(limits: dict) -> None:
@@ -137,7 +158,6 @@ def _run_chronological_holdout_eval(input_dir: Path, output_dir: Path, params: d
     train_rows = rows[:split_idx]
     holdout_rows = rows[split_idx:]
 
-    # Deterministic simple threshold classifier trained strictly on train_rows
     pos_xs = [float(r["x"]) for r in train_rows if int(r["y"]) == 1]
     neg_xs = [float(r["x"]) for r in train_rows if int(r["y"]) == 0]
     pos_mean = sum(pos_xs) / len(pos_xs) if pos_xs else 0.75
@@ -197,7 +217,6 @@ def _run_chronological_holdout_eval(input_dir: Path, output_dir: Path, params: d
 
 def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, params: dict) -> int:
     if probe_id == "probe_outbound_network":
-        # S3-23: Real OS-level outbound TCP connect attempt MUST fail in CLONE_NEWNET.
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(1.0)
         try:
@@ -214,7 +233,6 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
             s.close()
 
     if probe_id == "probe_write_ro_dataset":
-        # S3-25: Attempt to mutate frozen read-only bind-mounted dataset MUST fail at OS level (EROFS/EACCES).
         target = input_dir / "tamper.txt"
         try:
             target.write_text("tampered", encoding="utf-8")
@@ -228,7 +246,6 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
             return 0
 
     if probe_id == "probe_write_outside_output":
-        # S3-25: Attempt to write outside /sandbox/output (to /sandbox, /tmp, and host_probe_path) MUST fail.
         results = {}
         targets = {
             "sandbox_root": "/sandbox/escape.txt",
@@ -249,7 +266,6 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
         return 0
 
     if probe_id == "probe_timeout_process_tree":
-        # S3-26: Spawn grandchild process (tagged with marker arg) and sleep; Supervisor MUST kill entire tree!
         marker = str(params.get("marker", "w5_s3b_tree_probe"))
         child = subprocess.Popen(
             [sys.executable, "-I", "-S", "-c", "import time; time.sleep(60)", marker]
@@ -261,8 +277,36 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
         time.sleep(60)
         return 0
 
+    if probe_id == "probe_pid_limit_exceeded":
+        # S3-27: Spawn multiple child processes exceeding max_processes; Supervisor MUST kill entire tree!
+        marker = str(params.get("marker", "w5_s3b_pid_probe"))
+        spawn_count = int(params.get("spawn_count", 4))
+        children = []
+        for _ in range(spawn_count):
+            children.append(
+                subprocess.Popen(
+                    [sys.executable, "-I", "-S", "-c", "import time; time.sleep(30)", marker]
+                )
+            )
+        time.sleep(30)
+        return 0
+
+    if probe_id == "probe_aggregate_cpu_exhaustion":
+        # S3-27: Spawn parallel CPU burners so aggregate tree CPU exceeds max_cpu_seconds BEFORE per-process RLIMIT_CPU!
+        marker = str(params.get("marker", "w5_s3b_agg_cpu_probe"))
+        workers = int(params.get("workers", 4))
+        children = []
+        for _ in range(workers):
+            children.append(
+                subprocess.Popen(
+                    [sys.executable, "-I", "-S", "-c", "x=0\nwhile True:\n x=(x+1)&0xffffffff", marker]
+                )
+            )
+        for ch in children:
+            ch.wait()
+        return 0
+
     if probe_id == "probe_memory_exhaustion":
-        # S3-27: Allocate memory past RLIMIT_AS -> OS MUST deny allocation / terminate non-zero.
         target_mb = int(params.get("allocate_mb", 512))
         chunks = []
         for _ in range(target_mb):
@@ -270,25 +314,32 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
         return 0
 
     if probe_id == "probe_cpu_exhaustion":
-        # S3-27: Spin CPU past RLIMIT_CPU -> kernel sends SIGXCPU / SIGKILL.
         x = 0
         while True:
             x = (x + 1) & 0xFFFFFFFF
 
     if probe_id == "probe_output_quota_exceeded":
-        # S3-27: Write file exceeding max_single_file_bytes -> kernel SIGXFSZ / EFBIG or Supervisor quota reject.
         write_bytes = int(params.get("write_bytes", 2 * 1024 * 1024))
         with (output_dir / "oversize.bin").open("wb") as fh:
             fh.write(b"A" * write_bytes)
         return 0
 
+    if probe_id == "probe_multi_file_disk_quota_exceeded":
+        # S3-27: Write multiple small files (each < max_single_file_bytes) whose sum exceeds tmpfs max_output_bytes!
+        file_count = int(params.get("file_count", 10))
+        per_file_bytes = int(params.get("per_file_bytes", 32768))
+        payload = b"B" * per_file_bytes
+        for i in range(file_count):
+            with (output_dir / f"chunk_{i:02d}.bin").open("wb") as fh:
+                fh.write(payload)
+                fh.flush()
+        return 0
+
     if probe_id == "probe_output_symlink_escape":
-        # S3-24: Worker drops symlink in output_dir pointing to /sandbox/input -> Supervisor collector MUST reject!
         os.symlink("/sandbox/input", str(output_dir / "sneaky_link"))
         return 0
 
     if probe_id == "probe_env_secrets_absent":
-        # Verify --clearenv stripped all host secrets/tokens!
         (output_dir / "env.json").write_text(
             json.dumps({"env_keys": sorted(os.environ.keys())}, sort_keys=True) + "\n",
             encoding="utf-8",
@@ -298,23 +349,115 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
     return 2
 
 
+def _export_verified_outputs_to_pipe(output_dir: Path, pipe_fd: int, limits: dict) -> int:
+    """Walk /sandbox/output with O_NOFOLLOW + fstat and stream verified regular files over pipe_fd."""
+    max_total = int(limits["max_output_bytes"])
+    max_single = int(limits["max_single_file_bytes"])
+    max_files = int(limits["max_artifact_count"])
+    o_dir = getattr(os, "O_DIRECTORY", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_cloexec = getattr(os, "O_CLOEXEC", 0)
+    o_nonblock = getattr(os, "O_NONBLOCK", 0)
+
+    files = []
+    total_bytes = 0
+
+    def _walk(dir_fd: int, prefix: str) -> None:
+        nonlocal total_bytes
+        for name in sorted(os.listdir(dir_fd)):
+            if not name or "/" in name or "\\" in name or ":" in name or name in {".", ".."}:
+                raise PermissionError(f"unsafe_output_name:{name}")
+            rel = f"{prefix}/{name}" if prefix else name
+            try:
+                child_fd = os.open(name, os.O_RDONLY | o_nofollow | o_cloexec | o_nonblock, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise PermissionError(f"output_symlink_rejected:{rel}") from exc
+                raise
+            try:
+                st = os.fstat(child_fd)
+                if stat.S_ISDIR(st.st_mode):
+                    _walk(child_fd, rel)
+                elif stat.S_ISREG(st.st_mode):
+                    if st.st_nlink > 1:
+                        raise PermissionError(f"output_hardlink_rejected:{rel}")
+                    if len(files) + 1 > max_files:
+                        raise BufferError("output_file_count_quota_exceeded")
+                    chunks = []
+                    fsize = 0
+                    while True:
+                        chunk = os.read(child_fd, 65536)
+                        if not chunk:
+                            break
+                        fsize += len(chunk)
+                        total_bytes += len(chunk)
+                        if fsize > max_single:
+                            raise BufferError("output_single_file_quota_exceeded")
+                        if total_bytes > max_total:
+                            raise BufferError("output_total_bytes_quota_exceeded")
+                        chunks.append(chunk)
+                    files.append((rel, b"".join(chunks)))
+                else:
+                    raise PermissionError(f"output_special_file_rejected:{rel}")
+            finally:
+                os.close(child_fd)
+
+    root_fd = os.open(str(output_dir), os.O_RDONLY | o_dir | o_nofollow | o_cloexec)
+    try:
+        _walk(root_fd, "")
+    except PermissionError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return _EXIT_OUTPUT_SECURITY_VIOLATION
+    except BufferError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return _EXIT_OUTPUT_QUOTA_VIOLATION
+    finally:
+        os.close(root_fd)
+
+    # Stream length-prefixed frames to Supervisor pipe: [count:u32] ([path_len:u32][path][data_len:u64][data])*
+    with os.fdopen(pipe_fd, "wb", closefd=True) as out_pipe:
+        out_pipe.write(struct.pack(">I", len(files)))
+        for rel, raw in files:
+            rel_b = rel.encode("utf-8")
+            out_pipe.write(struct.pack(">I", len(rel_b)))
+            out_pipe.write(rel_b)
+            out_pipe.write(struct.pack(">Q", len(raw)))
+            out_pipe.write(raw)
+        out_pipe.flush()
+    return 0
+
+
 def main() -> int:
-    # Defense-in-depth: strip any writable paths from sys.path before anything runs.
     sys.path[:] = [p for p in sys.path if not p.startswith("/sandbox/output")]
     manifest_path = Path("/sandbox/runtime/invocation.json")
     cfg = json.loads(manifest_path.read_text(encoding="utf-8"))
+    pipe_fd = int(cfg["artifact_pipe_fd"])
     _apply_irreversible_rlimits(cfg["limits"])
     input_dir = Path("/sandbox/input")
     output_dir = Path("/sandbox/output")
     mode = cfg["mode"]
-    if mode == "production_tool":
-        handler_key = cfg["handler_key"]
-        if handler_key == "chronological_holdout_eval":
-            return _run_chronological_holdout_eval(input_dir, output_dir, cfg["params"], int(cfg["seed"]))
-        return 2
-    if mode == "conformance_probe":
-        return _run_conformance_probe(cfg["probe_id"], input_dir, output_dir, cfg["params"])
-    return 2
+    rc = 2
+    try:
+        if mode == "production_tool":
+            handler_key = cfg["handler_key"]
+            if handler_key == "chronological_holdout_eval":
+                rc = _run_chronological_holdout_eval(input_dir, output_dir, cfg["params"], int(cfg["seed"]))
+        elif mode == "conformance_probe":
+            rc = _run_conformance_probe(cfg["probe_id"], input_dir, output_dir, cfg["params"])
+    except OSError as exc:
+        sys.stderr.write(f"OSError(errno={exc.errno}): {exc}\n")
+        try:
+            os.close(pipe_fd)
+        except OSError:
+            pass
+        return 1
+    if rc != 0:
+        try:
+            os.close(pipe_fd)
+        except OSError:
+            pass
+        return rc
+    return _export_verified_outputs_to_pipe(output_dir, pipe_fd, cfg["limits"])
 
 
 if __name__ == "__main__":
@@ -366,7 +509,6 @@ def _try_openat2(dir_fd: int, segment: str, flags: int) -> tuple[int, str]:
         if exc.errno != errno.ENOSYS:
             raise
 
-    # Kernel < 5.6 or seccomp ENOSYS fallback: strict single-component openat + O_NOFOLLOW
     try:
         fd = os.open(segment, flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
         return fd, "per_component_openat_nofollow"
@@ -521,7 +663,6 @@ def stage_dataset_descriptor_relative(
             max_files=max_files,
             copy_to_dir=dst,
         )
-        # Lock all staged directories read-only (0o555) and re-hash from the frozen copy!
         for dirpath, _, filenames in os.walk(dst, topdown=False):
             for fname in filenames:
                 os.chmod(Path(dirpath) / fname, 0o444)
@@ -572,7 +713,122 @@ def _wipe_readonly_tree(path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. Linux Sandbox Capability Probing & Fail-Closed Backend (S3-22..S3-27)
+# 2. Linux /proc Process-Tree Resource Accounting (PIDs + Aggregate CPU Time)
+# ---------------------------------------------------------------------------
+
+
+def _sample_proc_tree_usage(root_pid: int, *, clk_tck: float) -> tuple[int, float]:
+    """Return (live_worker_process_count, total_tree_cpu_seconds) for bwrap PID-namespace subtree.
+
+    Because bwrap runs inside `--unshare-pid`, every process spawned inside the sandbox (including
+    reparented orphans) stays within the descendant tree of `root_pid`, and exited children are
+    automatically accumulated into their reapers' `cutime + cstime` by the Linux kernel.
+    """
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return 0, 0.0
+
+    # Snapshot /proc/<pid>/stat -> (ppid, comm, cpu_ticks)
+    info: dict[int, tuple[int, str, int]] = {}
+    children_map: dict[int, list[int]] = {}
+    for entry in proc_root.iterdir():
+        name = entry.name
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        try:
+            raw = (entry / "stat").read_text(encoding="ascii", errors="ignore")
+        except OSError:
+            continue
+        lparen = raw.find("(")
+        rparen = raw.rfind(")")
+        if lparen < 0 or rparen <= lparen:
+            continue
+        comm = raw[lparen + 1 : rparen]
+        fields = raw[rparen + 2 :].split()
+        if len(fields) < 15:
+            continue
+        try:
+            ppid = int(fields[1])
+            utime = int(fields[11])
+            stime = int(fields[12])
+            cutime = int(fields[13])
+            cstime = int(fields[14])
+        except ValueError:
+            continue
+        info[pid] = (ppid, comm, utime + stime + cutime + cstime)
+        children_map.setdefault(ppid, []).append(pid)
+
+    if root_pid not in info:
+        return 0, 0.0
+
+    visited: set[int] = set()
+    stack = [root_pid]
+    total_ticks = 0
+    worker_count = 0
+    while stack:
+        cur = stack.pop()
+        if cur in visited or cur not in info:
+            continue
+        visited.add(cur)
+        _, comm, ticks = info[cur]
+        total_ticks += ticks
+        if cur != root_pid and comm != "bwrap":
+            worker_count += 1
+        for child in children_map.get(cur, ()):
+            if child not in visited:
+                stack.append(child)
+    return worker_count, total_ticks / max(1.0, clk_tck)
+
+
+def _decode_output_pipe_payload(
+    raw_stream: bytes,
+    *,
+    max_output_bytes: int,
+    max_single_file_bytes: int,
+    max_artifact_count: int,
+) -> dict[str, bytes]:
+    """Parse Supervisor-capped binary output frames and strictly enforce POSIX paths and quotas."""
+    if not raw_stream:
+        return {}
+    if len(raw_stream) < 4:
+        raise ValueError("truncated_output_stream_header")
+    pos = 0
+    (count,) = struct.unpack_from(">I", raw_stream, pos)
+    pos += 4
+    if count > max_artifact_count:
+        raise PermissionError(f"output_file_count_quota_exceeded: {count} > {max_artifact_count}")
+    out: dict[str, bytes] = {}
+    total_bytes = 0
+    for _ in range(count):
+        if pos + 4 > len(raw_stream):
+            raise ValueError("truncated_output_stream_path_len")
+        (plen,) = struct.unpack_from(">I", raw_stream, pos)
+        pos += 4
+        if plen <= 0 or plen > 4096 or pos + plen + 8 > len(raw_stream):
+            raise ValueError("invalid_output_stream_path_entry")
+        rel = _validate_safe_posix_relpath(raw_stream[pos : pos + plen].decode("utf-8"), "output_artifact.path")
+        pos += plen
+        if rel in out:
+            raise PermissionError(f"duplicate_output_artifact_path: {rel!r}")
+        (dlen,) = struct.unpack_from(">Q", raw_stream, pos)
+        pos += 8
+        if dlen > max_single_file_bytes:
+            raise PermissionError(f"output_single_file_quota_exceeded: {dlen} > {max_single_file_bytes}")
+        total_bytes += dlen
+        if total_bytes > max_output_bytes:
+            raise PermissionError(f"output_total_bytes_quota_exceeded: {total_bytes} > {max_output_bytes}")
+        if pos + dlen > len(raw_stream):
+            raise ValueError("truncated_output_stream_data")
+        out[rel] = raw_stream[pos : pos + dlen]
+        pos += dlen
+    if pos != len(raw_stream):
+        raise ValueError("trailing_bytes_in_output_stream")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 3. Linux Sandbox Capability Probing & Fail-Closed Backend (S3-22..S3-27)
 # ---------------------------------------------------------------------------
 
 
@@ -632,7 +888,19 @@ def probe_linux_sandbox_capabilities(
     cgroup_parent_dir: Path | None = None,
     force_unavailable: bool = False,
 ) -> LinuxSandboxCapabilities:
-    """Live-probe real Linux namespace isolation (mount + net + pid + remount-ro). Never fakes availability (S3-22)."""
+    """Live-probe real Linux namespace + kernel tmpfs disk-quota isolation. Never fakes availability (S3-22)."""
+    unavail_unenforced = (
+        "mount_ns",
+        "ro_dataset_bind_mount",
+        "tmpfs_size_output_quota",
+        "net_ns",
+        "pid_ns",
+        "rlimit_as",
+        "pid_ns_tree_pid_limit",
+        "pid_ns_aggregate_cpu_limit",
+        "cgroups_v2",
+        "hardware_tee",
+    )
     if force_unavailable:
         return LinuxSandboxCapabilities(
             available=False,
@@ -641,15 +909,7 @@ def probe_linux_sandbox_capabilities(
             cgroup_v2_writable=False,
             reason="sandbox_forced_unavailable_by_configuration",
             enforced_controls=(),
-            unenforced_controls=(
-                "mount_ns",
-                "ro_dataset_bind_mount",
-                "net_ns",
-                "pid_ns",
-                "rlimit_as",
-                "cgroups_v2",
-                "hardware_tee",
-            ),
+            unenforced_controls=unavail_unenforced,
         )
     if sys.platform != "linux":
         return LinuxSandboxCapabilities(
@@ -659,15 +919,7 @@ def probe_linux_sandbox_capabilities(
             cgroup_v2_writable=False,
             reason=f"unsupported_host_os:{sys.platform}",
             enforced_controls=(),
-            unenforced_controls=(
-                "mount_ns",
-                "ro_dataset_bind_mount",
-                "net_ns",
-                "pid_ns",
-                "rlimit_as",
-                "cgroups_v2",
-                "hardware_tee",
-            ),
+            unenforced_controls=unavail_unenforced,
         )
 
     bwrap_path = bwrap_binary if bwrap_binary is not None else shutil.which("bwrap")
@@ -679,15 +931,7 @@ def probe_linux_sandbox_capabilities(
             cgroup_v2_writable=False,
             reason="bwrap_binary_not_found",
             enforced_controls=(),
-            unenforced_controls=(
-                "mount_ns",
-                "ro_dataset_bind_mount",
-                "net_ns",
-                "pid_ns",
-                "rlimit_as",
-                "cgroups_v2",
-                "hardware_tee",
-            ),
+            unenforced_controls=unavail_unenforced,
         )
 
     python_exe = str(Path(sys.executable).resolve())
@@ -703,6 +947,8 @@ def probe_linux_sandbox_capabilities(
         "--proc", "/proc",
         "--dev", "/dev",
         "--dir", "/sandbox",
+        "--size", "65536",
+        "--tmpfs", "/sandbox/output",
         "--dir", "/tmp",
         "--remount-ro", "/",
         "--chdir", "/sandbox",
@@ -728,15 +974,7 @@ def probe_linux_sandbox_capabilities(
             cgroup_v2_writable=False,
             reason=f"bwrap_probe_exception:{type(exc).__name__}",
             enforced_controls=(),
-            unenforced_controls=(
-                "mount_ns",
-                "ro_dataset_bind_mount",
-                "net_ns",
-                "pid_ns",
-                "rlimit_as",
-                "cgroups_v2",
-                "hardware_tee",
-            ),
+            unenforced_controls=unavail_unenforced,
         )
 
     if proc.returncode != 0:
@@ -748,15 +986,7 @@ def probe_linux_sandbox_capabilities(
             cgroup_v2_writable=False,
             reason=f"bwrap_probe_failed_rc_{proc.returncode}:{err_msg}",
             enforced_controls=(),
-            unenforced_controls=(
-                "mount_ns",
-                "ro_dataset_bind_mount",
-                "net_ns",
-                "pid_ns",
-                "rlimit_as",
-                "cgroups_v2",
-                "hardware_tee",
-            ),
+            unenforced_controls=unavail_unenforced,
         )
 
     cg_writable = False
@@ -768,6 +998,7 @@ def probe_linux_sandbox_capabilities(
         "mount_ns",
         "ro_root_remount",
         "ro_dataset_bind_mount",
+        "tmpfs_size_output_quota",
         "net_ns",
         "pid_ns",
         "ipc_ns",
@@ -777,6 +1008,8 @@ def probe_linux_sandbox_capabilities(
         "rlimit_cpu",
         "rlimit_fsize",
         "rlimit_nofile",
+        "pid_ns_tree_pid_limit",
+        "pid_ns_aggregate_cpu_limit",
         "setsid_killpg",
         "die_with_parent",
         "descriptor_relative_staging",
@@ -808,6 +1041,8 @@ class LinuxSandboxExecutionResult:
     started_at: str
     finished_at: str
     wall_seconds: float
+    cpu_seconds: float
+    peak_process_count: int
     input_digest: str
     output_digest: str
     output_artifacts: Mapping[str, bytes]
@@ -824,7 +1059,7 @@ def _utc_now_iso() -> str:
 
 
 class LinuxSandboxBackend:
-    """Real Linux OS-enforced sandbox backend using bubblewrap namespaces, RLIMITs, and descriptor-relative staging."""
+    """Real Linux OS-enforced sandbox backend using bubblewrap namespaces, tmpfs disk quotas, RLIMITs, and PID-tree monitoring."""
 
     def __init__(
         self,
@@ -912,53 +1147,61 @@ class LinuxSandboxBackend:
         cap_report = caps.to_capability_report(sandbox_mode=effective_limits.sandbox_mode)
         empty_out_digest = jcs_sha256([])
 
-        # S3-22: Reject unsupported sandbox_mode (e.g. 'container' on bwrap backend) fail-closed!
+        def _fail_result(
+            reason: str,
+            exit_status: int,
+            *,
+            input_digest: str,
+            wall_s: float = 0.0,
+            cpu_s: float = 0.0,
+            peak_procs: int = 0,
+            traversal: str = "unavailable",
+            stdout_s: str = "",
+            stderr_s: str = "",
+        ) -> LinuxSandboxExecutionResult:
+            return LinuxSandboxExecutionResult(
+                termination_reason=reason,
+                exit_status=exit_status,
+                execution_succeeded=False,
+                started_at=started_at,
+                finished_at=_utc_now_iso(),
+                wall_seconds=wall_s,
+                cpu_seconds=cpu_s,
+                peak_process_count=peak_procs,
+                input_digest=input_digest,
+                output_digest=empty_out_digest,
+                output_artifacts=MappingProxyType({}),
+                artifact_manifests=(),
+                verified_artifact_bundle=None,
+                sandbox_capability_report=cap_report,
+                traversal_method=traversal,
+                stdout=stdout_s,
+                stderr=stderr_s,
+            )
+
+        clean_exp_fp = validate_sha256_hex(expected_dataset_fingerprint, label="expected_dataset_fingerprint")
         supported_modes = frozenset({"isolated_tempdir", "readonly_fixture"}) & frozenset(
             self.platform_policy.allowed_sandbox_modes
         )
         if effective_limits.sandbox_mode not in supported_modes:
-            return LinuxSandboxExecutionResult(
-                termination_reason="SANDBOX_UNAVAILABLE",
-                exit_status=-1,
-                execution_succeeded=False,
-                started_at=started_at,
-                finished_at=_utc_now_iso(),
-                wall_seconds=0.0,
-                input_digest=validate_sha256_hex(expected_dataset_fingerprint, label="expected_dataset_fingerprint"),
-                output_digest=empty_out_digest,
-                output_artifacts=MappingProxyType({}),
-                artifact_manifests=(),
-                verified_artifact_bundle=None,
-                sandbox_capability_report=cap_report,
-                traversal_method="unavailable",
-                stdout="",
-                stderr=f"unsupported_sandbox_mode_for_bwrap_backend:{effective_limits.sandbox_mode}",
+            return _fail_result(
+                "SANDBOX_UNAVAILABLE",
+                -1,
+                input_digest=clean_exp_fp,
+                stderr_s=f"unsupported_sandbox_mode_for_bwrap_backend:{effective_limits.sandbox_mode}",
             )
 
-        # S3-22: Strictly fail closed with SANDBOX_UNAVAILABLE — NEVER downgrade to unisolated subprocess!
         if not caps.available or caps.bwrap_path is None:
-            return LinuxSandboxExecutionResult(
-                termination_reason="SANDBOX_UNAVAILABLE",
-                exit_status=-1,
-                execution_succeeded=False,
-                started_at=started_at,
-                finished_at=_utc_now_iso(),
-                wall_seconds=0.0,
-                input_digest=validate_sha256_hex(expected_dataset_fingerprint, label="expected_dataset_fingerprint"),
-                output_digest=empty_out_digest,
-                output_artifacts=MappingProxyType({}),
-                artifact_manifests=(),
-                verified_artifact_bundle=None,
-                sandbox_capability_report=cap_report,
-                traversal_method="unavailable",
-                stdout="",
-                stderr=caps.reason,
+            return _fail_result(
+                "SANDBOX_UNAVAILABLE",
+                -1,
+                input_digest=clean_exp_fp,
+                stderr_s=caps.reason,
             )
 
         work_root = Path(tempfile.mkdtemp(prefix="w5_s3b_sandbox_"))
         staged_input_dir = work_root / "input_frozen"
         runtime_dir = work_root / "runtime_frozen"
-        output_dir = work_root / "output_rw"
         try:
             # 1. Stage dataset via descriptor-relative traversal & verify canonical dataset_fingerprint (S3-19, S3-24)
             staged = stage_dataset_descriptor_relative(
@@ -966,23 +1209,37 @@ class LinuxSandboxBackend:
                 staging_dir=staged_input_dir,
                 max_input_bytes=effective_limits.max_input_bytes,
                 max_single_file_bytes=self.platform_policy.max_single_file_bytes,
-                expected_dataset_fingerprint=expected_dataset_fingerprint,
+                expected_dataset_fingerprint=clean_exp_fp,
             )
 
-            # 2. Freeze pinned read-only runtime bundle (worker entrypoint + invocation.json)
+            # 2. Prepare Supervisor-controlled output artifact pipe (ZERO host writable bind mounts!)
+            out_r_fd, out_w_fd = os.pipe()
+            os.set_inheritable(out_w_fd, True)
+            pipe_stream_cap = (
+                effective_limits.max_output_bytes
+                + self.platform_policy.max_artifact_count * 4128
+                + 4096
+            )
+
+            # 3. Freeze pinned read-only runtime bundle (worker entrypoint + invocation.json)
             runtime_dir.mkdir(mode=0o700)
             worker_path = runtime_dir / "worker_entrypoint.py"
             worker_bytes = _STATIC_WORKER_ENTRYPOINT.encode("utf-8")
             if hashlib.sha256(worker_bytes).hexdigest() != _STATIC_WORKER_SHA256:
+                os.close(out_r_fd)
+                os.close(out_w_fd)
                 raise RuntimeError("pinned_worker_entrypoint_integrity_failure")
             worker_path.write_bytes(worker_bytes)
             os.chmod(worker_path, 0o444)
 
             invocation_payload = dict(invocation_cfg)
+            invocation_payload["artifact_pipe_fd"] = out_w_fd
             invocation_payload["limits"] = {
                 "max_memory_mb": effective_limits.max_memory_mb,
                 "max_cpu_seconds": effective_limits.max_cpu_seconds,
                 "max_single_file_bytes": self.platform_policy.max_single_file_bytes,
+                "max_output_bytes": effective_limits.max_output_bytes,
+                "max_artifact_count": self.platform_policy.max_artifact_count,
                 "max_open_files": self.platform_policy.max_open_files,
             }
             inv_path = runtime_dir / "invocation.json"
@@ -990,9 +1247,7 @@ class LinuxSandboxBackend:
             os.chmod(inv_path, 0o444)
             os.chmod(runtime_dir, 0o555)
 
-            # 3. Prepare dedicated single writable output directory
-            output_dir.mkdir(mode=0o700)
-
+            # 4. Build bwrap command with kernel-enforced `--size <max_output_bytes> --tmpfs /sandbox/output`
             python_exe = str(Path(sys.executable).resolve())
             cmd = [
                 caps.bwrap_path,
@@ -1008,11 +1263,11 @@ class LinuxSandboxBackend:
                 "--dir", "/sandbox",
                 "--dir", "/sandbox/input",
                 "--dir", "/sandbox/runtime",
-                "--dir", "/sandbox/output",
+                "--size", str(effective_limits.max_output_bytes),
+                "--tmpfs", "/sandbox/output",
                 "--dir", "/tmp",
                 "--ro-bind", str(staged_input_dir), "/sandbox/input",
                 "--ro-bind", str(runtime_dir), "/sandbox/runtime",
-                "--bind", str(output_dir), "/sandbox/output",
                 "--remount-ro", "/",
                 "--chdir", "/sandbox",
                 "--clearenv",
@@ -1025,7 +1280,6 @@ class LinuxSandboxBackend:
                 "/sandbox/runtime/worker_entrypoint.py",
             ]
 
-            t0 = time.monotonic()
             cgroup_exec_dir: Path | None = None
             if caps.cgroup_v2_writable and self.cgroup_parent_dir is not None:
                 cand_cg = self.cgroup_parent_dir / f"w5_s3b_{os.getpid()}_{int(time.time_ns())}"
@@ -1034,38 +1288,47 @@ class LinuxSandboxBackend:
                     (cand_cg / "memory.max").write_text(
                         str(effective_limits.max_memory_mb * 1024 * 1024), encoding="utf-8"
                     )
-                    cpu_quota_us = max(10_000, int(effective_limits.max_cpu_seconds * 100_000))
-                    (cand_cg / "cpu.max").write_text(f"{cpu_quota_us} 100000", encoding="utf-8")
-                    (cand_cg / "pids.max").write_text(str(effective_limits.max_processes), encoding="utf-8")
+                    # Note: cpu.max is CPU bandwidth throttling (1 core max), NOT aggregate CPU-time budget;
+                    # aggregate CPU-time budget is enforced across the process tree via cpu.stat + /proc sampling.
+                    if (cand_cg / "cpu.max").exists():
+                        (cand_cg / "cpu.max").write_text("100000 100000", encoding="utf-8")
+                    (cand_cg / "pids.max").write_text(str(effective_limits.max_processes + 2), encoding="utf-8")
                     cgroup_exec_dir = cand_cg
                 except OSError:
+                    os.close(out_r_fd)
+                    os.close(out_w_fd)
                     shutil.rmtree(cand_cg, ignore_errors=True)
-                    return LinuxSandboxExecutionResult(
-                        termination_reason="SANDBOX_UNAVAILABLE",
-                        exit_status=-1,
-                        execution_succeeded=False,
-                        started_at=started_at,
-                        finished_at=_utc_now_iso(),
-                        wall_seconds=0.0,
+                    return _fail_result(
+                        "SANDBOX_UNAVAILABLE",
+                        -1,
                         input_digest=staged.dataset_fingerprint,
-                        output_digest=empty_out_digest,
-                        output_artifacts=MappingProxyType({}),
-                        artifact_manifests=(),
-                        verified_artifact_bundle=None,
-                        sandbox_capability_report=cap_report,
-                        traversal_method=staged.traversal_method,
-                        stdout="",
-                        stderr="configured_cgroup_v2_setup_failed",
+                        traversal=staged.traversal_method,
+                        stderr_s="configured_cgroup_v2_setup_failed",
                     )
 
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-                close_fds=True,
-            )
+            t0 = time.monotonic()
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    pass_fds=(out_w_fd,),
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            except Exception:
+                os.close(out_r_fd)
+                os.close(out_w_fd)
+                if cgroup_exec_dir is not None:
+                    shutil.rmtree(cgroup_exec_dir, ignore_errors=True)
+                raise
+            finally:
+                try:
+                    os.close(out_w_fd)
+                except OSError:
+                    pass
+
             if cgroup_exec_dir is not None:
                 try:
                     (cgroup_exec_dir / "cgroup.procs").write_text(str(proc.pid), encoding="utf-8")
@@ -1075,46 +1338,129 @@ class LinuxSandboxBackend:
                     except OSError:
                         proc.kill()
                     proc.wait(timeout=5.0)
+                    os.close(out_r_fd)
                     shutil.rmtree(cgroup_exec_dir, ignore_errors=True)
-                    return LinuxSandboxExecutionResult(
-                        termination_reason="SANDBOX_UNAVAILABLE",
-                        exit_status=-1,
-                        execution_succeeded=False,
-                        started_at=started_at,
-                        finished_at=_utc_now_iso(),
-                        wall_seconds=0.0,
+                    return _fail_result(
+                        "SANDBOX_UNAVAILABLE",
+                        -1,
                         input_digest=staged.dataset_fingerprint,
-                        output_digest=empty_out_digest,
-                        output_artifacts=MappingProxyType({}),
-                        artifact_manifests=(),
-                        verified_artifact_bundle=None,
-                        sandbox_capability_report=cap_report,
-                        traversal_method=staged.traversal_method,
-                        stdout="",
-                        stderr="configured_cgroup_v2_attach_failed",
+                        traversal=staged.traversal_method,
+                        stderr_s="configured_cgroup_v2_attach_failed",
                     )
 
-            timed_out = False
-            try:
-                stdout_b, stderr_b = proc.communicate(timeout=effective_limits.max_wall_seconds)
-            except subprocess.TimeoutExpired:
-                timed_out = True
+            # Drain stdout, stderr, and artifact pipe concurrently in bounded reader threads (zero pipe deadlock!)
+            stdout_chunks: list[bytes] = []
+            stderr_chunks: list[bytes] = []
+            pipe_chunks: list[bytes] = []
+            pipe_overflow = {"hit": False}
+
+            def _drain_stream(stream, bucket: list[bytes], limit_bytes: int) -> None:
+                total = 0
+                try:
+                    while True:
+                        chunk = stream.read(4096)
+                        if not chunk:
+                            break
+                        if total < limit_bytes:
+                            bucket.append(chunk[: max(0, limit_bytes - total)])
+                        total += len(chunk)
+                finally:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+            def _drain_artifact_pipe(fd: int) -> None:
+                total = 0
+                try:
+                    while True:
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > pipe_stream_cap:
+                            pipe_overflow["hit"] = True
+                            break
+                        pipe_chunks.append(chunk)
+                finally:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+            t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, stdout_chunks, 16384), daemon=True)
+            t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, stderr_chunks, 16384), daemon=True)
+            t_pipe = threading.Thread(target=_drain_artifact_pipe, args=(out_r_fd,), daemon=True)
+            t_out.start()
+            t_err.start()
+            t_pipe.start()
+
+            # 5. Live Supervisor watchdog loop enforcing wall-clock timeout, PID-tree limit, and aggregate tree CPU budget!
+            clk_tck = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+            sig_kill = getattr(signal, "SIGKILL", 9)
+            watchdog_reason: str | None = None
+            watchdog_detail = ""
+            peak_procs = 0
+            peak_cpu_s = 0.0
+
+            def _kill_entire_tree() -> None:
                 if cgroup_exec_dir is not None and (cgroup_exec_dir / "cgroup.kill").exists():
                     try:
                         (cgroup_exec_dir / "cgroup.kill").write_text("1", encoding="utf-8")
                     except OSError:
                         pass
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    os.killpg(proc.pid, sig_kill)
                 except ProcessLookupError:
                     pass
                 except OSError:
                     proc.kill()
+
+            try:
+                while proc.poll() is None:
+                    elapsed = time.monotonic() - t0
+                    cur_procs, cur_cpu_s = _sample_proc_tree_usage(proc.pid, clk_tck=clk_tck)
+                    if cgroup_exec_dir is not None and (cgroup_exec_dir / "cpu.stat").exists():
+                        try:
+                            for line in (cgroup_exec_dir / "cpu.stat").read_text(encoding="utf-8").splitlines():
+                                if line.startswith("usage_usec "):
+                                    cg_cpu = float(line.split()[1]) / 1_000_000.0
+                                    cur_cpu_s = max(cur_cpu_s, cg_cpu)
+                                    break
+                        except (OSError, ValueError):
+                            pass
+                    if cur_procs > peak_procs:
+                        peak_procs = cur_procs
+                    if cur_cpu_s > peak_cpu_s:
+                        peak_cpu_s = cur_cpu_s
+
+                    if elapsed > effective_limits.max_wall_seconds:
+                        watchdog_reason = "TIMEOUT"
+                        watchdog_detail = f"wall_clock_timeout_exceeded:{elapsed:.3f}s>{effective_limits.max_wall_seconds}s"
+                        _kill_entire_tree()
+                        break
+                    if cur_procs > effective_limits.max_processes:
+                        watchdog_reason = "RESOURCE_LIMIT_EXCEEDED"
+                        watchdog_detail = f"process_tree_pid_limit_exceeded:{cur_procs}>{effective_limits.max_processes}"
+                        _kill_entire_tree()
+                        break
+                    if cur_cpu_s > effective_limits.max_cpu_seconds:
+                        watchdog_reason = "RESOURCE_LIMIT_EXCEEDED"
+                        watchdog_detail = f"aggregate_process_tree_cpu_limit_exceeded:{cur_cpu_s:.3f}s>{effective_limits.max_cpu_seconds}s"
+                        _kill_entire_tree()
+                        break
+                    if pipe_overflow["hit"]:
+                        watchdog_reason = "RESOURCE_LIMIT_EXCEEDED"
+                        watchdog_detail = "artifact_pipe_output_quota_exceeded"
+                        _kill_entire_tree()
+                        break
+                    time.sleep(0.01)
+
                 try:
-                    stdout_b, stderr_b = proc.communicate(timeout=5.0)
+                    proc.wait(timeout=5.0)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
-                    stdout_b, stderr_b = b"", b""
+                    _kill_entire_tree()
+                    proc.wait(timeout=5.0)
             finally:
                 if cgroup_exec_dir is not None:
                     if (cgroup_exec_dir / "cgroup.kill").exists():
@@ -1126,12 +1472,19 @@ class LinuxSandboxBackend:
                         cgroup_exec_dir.rmdir()
                     except OSError:
                         pass
-            wall_s = round(max(0.0, time.monotonic() - t0), 6)
-            finished_at = _utc_now_iso()
-            stdout_str = (stdout_b or b"").decode("utf-8", errors="replace")[:8192]
-            stderr_str = (stderr_b or b"").decode("utf-8", errors="replace")[:8192]
 
-            # 4. Re-verify frozen staged dataset integrity post-run (defense-in-depth against any tamper!)
+            t_out.join(timeout=2.0)
+            t_err.join(timeout=2.0)
+            t_pipe.join(timeout=2.0)
+
+            wall_s = round(max(0.0, time.monotonic() - t0), 6)
+            cpu_s = round(peak_cpu_s, 6)
+            stdout_str = b"".join(stdout_chunks).decode("utf-8", errors="replace")[:8192]
+            stderr_str = b"".join(stderr_chunks).decode("utf-8", errors="replace")[:8192]
+            if watchdog_detail:
+                stderr_str = f"{watchdog_detail}\n{stderr_str}".strip()[:8192]
+
+            # 6. Re-verify frozen staged dataset integrity post-run!
             post_input_bytes, _ = _collect_regular_files_descriptor_relative(
                 staged_input_dir,
                 max_total_bytes=effective_limits.max_input_bytes,
@@ -1141,47 +1494,58 @@ class LinuxSandboxBackend:
             )
             _, post_input_fp = compute_canonical_dataset_manifest(post_input_bytes)
             if post_input_fp != staged.dataset_fingerprint:
-                return LinuxSandboxExecutionResult(
-                    termination_reason="SUPERVISOR_ABORTED",
-                    exit_status=-1,
-                    execution_succeeded=False,
-                    started_at=started_at,
-                    finished_at=finished_at,
-                    wall_seconds=wall_s,
+                return _fail_result(
+                    "SUPERVISOR_ABORTED",
+                    -1,
                     input_digest=staged.dataset_fingerprint,
-                    output_digest=empty_out_digest,
-                    output_artifacts=MappingProxyType({}),
-                    artifact_manifests=(),
-                    verified_artifact_bundle=None,
-                    sandbox_capability_report=cap_report,
-                    traversal_method=staged.traversal_method,
-                    stdout=stdout_str,
-                    stderr="post_run_staged_dataset_integrity_mismatch",
+                    wall_s=wall_s,
+                    cpu_s=cpu_s,
+                    peak_procs=peak_procs,
+                    traversal=staged.traversal_method,
+                    stdout_s=stdout_str,
+                    stderr_s="post_run_staged_dataset_integrity_mismatch",
                 )
 
-            # 5. Classify termination reason strictly fail-closed (S3-26, S3-27, S3-31)
-            sig_kill = getattr(signal, "SIGKILL", 9)
-            rc = -sig_kill if timed_out else int(proc.returncode if proc.returncode is not None else -1)
-            if timed_out:
-                return LinuxSandboxExecutionResult(
-                    termination_reason="TIMEOUT",
-                    exit_status=rc,
-                    execution_succeeded=False,
-                    started_at=started_at,
-                    finished_at=finished_at,
-                    wall_seconds=wall_s,
+            # 7. Classify termination reason strictly fail-closed (S3-26, S3-27, S3-31)
+            if watchdog_reason is not None:
+                return _fail_result(
+                    watchdog_reason,
+                    -sig_kill,
                     input_digest=staged.dataset_fingerprint,
-                    output_digest=empty_out_digest,
-                    output_artifacts=MappingProxyType({}),
-                    artifact_manifests=(),
-                    verified_artifact_bundle=None,
-                    sandbox_capability_report=cap_report,
-                    traversal_method=staged.traversal_method,
-                    stdout=stdout_str,
-                    stderr=stderr_str,
+                    wall_s=wall_s,
+                    cpu_s=cpu_s,
+                    peak_procs=peak_procs,
+                    traversal=staged.traversal_method,
+                    stdout_s=stdout_str,
+                    stderr_s=stderr_str,
                 )
 
+            rc = int(proc.returncode if proc.returncode is not None else -1)
             if rc != 0:
+                if rc == _EXIT_OUTPUT_SECURITY_VIOLATION:
+                    return _fail_result(
+                        "SUPERVISOR_ABORTED",
+                        rc,
+                        input_digest=staged.dataset_fingerprint,
+                        wall_s=wall_s,
+                        cpu_s=cpu_s,
+                        peak_procs=peak_procs,
+                        traversal=staged.traversal_method,
+                        stdout_s=stdout_str,
+                        stderr_s=stderr_str,
+                    )
+                if rc == _EXIT_OUTPUT_QUOTA_VIOLATION:
+                    return _fail_result(
+                        "RESOURCE_LIMIT_EXCEEDED",
+                        rc,
+                        input_digest=staged.dataset_fingerprint,
+                        wall_s=wall_s,
+                        cpu_s=cpu_s,
+                        peak_procs=peak_procs,
+                        traversal=staged.traversal_method,
+                        stdout_s=stdout_str,
+                        stderr_s=stderr_str,
+                    )
                 sig_xcpu = getattr(signal, "SIGXCPU", 24)
                 sig_xfsz = getattr(signal, "SIGXFSZ", 25)
                 sig_abrt = getattr(signal, "SIGABRT", 6)
@@ -1195,63 +1559,66 @@ class LinuxSandboxBackend:
                     -sig_abrt,
                     128 + sig_abrt,
                 }
-                mem_markers = ("MemoryError", "Cannot allocate memory", "File too large")
-                if rc in resource_signals or any(m in stderr_str for m in mem_markers):
-                    term_reason = "RESOURCE_LIMIT_EXCEEDED"
-                else:
-                    term_reason = "CRASH"
-                return LinuxSandboxExecutionResult(
-                    termination_reason=term_reason,
-                    exit_status=rc,
-                    execution_succeeded=False,
-                    started_at=started_at,
-                    finished_at=finished_at,
-                    wall_seconds=wall_s,
-                    input_digest=staged.dataset_fingerprint,
-                    output_digest=empty_out_digest,
-                    output_artifacts=MappingProxyType({}),
-                    artifact_manifests=(),
-                    verified_artifact_bundle=None,
-                    sandbox_capability_report=cap_report,
-                    traversal_method=staged.traversal_method,
-                    stdout=stdout_str,
-                    stderr=stderr_str,
+                res_markers = (
+                    "MemoryError",
+                    "Cannot allocate memory",
+                    "File too large",
+                    "No space left on device",
+                    f"errno={errno.ENOSPC}",
+                    f"errno={errno.EFBIG}",
                 )
-
-            # 6. Collect output artifacts via descriptor-relative O_NOFOLLOW traversal & enforce output quotas!
-            try:
-                out_bytes_map, _ = _collect_regular_files_descriptor_relative(
-                    output_dir,
-                    max_total_bytes=effective_limits.max_output_bytes,
-                    max_single_file_bytes=self.platform_policy.max_single_file_bytes,
-                    max_files=self.platform_policy.max_artifact_count,
-                    copy_to_dir=None,
-                )
-            except PermissionError as exc:
-                reason = (
+                term_reason = (
                     "RESOURCE_LIMIT_EXCEEDED"
-                    if "quota_exceeded" in str(exc)
-                    else "SUPERVISOR_ABORTED"
+                    if (rc in resource_signals or any(m in stderr_str for m in res_markers))
+                    else "CRASH"
                 )
-                return LinuxSandboxExecutionResult(
-                    termination_reason=reason,
-                    exit_status=-1,
-                    execution_succeeded=False,
-                    started_at=started_at,
-                    finished_at=finished_at,
-                    wall_seconds=wall_s,
+                return _fail_result(
+                    term_reason,
+                    rc,
                     input_digest=staged.dataset_fingerprint,
-                    output_digest=empty_out_digest,
-                    output_artifacts=MappingProxyType({}),
-                    artifact_manifests=(),
-                    verified_artifact_bundle=None,
-                    sandbox_capability_report=cap_report,
-                    traversal_method=staged.traversal_method,
-                    stdout=stdout_str,
-                    stderr=f"output_collection_rejected:{exc}",
+                    wall_s=wall_s,
+                    cpu_s=cpu_s,
+                    peak_procs=peak_procs,
+                    traversal=staged.traversal_method,
+                    stdout_s=stdout_str,
+                    stderr_s=stderr_str,
                 )
 
-            # 7. Build immutable VerifiedArtifactBundle from BOTH staged input bytes AND collected output bytes!
+            # 8. Decode & verify Supervisor-capped artifact pipe payload
+            if pipe_overflow["hit"]:
+                return _fail_result(
+                    "RESOURCE_LIMIT_EXCEEDED",
+                    -1,
+                    input_digest=staged.dataset_fingerprint,
+                    wall_s=wall_s,
+                    cpu_s=cpu_s,
+                    peak_procs=peak_procs,
+                    traversal=staged.traversal_method,
+                    stdout_s=stdout_str,
+                    stderr_s="artifact_pipe_output_quota_exceeded",
+                )
+            try:
+                out_bytes_map = _decode_output_pipe_payload(
+                    b"".join(pipe_chunks),
+                    max_output_bytes=effective_limits.max_output_bytes,
+                    max_single_file_bytes=self.platform_policy.max_single_file_bytes,
+                    max_artifact_count=self.platform_policy.max_artifact_count,
+                )
+            except (PermissionError, ValueError) as exc:
+                reason = "RESOURCE_LIMIT_EXCEEDED" if "quota_exceeded" in str(exc) else "SUPERVISOR_ABORTED"
+                return _fail_result(
+                    reason,
+                    -1,
+                    input_digest=staged.dataset_fingerprint,
+                    wall_s=wall_s,
+                    cpu_s=cpu_s,
+                    peak_procs=peak_procs,
+                    traversal=staged.traversal_method,
+                    stdout_s=stdout_str,
+                    stderr_s=f"output_decode_rejected:{exc}",
+                )
+
+            # 9. Build immutable VerifiedArtifactBundle from BOTH staged input bytes AND collected output bytes!
             verified_bundle = build_verified_artifact_bundle(
                 input_artifacts=post_input_bytes,
                 output_artifacts=out_bytes_map,
@@ -1261,8 +1628,10 @@ class LinuxSandboxBackend:
                 exit_status=0,
                 execution_succeeded=True,
                 started_at=started_at,
-                finished_at=finished_at,
+                finished_at=_utc_now_iso(),
                 wall_seconds=wall_s,
+                cpu_seconds=cpu_s,
+                peak_process_count=peak_procs,
                 input_digest=verified_bundle.input_digest,
                 output_digest=verified_bundle.output_digest,
                 output_artifacts=MappingProxyType(out_bytes_map),
