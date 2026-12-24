@@ -38,6 +38,7 @@ REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 CONTEXT_JSON_MARKER = "UAI_JSON_LOG_V1"
 CONTEXT_JSON_KIND = "context"
+DEFAULT_MAX_CONTEXT_AGE_SECONDS = 86400.0
 
 
 class TaskEvidenceV2CoordinatorError(ValueError):
@@ -201,7 +202,7 @@ def consume_trusted_task_evidence_v2_context(
     observer_run_id: int,
     task_context: VerificationContext,
     required_source_job: str | None = None,
-    max_context_age_seconds: float | None = None,
+    max_context_age_seconds: float = DEFAULT_MAX_CONTEXT_AGE_SECONDS,
     reference_time: str | None = None,
 ) -> TrustedTaskEvidenceV2:
     """Rebuild and consume the context receipt emitted into the context job log.
@@ -319,29 +320,29 @@ def consume_trusted_task_evidence_v2_context(
             "stored context job-log receipt differs from the independently reconstructed GitHub context"
         )
 
-    if max_context_age_seconds is not None:
-        if (
-            isinstance(max_context_age_seconds, bool)
-            or not isinstance(max_context_age_seconds, (int, float))
-            or not math.isfinite(max_context_age_seconds)
-            or max_context_age_seconds <= 0
-        ):
-            raise TaskEvidenceV2CoordinatorError("max_context_age_seconds must be a positive finite number")
-        ref_dt = (
-            _parse_iso_utc(reference_time, "reference_time")
-            if reference_time is not None
-            else datetime.now(timezone.utc)
+    if (
+        max_context_age_seconds is None
+        or isinstance(max_context_age_seconds, bool)
+        or not isinstance(max_context_age_seconds, (int, float))
+        or not math.isfinite(max_context_age_seconds)
+        or max_context_age_seconds <= 0
+    ):
+        raise TaskEvidenceV2CoordinatorError("max_context_age_seconds must be a positive finite number")
+    ref_dt = (
+        _parse_iso_utc(reference_time, "reference_time")
+        if reference_time is not None
+        else datetime.now(timezone.utc)
+    )
+    verified_dt = _parse_iso_utc(report.get("verified_at"), "context receipt verified_at")
+    age_seconds = (ref_dt - verified_dt).total_seconds()
+    if age_seconds > float(max_context_age_seconds):
+        raise TaskEvidenceV2CoordinatorError(
+            f"trusted context receipt is stale: age {age_seconds:.1f}s exceeds max {float(max_context_age_seconds):.1f}s"
         )
-        verified_dt = _parse_iso_utc(report.get("verified_at"), "context receipt verified_at")
-        age_seconds = (ref_dt - verified_dt).total_seconds()
-        if age_seconds > float(max_context_age_seconds):
-            raise TaskEvidenceV2CoordinatorError(
-                f"trusted context receipt is stale: age {age_seconds:.1f}s exceeds max {float(max_context_age_seconds):.1f}s"
-            )
-        if -age_seconds > 300.0:
-            raise TaskEvidenceV2CoordinatorError(
-                "trusted context receipt verified_at is unexpectedly in the future"
-            )
+    if -age_seconds > 300.0:
+        raise TaskEvidenceV2CoordinatorError(
+            "trusted context receipt verified_at is unexpectedly in the future"
+        )
 
     trusted = _object(recomputed.get("trusted_context"), "recomputed trusted context")
     base_sha = trusted.get("base_commit_sha")
@@ -382,7 +383,7 @@ def append_verified_task_evidence_v2(
     expected_head: str,
     event_id: str,
     timestamp: str | None = None,
-    max_context_age_seconds: float | None = None,
+    max_context_age_seconds: float = DEFAULT_MAX_CONTEXT_AGE_SECONDS,
     reference_time: str | None = None,
 ) -> LedgerSnapshot:
     """Consume fresh GitHub context, then append through the existing ledger CAS gate."""

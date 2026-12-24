@@ -484,6 +484,181 @@ class TestGateG1AssertionIntegrity(unittest.TestCase):
                     finally:
                         reopened.close()
 
+    def test_g1_backward_compatible_with_legacy_v1_database_and_v2_continuation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "legacy_v1_world.sqlite"
+            # Initialize schema using current store, then populate exact legacy v1 rows & events
+            # (NO assertion_digest_version, NO retracted_content_sha256, 13-field v1 digests).
+            init_store = WorldKnowledgeStore(db_path=db)
+            init_store.close()
+
+            ev_sha_1 = hashlib.sha256(b"legacy_v1_evidence_1").hexdigest()
+            ev_sha_2 = hashlib.sha256(b"legacy_v1_evidence_2").hexdigest()
+            t1 = "2026-12-20T10:00:00+00:00"
+            t2 = "2026-12-20T11:00:00+00:00"
+            digest_v1_a1 = WorldKnowledgeStore._assertion_content_sha256_v1(
+                assertion_id="WA-000001",
+                subject="legacy_sensor",
+                predicate="mode",
+                object_value="alpha",
+                layer="technological",
+                version=1,
+                confidence=0.8,
+                uncertainty=0.2,
+                source="legacy_source",
+                method="direct_observation",
+                valid_time=t1,
+                observed_time=t1,
+                evidence_sha256=ev_sha_1,
+            )
+            digest_v1_a2 = WorldKnowledgeStore._assertion_content_sha256_v1(
+                assertion_id="WA-000002",
+                subject="legacy_sensor",
+                predicate="mode",
+                object_value="beta",
+                layer="technological",
+                version=2,
+                confidence=0.9,
+                uncertainty=0.1,
+                source="legacy_source",
+                method="direct_observation",
+                valid_time=t2,
+                observed_time=t2,
+                evidence_sha256=ev_sha_2,
+            )
+
+            def _event_hash(seq: int, eid: str, etype: str, actor: str, ts: str, payload: dict, prev: str) -> str:
+                mat = json.dumps(
+                    {
+                        "sequence_no": seq,
+                        "event_id": eid,
+                        "event_type": etype,
+                        "actor_id": actor,
+                        "occurred_at": ts,
+                        "payload": payload,
+                        "previous_hash": prev,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                )
+                return hashlib.sha256(mat.encode("utf-8")).hexdigest()
+
+            p1 = {
+                "assertion_id": "WA-000001",
+                "subject": "legacy_sensor",
+                "predicate": "mode",
+                "version": 1,
+                "status": "observed",
+                "knowledge_category": "fact",
+                "evidence_sha256": ev_sha_1,
+                "assertion_content_sha256": digest_v1_a1,
+                "retracted_ids": [],
+            }
+            h1 = _event_hash(1, "WE-000001", "assertion_recorded", "LEGACY-ACTOR", t1, p1, GENESIS_HASH)
+            p2 = {
+                "assertion_id": "WA-000002",
+                "subject": "legacy_sensor",
+                "predicate": "mode",
+                "version": 2,
+                "status": "observed",
+                "knowledge_category": "fact",
+                "evidence_sha256": ev_sha_2,
+                "assertion_content_sha256": digest_v1_a2,
+                "retracted_ids": ["WA-000001"],
+            }
+            h2 = _event_hash(2, "WE-000002", "assertion_superseded", "LEGACY-ACTOR", t2, p2, h1)
+
+            conn = sqlite3.connect(str(db))
+            try:
+                with conn:
+                    conn.execute(
+                        """
+                        INSERT INTO world_assertions(
+                            seq, assertion_id, subject, predicate, object_value, layer, status,
+                            knowledge_category, version, confidence, uncertainty, source,
+                            method, valid_time, observed_time, superseded_by, evidence_sha256
+                        ) VALUES
+                            (1, 'WA-000001', 'legacy_sensor', 'mode', 'alpha', 'technological',
+                             'retracted', 'retracted', 1, 0.8, 0.2, 'legacy_source',
+                             'direct_observation', ?, ?, 'WA-000002', ?),
+                            (2, 'WA-000002', 'legacy_sensor', 'mode', 'beta', 'technological',
+                             'observed', 'fact', 2, 0.9, 0.1, 'legacy_source',
+                             'direct_observation', ?, ?, NULL, ?)
+                        """,
+                        (t1, t1, ev_sha_1, t2, t2, ev_sha_2),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO world_events(
+                            sequence_no, event_id, event_type, actor_id, occurred_at,
+                            payload_json, previous_hash, event_hash
+                        ) VALUES
+                            (1, 'WE-000001', 'assertion_recorded', 'LEGACY-ACTOR', ?, ?, ?, ?),
+                            (2, 'WE-000002', 'assertion_superseded', 'LEGACY-ACTOR', ?, ?, ?, ?)
+                        """,
+                        (
+                            t1,
+                            json.dumps(p1, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                            GENESIS_HASH,
+                            h1,
+                            t2,
+                            json.dumps(p2, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                            h1,
+                            h2,
+                        ),
+                    )
+            finally:
+                conn.close()
+
+            # 1. Existing legacy v1 DB (with retracted assertion) passes verify_integrity() without rewriting history.
+            legacy_store = WorldKnowledgeStore(db_path=db)
+            ok_legacy, head_legacy = legacy_store.verify_integrity()
+            self.assertTrue(ok_legacy, head_legacy)
+            self.assertEqual(head_legacy, h2)
+
+            # 2. Appending a new v2 supersession on top of the legacy v1 DB preserves old events bit-for-bit
+            #    and passes verify_integrity() for both legacy v1 and new v2 rows.
+            a3 = legacy_store.record(
+                subject="legacy_sensor",
+                predicate="mode",
+                object_value="gamma",
+                layer="technological",
+                status="observed",
+                supersede_active=True,
+                raw_evidence="v2_continuation_evidence",
+                actor_id="MODERN-ACTOR",
+            )
+            self.assertEqual(a3.assertion_id, "WA-000003")
+            events_after = legacy_store.read_events()
+            self.assertEqual(len(events_after), 3)
+            self.assertEqual(events_after[0].event_hash, h1)
+            self.assertEqual(events_after[1].event_hash, h2)
+            self.assertEqual(events_after[2].payload["assertion_digest_version"], 2)
+            self.assertIn("WA-000002", events_after[2].payload["retracted_content_sha256"])
+            ok_mixed, detail_mixed = legacy_store.verify_integrity()
+            self.assertTrue(ok_mixed, detail_mixed)
+            legacy_store.close()
+
+            # 3. Tampering with a legacy v1 row still fails closed.
+            conn = sqlite3.connect(str(db))
+            try:
+                conn.execute("DROP TRIGGER world_assertions_only_retract_update")
+                conn.execute(
+                    "UPDATE world_assertions SET status = 'observed' WHERE assertion_id = 'WA-000001'"
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            reopened = WorldKnowledgeStore(db_path=db)
+            try:
+                ok_tamper, detail_tamper = reopened.verify_integrity()
+                self.assertFalse(ok_tamper)
+                self.assertIn("tampered_assertion_status", detail_tamper)
+            finally:
+                reopened.close()
+
 
 class TestGateG2AuthoritativeSQLAuthority(unittest.TestCase):
     """G2: Full UPKBSQLBridge conformance against the authoritative 0001-0006 migrated DB."""
@@ -1060,6 +1235,229 @@ class TestGateG3VerifierTrustBoundary(unittest.TestCase):
                         reference_time=self.ref_iso,
                     )
 
+    def test_g3_rejects_empty_naive_and_invalid_observed_time_fail_closed(self) -> None:
+        # 1. WorldKnowledgeStore.record() rejects invalid observed_time upfront.
+        for bad_obs in ("", "2026-12-24T12:00:00", "not-an-iso-timestamp"):
+            with self.subTest(layer="record", observed_time=bad_obs):
+                with self.assertRaises(ValueError):
+                    self.store.record(
+                        subject="bad_time",
+                        predicate="obs",
+                        object_value="x",
+                        layer="technological",
+                        status="observed",
+                        observed_time=bad_obs,
+                        raw_evidence="bad_obs_ev",
+                    )
+
+        # 2. Even if a pre-existing DB row contains empty/naive/invalid observed_time with a valid
+        #    hash chain, UPKBSQLBridge.export_store_to_upkb() MUST fail closed (never skip check).
+        for label, bad_obs in (
+            ("empty", ""),
+            ("naive", "2026-12-24T12:00:00"),
+            ("malformed", "not-an-iso-timestamp"),
+        ):
+            with self.subTest(layer="bridge", case=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    bad_world_db = Path(tmp) / f"bad_obs_{label}.sqlite"
+                    bad_store = WorldKnowledgeStore(db_path=bad_world_db)
+                    bad_store.close()
+
+                    ev_sha = hashlib.sha256(f"bad_obs_{label}".encode("utf-8")).hexdigest()
+                    content_sha = WorldKnowledgeStore._assertion_content_sha256(
+                        assertion_id="WA-000001",
+                        subject="legacy_bad_time",
+                        predicate="metric",
+                        object_value="42",
+                        layer="technological",
+                        status="observed",
+                        knowledge_category="fact",
+                        version=1,
+                        confidence=0.8,
+                        uncertainty=0.2,
+                        source="SOURCE-ACTOR-1",
+                        method="direct_observation",
+                        valid_time=self.ref_iso,
+                        observed_time=bad_obs,
+                        superseded_by=None,
+                        evidence_sha256=ev_sha,
+                    )
+                    payload = {
+                        "assertion_id": "WA-000001",
+                        "subject": "legacy_bad_time",
+                        "predicate": "metric",
+                        "version": 1,
+                        "status": "observed",
+                        "knowledge_category": "fact",
+                        "evidence_sha256": ev_sha,
+                        "assertion_digest_version": 2,
+                        "assertion_content_sha256": content_sha,
+                        "retracted_ids": [],
+                        "retracted_content_sha256": {},
+                    }
+                    ev_hash = hashlib.sha256(
+                        json.dumps(
+                            {
+                                "sequence_no": 1,
+                                "event_id": "WE-000001",
+                                "event_type": "assertion_recorded",
+                                "actor_id": "RECORDING-ACTOR-1",
+                                "occurred_at": self.ref_iso,
+                                "payload": payload,
+                                "previous_hash": GENESIS_HASH,
+                            },
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                    ).hexdigest()
+
+                    conn = sqlite3.connect(str(bad_world_db))
+                    try:
+                        with conn:
+                            conn.execute(
+                                """
+                                INSERT INTO world_assertions(
+                                    seq, assertion_id, subject, predicate, object_value, layer, status,
+                                    knowledge_category, version, confidence, uncertainty, source,
+                                    method, valid_time, observed_time, superseded_by, evidence_sha256
+                                ) VALUES (
+                                    1, 'WA-000001', 'legacy_bad_time', 'metric', '42', 'technological',
+                                    'observed', 'fact', 1, 0.8, 0.2, 'SOURCE-ACTOR-1',
+                                    'direct_observation', ?, ?, NULL, ?
+                                )
+                                """,
+                                (self.ref_iso, bad_obs, ev_sha),
+                            )
+                            conn.execute(
+                                """
+                                INSERT INTO world_events(
+                                    sequence_no, event_id, event_type, actor_id, occurred_at,
+                                    payload_json, previous_hash, event_hash
+                                ) VALUES (1, 'WE-000001', 'assertion_recorded', 'RECORDING-ACTOR-1', ?, ?, ?, ?)
+                                """,
+                                (
+                                    self.ref_iso,
+                                    json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                                    GENESIS_HASH,
+                                    ev_hash,
+                                ),
+                            )
+                    finally:
+                        conn.close()
+
+                    reopened_bad = WorldKnowledgeStore(db_path=bad_world_db)
+                    try:
+                        self.assertTrue(reopened_bad.verify_integrity()[0])
+                        att = VerificationAttestation.sign(
+                            assertion_id="WA-000001",
+                            verifier_agent_id="VERIFIER-1",
+                            verdict="VERIFIED",
+                            evidence_sha256=ev_sha,
+                            private_key_seed_hex=self.keys["VERIFIER-1"][0],
+                            checked_at=self.ref_iso,
+                        )
+                        with self.assertRaisesRegex(PermissionError, "invalid_assertion_observed_time"):
+                            self.bridge.export_store_to_upkb(
+                                reopened_bad,
+                                project_id="UNIVERSAL_AI_FACTORY",
+                                research_id=f"RES-G3-BADOBS-{label}",
+                                attestations=(att,),
+                                reference_time=self.ref_iso,
+                            )
+                    finally:
+                        reopened_bad.close()
+
+    def test_g3_enforces_ledger_verified_executor_critic_author_independence_without_caller_hint(self) -> None:
+        # Register critic & author also as verified verifiers to prove independence is enforced
+        # strictly from the tamper-evident world_events ledger WITHOUT caller-supplied hints.
+        extra_keys = {
+            "CRITIC-LEDGER": generate_ed25519_keypair(),
+            "AUTHOR-LEDGER": generate_ed25519_keypair(),
+        }
+        for aid, (_priv, pub) in extra_keys.items():
+            _register_agent(
+                self.upkb_db,
+                agent_id=aid,
+                agent_kind="verifier",
+                trust_level="verified",
+                public_key_hex=pub,
+            )
+        all_pinned = dict(self.pinned)
+        for aid, (_priv, pub) in extra_keys.items():
+            all_pinned[aid] = pub
+        bridge = UPKBSQLBridge(
+            self.upkb_db,
+            allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+            pinned_verifier_pubkeys=all_pinned,
+            max_attestation_age_s=3600.0,
+            max_future_skew_s=60.0,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_world = WorldKnowledgeStore(db_path=Path(tmp) / "ledger_participants.sqlite")
+            try:
+                assertion = ledger_world.record(
+                    subject="ledger_independence",
+                    predicate="score",
+                    object_value="0.95",
+                    layer="technological",
+                    status="observed",
+                    source="SOURCE-ACTOR-1",
+                    observed_time=self.observed_iso,
+                    raw_evidence="ledger_verified_participants",
+                    actor_id="RECORDING-ACTOR-1",
+                    executor_id="EXECUTOR-1",
+                    critic_id="CRITIC-LEDGER",
+                    author_id="AUTHOR-LEDGER",
+                )
+                colliding_agents = {
+                    "RECORDING-ACTOR-1": self.keys["RECORDING-ACTOR-1"][0],
+                    "SOURCE-ACTOR-1": self.keys["SOURCE-ACTOR-1"][0],
+                    "EXECUTOR-1": self.keys["EXECUTOR-1"][0],
+                    "CRITIC-LEDGER": extra_keys["CRITIC-LEDGER"][0],
+                    "AUTHOR-LEDGER": extra_keys["AUTHOR-LEDGER"][0],
+                }
+                for colliding_id, priv in colliding_agents.items():
+                    with self.subTest(colliding_participant=colliding_id):
+                        att = VerificationAttestation.sign(
+                            assertion_id=assertion.assertion_id,
+                            verifier_agent_id=colliding_id,
+                            verdict="VERIFIED",
+                            evidence_sha256=assertion.evidence_sha256,
+                            private_key_seed_hex=priv,
+                            checked_at=self.ref_iso,
+                        )
+                        # NOTE: disallowed_verifier_ids_by_assertion is intentionally NOT passed!
+                        with self.assertRaisesRegex(PermissionError, "self_verification_forbidden"):
+                            bridge.export_store_to_upkb(
+                                ledger_world,
+                                project_id="UNIVERSAL_AI_FACTORY",
+                                research_id=f"RES-G3-LEDGER-{colliding_id}",
+                                attestations=(att,),
+                                reference_time=self.ref_iso,
+                            )
+
+                # Truly independent verifier succeeds without needing caller hints.
+                att_ok = VerificationAttestation.sign(
+                    assertion_id=assertion.assertion_id,
+                    verifier_agent_id="VERIFIER-1",
+                    verdict="VERIFIED",
+                    evidence_sha256=assertion.evidence_sha256,
+                    private_key_seed_hex=self.keys["VERIFIER-1"][0],
+                    checked_at=self.ref_iso,
+                )
+                counts = bridge.export_store_to_upkb(
+                    ledger_world,
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    research_id="RES-G3-LEDGER-OK",
+                    attestations=(att_ok,),
+                    reference_time=self.ref_iso,
+                )
+                self.assertEqual(counts, {"claims": 1, "evidence": 1})
+            finally:
+                ledger_world.close()
+
 
 class TestGateG4TaskEvidenceV2Compatibility(unittest.TestCase):
     """G4: Real builder -> coordinator -> pipeline Task Evidence v2 compatibility + v1 default."""
@@ -1268,6 +1666,57 @@ class TestGateG4TaskEvidenceV2Compatibility(unittest.TestCase):
                 )
             self.assertEqual(read_ledger(ledger, "TASK-G4").status, "running")
             self.assertEqual(audit_verification_status(read_ledger(ledger, "TASK-G4")), "unverified")
+
+    def test_g4_standard_pipeline_v2_enforces_freshness_fail_closed(self) -> None:
+        old_verified_at = "2026-12-23T00:00:00Z"
+        ref_now = "2026-12-24T12:00:00Z"
+        api_stale, _event, _ctx = _build_live_format_v2_fixture(
+            workflow_name="Factory Core & Scientific Center Tests",
+            job_name="core-tests",
+            verified_at_override=old_verified_at,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. PipelineConfig defaults to positive finite v2_max_context_age_seconds (24h).
+            default_cfg = PipelineConfig(
+                query="UPKB SQL Core migrations",
+                project_id="UNIVERSAL_AI_FACTORY",
+                upkb_root=ROOT / "UPKB",
+                output_dir=Path(tmp) / "v2_stale_default",
+                repository=REPO,
+                base_commit=BASE_SHA,
+                tested_commit=MERGE_SHA,
+                evidence_mode="v2",
+                observer_run_id=901,
+                github_actions_api=api_stale,
+                v2_reference_time=ref_now,
+            )
+            self.assertEqual(default_cfg.v2_max_context_age_seconds, 86400.0)
+
+            # 2. Standard run_scientific_center_mvp(evidence_mode="v2") rejects stale context fail-closed
+            #    (36h old exceeds default 24h limit) without writing task_ledger.jsonl.
+            with self.assertRaisesRegex(TaskEvidenceV2CoordinatorError, "stale"):
+                run_scientific_center_mvp(default_cfg)
+            self.assertFalse((default_cfg.output_dir / "task_ledger.jsonl").exists())
+
+            # 3. Invalid v2_max_context_age_seconds fails closed before execution.
+            for bad_age in (0, -60.0, float("nan"), True):
+                with self.subTest(v2_max_context_age_seconds=bad_age):
+                    bad_cfg = PipelineConfig(
+                        query="UPKB SQL Core migrations",
+                        project_id="UNIVERSAL_AI_FACTORY",
+                        upkb_root=ROOT / "UPKB",
+                        output_dir=Path(tmp) / f"v2_bad_age_{bad_age}",
+                        repository=REPO,
+                        base_commit=BASE_SHA,
+                        tested_commit=MERGE_SHA,
+                        evidence_mode="v2",
+                        observer_run_id=901,
+                        github_actions_api=api_stale,
+                        v2_max_context_age_seconds=bad_age,  # type: ignore[arg-type]
+                    )
+                    with self.assertRaisesRegex(ValueError, "v2_max_context_age_seconds"):
+                        run_scientific_center_mvp(bad_cfg)
 
     def test_g4_default_pipeline_mode_remains_offline_v1(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
