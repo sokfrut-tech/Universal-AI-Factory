@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import sys
 from types import MappingProxyType
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from .w5_evidence_router import (
     EphemeralW5S2Store,
@@ -78,8 +78,16 @@ _PYTHON_EXEC_RE = re.compile(
     r"\b(?:subprocess|os\.system|os\.popen|importlib)\b|^\s*import\s+\w+|\blambda\s+\w*\s*:)",
     re.IGNORECASE,
 )
-_URL_SCHEME_RE = re.compile(r"\b(?:https?|ftp|sftp|ws|wss|ssh|file|data|gopher|ldap)://|\bdata:[a-z0-9.+-]+/", re.IGNORECASE)
-_ENCODED_SMUGGLE_RE = re.compile(r"%(?:2f|5c|3b|7c|26|60|24|0a|0d)", re.IGNORECASE)
+# Generic RFC 3986 scheme:// URI, protocol-relative //host, and dangerous/callback schemes (S2-12).
+_GENERIC_URI_SCHEME_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{1,24}://", re.IGNORECASE)
+_DANGEROUS_URI_SCHEME_RE = re.compile(
+    r"\b(?:javascript|vbscript|livescript|mocha|data|blob|about|mailto|tel|file|filesystem|jar|dict|gopher|ldap|ldaps|chrome|view-source)\s*:",
+    re.IGNORECASE,
+)
+_PROTOCOL_RELATIVE_URL_RE = re.compile(
+    r"(?:^|[\s'\"(=])//[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?(?::\d{1,5})?(?:/|\?|#|$|\s)"
+)
+_ENCODED_SMUGGLE_RE = re.compile(r"%(?:2f|5c|3b|7c|26|60|24|0a|0d|3a)", re.IGNORECASE)
 _EXEC_PATH_RE = re.compile(
     r"(?:(?:^|[\s'\"])/(?:bin|sbin|usr/bin|usr/sbin|usr/local/bin|etc|proc|dev)/|"
     r"(?:^|[\s'\"])[a-zA-Z]:\\|"
@@ -208,8 +216,12 @@ def _validate_declarative_text(text: str, label: str, *, min_len: int = 5, max_l
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited shell command invocation")
     if _PYTHON_EXEC_RE.search(clean):
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited Python execution syntax")
-    if _URL_SCHEME_RE.search(clean):
-        raise ValueError(f"unsafe_declarative_content: {label} contains prohibited URL/callback scheme")
+    if (
+        _GENERIC_URI_SCHEME_RE.search(clean)
+        or _DANGEROUS_URI_SCHEME_RE.search(clean)
+        or _PROTOCOL_RELATIVE_URL_RE.search(clean)
+    ):
+        raise ValueError(f"unsafe_declarative_content: {label} contains prohibited URI/callback syntax")
     if _ENCODED_SMUGGLE_RE.search(clean):
         raise ValueError(f"unsafe_declarative_content: {label} contains prohibited percent-encoded smuggling sequence")
     if _EXEC_PATH_RE.search(clean):
@@ -310,6 +322,54 @@ class ToolLimits:
         }
 
 
+def _validate_closed_json_schema(schema: Any, label: str, *, require_root_object: bool = False) -> None:
+    """Recursively enforce closed `additionalProperties: False` on every object JSON Schema node."""
+    if not isinstance(schema, Mapping):
+        raise ValueError(f"{label} must be a JSON Schema object mapping")
+    node_type = schema.get("type")
+    is_object_node = (
+        node_type == "object"
+        or (isinstance(node_type, (list, tuple)) and "object" in node_type)
+        or any(k in schema for k in ("properties", "patternProperties", "required", "dependentSchemas"))
+    )
+    if require_root_object and node_type != "object":
+        raise ValueError(f"{label} must have root type='object'")
+    if is_object_node and schema.get("additionalProperties") is not False:
+        raise ValueError(
+            f"{label} must explicitly set additionalProperties=False on every object schema level"
+        )
+    if "additionalProperties" in schema and isinstance(schema["additionalProperties"], Mapping):
+        raise ValueError(f"{label}.additionalProperties must be False (nested subschema forbidden)")
+
+    for map_key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        sub = schema.get(map_key)
+        if sub is not None:
+            if not isinstance(sub, Mapping):
+                raise ValueError(f"{label}.{map_key} must be a mapping")
+            for prop_name, prop_schema in sub.items():
+                _validate_closed_json_schema(prop_schema, f"{label}.{map_key}.{prop_name}")
+
+    items_val = schema.get("items")
+    if isinstance(items_val, Mapping):
+        _validate_closed_json_schema(items_val, f"{label}.items")
+    elif isinstance(items_val, (list, tuple)):
+        for idx, sub in enumerate(items_val):
+            _validate_closed_json_schema(sub, f"{label}.items[{idx}]")
+
+    for list_key in ("prefixItems", "allOf", "anyOf", "oneOf"):
+        sub_list = schema.get(list_key)
+        if sub_list is not None:
+            if not isinstance(sub_list, (list, tuple)):
+                raise ValueError(f"{label}.{list_key} must be a list")
+            for idx, sub in enumerate(sub_list):
+                _validate_closed_json_schema(sub, f"{label}.{list_key}[{idx}]")
+
+    for single_key in ("not", "if", "then", "else", "contains"):
+        sub_single = schema.get(single_key)
+        if sub_single is not None:
+            _validate_closed_json_schema(sub_single, f"{label}.{single_key}")
+
+
 class ToolAllowlistEntry:
     """Recursively immutable static allowlist entry for an experiment design tool (S2-12)."""
 
@@ -346,13 +406,11 @@ class ToolAllowlistEntry:
         if status not in _VALID_TOOL_STATUSES:
             raise ValueError(f"invalid tool status for {tool_id!r}: {status!r}")
         frozen_caps = _freeze_str_tuple(capabilities, f"tool({tool_id}).capabilities", allow_empty=False)
-        if not isinstance(parameter_schema, Mapping):
-            raise ValueError(f"tool({tool_id}).parameter_schema must be a JSON Schema mapping")
-        if parameter_schema.get("type") != "object" or parameter_schema.get("additionalProperties") is not False:
-            raise ValueError(
-                f"tool({tool_id}).parameter_schema must be a closed object schema "
-                f"(type='object', additionalProperties=False)"
-            )
+        _validate_closed_json_schema(
+            parameter_schema,
+            f"tool({tool_id}).parameter_schema",
+            require_root_object=True,
+        )
         frozen_schema = _deep_freeze(parameter_schema, f"tool({tool_id}).parameter_schema")
         resolved_limits = limits if isinstance(limits, ToolLimits) else ToolLimits.from_mapping(limits)
         if not isinstance(deterministic, bool):
@@ -685,6 +743,7 @@ def _ensure_experiment_spec_table(store: EphemeralW5S2Store) -> None:
             CREATE TABLE IF NOT EXISTS w5_s2_experiment_specs (
                 idempotency_key TEXT PRIMARY KEY,
                 experiment_id TEXT NOT NULL UNIQUE,
+                research_task_id TEXT NOT NULL,
                 project_id TEXT NOT NULL,
                 hypothesis_id TEXT NOT NULL,
                 spec_digest TEXT NOT NULL,
@@ -698,6 +757,8 @@ def _put_experiment_spec(
     store: EphemeralW5S2Store,
     *,
     idempotency_key: str,
+    research_task_id: str,
+    max_experiments: int,
     spec: Mapping[str, Any],
     spec_digest: str,
 ) -> tuple[dict[str, Any], str, bool]:
@@ -714,15 +775,31 @@ def _put_experiment_spec(
                     f"already bound to a different digest"
                 )
             return json.loads(str(existing["payload_json"])), str(existing["spec_digest"]), True
+
+        # S2-11: Enforce ResearchTask.budget.max_experiments count cap atomically (replays do not double-count).
+        task_exp_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM w5_s2_experiment_specs WHERE research_task_id = ?",
+                (research_task_id,),
+            ).fetchone()[0]
+        )
+        if task_exp_count >= max_experiments:
+            raise ValueError(
+                f"budget_exceeded: research_task {research_task_id!r} already has "
+                f"{task_exp_count} scheduled experiments (max_experiments={max_experiments})"
+            )
+
         conn.execute(
             """
             INSERT INTO w5_s2_experiment_specs(
-                idempotency_key, experiment_id, project_id, hypothesis_id, spec_digest, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                idempotency_key, experiment_id, research_task_id, project_id,
+                hypothesis_id, spec_digest, payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 idempotency_key,
                 str(spec["experiment_id"]),
+                research_task_id,
                 str(spec["project_id"]),
                 str(spec["hypothesis_id"]),
                 spec_digest,
@@ -1078,9 +1155,14 @@ class ExperimentScheduler:
         )
         replayed = False
         if self.store is not None:
+            task_max_experiments = task_budget["max_experiments"]
+            if isinstance(task_max_experiments, bool) or not isinstance(task_max_experiments, int) or task_max_experiments < 1:
+                raise ValueError("task.budget.max_experiments must be an integer >= 1")
             spec_doc, spec_digest, replayed = _put_experiment_spec(
                 self.store,
                 idempotency_key=idem_key,
+                research_task_id=task_id,
+                max_experiments=task_max_experiments,
                 spec=spec_doc,
                 spec_digest=spec_digest,
             )
@@ -1098,6 +1180,7 @@ class ExperimentScheduler:
 
 def run_w5_s2_design_slice(
     *,
+    store: EphemeralW5S2Store,
     evidence_request: EvidenceRouteRequest,
     protocol_id: str,
     design_type: str,
@@ -1113,37 +1196,30 @@ def run_w5_s2_design_slice(
     experiment_idempotency_key: str | None = None,
     evidence_router: EvidenceRouter | None = None,
     experiment_scheduler: ExperimentScheduler | None = None,
-    store: EphemeralW5S2Store | None = None,
-    post_schedule_hook: Callable[[RoutedEvidenceResult, ScheduledExperimentResult], None] | None = None,
 ) -> W5S2DesignSliceResult:
-    """Execute EvidenceRouter -> ExperimentScheduler inside ONE atomic EphemeralW5S2Store transaction (S2-15).
+    """Execute EvidenceRouter -> ExperimentScheduler inside ONE mandatory atomic EphemeralW5S2Store transaction (S2-15).
 
-    Any failure in EvidenceRouter, ExperimentScheduler, or `post_schedule_hook` (before commit)
-    rolls back the entire SQLite transaction so zero partial records are persisted while
-    preserving any pre-existing committed records in `store`.
+    Requirements enforced fail-closed:
+    - A shared `EphemeralW5S2Store` is MANDATORY; calling without a valid store fails closed
+      before invoking EvidenceRouter or ExperimentScheduler.
+    - No arbitrary user callbacks are accepted or executed.
+    - Any failure before commit rolls back the entire SQLite transaction so zero partial
+      records are persisted while preserving any pre-existing committed records in `store`.
     """
-    active_store = store
-    if active_store is None and evidence_router is not None and evidence_router.store is not None:
-        active_store = evidence_router.store
-    if active_store is None and experiment_scheduler is not None and experiment_scheduler.store is not None:
-        active_store = experiment_scheduler.store
-
-    if evidence_router is not None and active_store is not None and evidence_router.store is not active_store:
+    if store is None or not isinstance(store, EphemeralW5S2Store):
+        raise ValueError(
+            "atomic_store_required: run_w5_s2_design_slice requires a shared EphemeralW5S2Store"
+        )
+    if evidence_router is not None and evidence_router.store is not store:
         raise ValueError("evidence_router.store must match the shared transactional store")
-    if (
-        experiment_scheduler is not None
-        and active_store is not None
-        and experiment_scheduler.store is not active_store
-    ):
+    if experiment_scheduler is not None and experiment_scheduler.store is not store:
         raise ValueError("experiment_scheduler.store must match the shared transactional store")
 
-    router = evidence_router or EvidenceRouter(store=active_store)
-    scheduler = experiment_scheduler or ExperimentScheduler(store=active_store)
+    router = evidence_router or EvidenceRouter(store=store)
+    scheduler = experiment_scheduler or ExperimentScheduler(store=store)
+    _ensure_experiment_spec_table(store)
 
-    if active_store is not None:
-        _ensure_experiment_spec_table(active_store)
-
-    def _run() -> W5S2DesignSliceResult:
+    with store.transaction():
         routed = router.route_evidence(evidence_request)
         seed_value = evidence_request.seed if experiment_seed is None else experiment_seed
         scheduled = scheduler.schedule_experiment(
@@ -1166,11 +1242,4 @@ def run_w5_s2_design_slice(
                 idempotency_key=experiment_idempotency_key,
             )
         )
-        if post_schedule_hook is not None:
-            post_schedule_hook(routed, scheduled)
         return W5S2DesignSliceResult(evidence=routed, experiment=scheduled)
-
-    if active_store is not None:
-        with active_store.transaction():
-            return _run()
-    return _run()

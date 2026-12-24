@@ -25,6 +25,7 @@ Directly verifies every W5-S2-B requirement and negative scenario:
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -289,6 +290,71 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 )
             )
 
+        # Nested open object schema (additionalProperties: True or omitted) MUST fail closed at registration!
+        open_nested_schemas = [
+            (
+                "nested_additional_true",
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "nested": {
+                            "type": "object",
+                            "additionalProperties": True,
+                            "properties": {"x": {"type": "integer"}},
+                        }
+                    },
+                },
+            ),
+            (
+                "nested_additional_omitted",
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "nested": {
+                            "type": "object",
+                            "properties": {"x": {"type": "integer"}},
+                        }
+                    },
+                },
+            ),
+            (
+                "nested_array_item_object_open",
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "items_list": {
+                            "type": "array",
+                            "items": {"type": "object", "properties": {"k": {"type": "string"}}},
+                        }
+                    },
+                },
+            ),
+            (
+                "nested_defs_object_open",
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "$defs": {"sub": {"type": "object", "additionalProperties": True}},
+                },
+            ),
+        ]
+        for label, bad_schema in open_nested_schemas:
+            with self.subTest(open_schema=label):
+                with self.assertRaises(ValueError):
+                    ToolAllowlistEntry(
+                        tool_id="scientific_center.open_nested",
+                        version="1.0.0",
+                        code_revision=VALID_REV_40,
+                        status="ACTIVE",
+                        capabilities=("cap",),
+                        parameter_schema=bad_schema,
+                        limits=ToolLimits(max_wall_seconds=30.0, max_memory_mb=64, max_cost_usd=0.0),
+                        deterministic=True,
+                    )
+
         # Bad code_revision (not 40 hex chars) fails closed
         for bad_rev in ("short", "z" * 40, VALID_REV_40 + "0", "main"):
             with self.subTest(bad_rev=bad_rev):
@@ -548,12 +614,19 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                         )
                     )
 
-        # Unsafe protocol.steps (shell, Python exec, URL callback, encoded smuggling, executable path) fail closed
+        # Unsafe protocol.steps (shell, Python exec, URL/callback schemes, protocol-relative, smuggling, exec path) fail closed
         unsafe_steps = [
             "Run evaluation && rm -rf /tmp/data",
             "Execute bash -c 'echo pwn'",
             "Evaluate using python3 -c 'import os; os.system(\"id\")'",
             "Post metrics to https://attacker.example/callback",
+            "Trigger callback javascript:alert(1) on completion",
+            "Trigger mixed-case JaVaScRiPt:void(0) handler",
+            "Invoke vbscript:msgbox(1) macro",
+            "Embed data:text/html,payload callback URI",
+            "Fetch protocol-relative //example.org/callback/path",
+            "Send telemetry to custom+cb://internal.service/hook",
+            "Email results to mailto:exfil@example.org",
             "Invoke /usr/bin/env runner on split",
             "Run C:\\Windows\\System32\\cmd.exe /c dir",
             "Execute script ./run_eval.sh on holdout",
@@ -569,7 +642,7 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                         )
                     )
 
-        # Unsafe tool_parameters (extra unknown key, shell/URL/exec path inside string parameter) fail closed
+        # Unsafe tool_parameters (extra unknown key, shell/URI/callback/exec path inside string parameter) fail closed
         with self.assertRaisesRegex(ValueError, "tool_parameter_validation_failed"):
             scheduler.schedule_experiment(
                 ExperimentScheduleRequest(
@@ -582,7 +655,16 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                     )
                 )
             )
-        for bad_param_val in ("https://evil.example/cb", "eval(payload)", "/bin/sh", "runner.exe"):
+        for bad_param_val in (
+            "https://evil.example/cb",
+            "javascript:alert(1)",
+            "//example.org/path",
+            "custom+proto://host/x",
+            "data:text/plain,abc",
+            "eval(payload)",
+            "/bin/sh",
+            "runner.exe",
+        ):
             with self.subTest(bad_param_val=bad_param_val):
                 with self.assertRaisesRegex(ValueError, "unsafe_declarative_content"):
                     scheduler.schedule_experiment(
@@ -626,6 +708,116 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_s2_11_research_task_max_experiments_cap_enforced_and_replays_allowed(self) -> None:
+        # Build a ResearchTask with max_experiments=2
+        s1 = run_w5_s1_readonly_slice(
+            ResearchTaskRequest(
+                question="Does chronological holdout respect max_experiments cap?",
+                project_id="UNIVERSAL_AI_FACTORY",
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                domains=("technological",),
+                out_of_scope=("production_writes",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                success_criteria=(
+                    {"criterion_id": "SC-1", "metric": "holdout_f1", "threshold": 0.85, "direction": "gte"},
+                ),
+                budget={"max_wall_seconds": 180.0, "max_experiments": 2, "max_cost_usd": 0.0},
+                created_by="W5-PLANNER-CAP-TEST",
+                seed=55,
+                created_at=FIXED_TASK_TS,
+            )
+        )
+        task, hset = s1.planned.task, s1.hypotheses.hypothesis_set
+        target_hyp = hset["hypotheses"][0]["hypothesis_id"]
+        ev_req = EvidenceRouteRequest(
+            research_task=task,
+            hypothesis_set=hset,
+            target_hypothesis_id=target_hyp,
+            sources=(
+                SourceCandidate(
+                    source_id="SRC-CAP-1",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    source_type="paper",
+                    canonical_uri="https://doi.org/10.1234/factory.2026.cap",
+                    observed_at=FIXED_OBS_TS,
+                    content_sha256=_sha(b"cap test paper"),
+                    license_id="CC-BY-4.0",
+                    origin=OriginIdentity(kind="doi", identifier="10.1234/factory.2026.cap"),
+                ),
+            ),
+            evidence_items=(
+                EvidenceItemCandidate(
+                    evidence_id="EV-CAP-1",
+                    source_id="SRC-CAP-1",
+                    evidence_role="supports",
+                    excerpt="Cap test excerpt.",
+                    locator="p.1",
+                    artifact_sha256=_sha(b"cap excerpt"),
+                    hypothesis_id=target_hyp,
+                ),
+            ),
+            seed=55,
+            assembled_at=FIXED_ASSEMBLED_TS,
+        )
+        bundle = EvidenceRouter().route_evidence(ev_req).bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = EphemeralW5S2Store(db_path=Path(tmp) / "w5_s2_cap.sqlite")
+            try:
+                scheduler = ExperimentScheduler(store=store)
+                r1 = scheduler.schedule_experiment(
+                    ExperimentScheduleRequest(**_valid_schedule_kwargs(task, hset, bundle, target_hyp, seed=1))
+                )
+                # Replay of experiment #1 MUST NOT consume additional quota
+                r1_replay = scheduler.schedule_experiment(
+                    ExperimentScheduleRequest(**_valid_schedule_kwargs(task, hset, bundle, target_hyp, seed=1))
+                )
+                self.assertTrue(r1_replay.replayed)
+                self.assertEqual(r1_replay.spec_digest, r1.spec_digest)
+                self.assertEqual(count_experiment_specs(store), 1)
+
+                # Experiment #2 reaches max_experiments=2
+                scheduler.schedule_experiment(
+                    ExperimentScheduleRequest(**_valid_schedule_kwargs(task, hset, bundle, target_hyp, seed=2))
+                )
+                self.assertEqual(count_experiment_specs(store), 2)
+
+                # Distinct experiment #3 MUST fail closed with budget_exceeded (max_experiments)
+                with self.assertRaisesRegex(ValueError, "max_experiments"):
+                    scheduler.schedule_experiment(
+                        ExperimentScheduleRequest(**_valid_schedule_kwargs(task, hset, bundle, target_hyp, seed=3))
+                    )
+                self.assertEqual(count_experiment_specs(store), 2)
+
+                # Calling atomic run_w5_s2_design_slice for experiment #3 rolls back the new EvidenceBundle too!
+                base_kwargs = _valid_schedule_kwargs(task, hset, bundle, target_hyp)
+                slice_params = {
+                    k: base_kwargs[k]
+                    for k in (
+                        "protocol_id",
+                        "design_type",
+                        "steps",
+                        "controls",
+                        "metrics",
+                        "dataset_fingerprint",
+                        "budget",
+                        "stop_conditions",
+                        "allowlisted_tool_id",
+                        "tool_parameters",
+                    )
+                }
+                with self.assertRaisesRegex(ValueError, "max_experiments"):
+                    run_w5_s2_design_slice(
+                        store=store,
+                        evidence_request=ev_req,
+                        experiment_seed=4,
+                        **slice_params,
+                    )
+                self.assertEqual(store.count_evidence_bundles(), 0)
+                self.assertEqual(count_experiment_specs(store), 2)
+            finally:
+                store.close()
+
     def test_s2_15_atomic_transactions_router_scheduler_rollback_and_preexisting_preservation(self) -> None:
         task, hset, _, target_hyp, ev_req = _make_s1_and_s2a_fixtures(seed=10)
         base_kwargs = _valid_schedule_kwargs(task, hset, {}, target_hyp)
@@ -644,6 +836,33 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 "tool_parameters",
             )
         }
+
+        # Scenario 0a: Public API MUST NOT accept arbitrary user callbacks (no post_schedule_hook)
+        with self.assertRaises(TypeError):
+            run_w5_s2_design_slice(  # type: ignore[call-arg]
+                store=EphemeralW5S2Store(),
+                evidence_request=ev_req,
+                post_schedule_hook=lambda _a, _b: None,
+                **slice_params,
+            )
+
+        # Scenario 0b: Missing shared store MUST fail closed BEFORE calling EvidenceRouter or ExperimentScheduler
+        router_called = False
+
+        class SpyRouter(EvidenceRouter):
+            def route_evidence(self, request: EvidenceRouteRequest):
+                nonlocal router_called
+                router_called = True
+                return super().route_evidence(request)
+
+        with self.assertRaisesRegex(ValueError, "atomic_store_required"):
+            run_w5_s2_design_slice(
+                store=None,  # type: ignore[arg-type]
+                evidence_request=ev_req,
+                evidence_router=SpyRouter(),
+                **slice_params,
+            )
+        self.assertFalse(router_called)
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "w5_s2_atomic.sqlite"
@@ -679,9 +898,9 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(PermissionError, "license_policy_rejected"):
                     run_w5_s2_design_slice(
+                        store=store,
                         evidence_request=bad_ev_req,
                         experiment_scheduler=SpyScheduler(store=store),
-                        store=store,
                         **slice_params,
                     )
                 self.assertFalse(scheduler_called)
@@ -692,47 +911,58 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 #             -> FULL SQLite ROLLBACK leaving 0 bundles and 0 specs!
                 with self.assertRaisesRegex(PermissionError, "tool_not_allowlisted"):
                     run_w5_s2_design_slice(
-                        evidence_request=ev_req,
                         store=store,
+                        evidence_request=ev_req,
                         **{**slice_params, "allowlisted_tool_id": "unknown.unregistered.tool"},
                     )
                 self.assertEqual(store.count_evidence_bundles(), 0)
                 self.assertEqual(count_experiment_specs(store), 0)
 
-                # Scenario 3: Both EvidenceBundle and ExperimentSpec created, THEN failure occurs BEFORE commit
+                # Scenario 3: Both EvidenceBundle and ExperimentSpec created inside transaction, THEN failure occurs
+                #             BEFORE commit (injected purely via test-only store subclass, zero production hooks!)
                 #             -> FULL SQLite ROLLBACK leaving 0 bundles and 0 specs!
-                def fail_before_commit(_ev, _exp) -> None:
-                    raise RuntimeError("simulated_crash_before_commit")
+                class FailingBeforeCommitStore(EphemeralW5S2Store):
+                    @contextlib.contextmanager
+                    def transaction(self):
+                        with super().transaction():
+                            yield self
+                            raise RuntimeError("simulated_crash_before_commit")
 
+                fail_store = FailingBeforeCommitStore(db_path=db_path)
                 with self.assertRaisesRegex(RuntimeError, "simulated_crash_before_commit"):
                     run_w5_s2_design_slice(
+                        store=fail_store,
                         evidence_request=ev_req,
-                        store=store,
-                        post_schedule_hook=fail_before_commit,
                         **slice_params,
                     )
+                fail_store.close()
                 self.assertEqual(store.count_evidence_bundles(), 0)
                 self.assertEqual(count_experiment_specs(store), 0)
 
                 # Scenario 4: Successful transaction commits BOTH records only after completion!
+                #             Verify a separate read-only connection sees (0, 0) while uncommitted, then (1, 1) after commit.
                 outside_counts: list[tuple[int, int]] = []
 
-                def observe_uncommitted_from_other_connection(_ev, _exp) -> None:
-                    # A separate read-only SQLite connection MUST NOT see uncommitted writes before commit
-                    ro = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
-                    try:
-                        b_cnt = int(ro.execute("SELECT COUNT(*) FROM w5_s2_evidence_bundles").fetchone()[0])
-                        s_cnt = int(ro.execute("SELECT COUNT(*) FROM w5_s2_experiment_specs").fetchone()[0])
-                        outside_counts.append((b_cnt, s_cnt))
-                    finally:
-                        ro.close()
+                class ObservingBeforeCommitStore(EphemeralW5S2Store):
+                    @contextlib.contextmanager
+                    def transaction(self):
+                        with super().transaction():
+                            yield self
+                            ro = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+                            try:
+                                b_cnt = int(ro.execute("SELECT COUNT(*) FROM w5_s2_evidence_bundles").fetchone()[0])
+                                s_cnt = int(ro.execute("SELECT COUNT(*) FROM w5_s2_experiment_specs").fetchone()[0])
+                                outside_counts.append((b_cnt, s_cnt))
+                            finally:
+                                ro.close()
 
+                obs_store = ObservingBeforeCommitStore(db_path=db_path)
                 ok = run_w5_s2_design_slice(
+                    store=obs_store,
                     evidence_request=ev_req,
-                    store=store,
-                    post_schedule_hook=observe_uncommitted_from_other_connection,
                     **slice_params,
                 )
+                obs_store.close()
                 self.assertEqual(outside_counts, [(0, 0)])
                 self.assertEqual(store.count_evidence_bundles(), 1)
                 self.assertEqual(count_experiment_specs(store), 1)
@@ -743,8 +973,8 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 task2, hset2, _, hyp2, ev_req2 = _make_s1_and_s2a_fixtures(seed=20)
                 with self.assertRaisesRegex(ValueError, "missing_primary_metric"):
                     run_w5_s2_design_slice(
-                        evidence_request=ev_req2,
                         store=store,
+                        evidence_request=ev_req2,
                         **{
                             **slice_params,
                             "metrics": ({"metric_id": "M1", "name": "f1", "unit": "ratio", "primary": False},),
@@ -754,8 +984,8 @@ class TestW5S2BExperimentScheduler(unittest.TestCase):
                 self.assertEqual(count_experiment_specs(store), 1)
                 # Verify pre-existing committed bundle & spec remain readable and intact
                 replay_ok = run_w5_s2_design_slice(
-                    evidence_request=ev_req,
                     store=store,
+                    evidence_request=ev_req,
                     **slice_params,
                 )
                 self.assertTrue(replay_ok.evidence.replayed)
