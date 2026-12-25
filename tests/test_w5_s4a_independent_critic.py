@@ -2225,6 +2225,96 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 ).hexdigest(),
             )
 
+        # P2-2k: Properly signed ExecutionRecordingProvenance with future recorded_at (years in the future) MUST be
+        # rejected by BOTH IndependentCritic AND CriticReviewVerifier!
+        future_rec_prov = sign_execution_recording_provenance(
+            execution_receipt=b_ok["execution_receipt"],
+            raw_provenance_receipt=b_ok["raw_provenance_receipt"],
+            recording_actor_id="W5-RECORDER-1",
+            recorded_at="2030-01-01T00:00:00Z",
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        )
+        with self.assertRaisesRegex(PermissionError, "recording_provenance_future_timestamp"):
+            self._run_review(critic, b_ok, critic_report_id="CRIT-FUTURE-REC", recording_provenance=future_rec_prov)
+        forged_future_rec_env = _resign(
+            dict(res_ok.critic_review_envelope, recording_provenance_digest=jcs_sha256(future_rec_prov))
+        )
+        with self.assertRaisesRegex(PermissionError, "recording_provenance_future_timestamp"):
+            self._verify_result(
+                res_ok,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                critic_review_envelope=forged_future_rec_env,
+                recording_provenance=future_rec_prov,
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            )
+
+        # P2-2l: Properly signed ExecutionRecordingProvenance with recorded_at AFTER critic.reviewed_at (within future skew
+        # of verifier clock, but violating execution.finished_at <= recording.recorded_at <= critic.reviewed_at) -> rejected!
+        post_review_rec_prov = sign_execution_recording_provenance(
+            execution_receipt=b_ok["execution_receipt"],
+            raw_provenance_receipt=b_ok["raw_provenance_receipt"],
+            recording_actor_id="W5-RECORDER-1",
+            recorded_at="2026-12-25T10:26:30Z",
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        )
+        with self.assertRaisesRegex(PermissionError, "recording_provenance_causal_violation"):
+            self._run_review(critic, b_ok, critic_report_id="CRIT-POST-REV-REC", recording_provenance=post_review_rec_prov)
+        forged_post_rev_env = _resign(
+            dict(res_ok.critic_review_envelope, recording_provenance_digest=jcs_sha256(post_review_rec_prov))
+        )
+        with self.assertRaisesRegex(PermissionError, "recording_provenance_causal_violation"):
+            self._verify_result(
+                res_ok,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                critic_review_envelope=forged_post_rev_env,
+                recording_provenance=post_review_rec_prov,
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            )
+
+        # P2-2m: Properly signed SourceActorProvenance with issued_at far in the future -> rejected by BOTH Critic & Verifier!
+        future_src_prov = sign_source_actor_provenance(
+            evidence_bundle=b_ok["evidence_bundle"],
+            entries=[
+                {
+                    "source_id": src["source_id"],
+                    "content_sha256": src["content_sha256"],
+                    "source_actor_id": "W5-SRC-ACTOR-1",
+                    "actor_role": "source_author",
+                }
+                for src in b_ok["evidence_bundle"]["sources"]
+            ],
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+            issued_at="2030-01-01T00:00:00Z",
+        )
+        with self.assertRaisesRegex(PermissionError, "source_actor_provenance_future_timestamp"):
+            self._run_review(critic, b_ok, critic_report_id="CRIT-FUTURE-SRC", source_actor_provenance=future_src_prov)
+        forged_future_src_env = _resign(
+            dict(res_ok.critic_review_envelope, source_actor_provenance_digest=jcs_sha256(future_src_prov))
+        )
+        with self.assertRaisesRegex(PermissionError, "source_actor_provenance_future_timestamp"):
+            self._verify_result(
+                res_ok,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                critic_review_envelope=forged_future_src_env,
+                source_actor_provenance=future_src_prov,
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            )
+
 
 def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:
     del tests, pattern
