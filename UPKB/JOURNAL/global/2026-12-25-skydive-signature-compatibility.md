@@ -1,0 +1,13 @@
+# 2026-12-25 — Skydive BrowserToolset continuation
+
+- PR #63 is already merged: merge commit `0ba4f68a8632993bb1de4798282fd1fd1ca158b8` (2026-12-23). It is no longer an open work branch.
+- Verified post-merge Actions: UPKB validation run `51354678378` passed, including BrowserToolset synthetic conformance compile and unittest steps; Factory Core & Scientific Center Tests run `51354678228` passed, including core and Windows recovery jobs. This is repository CI evidence, not pinned OpenAI SDK runtime evidence.
+- Current main at branch creation: `946bc2adc130adf9f5d98818b9a736d071e4aed2`. Follow-up branch `research/skydive-sdk-runtime-followup-2026-12-25` created from that exact main commit.
+- Local dependency preflight: Python 3.13.5; Chromium at `/usr/bin/chromium`; Playwright 1.57.0; OpenAI SDK absent. No exact cached artifacts for OpenAI 3.74.1 or Playwright 1.65.3 found in inspected pip cache locations. PyPI DNS unavailable. No version substitution or package installation.
+- Added `research/SKYDIVE/BROWSERTOOLSET_CANCELLATION_SIGNATURE_COMPATIBILITY_0.1.md`.
+- New pinned-source finding: SDK v3.74.1 `invoke()` forwards `cancelled` only when `inspect.signature()` succeeds and the named parameter is keyword-capable. Opaque wrappers exposing only `*args, **kwargs` do not receive the callback; `functools.wraps` normally preserves the wrapped signature; positional-only cancellation is not injected.
+- A local Python 3.13.5 experiment reproduced the exact source algorithm against representative callable signatures: keyword-only, positional-or-keyword and wraps-preserving forms received the callback; opaque wrapper did not; positional-only required form raised TypeError. This is Python introspection behavior only, not OpenAI SDK runtime.
+- Pinned `browser.py` source shows `_action_result()` checks cancellation in `finally` after handler return; if cancellation is now true, BrowserCancelledError takes precedence and post-action `state()` is not reached. A committed side effect can therefore have no normal tool output/post-action state. This must remain reconcile-required, not retryable by default.
+- Seven new adapter cases SIG-CANCEL-001..007 designed; all NOT_EXECUTED at SDK boundary.
+- No production/runtime code, dependencies, SQL, workflows, secrets, API requests, browser session/profile, external provider, deployment, main branch or unrelated PR changed.
+- Next: when package access is available, install only exact pinned versions in disposable environment and test the actual AsyncBrowserToolset dispatch/cancellation path. Before that, adapter startup should validate cancellation signatures and wrappers.
