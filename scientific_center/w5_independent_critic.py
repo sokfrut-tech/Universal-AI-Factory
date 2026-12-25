@@ -501,31 +501,42 @@ class W5S4TrustBundle:
         rev_crids = frozenset(_validate_nonempty_trimmed(r, "revoked_critic_report_id") for r in revoked_critic_report_ids)
         rev_aids = frozenset(_validate_nonempty_trimmed(a, "revoked_attestation_id") for a in revoked_attestation_ids)
 
-        # Enforce strict cross-role agent ID disjointness across ALL roles (case-insensitive)
-        s3_upstream_ids: dict[str, set[str]] = {
-            "trust_root": {a.lower() for a in frozen_roots},
-            "authorizer": {a.lower() for a in s3_trust_bundle.pinned_authorizer_pubkeys},
-            "attestor": {a.lower() for a in s3_trust_bundle.pinned_attestor_pubkeys},
-            "provenance_issuer": {a.lower() for a in s3_trust_bundle.pinned_provenance_issuer_pubkeys},
+        # P1-1: Enforce strict pairwise cross-role canonical agent ID disjointness across ALL 6 roles (case-insensitive)
+        role_agent_ids: dict[str, set[str]] = {
+            "trust_root": {
+                validate_canonical_agent_id(a, "pinned_trust_root_pubkeys.agent_id", forbid_placeholders=True).lower()
+                for a in frozen_roots
+            },
+            "authorizer": {
+                validate_canonical_agent_id(
+                    a, "s3_trust_bundle.pinned_authorizer_pubkeys.agent_id", forbid_placeholders=True
+                ).lower()
+                for a in s3_trust_bundle.pinned_authorizer_pubkeys
+            },
+            "attestor": {
+                validate_canonical_agent_id(
+                    a, "s3_trust_bundle.pinned_attestor_pubkeys.agent_id", forbid_placeholders=True
+                ).lower()
+                for a in s3_trust_bundle.pinned_attestor_pubkeys
+            },
+            "provenance_issuer": {
+                validate_canonical_agent_id(
+                    a, "s3_trust_bundle.pinned_provenance_issuer_pubkeys.agent_id", forbid_placeholders=True
+                ).lower()
+                for a in s3_trust_bundle.pinned_provenance_issuer_pubkeys
+            },
+            "critic": {a.lower() for a in frozen_critics},
+            "verifier": {a.lower() for a in frozen_verifiers},
         }
-        critic_low = {a.lower() for a in frozen_critics}
-        verifier_low = {a.lower() for a in frozen_verifiers}
-        id_overlap = sorted(critic_low & verifier_low)
-        if id_overlap:
-            raise PermissionError(
-                f"cross_role_agent_collision: agents cannot be pinned as both Critic and Verifier: {id_overlap!r}"
-            )
-        for upstream_role, upstream_set in s3_upstream_ids.items():
-            c_overlap = sorted(critic_low & upstream_set)
-            if c_overlap:
-                raise PermissionError(
-                    f"cross_role_agent_collision: Critic agent IDs collide with {upstream_role!r}: {c_overlap!r}"
-                )
-            v_overlap = sorted(verifier_low & upstream_set)
-            if v_overlap:
-                raise PermissionError(
-                    f"cross_role_agent_collision: Verifier agent IDs collide with {upstream_role!r}: {v_overlap!r}"
-                )
+        seen_agent_to_role: dict[str, str] = {}
+        for role_name, agent_set in role_agent_ids.items():
+            for agent_low in sorted(agent_set):
+                if agent_low in seen_agent_to_role:
+                    raise PermissionError(
+                        f"cross_role_agent_collision: canonical agent ID {agent_low!r} reused across roles "
+                        f"{seen_agent_to_role[agent_low]!r} and {role_name!r}"
+                    )
+                seen_agent_to_role[agent_low] = role_name
 
         # Enforce intra-role pubkey uniqueness (two distinct Critics or Verifiers cannot share a pubkey)
         for role_label, role_map in (("critic", frozen_critics), ("verifier", frozen_verifiers)):
@@ -854,9 +865,12 @@ class CriticPolicy:
             raise ValueError(f"invalid trust_tier: {trust_tier!r}")
         if not isinstance(external_anti_rollback, bool):
             raise ValueError("external_anti_rollback must be boolean")
-        if trust_tier == "isolated_privileged_service" and not external_anti_rollback:
-            raise ValueError(
-                "isolated_privileged_service production tier requires external_anti_rollback=True per W5-S4-0"
+        # P1-4: Fail-closed in W5-S4-A until a real authenticated external anti-rollback checkpoint is integrated.
+        if trust_tier == "isolated_privileged_service" or external_anti_rollback:
+            raise PermissionError(
+                "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE: W5-S4-A has no integrated external monotonic anti-rollback "
+                "checkpoint/revocation service; trust_tier='isolated_privileged_service' and "
+                "external_anti_rollback=True are forbidden fail-closed in W5-S4-A"
             )
         doc = {
             "policy_version": pv,
@@ -1024,10 +1038,9 @@ def validate_experiment_metrics_output(obj: Any) -> dict[str, Any]:
 def _lift_s3_chronological_metrics_json(
     raw_obj: Mapping[str, Any],
     *,
-    research_task: Mapping[str, Any],
     experiment_spec: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Deterministically adapt verified W5-S3 `chronological_holdout_eval` metrics.json into ExperimentMetricsOutput v1."""
+    """Deterministically adapt verified W5-S3 `chronological_holdout_eval` metrics.json WITHOUT fabricating OOD or leakage evidence (P1-3)."""
     if raw_obj.get("handler") != "scientific_center.chronological_holdout_eval":
         raise ValueError("unsupported raw metrics.json handler; explicit ExperimentMetricsOutput v1 required")
     if raw_obj.get("seed") != experiment_spec.get("seed"):
@@ -1053,12 +1066,18 @@ def _lift_s3_chronological_metrics_json(
         val_key, ctrl_key = metric_value_map[mname]
         if val_key not in raw_obj or ctrl_key not in raw_obj:
             raise ValueError(f"metrics.json missing {val_key!r} or {ctrl_key!r}")
+        val = raw_obj[val_key]
+        cval = raw_obj[ctrl_key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            raise ValueError(f"metrics.json {val_key!r} must be a finite non-bool number")
+        if isinstance(cval, bool) or not isinstance(cval, (int, float)) or not math.isfinite(cval):
+            raise ValueError(f"metrics.json {ctrl_key!r} must be a finite non-bool number")
         metrics_list.append(
             {
                 "metric_id": str(m["metric_id"]),
                 "name": mname,
                 "unit": str(m["unit"]),
-                "value": raw_obj[val_key],
+                "value": float(val),
             }
         )
         control_obs.append(
@@ -1066,31 +1085,50 @@ def _lift_s3_chronological_metrics_json(
                 "control_id": neg_ctrl_id,
                 "metric_id": str(m["metric_id"]),
                 "unit": str(m["unit"]),
-                "observed_value": raw_obj[ctrl_key],
+                "observed_value": float(cval),
             }
         )
-    return validate_experiment_metrics_output(
-        {
-            "contract": "factory.w5.experiment-metrics-output",
-            "contract_version": 1,
-            "metrics": metrics_list,
-            "control_observations": control_obs,
-            "holdout_count": raw_obj.get("holdout_count", 0),
-            "split_leakage_detected": False,
-            "out_of_distribution": False,
-            "observed_domains": list(research_task["scope"]["domains"]),
-            "causal_claim_type": str(experiment_spec["protocol"]["design_type"])
-            if experiment_spec["protocol"]["design_type"] in {"observational", "interventional"}
-            else "none",
-            "claimed_epistemic_status": "inferred",
-        }
-    )
+    metrics_list.sort(key=lambda x: x["metric_id"])
+    control_obs.sort(key=lambda x: (x["control_id"], x["metric_id"]))
+
+    hc = raw_obj.get("holdout_count")
+    if isinstance(hc, bool) or not isinstance(hc, int) or hc < 0:
+        raise ValueError(f"metrics.json holdout_count must be a non-negative integer, got {hc!r}")
+
+    # P1-3: NEVER fabricate split_leakage_detected=False, out_of_distribution=False, or observed_domains!
+    # Preserve None when the legacy S3 artifact did not explicitly report and verify them, forcing ABSTAIN.
+    raw_leak = raw_obj.get("split_leakage_detected")
+    if raw_leak is not None and not isinstance(raw_leak, bool):
+        raise ValueError("metrics.json split_leakage_detected must be boolean when present")
+    raw_ood = raw_obj.get("out_of_distribution")
+    if raw_ood is not None and not isinstance(raw_ood, bool):
+        raise ValueError("metrics.json out_of_distribution must be boolean when present")
+    raw_domains = raw_obj.get("observed_domains")
+    obs_domains: list[str] | None = None
+    if raw_domains is not None:
+        if not isinstance(raw_domains, (list, tuple)) or not raw_domains:
+            raise ValueError("metrics.json observed_domains must be a non-empty list of strings when present")
+        obs_domains = sorted({_validate_nonempty_trimmed(d, "observed_domains") for d in raw_domains})
+
+    return {
+        "contract": "factory.w5.experiment-metrics-output",
+        "contract_version": 1,
+        "metrics": metrics_list,
+        "control_observations": control_obs,
+        "holdout_count": hc,
+        "split_leakage_detected": raw_leak,
+        "out_of_distribution": raw_ood,
+        "observed_domains": obs_domains,
+        "causal_claim_type": str(experiment_spec["protocol"]["design_type"])
+        if experiment_spec["protocol"]["design_type"] in {"observational", "interventional"}
+        else "none",
+        "claimed_epistemic_status": "inferred",
+    }
 
 
 def _extract_verified_metrics_output(
     output_artifacts: Mapping[str, bytes],
     *,
-    research_task: Mapping[str, Any],
     experiment_spec: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Parse structured metrics strictly from cryptographically verified `output_artifacts` bytes."""
@@ -1105,7 +1143,6 @@ def _extract_verified_metrics_output(
         if isinstance(parsed, Mapping):
             return _lift_s3_chronological_metrics_json(
                 parsed,
-                research_task=research_task,
                 experiment_spec=experiment_spec,
             )
     raise ValueError("missing structured metrics output artifact (experiment_metrics_output.json / metrics.json)")
@@ -1507,7 +1544,6 @@ class IndependentCritic:
         try:
             metrics_output = _extract_verified_metrics_output(
                 output_artifacts,
-                research_task=research_task,
                 experiment_spec=experiment_spec,
             )
         except Exception as exc:
@@ -1668,12 +1704,19 @@ class IndependentCritic:
                 negative_control_evaluated = all_pairs_evaluated
         check_results["CRITIC_CHK_04_CONTROLS"] = "PASS" if chk04_ok else "FAIL"
 
-        # 5. CRITIC_CHK_05_CONFOUNDERS
+        # 5. CRITIC_CHK_05_CONFOUNDERS (P1-3: never assume split_leakage_detected=False when unreported!)
         chk05_ok = True
+        chk05_abstain = False
         if metrics_output is None:
             chk05_ok = False
         else:
-            if metrics_output["split_leakage_detected"]:
+            leak_val = metrics_output["split_leakage_detected"]
+            if leak_val is None:
+                chk05_abstain = True
+                confounders.append(
+                    "CRITIC_CHK_05_CONFOUNDERS_ABSTAIN: split_leakage_detected not reported in execution output"
+                )
+            elif leak_val is True:
                 chk05_ok = False
                 confounders.append("CRITIC_CHK_05: split_leakage_detected=True in execution output")
             if metrics_output["holdout_count"] < self.policy.min_holdout_samples:
@@ -1695,28 +1738,47 @@ class IndependentCritic:
                 confounders.append(
                     f"CRITIC_CHK_05: interventional causal claim unsupported by {experiment_spec['protocol']['design_type']!r} design"
                 )
-        check_results["CRITIC_CHK_05_CONFOUNDERS"] = "PASS" if chk05_ok else "FAIL"
+        if not chk05_ok:
+            check_results["CRITIC_CHK_05_CONFOUNDERS"] = "FAIL"
+        elif chk05_abstain:
+            check_results["CRITIC_CHK_05_CONFOUNDERS"] = "ABSTAIN"
+        else:
+            check_results["CRITIC_CHK_05_CONFOUNDERS"] = "PASS"
 
-        # 6. CRITIC_CHK_06_OOD_SUPPORT (W5-C20 -> ABSTAIN when out-of-distribution / unsupported domain)
+        # 6. CRITIC_CHK_06_OOD_SUPPORT (W5-C20 + P1-3 -> ABSTAIN when OOD OR when OOD/observed_domains are unreported!)
         allowed_domains = set(research_task["scope"]["domains"])
         if metrics_output is None:
             check_results["CRITIC_CHK_06_OOD_SUPPORT"] = "FAIL"
         else:
-            obs_domains = set(metrics_output["observed_domains"])
-            unsupported_domains = sorted(obs_domains - allowed_domains)
-            if metrics_output["out_of_distribution"] or unsupported_domains or metrics_output["holdout_count"] == 0:
-                out_of_distribution_detected = True
+            ood_val = metrics_output["out_of_distribution"]
+            raw_obs_domains = metrics_output["observed_domains"]
+            if ood_val is None or raw_obs_domains is None:
                 check_results["CRITIC_CHK_06_OOD_SUPPORT"] = "ABSTAIN"
-                reason_bits: list[str] = []
-                if metrics_output["out_of_distribution"]:
-                    reason_bits.append("out_of_distribution=True")
-                if unsupported_domains:
-                    reason_bits.append(f"unsupported_domains={unsupported_domains!r}")
+                missing_bits: list[str] = []
+                if ood_val is None:
+                    missing_bits.append("out_of_distribution=unreported")
+                if raw_obs_domains is None:
+                    missing_bits.append("observed_domains=unreported")
                 if metrics_output["holdout_count"] == 0:
-                    reason_bits.append("degenerate_holdout_count=0")
-                confounders.append(f"CRITIC_CHK_06_OOD_ABSTAIN: {', '.join(reason_bits)}")
+                    out_of_distribution_detected = True
+                    missing_bits.append("degenerate_holdout_count=0")
+                confounders.append(f"CRITIC_CHK_06_OOD_ABSTAIN: {', '.join(missing_bits)}")
             else:
-                check_results["CRITIC_CHK_06_OOD_SUPPORT"] = "PASS"
+                obs_domains = set(raw_obs_domains)
+                unsupported_domains = sorted(obs_domains - allowed_domains)
+                if ood_val or unsupported_domains or metrics_output["holdout_count"] == 0:
+                    out_of_distribution_detected = True
+                    check_results["CRITIC_CHK_06_OOD_SUPPORT"] = "ABSTAIN"
+                    reason_bits: list[str] = []
+                    if ood_val:
+                        reason_bits.append("out_of_distribution=True")
+                    if unsupported_domains:
+                        reason_bits.append(f"unsupported_domains={unsupported_domains!r}")
+                    if metrics_output["holdout_count"] == 0:
+                        reason_bits.append("degenerate_holdout_count=0")
+                    confounders.append(f"CRITIC_CHK_06_OOD_ABSTAIN: {', '.join(reason_bits)}")
+                else:
+                    check_results["CRITIC_CHK_06_OOD_SUPPORT"] = "PASS"
 
         # 7. CRITIC_CHK_07_OVERCLAIM (Conjunctive AND evaluation of all criteria across gte/lte/eq + no fact overclaim)
         chk07_ok = True
@@ -1886,13 +1948,416 @@ class IndependentCritic:
 # ---------------------------------------------------------------------------
 
 
+class CriticReviewVerifier:
+    """Fail-closed T07 Critic Review Verifier using strictly internal trusted clock (zero caller reference_time!)."""
+
+    def __init__(
+        self,
+        *,
+        trust_bundle: W5S4TrustBundle,
+        pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
+        clock: Callable[[], str] = _utc_now_iso,
+        min_bundle_epoch: int = 1,
+        min_revocation_seq: int = 1,
+        require_production_crypto: bool = False,
+    ) -> None:
+        if not isinstance(trust_bundle, W5S4TrustBundle):
+            raise TypeError("trust_bundle must be a W5S4TrustBundle instance")
+        if not callable(clock):
+            raise TypeError("clock must be a callable returning an RFC 3339 UTC timestamp")
+        self.trust_bundle = trust_bundle
+        self._pinned_roots = _freeze_root_key_map(pinned_trust_root_pubkeys, "pinned_trust_root_pubkeys")
+        self._clock = clock
+        self._min_bundle_epoch = _validate_positive_int(min_bundle_epoch, "min_bundle_epoch")
+        self._min_revocation_seq = _validate_positive_int(min_revocation_seq, "min_revocation_seq")
+        self._require_production_crypto = bool(require_production_crypto)
+        self._last_clock_dt: datetime | None = None
+
+    def _read_trusted_clock(self) -> tuple[str, datetime]:
+        """Read internal trusted verifier clock fail-closed, rejecting errors, naive timestamps, and regression."""
+        try:
+            raw = self._clock()
+        except Exception as exc:
+            raise RuntimeError(f"trusted_clock_unavailable: Verifier clock failed: {exc}") from exc
+        if not isinstance(raw, str) or not raw.strip():
+            raise RuntimeError(f"trusted_clock_unavailable: Verifier clock returned invalid value {raw!r}")
+        ts = raw.strip()
+        dt = _parse_iso_utc(ts, "verifier_clock")
+        if self._last_clock_dt is not None and dt < self._last_clock_dt:
+            raise PermissionError(
+                f"clock_regression: Verifier trusted clock moved backwards ({ts} < {self._last_clock_dt.isoformat()})"
+            )
+        self._last_clock_dt = dt
+        return ts, dt
+
+    def verify(
+        self,
+        *,
+        critic_report: Mapping[str, Any],
+        critic_review_envelope: Mapping[str, Any] | None,
+        research_task: Mapping[str, Any],
+        hypothesis_set: Mapping[str, Any],
+        evidence_bundle: Mapping[str, Any],
+        execution_receipt: Mapping[str, Any],
+        raw_provenance_receipt: str,
+        expected_project_id: str,
+        expected_experiment_id: str,
+        expected_execution_id: str,
+        expected_experiment_spec_digest: str,
+        expected_protocol_digest: str,
+        expected_evidence_bundle_digest: str,
+        expected_execution_receipt_digest: str,
+        expected_provenance_receipt_sha256: str,
+        expected_telemetry_envelope_digest: str,
+        expected_input_digest: str,
+        expected_output_digest: str,
+        expected_finished_at: str,
+        expected_critic_policy_digest: str,
+        expected_critic_code_revision: str,
+        expected_evaluator_config_digest: str,
+        expected_research_task_id: str | None = None,
+        expected_hypothesis_id: str | None = None,
+        expected_prebound_critic_id: str | None = None,
+        extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
+        max_cross_domain_clock_skew_s: float = 0.0,
+        max_future_skew_s: float = 300.0,
+    ) -> VerifiedCriticReviewResult:
+        """Independently verify frozen CriticReport v1 + Ed25519 CriticReviewEnvelope v1 for T07 (no caller time!)."""
+        if critic_review_envelope is None or not isinstance(critic_review_envelope, Mapping):
+            raise PermissionError(
+                "missing_signed_critic_envelope: unsigned standalone CriticReport v1 is rejected fail-closed for T07"
+            )
+
+        # P1-2: Read internal trusted clock ONLY (zero caller-supplied reference_time!)
+        now_ts, _ = self._read_trusted_clock()
+        now_dt = self.trust_bundle.assert_fresh_and_authenticated(
+            reference_time=now_ts,
+            pinned_trust_root_pubkeys=self._pinned_roots,
+            min_bundle_epoch=self._min_bundle_epoch,
+            min_revocation_seq=self._min_revocation_seq,
+            max_future_skew_seconds=max_future_skew_s,
+            require_production_crypto=self._require_production_crypto,
+        )
+
+        # 1. Validate frozen CriticReport v1 & cryptographically-bound upstream S3 DAG artifacts (P2-2)
+        w5_val = _load_w5_contract_validator()
+        w5_val.require_valid_w5_contract(critic_report)
+        for cname, doc in (
+            ("research_task", research_task),
+            ("hypothesis_set", hypothesis_set),
+            ("evidence_bundle", evidence_bundle),
+            ("execution_receipt", execution_receipt),
+        ):
+            try:
+                w5_val.require_valid_w5_contract(doc)
+            except Exception as exc:
+                raise PermissionError(f"invalid_upstream_dag_artifact: {cname} invalid: {exc}") from exc
+
+        actual_bundle_digest = w5_val.canonical_contract_digest(evidence_bundle)
+        if actual_bundle_digest != expected_evidence_bundle_digest:
+            raise PermissionError("upstream_dag_mismatch: evidence_bundle digest != expected_evidence_bundle_digest")
+        actual_rcpt_digest = w5_val.canonical_contract_digest(execution_receipt)
+        if actual_rcpt_digest != expected_execution_receipt_digest:
+            raise PermissionError("upstream_dag_mismatch: execution_receipt digest != expected_execution_receipt_digest")
+        if not isinstance(raw_provenance_receipt, str) or not raw_provenance_receipt:
+            raise PermissionError("upstream_dag_mismatch: raw_provenance_receipt must be non-empty UTF-8 string")
+        actual_prov_sha = hashlib.sha256(raw_provenance_receipt.encode("utf-8")).hexdigest()
+        if actual_prov_sha != expected_provenance_receipt_sha256:
+            raise PermissionError(
+                "upstream_dag_mismatch: raw_provenance_receipt SHA-256 != expected_provenance_receipt_sha256"
+            )
+        prov_doc = parse_strict_json(raw_provenance_receipt)
+        if not isinstance(prov_doc, Mapping):
+            raise PermissionError("upstream_dag_mismatch: raw_provenance_receipt is not a JSON object")
+
+        if (
+            str(research_task["project_id"]) != expected_project_id
+            or str(hypothesis_set["project_id"]) != expected_project_id
+            or str(evidence_bundle["project_id"]) != expected_project_id
+            or str(execution_receipt["project_id"]) != expected_project_id
+            or str(execution_receipt["experiment_id"]) != expected_experiment_id
+            or str(execution_receipt["execution_id"]) != expected_execution_id
+            or str(hypothesis_set["research_task_id"]) != str(research_task["task_id"])
+        ):
+            raise PermissionError("upstream_dag_mismatch: cross-project, task, experiment, or execution scope mismatch")
+        if expected_research_task_id is not None and str(research_task["task_id"]) != expected_research_task_id:
+            raise PermissionError("upstream_dag_mismatch: research_task.task_id != expected_research_task_id")
+        if expected_hypothesis_id is not None and str(evidence_bundle["hypothesis_id"]) != expected_hypothesis_id:
+            raise PermissionError("upstream_dag_mismatch: evidence_bundle.hypothesis_id != expected_hypothesis_id")
+
+        # 2. Validate CriticReviewEnvelope v1 exact keys, types, P1-4 production guard, and P2-1 bundle metadata pinning
+        _validate_exact_keys(critic_review_envelope, _CRITIC_ENVELOPE_KEYS, "critic_review_envelope")
+        if (
+            critic_review_envelope["contract"] != "factory.w5.critic-review-envelope"
+            or critic_review_envelope["contract_version"] != 1
+        ):
+            raise ValueError("invalid critic_review_envelope contract/version")
+        _validate_nonempty_trimmed(critic_review_envelope["envelope_id"], "critic_review_envelope.envelope_id")
+        _validate_nonempty_trimmed(critic_review_envelope["research_task_id"], "critic_review_envelope.research_task_id")
+        _validate_nonempty_trimmed(critic_review_envelope["hypothesis_id"], "critic_review_envelope.hypothesis_id")
+        if not isinstance(critic_review_envelope["critic_report_id"], str) or not _CRITIC_REPORT_ID_RE.fullmatch(
+            critic_review_envelope["critic_report_id"]
+        ):
+            raise ValueError(f"invalid critic_report_id in envelope: {critic_review_envelope['critic_report_id']!r}")
+        if critic_review_envelope["evaluator_kind"] not in _VALID_EVALUATOR_KINDS:
+            raise ValueError(f"invalid evaluator_kind: {critic_review_envelope['evaluator_kind']!r}")
+        if critic_review_envelope["signature_algorithm"] != "Ed25519":
+            raise PermissionError("invalid signature_algorithm in critic_review_envelope")
+        if critic_review_envelope["trust_tier"] not in _VALID_TRUST_TIERS:
+            raise ValueError(f"invalid trust_tier: {critic_review_envelope['trust_tier']!r}")
+        if not isinstance(critic_review_envelope["external_anti_rollback"], bool):
+            raise ValueError("external_anti_rollback must be boolean")
+        # P1-4: Reject unverified production anti-rollback claims in W5-S4-A
+        if (
+            critic_review_envelope["trust_tier"] == "isolated_privileged_service"
+            or critic_review_envelope["external_anti_rollback"] is True
+        ):
+            raise PermissionError(
+                "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE: W5-S4-A rejects envelopes claiming "
+                "isolated_privileged_service or external_anti_rollback=True without external checkpoint integration"
+            )
+        env_tb_ver = _validate_nonempty_trimmed(critic_review_envelope["trust_bundle_version"], "trust_bundle_version")
+        env_tb_epoch = _validate_positive_int(critic_review_envelope["trust_bundle_epoch"], "trust_bundle_epoch")
+        env_rev_seq = _validate_positive_int(critic_review_envelope["revocation_snapshot_seq"], "revocation_snapshot_seq")
+        # P2-1: Exact equality with the authenticated W5S4TrustBundle metadata
+        if (
+            env_tb_ver != self.trust_bundle.trust_bundle_version
+            or env_tb_epoch != self.trust_bundle.trust_bundle_epoch
+            or env_rev_seq != self.trust_bundle.revocation_snapshot_seq
+        ):
+            raise PermissionError(
+                f"trust_bundle_metadata_mismatch: envelope ({env_tb_ver!r}, epoch={env_tb_epoch}, "
+                f"rev_seq={env_rev_seq}) != authenticated trust_bundle "
+                f"({self.trust_bundle.trust_bundle_version!r}, epoch={self.trust_bundle.trust_bundle_epoch}, "
+                f"rev_seq={self.trust_bundle.revocation_snapshot_seq})"
+            )
+        if not isinstance(critic_review_envelope["negative_control_evaluated"], bool):
+            raise ValueError("negative_control_evaluated must be boolean")
+        if not isinstance(critic_review_envelope["out_of_distribution_detected"], bool):
+            raise ValueError("out_of_distribution_detected must be boolean")
+
+        reviewer_id = validate_canonical_agent_id(
+            critic_review_envelope["reviewer_identity"], "reviewer_identity", forbid_placeholders=True
+        )
+        if critic_report["reviewer_identity"] != reviewer_id:
+            raise PermissionError("reviewer_identity mismatch between CriticReport and CriticReviewEnvelope")
+
+        # Check pre-bound critic_id from both provenance receipt AND optional caller expectation
+        prov_critic = prov_doc.get("critic_id")
+        if isinstance(prov_critic, str) and prov_critic.strip():
+            clean_prov_critic = validate_canonical_agent_id(
+                prov_critic, "provenance.critic_id", forbid_placeholders=False
+            )
+            if clean_prov_critic.lower() not in _FORBIDDEN_PLACEHOLDER_IDS and clean_prov_critic != reviewer_id:
+                raise PermissionError(
+                    f"prebound_critic_mismatch: provenance.critic_id {clean_prov_critic!r} != {reviewer_id!r}"
+                )
+        if expected_prebound_critic_id is not None:
+            clean_prebound = validate_canonical_agent_id(
+                expected_prebound_critic_id, "expected_prebound_critic_id", forbid_placeholders=False
+            )
+            if clean_prebound.lower() not in _FORBIDDEN_PLACEHOLDER_IDS and clean_prebound != reviewer_id:
+                raise PermissionError(
+                    f"prebound_critic_mismatch: expected {clean_prebound!r}, got {reviewer_id!r}"
+                )
+
+        # 3. P2-2: Independently derive upstream participant identities from verified S3 DAG + authenticated trust bundle!
+        derived_upstream: dict[str, str] = {
+            "research_task.created_by": validate_canonical_agent_id(
+                research_task["created_by"], "research_task.created_by", forbid_placeholders=False
+            ),
+            "hypothesis_set.author_id": validate_canonical_agent_id(
+                hypothesis_set["author_id"], "hypothesis_set.author_id", forbid_placeholders=False
+            ),
+            "execution_receipt.executor_id": validate_canonical_agent_id(
+                execution_receipt["executor_id"], "execution_receipt.executor_id", forbid_placeholders=False
+            ),
+        }
+        for pfield in ("author_id", "executor_id", "issuer_agent_id"):
+            pval = prov_doc.get(pfield)
+            if not isinstance(pval, str) or not pval.strip():
+                raise PermissionError(f"upstream_dag_mismatch: provenance receipt missing {pfield!r}")
+            derived_upstream[f"provenance.{pfield}"] = validate_canonical_agent_id(
+                pval, f"provenance.{pfield}", forbid_placeholders=False
+            )
+        for idx, src in enumerate(evidence_bundle.get("sources", ())):
+            if isinstance(src, Mapping) and isinstance(src.get("source_id"), str) and src["source_id"].strip():
+                derived_upstream[f"evidence_bundle.sources[{idx}].source_id"] = src["source_id"].strip()
+        for root_id in self._pinned_roots:
+            derived_upstream[f"trust_bundle.trust_root.{root_id}"] = root_id
+        for auth_id in self.trust_bundle.s3_trust_bundle.pinned_authorizer_pubkeys:
+            derived_upstream[f"trust_bundle.authorizer.{auth_id}"] = auth_id
+        for att_id in self.trust_bundle.s3_trust_bundle.pinned_attestor_pubkeys:
+            derived_upstream[f"trust_bundle.attestor.{att_id}"] = att_id
+        for pi_id in self.trust_bundle.s3_trust_bundle.pinned_provenance_issuer_pubkeys:
+            derived_upstream[f"trust_bundle.provenance_issuer.{pi_id}"] = pi_id
+        for ver_id in self.trust_bundle.pinned_verifier_pubkeys:
+            derived_upstream[f"trust_bundle.verifier.{ver_id}"] = ver_id
+
+        reviewer_low = reviewer_id.lower()
+        for role_label, other_id in derived_upstream.items():
+            if reviewer_low == other_id.lower():
+                raise PermissionError(
+                    f"critic_identity_collision: reviewer {reviewer_id!r} collides with {role_label}={other_id!r}"
+                )
+        for uid in extra_upstream_participant_ids:
+            clean_uid = validate_canonical_agent_id(uid, "extra_upstream_participant_id", forbid_placeholders=False)
+            if reviewer_low == clean_uid.lower():
+                raise PermissionError(
+                    f"critic_identity_collision: reviewer {reviewer_id!r} collides with extra_upstream={clean_uid!r}"
+                )
+
+        # 4. Resolve externally pinned non-revoked Critic Ed25519 key & verify signature
+        critic_kid = _validate_lower_hex(critic_review_envelope["critic_key_id"], _SHA256_LOWER_RE, "critic_key_id")
+        sig = _validate_lower_hex(critic_review_envelope["signature"], _ED25519_SIG_LOWER_RE, "signature")
+        critic_pub = self.trust_bundle.resolve_critic_pubkey(
+            critic_id=reviewer_id,
+            key_id=critic_kid,
+            critic_report_id=str(critic_report["critic_report_id"]),
+        )
+        unsigned_env = {k: v for k, v in critic_review_envelope.items() if k != "signature"}
+        payload = _domain_signing_bytes(DOMAIN_CRITIC_REVIEW_ENVELOPE_V1, unsigned_env)
+        if not _ed25519_verify_payload(
+            critic_pub, payload, sig, require_production_crypto=self._require_production_crypto
+        ):
+            raise PermissionError("invalid_critic_signature: CriticReviewEnvelope Ed25519 signature verification failed")
+
+        # 5. Cross-check CriticReport digests and ALL upstream immutable bindings
+        actual_jcs_sha = jcs_sha256(critic_report)
+        actual_canon_sha = w5_val.canonical_contract_digest(critic_report)
+        if critic_review_envelope["critic_report_jcs_sha256"] != actual_jcs_sha:
+            raise PermissionError("critic_report_jcs_sha256 mismatch (report tampered)")
+        if critic_review_envelope["critic_report_canonical_sha256"] != actual_canon_sha:
+            raise PermissionError("critic_report_canonical_sha256 mismatch (report tampered)")
+        if critic_review_envelope["critic_report_id"] != critic_report["critic_report_id"]:
+            raise PermissionError("critic_report_id mismatch between report and envelope")
+        if critic_review_envelope["recommendation"] != critic_report["recommendation"]:
+            raise PermissionError("recommendation mismatch between report and envelope")
+        if critic_review_envelope["reviewed_at"] != critic_report["reviewed_at"]:
+            raise PermissionError("reviewed_at mismatch between report and envelope")
+
+        expected_bindings = {
+            "project_id": expected_project_id,
+            "research_task_id": str(research_task["task_id"]),
+            "hypothesis_id": str(evidence_bundle["hypothesis_id"]),
+            "experiment_id": expected_experiment_id,
+            "execution_id": expected_execution_id,
+            "experiment_spec_digest": expected_experiment_spec_digest,
+            "protocol_digest": expected_protocol_digest,
+            "evidence_bundle_digest": expected_evidence_bundle_digest,
+            "execution_receipt_digest": expected_execution_receipt_digest,
+            "provenance_receipt_sha256": expected_provenance_receipt_sha256,
+            "telemetry_envelope_digest": expected_telemetry_envelope_digest,
+            "input_digest": expected_input_digest,
+            "output_digest": expected_output_digest,
+            "critic_policy_digest": expected_critic_policy_digest,
+            "critic_code_revision": expected_critic_code_revision,
+            "evaluator_config_digest": expected_evaluator_config_digest,
+        }
+        for field_name, exp_val in expected_bindings.items():
+            if critic_review_envelope[field_name] != exp_val:
+                raise PermissionError(
+                    f"critic_binding_mismatch: {field_name} expected {exp_val!r}, got {critic_review_envelope[field_name]!r}"
+                )
+        if critic_report["project_id"] != expected_project_id or critic_report["execution_id"] != expected_execution_id:
+            raise PermissionError("critic_report project_id or execution_id mismatch")
+
+        # 6. Strict 7-of-7 check completeness & consistency check (P1-6)
+        checks_exec = critic_review_envelope["checks_executed"]
+        if not isinstance(checks_exec, list) or tuple(checks_exec) != CANONICAL_CRITIC_CHECKS:
+            raise PermissionError(
+                f"incomplete_or_noncanonical_critic_checks: expected exact 7 canonical checks, got {checks_exec!r}"
+            )
+        chk_res = critic_review_envelope["check_results"]
+        if not isinstance(chk_res, Mapping) or set(chk_res.keys()) != _CANONICAL_CRITIC_CHECK_SET:
+            raise PermissionError("check_results must map every canonical CRITIC_CHK_01..07 check")
+        for ck, cv in chk_res.items():
+            if cv not in _VALID_CHECK_OUTCOMES:
+                raise ValueError(f"invalid check_results[{ck!r}]: {cv!r}")
+        if chk_res["CRITIC_CHK_01_S3_DAG"] != "PASS" or chk_res["CRITIC_CHK_02_EXECUTION_OUTCOME"] != "PASS":
+            raise PermissionError("CriticReport cannot exist when CRITIC_CHK_01 or CRITIC_CHK_02 did not PASS")
+
+        expected_failed = sorted(k for k, v in chk_res.items() if v == "FAIL")
+        expected_abstained = sorted(k for k, v in chk_res.items() if v == "ABSTAIN")
+        if critic_review_envelope["failed_check_ids"] != expected_failed:
+            raise PermissionError("failed_check_ids inconsistent with check_results")
+        if critic_review_envelope["abstained_check_ids"] != expected_abstained:
+            raise PermissionError("abstained_check_ids inconsistent with check_results")
+
+        rec = str(critic_report["recommendation"])
+        has_findings = bool(
+            critic_report["protocol_findings"]
+            or critic_report["confounders"]
+            or critic_report["overclaim_findings"]
+        )
+        if rec == "APPROVE_FOR_VERIFICATION":
+            if (
+                expected_failed
+                or expected_abstained
+                or has_findings
+                or critic_review_envelope["out_of_distribution_detected"]
+            ):
+                raise PermissionError(
+                    "APPROVE_FOR_VERIFICATION forbidden with any failed/abstained check, finding, or OOD"
+                )
+            if not critic_review_envelope["negative_control_evaluated"]:
+                raise PermissionError("APPROVE_FOR_VERIFICATION requires negative_control_evaluated=True")
+        elif rec == "ABSTAIN":
+            if expected_failed or not expected_abstained or not has_findings:
+                raise PermissionError("ABSTAIN requires zero FAIL checks, at least one ABSTAIN check, and findings")
+        elif rec in {"REJECT", "CHALLENGE"}:
+            if not expected_failed or not has_findings:
+                raise PermissionError(f"{rec} requires at least one FAIL check in check_results and findings")
+        else:
+            raise ValueError(f"invalid recommendation: {rec!r}")
+
+        # 7. Causal timestamp ordering & freshness bounds against internal trusted verifier clock
+        reviewed_dt = _parse_iso_utc(str(critic_report["reviewed_at"]), "critic_report.reviewed_at")
+        finished_dt = _parse_iso_utc(expected_finished_at, "expected_finished_at")
+        skew_cross = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
+        if skew_cross > 5.0:
+            raise ValueError("max_cross_domain_clock_skew_s must be <= 5.0 seconds per W5-S4-0")
+        skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
+        if (finished_dt - reviewed_dt).total_seconds() > skew_cross:
+            raise PermissionError(
+                f"causal_timestamp_violation: reviewed_at {critic_report['reviewed_at']} precedes finished_at {expected_finished_at}"
+            )
+        if (reviewed_dt - now_dt).total_seconds() > skew_fut:
+            raise PermissionError("critic_report.reviewed_at exceeds allowed future clock skew")
+
+        return VerifiedCriticReviewResult(
+            critic_report_id=str(critic_report["critic_report_id"]),
+            execution_id=expected_execution_id,
+            project_id=expected_project_id,
+            reviewer_identity=reviewer_id,
+            critic_key_id=critic_kid,
+            recommendation=rec,
+            reviewed_at=str(critic_report["reviewed_at"]),
+            critic_report_jcs_sha256=actual_jcs_sha,
+            critic_report_canonical_sha256=actual_canon_sha,
+            critic_review_envelope_digest=jcs_sha256(critic_review_envelope),
+            check_results=MappingProxyType({k: str(chk_res[k]) for k in CANONICAL_CRITIC_CHECKS}),
+            failed_check_ids=tuple(expected_failed),
+            abstained_check_ids=tuple(expected_abstained),
+            critic_policy_digest=expected_critic_policy_digest,
+            critic_code_revision=expected_critic_code_revision,
+            evaluator_config_digest=expected_evaluator_config_digest,
+            trust_tier=str(critic_review_envelope["trust_tier"]),
+            external_anti_rollback=bool(critic_review_envelope["external_anti_rollback"]),
+        )
+
+
 def verify_critic_review(
     *,
     critic_report: Mapping[str, Any],
     critic_review_envelope: Mapping[str, Any] | None,
     trust_bundle: W5S4TrustBundle,
     pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
-    reference_time: str,
+    research_task: Mapping[str, Any],
+    hypothesis_set: Mapping[str, Any],
+    evidence_bundle: Mapping[str, Any],
+    execution_receipt: Mapping[str, Any],
+    raw_provenance_receipt: str,
     expected_project_id: str,
     expected_experiment_id: str,
     expected_execution_id: str,
@@ -1908,223 +2373,52 @@ def verify_critic_review(
     expected_critic_policy_digest: str,
     expected_critic_code_revision: str,
     expected_evaluator_config_digest: str,
-    upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str],
     expected_research_task_id: str | None = None,
     expected_hypothesis_id: str | None = None,
     expected_prebound_critic_id: str | None = None,
+    extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     max_cross_domain_clock_skew_s: float = 0.0,
     max_future_skew_s: float = 300.0,
     min_bundle_epoch: int = 1,
     min_revocation_seq: int = 1,
     require_production_crypto: bool = False,
 ) -> VerifiedCriticReviewResult:
-    """Independently verify frozen CriticReport v1 + mandatory Ed25519 CriticReviewEnvelope v1 for T07."""
-    if critic_review_envelope is None or not isinstance(critic_review_envelope, Mapping):
-        raise PermissionError(
-            "missing_signed_critic_envelope: unsigned standalone CriticReport v1 is rejected fail-closed for T07"
-        )
-    if not isinstance(trust_bundle, W5S4TrustBundle):
-        raise TypeError("trust_bundle must be a W5S4TrustBundle instance")
-
-    now_dt = trust_bundle.assert_fresh_and_authenticated(
-        reference_time=reference_time,
+    """Stateless convenience T07 guard strictly using system UTC clock (zero caller-supplied reference_time!)."""
+    verifier = CriticReviewVerifier(
+        trust_bundle=trust_bundle,
         pinned_trust_root_pubkeys=pinned_trust_root_pubkeys,
+        clock=_utc_now_iso,
         min_bundle_epoch=min_bundle_epoch,
         min_revocation_seq=min_revocation_seq,
-        max_future_skew_seconds=max_future_skew_s,
         require_production_crypto=require_production_crypto,
     )
-
-    # 1. Validate frozen CriticReport v1 schema
-    w5_val = _load_w5_contract_validator()
-    w5_val.require_valid_w5_contract(critic_report)
-
-    # 2. Validate CriticReviewEnvelope v1 exact keys & types
-    _validate_exact_keys(critic_review_envelope, _CRITIC_ENVELOPE_KEYS, "critic_review_envelope")
-    if (
-        critic_review_envelope["contract"] != "factory.w5.critic-review-envelope"
-        or critic_review_envelope["contract_version"] != 1
-    ):
-        raise ValueError("invalid critic_review_envelope contract/version")
-    _validate_nonempty_trimmed(critic_review_envelope["envelope_id"], "critic_review_envelope.envelope_id")
-    _validate_nonempty_trimmed(critic_review_envelope["research_task_id"], "critic_review_envelope.research_task_id")
-    _validate_nonempty_trimmed(critic_review_envelope["hypothesis_id"], "critic_review_envelope.hypothesis_id")
-    if not isinstance(critic_review_envelope["critic_report_id"], str) or not _CRITIC_REPORT_ID_RE.fullmatch(
-        critic_review_envelope["critic_report_id"]
-    ):
-        raise ValueError(f"invalid critic_report_id in envelope: {critic_review_envelope['critic_report_id']!r}")
-    if critic_review_envelope["evaluator_kind"] not in _VALID_EVALUATOR_KINDS:
-        raise ValueError(f"invalid evaluator_kind: {critic_review_envelope['evaluator_kind']!r}")
-    if critic_review_envelope["signature_algorithm"] != "Ed25519":
-        raise PermissionError("invalid signature_algorithm in critic_review_envelope")
-    if critic_review_envelope["trust_tier"] not in _VALID_TRUST_TIERS:
-        raise ValueError(f"invalid trust_tier: {critic_review_envelope['trust_tier']!r}")
-    if not isinstance(critic_review_envelope["external_anti_rollback"], bool):
-        raise ValueError("external_anti_rollback must be boolean")
-    if (
-        critic_review_envelope["trust_tier"] == "isolated_privileged_service"
-        and not critic_review_envelope["external_anti_rollback"]
-    ):
-        raise PermissionError(
-            "isolated_privileged_service trust_tier requires external_anti_rollback=True per W5-S4-0"
-        )
-    _validate_nonempty_trimmed(critic_review_envelope["trust_bundle_version"], "trust_bundle_version")
-    _validate_positive_int(critic_review_envelope["trust_bundle_epoch"], "trust_bundle_epoch")
-    _validate_positive_int(critic_review_envelope["revocation_snapshot_seq"], "revocation_snapshot_seq")
-    if not isinstance(critic_review_envelope["negative_control_evaluated"], bool):
-        raise ValueError("negative_control_evaluated must be boolean")
-    if not isinstance(critic_review_envelope["out_of_distribution_detected"], bool):
-        raise ValueError("out_of_distribution_detected must be boolean")
-
-    reviewer_id = validate_canonical_agent_id(
-        critic_review_envelope["reviewer_identity"], "reviewer_identity", forbid_placeholders=True
-    )
-    if critic_report["reviewer_identity"] != reviewer_id:
-        raise PermissionError("reviewer_identity mismatch between CriticReport and CriticReviewEnvelope")
-    if expected_prebound_critic_id is not None:
-        clean_prebound = validate_canonical_agent_id(
-            expected_prebound_critic_id, "expected_prebound_critic_id", forbid_placeholders=False
-        )
-        if clean_prebound.lower() not in _FORBIDDEN_PLACEHOLDER_IDS and clean_prebound != reviewer_id:
-            raise PermissionError(
-                f"prebound_critic_mismatch: expected {clean_prebound!r}, got {reviewer_id!r}"
-            )
-
-    # 3. Pairwise identity independence against all upstream participants
-    reviewer_low = reviewer_id.lower()
-    for uid in upstream_participant_ids:
-        clean_uid = validate_canonical_agent_id(uid, "upstream_participant_id", forbid_placeholders=False)
-        if reviewer_low == clean_uid.lower():
-            raise PermissionError(f"critic_identity_collision: reviewer {reviewer_id!r} collides with {clean_uid!r}")
-
-    # 4. Resolve externally pinned non-revoked Critic Ed25519 key & verify signature
-    critic_kid = _validate_lower_hex(critic_review_envelope["critic_key_id"], _SHA256_LOWER_RE, "critic_key_id")
-    sig = _validate_lower_hex(critic_review_envelope["signature"], _ED25519_SIG_LOWER_RE, "signature")
-    critic_pub = trust_bundle.resolve_critic_pubkey(
-        critic_id=reviewer_id,
-        key_id=critic_kid,
-        critic_report_id=str(critic_report["critic_report_id"]),
-    )
-    unsigned_env = {k: v for k, v in critic_review_envelope.items() if k != "signature"}
-    payload = _domain_signing_bytes(DOMAIN_CRITIC_REVIEW_ENVELOPE_V1, unsigned_env)
-    if not _ed25519_verify_payload(critic_pub, payload, sig, require_production_crypto=require_production_crypto):
-        raise PermissionError("invalid_critic_signature: CriticReviewEnvelope Ed25519 signature verification failed")
-
-    # 5. Cross-check CriticReport digests and ALL upstream immutable bindings
-    actual_jcs_sha = jcs_sha256(critic_report)
-    actual_canon_sha = w5_val.canonical_contract_digest(critic_report)
-    if critic_review_envelope["critic_report_jcs_sha256"] != actual_jcs_sha:
-        raise PermissionError("critic_report_jcs_sha256 mismatch (report tampered)")
-    if critic_review_envelope["critic_report_canonical_sha256"] != actual_canon_sha:
-        raise PermissionError("critic_report_canonical_sha256 mismatch (report tampered)")
-    if critic_review_envelope["critic_report_id"] != critic_report["critic_report_id"]:
-        raise PermissionError("critic_report_id mismatch between report and envelope")
-    if critic_review_envelope["recommendation"] != critic_report["recommendation"]:
-        raise PermissionError("recommendation mismatch between report and envelope")
-    if critic_review_envelope["reviewed_at"] != critic_report["reviewed_at"]:
-        raise PermissionError("reviewed_at mismatch between report and envelope")
-
-    expected_bindings = {
-        "project_id": expected_project_id,
-        "experiment_id": expected_experiment_id,
-        "execution_id": expected_execution_id,
-        "experiment_spec_digest": expected_experiment_spec_digest,
-        "protocol_digest": expected_protocol_digest,
-        "evidence_bundle_digest": expected_evidence_bundle_digest,
-        "execution_receipt_digest": expected_execution_receipt_digest,
-        "provenance_receipt_sha256": expected_provenance_receipt_sha256,
-        "telemetry_envelope_digest": expected_telemetry_envelope_digest,
-        "input_digest": expected_input_digest,
-        "output_digest": expected_output_digest,
-        "critic_policy_digest": expected_critic_policy_digest,
-        "critic_code_revision": expected_critic_code_revision,
-        "evaluator_config_digest": expected_evaluator_config_digest,
-    }
-    if expected_research_task_id is not None:
-        expected_bindings["research_task_id"] = expected_research_task_id
-    if expected_hypothesis_id is not None:
-        expected_bindings["hypothesis_id"] = expected_hypothesis_id
-    for field_name, exp_val in expected_bindings.items():
-        if critic_review_envelope[field_name] != exp_val:
-            raise PermissionError(
-                f"critic_binding_mismatch: {field_name} expected {exp_val!r}, got {critic_review_envelope[field_name]!r}"
-            )
-    if critic_report["project_id"] != expected_project_id or critic_report["execution_id"] != expected_execution_id:
-        raise PermissionError("critic_report project_id or execution_id mismatch")
-
-    # 6. Strict 7-of-7 check completeness & consistency check (P1-6)
-    checks_exec = critic_review_envelope["checks_executed"]
-    if not isinstance(checks_exec, list) or tuple(checks_exec) != CANONICAL_CRITIC_CHECKS:
-        raise PermissionError(
-            f"incomplete_or_noncanonical_critic_checks: expected exact 7 canonical checks, got {checks_exec!r}"
-        )
-    chk_res = critic_review_envelope["check_results"]
-    if not isinstance(chk_res, Mapping) or set(chk_res.keys()) != _CANONICAL_CRITIC_CHECK_SET:
-        raise PermissionError("check_results must map every canonical CRITIC_CHK_01..07 check")
-    for ck, cv in chk_res.items():
-        if cv not in _VALID_CHECK_OUTCOMES:
-            raise ValueError(f"invalid check_results[{ck!r}]: {cv!r}")
-    if chk_res["CRITIC_CHK_01_S3_DAG"] != "PASS" or chk_res["CRITIC_CHK_02_EXECUTION_OUTCOME"] != "PASS":
-        raise PermissionError("CriticReport cannot exist when CRITIC_CHK_01 or CRITIC_CHK_02 did not PASS")
-
-    expected_failed = sorted(k for k, v in chk_res.items() if v == "FAIL")
-    expected_abstained = sorted(k for k, v in chk_res.items() if v == "ABSTAIN")
-    if critic_review_envelope["failed_check_ids"] != expected_failed:
-        raise PermissionError("failed_check_ids inconsistent with check_results")
-    if critic_review_envelope["abstained_check_ids"] != expected_abstained:
-        raise PermissionError("abstained_check_ids inconsistent with check_results")
-
-    rec = str(critic_report["recommendation"])
-    has_findings = bool(
-        critic_report["protocol_findings"]
-        or critic_report["confounders"]
-        or critic_report["overclaim_findings"]
-    )
-    if rec == "APPROVE_FOR_VERIFICATION":
-        if expected_failed or expected_abstained or has_findings or critic_review_envelope["out_of_distribution_detected"]:
-            raise PermissionError("APPROVE_FOR_VERIFICATION forbidden with any failed/abstained check, finding, or OOD")
-        if not critic_review_envelope["negative_control_evaluated"]:
-            raise PermissionError("APPROVE_FOR_VERIFICATION requires negative_control_evaluated=True")
-    elif rec == "ABSTAIN":
-        if expected_failed or not expected_abstained or not has_findings:
-            raise PermissionError("ABSTAIN requires zero FAIL checks, at least one ABSTAIN check, and findings")
-    elif rec in {"REJECT", "CHALLENGE"}:
-        if not expected_failed or not has_findings:
-            raise PermissionError(f"{rec} requires at least one FAIL check in check_results and findings")
-    else:
-        raise ValueError(f"invalid recommendation: {rec!r}")
-
-    # 7. Causal timestamp ordering & freshness bounds
-    reviewed_dt = _parse_iso_utc(str(critic_report["reviewed_at"]), "critic_report.reviewed_at")
-    finished_dt = _parse_iso_utc(expected_finished_at, "expected_finished_at")
-    skew_cross = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
-    if skew_cross > 5.0:
-        raise ValueError("max_cross_domain_clock_skew_s must be <= 5.0 seconds per W5-S4-0")
-    skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
-    if (finished_dt - reviewed_dt).total_seconds() > skew_cross:
-        raise PermissionError(
-            f"causal_timestamp_violation: reviewed_at {critic_report['reviewed_at']} precedes finished_at {expected_finished_at}"
-        )
-    if (reviewed_dt - now_dt).total_seconds() > skew_fut:
-        raise PermissionError("critic_report.reviewed_at exceeds allowed future clock skew")
-
-    return VerifiedCriticReviewResult(
-        critic_report_id=str(critic_report["critic_report_id"]),
-        execution_id=expected_execution_id,
-        project_id=expected_project_id,
-        reviewer_identity=reviewer_id,
-        critic_key_id=critic_kid,
-        recommendation=rec,
-        reviewed_at=str(critic_report["reviewed_at"]),
-        critic_report_jcs_sha256=actual_jcs_sha,
-        critic_report_canonical_sha256=actual_canon_sha,
-        critic_review_envelope_digest=jcs_sha256(critic_review_envelope),
-        check_results=MappingProxyType({k: str(chk_res[k]) for k in CANONICAL_CRITIC_CHECKS}),
-        failed_check_ids=tuple(expected_failed),
-        abstained_check_ids=tuple(expected_abstained),
-        critic_policy_digest=expected_critic_policy_digest,
-        critic_code_revision=expected_critic_code_revision,
-        evaluator_config_digest=expected_evaluator_config_digest,
-        trust_tier=str(critic_review_envelope["trust_tier"]),
-        external_anti_rollback=bool(critic_review_envelope["external_anti_rollback"]),
+    return verifier.verify(
+        critic_report=critic_report,
+        critic_review_envelope=critic_review_envelope,
+        research_task=research_task,
+        hypothesis_set=hypothesis_set,
+        evidence_bundle=evidence_bundle,
+        execution_receipt=execution_receipt,
+        raw_provenance_receipt=raw_provenance_receipt,
+        expected_project_id=expected_project_id,
+        expected_experiment_id=expected_experiment_id,
+        expected_execution_id=expected_execution_id,
+        expected_experiment_spec_digest=expected_experiment_spec_digest,
+        expected_protocol_digest=expected_protocol_digest,
+        expected_evidence_bundle_digest=expected_evidence_bundle_digest,
+        expected_execution_receipt_digest=expected_execution_receipt_digest,
+        expected_provenance_receipt_sha256=expected_provenance_receipt_sha256,
+        expected_telemetry_envelope_digest=expected_telemetry_envelope_digest,
+        expected_input_digest=expected_input_digest,
+        expected_output_digest=expected_output_digest,
+        expected_finished_at=expected_finished_at,
+        expected_critic_policy_digest=expected_critic_policy_digest,
+        expected_critic_code_revision=expected_critic_code_revision,
+        expected_evaluator_config_digest=expected_evaluator_config_digest,
+        expected_research_task_id=expected_research_task_id,
+        expected_hypothesis_id=expected_hypothesis_id,
+        expected_prebound_critic_id=expected_prebound_critic_id,
+        extra_upstream_participant_ids=extra_upstream_participant_ids,
+        max_cross_domain_clock_skew_s=max_cross_domain_clock_skew_s,
+        max_future_skew_s=max_future_skew_s,
     )

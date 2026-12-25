@@ -26,9 +26,11 @@ Covers every W5-S4-A requirement frozen in
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import inspect
+from itertools import combinations
 import json
 from pathlib import Path
 import sys
@@ -48,6 +50,7 @@ from scientific_center import (  # noqa: E402
     DOMAIN_S4_TRUST_BUNDLE_V1,
     ControlledSandboxSupervisor,
     CriticPolicy,
+    CriticReviewVerifier,
     EphemeralW5S2Store,
     EvidenceItemCandidate,
     EvidenceRouteRequest,
@@ -695,19 +698,59 @@ class TestW5S4ATrustPolicyAndCanonicalIdentity(unittest.TestCase):
                 critic_id="W5-CRITIC-1", key_id=keys["critic"]["kid"], critic_report_id="CRIT-REVOKED-1"
             )
 
-    def test_critic_policy_immutability_and_production_tier_guard(self) -> None:
+    def test_p1_1_all_15_pairs_of_six_roles_reject_agent_id_collision(self) -> None:
+        """P1-1: Exhaustively test ALL C(6,2)=15 pairwise role agent-ID collisions across all 6 roles."""
+        keys = _make_key_bundle()
+        roles = ("trust_root", "authorizer", "attestor", "provenance_issuer", "critic", "verifier")
+        for r1, r2 in combinations(roles, 2):
+            shared_id = "W5-SHARED-COLLIDING-ID"
+            ids = {
+                "trust_root": "W5-TRUST-ROOT-1",
+                "authorizer": "W5-AUTHORIZER-1",
+                "attestor": "W5-ATTESTOR-1",
+                "provenance_issuer": "W5-PROV-ISSUER-1",
+                "critic": "W5-CRITIC-1",
+                "verifier": "W5-VERIFIER-1",
+            }
+            ids[r1] = shared_id
+            # Use lowercase on r2 to verify case-insensitive pairwise collision detection too!
+            ids[r2] = shared_id.lower()
+            s3_tb = _make_s3_trust_bundle(
+                keys,
+                pinned_authorizer_pubkeys={ids["authorizer"]: {keys["authorizer"]["kid"]: keys["authorizer"]["pub"]}},
+                pinned_attestor_pubkeys={ids["attestor"]: {keys["attestor"]["kid"]: keys["attestor"]["pub"]}},
+                pinned_provenance_issuer_pubkeys={ids["provenance_issuer"]: keys["provenance_issuer"]["pub"]},
+            )
+            with self.assertRaisesRegex(
+                PermissionError,
+                "cross_role_agent_collision",
+                msg=f"Pair ({r1}, {r2}) MUST reject shared canonical agent ID",
+            ):
+                _make_s4_trust_bundle(
+                    keys,
+                    s3_tb,
+                    trust_root_id=ids["trust_root"],
+                    pinned_critic_pubkeys={ids["critic"]: {keys["critic"]["kid"]: keys["critic"]["pub"]}},
+                    pinned_verifier_pubkeys={ids["verifier"]: {keys["verifier"]["kid"]: keys["verifier"]["pub"]}},
+                )
+
+    def test_critic_policy_immutability_and_p1_4_production_anti_rollback_guard(self) -> None:
         pol = CriticPolicy()
         self.assertEqual(len(pol.digest()), 64)
+        self.assertEqual(pol.trust_tier, "ci_same_host_supervisor")
+        self.assertFalse(pol.external_anti_rollback)
         with self.assertRaises(AttributeError):
             pol.min_control_margin = -1.0  # type: ignore[misc]
         # Cross-domain skew > 5.0s forbidden per W5-S4-0
         with self.assertRaises(ValueError):
             CriticPolicy(max_cross_domain_clock_skew_s=5.1)
-        # Production tier requires external_anti_rollback=True
-        with self.assertRaises(ValueError):
+        # P1-4: Production tier & external_anti_rollback=True MUST fail closed in W5-S4-A until real external checkpoint exists!
+        with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
             CriticPolicy(trust_tier="isolated_privileged_service", external_anti_rollback=False)
-        prod_pol = CriticPolicy(trust_tier="isolated_privileged_service", external_anti_rollback=True)
-        self.assertNotEqual(prod_pol.digest(), pol.digest())
+        with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
+            CriticPolicy(trust_tier="isolated_privileged_service", external_anti_rollback=True)
+        with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
+            CriticPolicy(trust_tier="ci_same_host_supervisor", external_anti_rollback=True)
 
     def test_experiment_metrics_output_closed_contract_rejects_extra_keys_nan_and_dups(self) -> None:
         base = {
@@ -806,15 +849,28 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
         s4_tb: W5S4TrustBundle,
         pinned_roots: Any,
         critic: IndependentCritic,
+        *,
+        verifier_clock: Any = None,
+        min_bundle_epoch: int = 1,
+        min_revocation_seq: int = 1,
         **overrides: Any,
     ):
         w5_val = _load_w5_contract_validator()
+        verifier = CriticReviewVerifier(
+            trust_bundle=s4_tb,
+            pinned_trust_root_pubkeys=pinned_roots,
+            clock=verifier_clock or (lambda: FIXED_VERIFY_TS),
+            min_bundle_epoch=min_bundle_epoch,
+            min_revocation_seq=min_revocation_seq,
+        )
         kwargs: dict[str, Any] = {
             "critic_report": res.critic_report,
             "critic_review_envelope": res.critic_review_envelope,
-            "trust_bundle": s4_tb,
-            "pinned_trust_root_pubkeys": pinned_roots,
-            "reference_time": FIXED_VERIFY_TS,
+            "research_task": bundle["research_task"],
+            "hypothesis_set": bundle["hypothesis_set"],
+            "evidence_bundle": bundle["evidence_bundle"],
+            "execution_receipt": bundle["execution_receipt"],
+            "raw_provenance_receipt": bundle["raw_provenance_receipt"],
             "expected_project_id": bundle["research_task"]["project_id"],
             "expected_research_task_id": bundle["research_task"]["task_id"],
             "expected_hypothesis_id": bundle["experiment_spec"]["hypothesis_id"],
@@ -832,17 +888,9 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             "expected_critic_policy_digest": critic.policy.digest(),
             "expected_critic_code_revision": critic.critic_code_revision,
             "expected_evaluator_config_digest": critic.evaluator_config_digest,
-            "upstream_participant_ids": (
-                bundle["author_id"],
-                bundle["research_task"]["created_by"],
-                bundle["issued_by"],
-                bundle["executor_id"],
-                bundle["attestor_id"],
-                bundle["provenance_issuer_id"],
-            ),
         }
         kwargs.update(overrides)
-        return verify_critic_review(**kwargs)
+        return verifier.verify(**kwargs)
 
     def test_s4_01_happy_path_approve_for_verification_and_t07_guard(self) -> None:
         keys = _make_key_bundle()
@@ -977,7 +1025,7 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
 
         # Single-field mutation on CriticReviewEnvelope v1 -> invalid Ed25519 signature!
         tampered_env = copy.deepcopy(res.critic_review_envelope)
-        tampered_env["trust_bundle_version"] = "s4-tb-tampered"
+        tampered_env["envelope_id"] = "CRE-TAMPERED-SIG-TEST"
         with self.assertRaisesRegex(PermissionError, "invalid_critic_signature"):
             self._verify_result(res, bundle, s4_tb, pinned_roots, critic, critic_review_envelope=tampered_env)
 
@@ -1354,8 +1402,30 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 p.write_bytes(content)
 
             keys = _make_key_bundle()
-            s3_tb = _make_s3_trust_bundle(keys)
-            s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+            now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+            iso = lambda dt: dt.isoformat().replace("+00:00", "Z")  # noqa: E731
+            live_task_ts = iso(now_dt - timedelta(minutes=20))
+            live_obs_ts = iso(now_dt - timedelta(minutes=15))
+            live_asm_ts = iso(now_dt - timedelta(minutes=12))
+            live_tb_iss = iso(now_dt - timedelta(minutes=10))
+            live_tb_exp = iso(now_dt + timedelta(hours=2))
+            live_rev_obs = iso(now_dt - timedelta(minutes=2))
+            live_auth_iss = iso(now_dt - timedelta(minutes=5))
+            live_auth_exp = iso(now_dt + timedelta(minutes=30))
+
+            s3_tb = _make_s3_trust_bundle(
+                keys,
+                issued_at=live_tb_iss,
+                expires_at=live_tb_exp,
+                revocation_snapshot_observed_at=live_rev_obs,
+            )
+            s4_tb, pinned_roots = _make_s4_trust_bundle(
+                keys,
+                s3_tb,
+                issued_at=live_tb_iss,
+                expires_at=live_tb_exp,
+                revocation_snapshot_observed_at=live_rev_obs,
+            )
 
             s1 = run_w5_s1_readonly_slice(
                 ResearchTaskRequest(
@@ -1371,7 +1441,7 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                     budget={"max_wall_seconds": 30.0, "max_experiments": 2, "max_cost_usd": 0.0},
                     created_by="W5-PLANNER-LIVE",
                     seed=101,
-                    created_at=FIXED_TASK_TS,
+                    created_at=live_task_ts,
                 )
             )
             task = s1.planned.task
@@ -1390,7 +1460,7 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                             project_id="UNIVERSAL_AI_FACTORY",
                             source_type="paper",
                             canonical_uri="https://doi.org/10.1234/factory.2026.live.s4a",
-                            observed_at=FIXED_OBS_TS,
+                            observed_at=live_obs_ts,
                             content_sha256=_sha(b"live s4a paper"),
                             license_id="CC-BY-4.0",
                             origin=OriginIdentity(kind="doi", identifier="10.1234/factory.2026.live.s4a"),
@@ -1408,7 +1478,7 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                         ),
                     ),
                     seed=101,
-                    assembled_at=FIXED_ASSEMBLED_TS,
+                    assembled_at=live_asm_ts,
                 )
             ).bundle
 
@@ -1468,8 +1538,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 authorization_id="AUTH-LIVE-S4A-1",
                 nonce="aaaa1111bbbb2222cccc3333dddd4444",
                 issued_by="W5-AUTHORIZER-1",
-                issued_at=FIXED_AUTH_ISSUED,
-                expires_at=FIXED_AUTH_EXPIRES,
+                issued_at=live_auth_iss,
+                expires_at=live_auth_exp,
                 audience="factory.w5.sandbox.ci",
                 executor_id="W5-EXECUTOR-1",
                 manifest=manifest,
@@ -1493,7 +1563,6 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 attestor_private_key_seed_hex=keys["attestor"]["priv"],
                 provenance_issuer_id="W5-PROV-ISSUER-1",
                 provenance_issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
-                clock=lambda: FIXED_FINISHED_AT,
             )
             s3_res = supervisor.execute_authorized_experiment(
                 execution_id="EXEC-LIVE-S4A-1",
@@ -1510,8 +1579,18 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             self.assertEqual(s3_res.termination_reason, "COMPLETED")
             self.assertIn("metrics.json", s3_res.sandbox_result.output_artifacts)
 
-            # Now feed the REAL OS sandbox outputs directly into IndependentCritic -> verify_critic_review!
-            critic = self._make_critic(keys, s4_tb, pinned_roots, policy=CriticPolicy(min_control_margin=0.0))
+            # Now feed the REAL OS sandbox outputs directly into IndependentCritic -> verify_critic_review (live UTC clock)!
+            # P1-3: Legacy S3 `chronological_holdout_eval` `metrics.json` does NOT report `out_of_distribution`,
+            # `observed_domains`, or `split_leakage_detected` -> Critic MUST NEVER fabricate PASS/APPROVE;
+            # it MUST honestly emit ABSTAIN on CHK_05 & CHK_06 while passing CHK_01..04 & CHK_07!
+            critic = IndependentCritic(
+                reviewer_identity="W5-CRITIC-1",
+                critic_private_key_seed_hex=keys["critic"]["priv"],
+                trust_bundle=s4_tb,
+                pinned_trust_root_pubkeys=pinned_roots,
+                policy=CriticPolicy(min_control_margin=0.0),
+                critic_code_revision=CRITIC_CODE_REV,
+            )
             critic_res = critic.review_execution(
                 critic_report_id="CRIT-LIVE-S4A-1",
                 research_task=task,
@@ -1532,14 +1611,27 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 issued_by="W5-AUTHORIZER-1",
             )
             self.assertFalse(critic_res.state_committed)
-            self.assertEqual(critic_res.critic_report["recommendation"], "APPROVE_FOR_VERIFICATION")
+            self.assertEqual(critic_res.critic_report["recommendation"], "ABSTAIN")
+            chk = critic_res.critic_review_envelope["check_results"]
+            self.assertEqual(chk["CRITIC_CHK_01_S3_DAG"], "PASS")
+            self.assertEqual(chk["CRITIC_CHK_02_EXECUTION_OUTCOME"], "PASS")
+            self.assertEqual(chk["CRITIC_CHK_03_PROTOCOL_METRICS"], "PASS")
+            self.assertEqual(chk["CRITIC_CHK_04_CONTROLS"], "PASS")
+            self.assertEqual(chk["CRITIC_CHK_05_CONFOUNDERS"], "ABSTAIN")
+            self.assertEqual(chk["CRITIC_CHK_06_OOD_SUPPORT"], "ABSTAIN")
+            self.assertEqual(chk["CRITIC_CHK_07_OVERCLAIM"], "PASS")
+
             w5_val = _load_w5_contract_validator()
             verified = verify_critic_review(
                 critic_report=critic_res.critic_report,
                 critic_review_envelope=critic_res.critic_review_envelope,
                 trust_bundle=s4_tb,
                 pinned_trust_root_pubkeys=pinned_roots,
-                reference_time=FIXED_VERIFY_TS,
+                research_task=task,
+                hypothesis_set=hset,
+                evidence_bundle=bundle,
+                execution_receipt=s3_res.execution_receipt,
+                raw_provenance_receipt=s3_res.raw_provenance_receipt,
                 expected_project_id=task["project_id"],
                 expected_research_task_id=task["task_id"],
                 expected_hypothesis_id=spec["hypothesis_id"],
@@ -1557,18 +1649,308 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 expected_critic_policy_digest=critic.policy.digest(),
                 expected_critic_code_revision=critic.critic_code_revision,
                 expected_evaluator_config_digest=critic.evaluator_config_digest,
-                upstream_participant_ids=(
-                    hset["author_id"],
-                    task["created_by"],
-                    "W5-AUTHORIZER-1",
-                    "W5-EXECUTOR-1",
-                    "W5-ATTESTOR-1",
-                    "W5-PROV-ISSUER-1",
-                ),
             )
-            self.assertEqual(verified.recommendation, "APPROVE_FOR_VERIFICATION")
+            self.assertEqual(verified.recommendation, "ABSTAIN")
             self.assertEqual(verified.failed_check_ids, ())
-            self.assertEqual(verified.abstained_check_ids, ())
+            self.assertEqual(
+                verified.abstained_check_ids,
+                ("CRITIC_CHK_05_CONFOUNDERS", "CRITIC_CHK_06_OOD_SUPPORT"),
+            )
+
+    def test_p1_2_verifier_rejects_caller_reference_time_stale_revocation_and_clock_regression(self) -> None:
+        """P1-2: Public T07 APIs MUST NOT accept caller-supplied reference_time and MUST fail closed on stale revocation."""
+        # 1. Inspect public signatures: ZERO caller time override parameters!
+        for fn in (verify_critic_review, CriticReviewVerifier.verify):
+            params = inspect.signature(fn).parameters
+            for forbidden in ("reference_time", "now", "checked_at", "current_time"):
+                self.assertNotIn(forbidden, params, f"{fn.__qualname__} must not accept {forbidden!r}")
+
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic = self._make_critic(keys, s4_tb, pinned_roots)
+        res = self._run_review(critic, bundle, critic_report_id="CRIT-P1-2-TIME")
+
+        # 2. Attempting to pass reference_time=... to verify_critic_review or CriticReviewVerifier.verify -> TypeError!
+        with self.assertRaises(TypeError):
+            verify_critic_review(reference_time=FIXED_VERIFY_TS)  # type: ignore[call-arg]
+        verifier = CriticReviewVerifier(
+            trust_bundle=s4_tb,
+            pinned_trust_root_pubkeys=pinned_roots,
+            clock=lambda: FIXED_VERIFY_TS,
+        )
+        with self.assertRaises(TypeError):
+            verifier.verify(reference_time=FIXED_VERIFY_TS)  # type: ignore[call-arg]
+
+        # 3. Stale revocation snapshot relative to internal trusted verifier clock -> TRUST_ANCHOR_STALE_OR_UNAVAILABLE
+        with self.assertRaisesRegex(PermissionError, "TRUST_ANCHOR_STALE_OR_UNAVAILABLE"):
+            self._verify_result(
+                res,
+                bundle,
+                s4_tb,
+                pinned_roots,
+                critic,
+                verifier_clock=lambda: "2026-12-25T13:30:00Z",
+            )
+
+        # 4. Verifier internal clock regression -> clock_regression
+        reg_ticks = iter(["2026-12-25T10:27:05Z", "2026-12-25T10:27:00Z"])
+        v_reg = CriticReviewVerifier(
+            trust_bundle=s4_tb,
+            pinned_trust_root_pubkeys=pinned_roots,
+            clock=lambda: next(reg_ticks),
+        )
+        w5_val = _load_w5_contract_validator()
+        v_kwargs = {
+            "critic_report": res.critic_report,
+            "critic_review_envelope": res.critic_review_envelope,
+            "research_task": bundle["research_task"],
+            "hypothesis_set": bundle["hypothesis_set"],
+            "evidence_bundle": bundle["evidence_bundle"],
+            "execution_receipt": bundle["execution_receipt"],
+            "raw_provenance_receipt": bundle["raw_provenance_receipt"],
+            "expected_project_id": bundle["research_task"]["project_id"],
+            "expected_research_task_id": bundle["research_task"]["task_id"],
+            "expected_hypothesis_id": bundle["experiment_spec"]["hypothesis_id"],
+            "expected_experiment_id": bundle["experiment_spec"]["experiment_id"],
+            "expected_execution_id": bundle["execution_receipt"]["execution_id"],
+            "expected_experiment_spec_digest": w5_val.canonical_contract_digest(bundle["experiment_spec"]),
+            "expected_protocol_digest": bundle["experiment_spec"]["protocol"]["protocol_digest"],
+            "expected_evidence_bundle_digest": w5_val.canonical_contract_digest(bundle["evidence_bundle"]),
+            "expected_execution_receipt_digest": res.verified_s3_dag.execution_receipt_digest,
+            "expected_provenance_receipt_sha256": res.verified_s3_dag.provenance_receipt_sha256,
+            "expected_telemetry_envelope_digest": res.verified_s3_dag.telemetry_envelope_sha256,
+            "expected_input_digest": bundle["execution_receipt"]["input_digest"],
+            "expected_output_digest": bundle["execution_receipt"]["output_digest"],
+            "expected_finished_at": bundle["execution_receipt"]["finished_at"],
+            "expected_critic_policy_digest": critic.policy.digest(),
+            "expected_critic_code_revision": critic.critic_code_revision,
+            "expected_evaluator_config_digest": critic.evaluator_config_digest,
+        }
+        v_reg.verify(**v_kwargs)
+        with self.assertRaisesRegex(PermissionError, "clock_regression"):
+            v_reg.verify(**v_kwargs)
+
+        # 5. Live system UTC clock verify_critic_review(): fresh bundle passes; stale bundle fails closed!
+        now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+        iso = lambda dt: dt.isoformat().replace("+00:00", "Z")  # noqa: E731
+        live_s3_tb = _make_s3_trust_bundle(
+            keys,
+            issued_at=iso(now_dt - timedelta(minutes=10)),
+            expires_at=iso(now_dt + timedelta(hours=2)),
+            revocation_snapshot_observed_at=iso(now_dt - timedelta(minutes=1)),
+        )
+        live_s4_tb, live_roots = _make_s4_trust_bundle(
+            keys,
+            live_s3_tb,
+            issued_at=iso(now_dt - timedelta(minutes=10)),
+            expires_at=iso(now_dt + timedelta(hours=2)),
+            revocation_snapshot_observed_at=iso(now_dt - timedelta(minutes=1)),
+        )
+        live_bundle = _build_synthetic_s3_execution_bundle(
+            keys=keys,
+            s3_tb=live_s3_tb,
+            finished_at=iso(now_dt - timedelta(seconds=30)),
+        )
+        live_critic = self._make_critic(
+            keys, live_s4_tb, live_roots, clock=lambda: iso(now_dt - timedelta(seconds=5))
+        )
+        live_res = self._run_review(live_critic, live_bundle, critic_report_id="CRIT-LIVE-UTC")
+        live_verified = verify_critic_review(
+            critic_report=live_res.critic_report,
+            critic_review_envelope=live_res.critic_review_envelope,
+            trust_bundle=live_s4_tb,
+            pinned_trust_root_pubkeys=live_roots,
+            research_task=live_bundle["research_task"],
+            hypothesis_set=live_bundle["hypothesis_set"],
+            evidence_bundle=live_bundle["evidence_bundle"],
+            execution_receipt=live_bundle["execution_receipt"],
+            raw_provenance_receipt=live_bundle["raw_provenance_receipt"],
+            expected_project_id=live_bundle["research_task"]["project_id"],
+            expected_research_task_id=live_bundle["research_task"]["task_id"],
+            expected_hypothesis_id=live_bundle["experiment_spec"]["hypothesis_id"],
+            expected_experiment_id=live_bundle["experiment_spec"]["experiment_id"],
+            expected_execution_id=live_bundle["execution_receipt"]["execution_id"],
+            expected_experiment_spec_digest=w5_val.canonical_contract_digest(live_bundle["experiment_spec"]),
+            expected_protocol_digest=live_bundle["experiment_spec"]["protocol"]["protocol_digest"],
+            expected_evidence_bundle_digest=w5_val.canonical_contract_digest(live_bundle["evidence_bundle"]),
+            expected_execution_receipt_digest=live_res.verified_s3_dag.execution_receipt_digest,
+            expected_provenance_receipt_sha256=live_res.verified_s3_dag.provenance_receipt_sha256,
+            expected_telemetry_envelope_digest=live_res.verified_s3_dag.telemetry_envelope_sha256,
+            expected_input_digest=live_bundle["execution_receipt"]["input_digest"],
+            expected_output_digest=live_bundle["execution_receipt"]["output_digest"],
+            expected_finished_at=live_bundle["execution_receipt"]["finished_at"],
+            expected_critic_policy_digest=live_critic.policy.digest(),
+            expected_critic_code_revision=live_critic.critic_code_revision,
+            expected_evaluator_config_digest=live_critic.evaluator_config_digest,
+        )
+        self.assertEqual(live_verified.recommendation, "APPROVE_FOR_VERIFICATION")
+
+        # Stale revocation snapshot against live system UTC clock -> rejected fail-closed!
+        stale_s4_tb, stale_roots = _make_s4_trust_bundle(
+            keys,
+            live_s3_tb,
+            issued_at=iso(now_dt - timedelta(hours=3)),
+            expires_at=iso(now_dt + timedelta(hours=2)),
+            max_age_seconds=60.0,
+            revocation_snapshot_observed_at=iso(now_dt - timedelta(hours=2)),
+        )
+        with self.assertRaisesRegex(PermissionError, "TRUST_ANCHOR_STALE_OR_UNAVAILABLE"):
+            verify_critic_review(
+                critic_report=live_res.critic_report,
+                critic_review_envelope=live_res.critic_review_envelope,
+                trust_bundle=stale_s4_tb,
+                pinned_trust_root_pubkeys=stale_roots,
+                research_task=live_bundle["research_task"],
+                hypothesis_set=live_bundle["hypothesis_set"],
+                evidence_bundle=live_bundle["evidence_bundle"],
+                execution_receipt=live_bundle["execution_receipt"],
+                raw_provenance_receipt=live_bundle["raw_provenance_receipt"],
+                expected_project_id=live_bundle["research_task"]["project_id"],
+                expected_research_task_id=live_bundle["research_task"]["task_id"],
+                expected_hypothesis_id=live_bundle["experiment_spec"]["hypothesis_id"],
+                expected_experiment_id=live_bundle["experiment_spec"]["experiment_id"],
+                expected_execution_id=live_bundle["execution_receipt"]["execution_id"],
+                expected_experiment_spec_digest=w5_val.canonical_contract_digest(live_bundle["experiment_spec"]),
+                expected_protocol_digest=live_bundle["experiment_spec"]["protocol"]["protocol_digest"],
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(live_bundle["evidence_bundle"]),
+                expected_execution_receipt_digest=live_res.verified_s3_dag.execution_receipt_digest,
+                expected_provenance_receipt_sha256=live_res.verified_s3_dag.provenance_receipt_sha256,
+                expected_telemetry_envelope_digest=live_res.verified_s3_dag.telemetry_envelope_sha256,
+                expected_input_digest=live_bundle["execution_receipt"]["input_digest"],
+                expected_output_digest=live_bundle["execution_receipt"]["output_digest"],
+                expected_finished_at=live_bundle["execution_receipt"]["finished_at"],
+                expected_critic_policy_digest=live_critic.policy.digest(),
+                expected_critic_code_revision=live_critic.critic_code_revision,
+                expected_evaluator_config_digest=live_critic.evaluator_config_digest,
+            )
+
+    def test_p1_3_p1_4_p2_1_p2_2_legacy_abstain_prod_envelope_block_tb_pinning_and_dag_identity_derivation(self) -> None:
+        """Verify P1-3 (legacy metrics.json -> ABSTAIN), P1-4 (prod envelope rejected), P2-1 (TB metadata match), P2-2 (DAG identity derivation)."""
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(
+            keys, s3_tb, trust_bundle_version="s4-tb-v2", trust_bundle_epoch=2, revocation_snapshot_seq=4
+        )
+        critic = self._make_critic(keys, s4_tb, pinned_roots, min_bundle_epoch=2, min_revocation_seq=4)
+
+        # P1-3: Legacy W5-S3 metrics.json lacking OOD/observed_domains/split_leakage MUST emit ABSTAIN (never APPROVE!)
+        legacy_metrics = {
+            "handler": "scientific_center.chronological_holdout_eval",
+            "seed": 42,
+            "holdout_count": 4,
+            "holdout_f1": 0.92,
+            "negative_control_f1": 0.40,
+        }
+        b_legacy = _build_synthetic_s3_execution_bundle(
+            keys=keys,
+            s3_tb=s3_tb,
+            raw_output_artifacts={"metrics.json": json.dumps(legacy_metrics, sort_keys=True).encode("utf-8")},
+        )
+        res_legacy = self._run_review(critic, b_legacy, critic_report_id="CRIT-P1-3-LEGACY")
+        self.assertEqual(res_legacy.critic_report["recommendation"], "ABSTAIN")
+        self.assertEqual(res_legacy.critic_review_envelope["check_results"]["CRITIC_CHK_05_CONFOUNDERS"], "ABSTAIN")
+        self.assertEqual(res_legacy.critic_review_envelope["check_results"]["CRITIC_CHK_06_OOD_SUPPORT"], "ABSTAIN")
+        self._verify_result(res_legacy, b_legacy, s4_tb, pinned_roots, critic, min_bundle_epoch=2, min_revocation_seq=4)
+
+        # Build a clean APPROVE_FOR_VERIFICATION review for P1-4, P2-1, P2-2 envelope tests
+        b_ok = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        res_ok = self._run_review(critic, b_ok, critic_report_id="CRIT-P2-CHECK")
+
+        def _resign(env: dict[str, Any]) -> dict[str, Any]:
+            unsigned = {k: v for k, v in env.items() if k != "signature"}
+            out = dict(unsigned)
+            out["signature"] = _ed25519_sign_payload(
+                keys["critic"]["priv"],
+                _domain_signing_bytes(DOMAIN_CRITIC_REVIEW_ENVELOPE_V1, unsigned),
+            )
+            return out
+
+        # P1-4: Signed envelope claiming isolated_privileged_service or external_anti_rollback=True MUST fail closed!
+        for mut in (
+            {"trust_tier": "isolated_privileged_service", "external_anti_rollback": True},
+            {"trust_tier": "ci_same_host_supervisor", "external_anti_rollback": True},
+        ):
+            forged = _resign(dict(res_ok.critic_review_envelope, **mut))
+            with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
+                self._verify_result(
+                    res_ok, b_ok, s4_tb, pinned_roots, critic,
+                    critic_review_envelope=forged, min_bundle_epoch=2, min_revocation_seq=4,
+                )
+
+        # P2-1: Signed envelope whose trust_bundle_version / epoch / revocation_snapshot_seq disagrees with authenticated bundle MUST fail closed!
+        for field_name, wrong_val in (
+            ("trust_bundle_version", "s4-tb-other"),
+            ("trust_bundle_epoch", 1),
+            ("revocation_snapshot_seq", 3),
+        ):
+            forged_tb = _resign(dict(res_ok.critic_review_envelope, **{field_name: wrong_val}))
+            with self.assertRaisesRegex(PermissionError, "trust_bundle_metadata_mismatch"):
+                self._verify_result(
+                    res_ok, b_ok, s4_tb, pinned_roots, critic,
+                    critic_review_envelope=forged_tb, min_bundle_epoch=2, min_revocation_seq=4,
+                )
+
+        # P2-2: Even with ZERO caller-supplied extra_upstream_participant_ids, T07 verifier derives executor/author/source
+        # identities directly from the digest-bound S3 DAG artifacts and rejects any collision OR tampered DAG artifact!
+        b_colliding_exec = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, executor_id="w5-critic-1")
+        w5_val = _load_w5_contract_validator()
+        forged_colliding_env = _resign(
+            dict(
+                res_ok.critic_review_envelope,
+                execution_receipt_digest=w5_val.canonical_contract_digest(b_colliding_exec["execution_receipt"]),
+                provenance_receipt_sha256=hashlib.sha256(
+                    b_colliding_exec["raw_provenance_receipt"].encode("utf-8")
+                ).hexdigest(),
+                evidence_bundle_digest=w5_val.canonical_contract_digest(b_colliding_exec["evidence_bundle"]),
+            )
+        )
+        with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
+            CriticReviewVerifier(
+                trust_bundle=s4_tb,
+                pinned_trust_root_pubkeys=pinned_roots,
+                clock=lambda: FIXED_VERIFY_TS,
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            ).verify(
+                critic_report=res_ok.critic_report,
+                critic_review_envelope=forged_colliding_env,
+                research_task=b_colliding_exec["research_task"],
+                hypothesis_set=b_colliding_exec["hypothesis_set"],
+                evidence_bundle=b_colliding_exec["evidence_bundle"],
+                execution_receipt=b_colliding_exec["execution_receipt"],
+                raw_provenance_receipt=b_colliding_exec["raw_provenance_receipt"],
+                expected_project_id=b_colliding_exec["research_task"]["project_id"],
+                expected_research_task_id=b_colliding_exec["research_task"]["task_id"],
+                expected_hypothesis_id=b_colliding_exec["experiment_spec"]["hypothesis_id"],
+                expected_experiment_id=b_colliding_exec["experiment_spec"]["experiment_id"],
+                expected_execution_id=b_colliding_exec["execution_receipt"]["execution_id"],
+                expected_experiment_spec_digest=w5_val.canonical_contract_digest(b_colliding_exec["experiment_spec"]),
+                expected_protocol_digest=b_colliding_exec["experiment_spec"]["protocol"]["protocol_digest"],
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_colliding_exec["evidence_bundle"]),
+                expected_execution_receipt_digest=w5_val.canonical_contract_digest(b_colliding_exec["execution_receipt"]),
+                expected_provenance_receipt_sha256=hashlib.sha256(
+                    b_colliding_exec["raw_provenance_receipt"].encode("utf-8")
+                ).hexdigest(),
+                expected_telemetry_envelope_digest=res_ok.critic_review_envelope["telemetry_envelope_digest"],
+                expected_input_digest=b_colliding_exec["execution_receipt"]["input_digest"],
+                expected_output_digest=b_colliding_exec["execution_receipt"]["output_digest"],
+                expected_finished_at=b_colliding_exec["execution_receipt"]["finished_at"],
+                expected_critic_policy_digest=critic.policy.digest(),
+                expected_critic_code_revision=critic.critic_code_revision,
+                expected_evaluator_config_digest=critic.evaluator_config_digest,
+                extra_upstream_participant_ids=(),
+            )
+
+        # Swapping execution_receipt to a spoofed doc whose digest doesn't match expected_execution_receipt_digest -> rejected!
+        spoofed_rcpt = copy.deepcopy(b_ok["execution_receipt"])
+        spoofed_rcpt["executor_id"] = "W5-SPOOFED-EXEC"
+        with self.assertRaisesRegex(PermissionError, "upstream_dag_mismatch"):
+            self._verify_result(
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                execution_receipt=spoofed_rcpt, min_bundle_epoch=2, min_revocation_seq=4,
+            )
 
 
 def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:
