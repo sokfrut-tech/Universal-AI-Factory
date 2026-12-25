@@ -237,14 +237,164 @@ _AUTHORITATIVE_UPKB_TABLES: frozenset[str] = frozenset(
     }
 )
 
+_W5_S4_LEDGER_SCHEMA_VERSION = "w5-s4-review-ledger-v1"
+
 _W5_S4_LEDGER_TABLES: frozenset[str] = frozenset(
     {
+        "w5_s4_ledger_meta",
         "w5_s4_trust_watermarks",
         "w5_s4_execution_states",
         "w5_s4_critic_reviews",
         "w5_s4_verification_decisions",
         "w5_s4_idempotency_keys",
         "sqlite_sequence",
+    }
+)
+
+
+def _normalize_sql(sql: str) -> str:
+    return " ".join(sql.strip().split())
+
+
+_EXPECTED_LEDGER_TABLE_DDL: Mapping[str, str] = MappingProxyType(
+    {
+        "w5_s4_ledger_meta": (
+            "CREATE TABLE w5_s4_ledger_meta ("
+            "singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1), "
+            "schema_version TEXT NOT NULL, "
+            "schema_sha256 TEXT NOT NULL, "
+            "created_at TEXT NOT NULL)"
+        ),
+        "w5_s4_trust_watermarks": (
+            "CREATE TABLE w5_s4_trust_watermarks ("
+            "singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1), "
+            "highest_bundle_epoch INTEGER NOT NULL CHECK (highest_bundle_epoch >= 1), "
+            "highest_revocation_seq INTEGER NOT NULL CHECK (highest_revocation_seq >= 1), "
+            "updated_at TEXT NOT NULL)"
+        ),
+        "w5_s4_execution_states": (
+            "CREATE TABLE w5_s4_execution_states ("
+            "execution_id TEXT PRIMARY KEY, "
+            "project_id TEXT NOT NULL, "
+            "research_task_id TEXT NOT NULL, "
+            "state TEXT NOT NULL CHECK (state IN ('CRITIC_REVIEWED', 'VERIFIED', 'REJECTED')), "
+            "critic_report_id TEXT NOT NULL, "
+            "critic_recommendation TEXT NOT NULL, "
+            "epistemic_outcome TEXT NOT NULL, "
+            "decision_digest TEXT, "
+            "attestation_id TEXT, "
+            "updated_at TEXT NOT NULL)"
+        ),
+        "w5_s4_critic_reviews": (
+            "CREATE TABLE w5_s4_critic_reviews ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "idempotency_key TEXT NOT NULL UNIQUE, "
+            "execution_id TEXT NOT NULL, "
+            "project_id TEXT NOT NULL, "
+            "research_task_id TEXT NOT NULL, "
+            "critic_report_id TEXT NOT NULL, "
+            "reviewer_identity TEXT NOT NULL, "
+            "recommendation TEXT NOT NULL, "
+            "epistemic_outcome TEXT NOT NULL, "
+            "critic_report_jcs_sha256 TEXT NOT NULL, "
+            "critic_review_envelope_digest TEXT NOT NULL, "
+            "critic_report_json TEXT NOT NULL, "
+            "critic_review_envelope_json TEXT NOT NULL, "
+            "recorded_at TEXT NOT NULL)"
+        ),
+        "w5_s4_verification_decisions": (
+            "CREATE TABLE w5_s4_verification_decisions ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "record_kind TEXT NOT NULL CHECK (record_kind IN ('GATE_AUDIT', 'T08_VERIFIED', 'T09_REJECTED')), "
+            "idempotency_key TEXT NOT NULL UNIQUE, "
+            "execution_id TEXT NOT NULL, "
+            "project_id TEXT NOT NULL, "
+            "research_task_id TEXT NOT NULL, "
+            "decision_kind TEXT NOT NULL, "
+            "verdict TEXT NOT NULL, "
+            "epistemic_outcome TEXT NOT NULL, "
+            "critic_recommendation TEXT, "
+            "proposed_transition TEXT NOT NULL, "
+            "attestation_id TEXT, "
+            "attestation_jcs_sha256 TEXT, "
+            "decision_envelope_digest TEXT NOT NULL, "
+            "decision_envelope_json TEXT NOT NULL, "
+            "attestation_json TEXT, "
+            "recorded_at TEXT NOT NULL)"
+        ),
+        "w5_s4_idempotency_keys": (
+            "CREATE TABLE w5_s4_idempotency_keys ("
+            "idempotency_key TEXT PRIMARY KEY, "
+            "transition_id TEXT NOT NULL, "
+            "execution_id TEXT NOT NULL, "
+            "canonical_digest TEXT NOT NULL, "
+            "response_json TEXT NOT NULL, "
+            "recorded_at TEXT NOT NULL)"
+        ),
+    }
+)
+
+_EXPECTED_LEDGER_TRIGGER_DDL: Mapping[str, str] = MappingProxyType(
+    {
+        "trg_w5_s4_meta_no_update": (
+            "CREATE TRIGGER trg_w5_s4_meta_no_update BEFORE UPDATE ON w5_s4_ledger_meta "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_ledger_meta is immutable'); END"
+        ),
+        "trg_w5_s4_meta_no_delete": (
+            "CREATE TRIGGER trg_w5_s4_meta_no_delete BEFORE DELETE ON w5_s4_ledger_meta "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_ledger_meta is immutable'); END"
+        ),
+        "trg_w5_s4_watermarks_no_rollback": (
+            "CREATE TRIGGER trg_w5_s4_watermarks_no_rollback BEFORE UPDATE ON w5_s4_trust_watermarks "
+            "WHEN NEW.highest_bundle_epoch < OLD.highest_bundle_epoch "
+            "OR NEW.highest_revocation_seq < OLD.highest_revocation_seq "
+            "BEGIN SELECT RAISE(ABORT, 'TRUST_BUNDLE_ROLLBACK_DETECTED'); END"
+        ),
+        "trg_w5_s4_watermarks_no_delete": (
+            "CREATE TRIGGER trg_w5_s4_watermarks_no_delete BEFORE DELETE ON w5_s4_trust_watermarks "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_trust_watermarks cannot be deleted'); END"
+        ),
+        "trg_w5_s4_exec_state_terminal_guard": (
+            "CREATE TRIGGER trg_w5_s4_exec_state_terminal_guard BEFORE UPDATE ON w5_s4_execution_states "
+            "WHEN OLD.state IN ('REJECTED', 'VERIFIED') "
+            "BEGIN SELECT RAISE(ABORT, 'terminal_execution_state_immutable'); END"
+        ),
+        "trg_w5_s4_exec_state_no_delete": (
+            "CREATE TRIGGER trg_w5_s4_exec_state_no_delete BEFORE DELETE ON w5_s4_execution_states "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_execution_states cannot be deleted'); END"
+        ),
+        "trg_w5_s4_critic_reviews_no_update": (
+            "CREATE TRIGGER trg_w5_s4_critic_reviews_no_update BEFORE UPDATE ON w5_s4_critic_reviews "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_critic_reviews is append-only'); END"
+        ),
+        "trg_w5_s4_critic_reviews_no_delete": (
+            "CREATE TRIGGER trg_w5_s4_critic_reviews_no_delete BEFORE DELETE ON w5_s4_critic_reviews "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_critic_reviews is append-only'); END"
+        ),
+        "trg_w5_s4_decisions_no_update": (
+            "CREATE TRIGGER trg_w5_s4_decisions_no_update BEFORE UPDATE ON w5_s4_verification_decisions "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_verification_decisions is append-only'); END"
+        ),
+        "trg_w5_s4_decisions_no_delete": (
+            "CREATE TRIGGER trg_w5_s4_decisions_no_delete BEFORE DELETE ON w5_s4_verification_decisions "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_verification_decisions is append-only'); END"
+        ),
+        "trg_w5_s4_idempotency_no_update": (
+            "CREATE TRIGGER trg_w5_s4_idempotency_no_update BEFORE UPDATE ON w5_s4_idempotency_keys "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_idempotency_keys is append-only'); END"
+        ),
+        "trg_w5_s4_idempotency_no_delete": (
+            "CREATE TRIGGER trg_w5_s4_idempotency_no_delete BEFORE DELETE ON w5_s4_idempotency_keys "
+            "BEGIN SELECT RAISE(ABORT, 'w5_s4_idempotency_keys is append-only'); END"
+        ),
+    }
+)
+
+_EXPECTED_LEDGER_SCHEMA_SHA256: str = jcs_sha256(
+    {
+        "schema_version": _W5_S4_LEDGER_SCHEMA_VERSION,
+        "tables": {k: _normalize_sql(v) for k, v in _EXPECTED_LEDGER_TABLE_DDL.items()},
+        "triggers": {k: _normalize_sql(v) for k, v in _EXPECTED_LEDGER_TRIGGER_DDL.items()},
     }
 )
 
@@ -580,107 +730,42 @@ def _verify_task_evidence_v2_gate_at(
     trusted_clock_dt: datetime,
     require_production_crypto: bool = False,
 ) -> str:
-    """Verify opt-in Task Evidence v2 context strictly against Gate's trusted clock & policy.
+    """Verify opt-in Task Evidence v2 context strictly via Ed25519 signature against Gate's trusted clock & policy.
 
-    Accepts either:
-    1. An Ed25519-signed `factory.w5.task-evidence-v2-context@1` mapping signed by a pinned
-       `provenance_issuer` in `trust_bundle.s3_trust_bundle.pinned_provenance_issuer_pubkeys`, OR
-    2. A live `factory_runner.task_evidence_v2_coordinator.TrustedTaskEvidenceV2` instance.
-
+    P1-1: Accepts ONLY a cryptographically signed `factory.w5.task-evidence-v2-context@1` mapping signed by a
+    pinned, non-revoked `provenance_issuer` in `trust_bundle.s3_trust_bundle`. Arbitrary objects or manually
+    constructed dataclasses without a valid Ed25519 signature are rejected fail-closed!
     Never falls back to `v1`; returns canonical 64-hex context digest on PASS or raises `PermissionError`.
     """
     if task_evidence_v2_context is None:
-        raise PermissionError("task_evidence_v2_missing: evidence_mode='v2' requires verified Task Evidence v2 context")
+        raise PermissionError("task_evidence_v2_missing: evidence_mode='v2' requires signed Task Evidence v2 context")
     clean_sha = _validate_lower_hex(expected_commit_sha, _GIT_SHA40_LOWER_RE, "expected_commit_sha")
 
-    # Path A: Live TrustedTaskEvidenceV2 object from factory_runner coordinator
-    if (
-        not isinstance(task_evidence_v2_context, Mapping)
-        and hasattr(task_evidence_v2_context, "verification_context")
-        and hasattr(task_evidence_v2_context, "independent_verification")
-        and hasattr(task_evidence_v2_context, "context_payload_sha256")
-    ):
-        vctx = getattr(task_evidence_v2_context, "verification_context")
-        indep = getattr(task_evidence_v2_context, "independent_verification")
-        if not isinstance(indep, Mapping):
-            raise PermissionError("task_evidence_v2_invalid: independent_verification must be a mapping")
-        tctx = getattr(vctx, "task_context", None)
-        repo = getattr(tctx, "repository", None)
-        tested_commit = getattr(tctx, "tested_commit", None)
-        if repo != policy.expected_v2_repository:
-            raise PermissionError(
-                f"task_evidence_v2_repo_mismatch: expected {policy.expected_v2_repository!r}, got {repo!r}"
-            )
-        if tested_commit != clean_sha:
-            raise PermissionError(
-                f"task_evidence_v2_commit_mismatch: expected {clean_sha!r}, got {tested_commit!r}"
-            )
-        if str(indep.get("verdict", "")).upper() not in {"PASS", "VERIFIED", "SUCCESS"} and indep.get("passed") is not True:
-            raise PermissionError(f"task_evidence_v2_failed_verdict: {indep.get('verdict')!r}")
-        src_wf = str(indep.get("source_workflow") or indep.get("workflow_path") or "")
-        if src_wf != policy.expected_v2_source_workflow:
-            raise PermissionError(
-                f"task_evidence_v2_workflow_mismatch: expected {policy.expected_v2_source_workflow!r}, got {src_wf!r}"
-            )
-        src_job = str(indep.get("source_job") or indep.get("source_job_name") or "")
-        if src_job != policy.expected_v2_source_job:
-            raise PermissionError(
-                f"task_evidence_v2_job_mismatch: expected {policy.expected_v2_source_job!r}, got {src_job!r}"
-            )
-        obs_at = indep.get("observed_at") or indep.get("completed_at")
-        obs_dt = _parse_iso_utc(obs_at, "task_evidence_v2.observed_at")
-        if (obs_dt - trusted_clock_dt).total_seconds() > policy.max_future_skew_s:
-            raise PermissionError("task_evidence_v2_future_timestamp: observed_at exceeds max_future_skew_s")
-        age_s = (trusted_clock_dt - obs_dt).total_seconds()
-        if age_s > policy.max_v2_context_age_seconds:
-            raise PermissionError(
-                f"task_evidence_v2_stale: age {age_s:.1f}s exceeds max_v2_context_age_seconds {policy.max_v2_context_age_seconds:.1f}s"
-            )
-        payload_sha = _validate_lower_hex(
-            getattr(task_evidence_v2_context, "context_payload_sha256", ""),
-            _SHA256_LOWER_RE,
-            "context_payload_sha256",
-        )
-        logs_sha = _validate_lower_hex(
-            getattr(task_evidence_v2_context, "context_job_logs_sha256", ""),
-            _SHA256_LOWER_RE,
-            "context_job_logs_sha256",
-        )
-        return jcs_sha256(
-            {
-                "kind": "TrustedTaskEvidenceV2",
-                "repository": repo,
-                "commit_sha": tested_commit,
-                "observer_run_id": int(getattr(task_evidence_v2_context, "observer_run_id")),
-                "source_run_id": int(getattr(task_evidence_v2_context, "source_run_id")),
-                "context_job_id": int(getattr(task_evidence_v2_context, "context_job_id")),
-                "context_payload_sha256": payload_sha,
-                "context_job_logs_sha256": logs_sha,
-            }
-        )
-
-    # Path B: Ed25519-signed `factory.w5.task-evidence-v2-context@1`
     if not isinstance(task_evidence_v2_context, Mapping):
-        raise PermissionError("task_evidence_v2_invalid: unsupported context type")
+        raise PermissionError(
+            "task_evidence_v2_unauthenticated_object_rejected: opt-in v2 gate accepts only "
+            "Ed25519-signed factory.w5.task-evidence-v2-context@1 mappings"
+        )
+    ctx = _unfreeze_for_json(task_evidence_v2_context)
     try:
-        _validate_exact_keys(task_evidence_v2_context, _V2_CONTEXT_KEYS, "task_evidence_v2_context")
+        _validate_exact_keys(ctx, _V2_CONTEXT_KEYS, "task_evidence_v2_context")
     except ValueError as exc:
         raise PermissionError(f"task_evidence_v2_invalid: {exc}") from exc
     if (
-        task_evidence_v2_context["contract"] != "factory.w5.task-evidence-v2-context"
-        or task_evidence_v2_context["contract_version"] != 1
+        ctx["contract"] != "factory.w5.task-evidence-v2-context"
+        or ctx["contract_version"] != 1
     ):
         raise PermissionError("task_evidence_v2_invalid: wrong contract or contract_version")
-    if task_evidence_v2_context["signature_algorithm"] != "Ed25519":
+    if ctx["signature_algorithm"] != "Ed25519":
         raise PermissionError("task_evidence_v2_invalid: unsupported signature_algorithm")
 
     issuer = validate_canonical_agent_id(
-        task_evidence_v2_context["issuer_agent_id"], "task_evidence_v2.issuer_agent_id", forbid_placeholders=True
+        ctx["issuer_agent_id"], "task_evidence_v2.issuer_agent_id", forbid_placeholders=True
     )
     pinned_pub = trust_bundle.s3_trust_bundle.resolve_provenance_issuer_pubkey(agent_id=issuer)
 
-    sig = _validate_lower_hex(task_evidence_v2_context["signature"], _ED25519_SIG_LOWER_RE, "signature")
-    unsigned = {k: v for k, v in task_evidence_v2_context.items() if k != "signature"}
+    sig = _validate_lower_hex(ctx["signature"], _ED25519_SIG_LOWER_RE, "signature")
+    unsigned = {k: v for k, v in ctx.items() if k != "signature"}
     if not _ed25519_verify_payload(
         pinned_pub,
         _domain_signing_bytes(DOMAIN_TASK_EVIDENCE_V2_CONTEXT_V1, unsigned),
@@ -689,34 +774,34 @@ def _verify_task_evidence_v2_gate_at(
     ):
         raise PermissionError("task_evidence_v2_invalid_signature: Ed25519 verification failed")
 
-    if task_evidence_v2_context["repository"] != policy.expected_v2_repository:
+    if ctx["repository"] != policy.expected_v2_repository:
         raise PermissionError(
             f"task_evidence_v2_repo_mismatch: expected {policy.expected_v2_repository!r}, "
-            f"got {task_evidence_v2_context['repository']!r}"
+            f"got {ctx['repository']!r}"
         )
-    if task_evidence_v2_context["commit_sha"] != clean_sha:
+    if ctx["commit_sha"] != clean_sha:
         raise PermissionError(
-            f"task_evidence_v2_commit_mismatch: expected {clean_sha!r}, got {task_evidence_v2_context['commit_sha']!r}"
+            f"task_evidence_v2_commit_mismatch: expected manifest commit {clean_sha!r}, got {ctx['commit_sha']!r}"
         )
-    if task_evidence_v2_context["source_workflow"] != policy.expected_v2_source_workflow:
+    if ctx["source_workflow"] != policy.expected_v2_source_workflow:
         raise PermissionError(
             f"task_evidence_v2_workflow_mismatch: expected {policy.expected_v2_source_workflow!r}, "
-            f"got {task_evidence_v2_context['source_workflow']!r}"
+            f"got {ctx['source_workflow']!r}"
         )
-    if task_evidence_v2_context["source_job_name"] != policy.expected_v2_source_job:
+    if ctx["source_job_name"] != policy.expected_v2_source_job:
         raise PermissionError(
             f"task_evidence_v2_job_mismatch: expected {policy.expected_v2_source_job!r}, "
-            f"got {task_evidence_v2_context['source_job_name']!r}"
+            f"got {ctx['source_job_name']!r}"
         )
-    _validate_positive_int(task_evidence_v2_context["observer_run_id"], "observer_run_id")
-    _validate_positive_int(task_evidence_v2_context["source_run_id"], "source_run_id")
-    _validate_positive_int(task_evidence_v2_context["source_job_id"], "source_job_id")
-    _validate_lower_hex(task_evidence_v2_context["context_payload_sha256"], _SHA256_LOWER_RE, "context_payload_sha256")
-    _validate_lower_hex(task_evidence_v2_context["context_job_logs_sha256"], _SHA256_LOWER_RE, "context_job_logs_sha256")
-    if task_evidence_v2_context["verdict"] != "PASS":
-        raise PermissionError(f"task_evidence_v2_failed_verdict: {task_evidence_v2_context['verdict']!r}")
+    _validate_positive_int(ctx["observer_run_id"], "observer_run_id")
+    _validate_positive_int(ctx["source_run_id"], "source_run_id")
+    _validate_positive_int(ctx["source_job_id"], "source_job_id")
+    _validate_lower_hex(ctx["context_payload_sha256"], _SHA256_LOWER_RE, "context_payload_sha256")
+    _validate_lower_hex(ctx["context_job_logs_sha256"], _SHA256_LOWER_RE, "context_job_logs_sha256")
+    if ctx["verdict"] != "PASS":
+        raise PermissionError(f"task_evidence_v2_failed_verdict: {ctx['verdict']!r}")
 
-    obs_dt = _parse_iso_utc(task_evidence_v2_context["observed_at"], "task_evidence_v2.observed_at")
+    obs_dt = _parse_iso_utc(ctx["observed_at"], "task_evidence_v2.observed_at")
     if (obs_dt - trusted_clock_dt).total_seconds() > policy.max_future_skew_s:
         raise PermissionError("task_evidence_v2_future_timestamp: observed_at exceeds max_future_skew_s")
     age_s = (trusted_clock_dt - obs_dt).total_seconds()
@@ -725,7 +810,7 @@ def _verify_task_evidence_v2_gate_at(
             f"task_evidence_v2_stale: age {age_s:.1f}s exceeds max_v2_context_age_seconds "
             f"{policy.max_v2_context_age_seconds:.1f}s"
         )
-    return jcs_sha256(task_evidence_v2_context)
+    return jcs_sha256(ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -975,8 +1060,12 @@ def _verify_parent_chain_no_symlinks(db_path: Path) -> Path:
     return raw_abs
 
 
-def _verify_sqlite_sidecars_no_symlinks(db_abs: Path) -> None:
-    """Fail closed if SQLite `-wal` or `-shm` companion paths are symlinks, junctions, reparse points, or non-files."""
+def _verify_sqlite_sidecars_no_symlinks(db_abs: Path, *, open_check: bool = True) -> None:
+    """Fail closed if SQLite `-wal` or `-shm` companion paths are symlinks, junctions, reparse points, or non-files.
+
+    Note: on POSIX, when an SQLite connection is ALREADY open, pass `open_check=False` (lstat-only) to avoid
+    opening+closing a second FD on the `-shm`/`-wal` inode, which would drop SQLite's POSIX fcntl locks!
+    """
     for suffix in ("-wal", "-shm"):
         sidecar = Path(f"{db_abs}{suffix}")
         if _IS_WINDOWS:
@@ -984,12 +1073,22 @@ def _verify_sqlite_sidecars_no_symlinks(db_abs: Path) -> None:
             if insp is not None and (insp[3] & _WIN_FILE_ATTRIBUTE_DIRECTORY) != 0:
                 raise PermissionError(f"sqlite_sidecar_is_directory: {str(sidecar)!r}")
         else:
-            insp = _posix_inspect_path_no_follow(sidecar, allow_missing=True)
-            if insp is not None and not stat.S_ISREG(insp[2]):
-                raise PermissionError(f"sqlite_sidecar_not_regular_file: {str(sidecar)!r}")
+            if open_check:
+                insp = _posix_inspect_path_no_follow(sidecar, allow_missing=True)
+                if insp is not None and not stat.S_ISREG(insp[2]):
+                    raise PermissionError(f"sqlite_sidecar_not_regular_file: {str(sidecar)!r}")
+            else:
+                try:
+                    lst = os.lstat(sidecar)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISLNK(lst.st_mode):
+                    raise PermissionError(f"symlink_rejected: path {str(sidecar)!r} is a symbolic link")
+                if not stat.S_ISREG(lst.st_mode):
+                    raise PermissionError(f"sqlite_sidecar_not_regular_file: {str(sidecar)!r}")
 
 
-def _capture_file_identity(path: Path) -> tuple[int, ...]:
+def _capture_file_identity(path: Path, *, open_check: bool = True) -> tuple[int, ...]:
     """Capture non-following OS file identity `(st_dev, st_ino)` or `(vol_serial, idx_hi, idx_lo)`."""
     if _IS_WINDOWS:
         insp = _win_inspect_path_no_follow(path, allow_missing=False)
@@ -997,12 +1096,18 @@ def _capture_file_identity(path: Path) -> tuple[int, ...]:
         if (insp[3] & _WIN_FILE_ATTRIBUTE_DIRECTORY) != 0:
             raise PermissionError(f"db_path_is_directory: {str(path)!r}")
         return (insp[0], insp[1], insp[2])
-    insp = _posix_inspect_path_no_follow(path, allow_missing=False)
-    assert inspected_ok(insp)
-    assert insp is not None
-    if not stat.S_ISREG(insp[2]):
+    if open_check:
+        insp = _posix_inspect_path_no_follow(path, allow_missing=False)
+        assert insp is not None
+        if not stat.S_ISREG(insp[2]):
+            raise PermissionError(f"non_regular_db_file_rejected: {str(path)!r}")
+        return (insp[0], insp[1])
+    lst = os.lstat(path)
+    if stat.S_ISLNK(lst.st_mode):
+        raise PermissionError(f"symlink_rejected: path {str(path)!r} is a symbolic link")
+    if not stat.S_ISREG(lst.st_mode):
         raise PermissionError(f"non_regular_db_file_rejected: {str(path)!r}")
-    return (insp[0], insp[1])
+    return (int(lst.st_dev), int(lst.st_ino))
 
 
 def inspected_ok(val: Any) -> bool:
@@ -1014,17 +1119,139 @@ def inspected_ok(val: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _linux_snapshot_regular_fds() -> set[tuple[int, int, int]]:
+    """Snapshot `(fd, st_dev, st_ino)` for every open regular file in `/proc/self/fd` (Linux TOCTOU check)."""
+    out: set[tuple[int, int, int]] = set()
+    proc_fd = Path("/proc/self/fd")
+    if not proc_fd.is_dir():
+        return out
+    for name in os.listdir(proc_fd):
+        try:
+            fd = int(name)
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode):
+                out.add((fd, int(st.st_dev), int(st.st_ino)))
+        except OSError:
+            pass
+    return out
+
+
+def _win_open_non_delete_share_handle(path: Path) -> tuple[Any, tuple[int, int, int]]:
+    """Open a non-following Windows handle WITHOUT `FILE_SHARE_DELETE`, blocking OS rename/replace/unlink during connect."""
+    _WIN_FILE_READ_ATTRIBUTES = 0x0080
+    _WIN_FILE_SHARE_RW_NO_DELETE = 0x00000001 | 0x00000002
+    handle = _kernel32.CreateFileW(
+        str(path),
+        _WIN_FILE_READ_ATTRIBUTES,
+        _WIN_FILE_SHARE_RW_NO_DELETE,
+        None,
+        _WIN_OPEN_EXISTING,
+        _WIN_FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
+    )
+    if handle == _WIN_INVALID_HANDLE_VALUE:
+        err = ctypes.get_last_error()
+        raise PermissionError(f"windows_pin_handle_failed: cannot lock {str(path)!r} without FILE_SHARE_DELETE (winerr={err})")
+    try:
+        info = _WIN_BY_HANDLE_FILE_INFO_EXACT()
+        if not _kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+            err = ctypes.get_last_error()
+            raise PermissionError(f"windows_file_info_failed: cannot query pinned handle {str(path)!r} (winerr={err})")
+        if (info.dwFileAttributes & _WIN_FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+            raise PermissionError(f"reparse_point_or_junction_rejected: {str(path)!r}")
+        if (info.dwFileAttributes & _WIN_FILE_ATTRIBUTE_DIRECTORY) != 0:
+            raise PermissionError(f"db_path_is_directory: {str(path)!r}")
+        return handle, (int(info.dwVolumeSerialNumber), int(info.nFileIndexHigh), int(info.nFileIndexLow))
+    except Exception:
+        _kernel32.CloseHandle(handle)
+        raise
+
+
+def _verify_existing_ledger_schema_strict(conn: sqlite3.Connection) -> None:
+    """Strictly verify every table DDL, every protective trigger DDL, and schema metadata version on open DB (P1-4)."""
+    rows = conn.execute(
+        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    tables_found: dict[str, str] = {}
+    triggers_found: dict[str, str] = {}
+    for obj_type, obj_name, obj_sql in rows:
+        t = str(obj_type)
+        n = str(obj_name)
+        s = _normalize_sql(str(obj_sql or ""))
+        if t == "table":
+            if n in _AUTHORITATIVE_UPKB_TABLES:
+                raise PermissionError(
+                    f"authoritative_upkb_database_rejected: W5S4ReviewLedgerStore refuses authoritative table {n!r}"
+                )
+            tables_found[n] = s
+        elif t == "trigger":
+            triggers_found[n] = s
+        elif t == "index":
+            # Allow only SQLite-managed automatic/unique indexes on expected tables
+            continue
+        else:
+            raise PermissionError(
+                f"ledger_schema_or_trigger_tampered: unexpected sqlite_master object type={t!r} name={n!r}"
+            )
+
+    expected_table_names = set(_EXPECTED_LEDGER_TABLE_DDL.keys())
+    if set(tables_found.keys()) != expected_table_names:
+        missing = sorted(expected_table_names - set(tables_found.keys()))
+        extra = sorted(set(tables_found.keys()) - expected_table_names)
+        if any(e in _AUTHORITATIVE_UPKB_TABLES for e in extra):
+            raise PermissionError(f"authoritative_upkb_database_rejected: tables {extra!r}")
+        raise PermissionError(
+            f"ledger_schema_or_trigger_tampered: table set mismatch (missing={missing!r}, extra={extra!r})"
+        )
+    for tname, expected_sql in _EXPECTED_LEDGER_TABLE_DDL.items():
+        if tables_found[tname] != _normalize_sql(expected_sql):
+            raise PermissionError(
+                f"ledger_schema_or_trigger_tampered: table {tname!r} DDL mismatch"
+            )
+
+    expected_trigger_names = set(_EXPECTED_LEDGER_TRIGGER_DDL.keys())
+    if set(triggers_found.keys()) != expected_trigger_names:
+        missing = sorted(expected_trigger_names - set(triggers_found.keys()))
+        extra = sorted(set(triggers_found.keys()) - expected_trigger_names)
+        raise PermissionError(
+            f"ledger_schema_or_trigger_tampered: trigger set mismatch (missing={missing!r}, extra={extra!r})"
+        )
+    for trg_name, expected_sql in _EXPECTED_LEDGER_TRIGGER_DDL.items():
+        if triggers_found[trg_name] != _normalize_sql(expected_sql):
+            raise PermissionError(
+                f"ledger_schema_or_trigger_tampered: trigger {trg_name!r} DDL mismatch"
+            )
+
+    meta_rows = conn.execute(
+        "SELECT singleton_id, schema_version, schema_sha256 FROM w5_s4_ledger_meta"
+    ).fetchall()
+    if len(meta_rows) != 1:
+        raise PermissionError("ledger_schema_or_trigger_tampered: missing or duplicate w5_s4_ledger_meta row")
+    sid, ver, sha = meta_rows[0]
+    if (
+        int(sid) != 1
+        or str(ver) != _W5_S4_LEDGER_SCHEMA_VERSION
+        or str(sha) != _EXPECTED_LEDGER_SCHEMA_SHA256
+    ):
+        raise PermissionError(
+            f"ledger_schema_or_trigger_tampered: schema version/hash mismatch ({ver!r}, {sha!r})"
+        )
+
+
 class W5S4ReviewLedgerStore:
     """Persistent, isolated, non-authoritative SQLite ledger for W5-S4 reviews, decisions, watermarks & idempotency.
 
     Security invariants:
     - Strictly separate from authoritative UPKB SQL Core (`0001–0006`) and World Intelligence tables.
     - Rejects symlinks, NTFS junctions, and reparse points along parent directories, DB path, AND `-wal`/`-shm`
-      sidecars both before AND after opening SQLite, enforcing exact OS file-identity continuity.
-    - Inspects `sqlite_master` inside `BEGIN IMMEDIATE` BEFORE switching journal mode or running ANY DDL,
-      leaving any authoritative or foreign SQLite DB completely untouched (0 bytes modified).
-    - Enforces append-only audit rows, monotonic trust watermarks, forbidden `EXECUTED -> VERIFIED`,
-      terminal `REJECTED -> VERIFIED` immutability, and idempotent replay vs. digest conflict failure.
+      sidecars both before AND after opening SQLite.
+    - Closes A->B->A TOCTOU swap races (P1-3):
+      * On Linux: inspects `/proc/self/fd` via `os.fstat(fd)` on the actual OS file descriptor(s) opened by
+        `sqlite3.connect()` and verifies exact `(st_dev, st_ino)` match with `self._file_identity`.
+      * On Windows: holds an open non-following Win32 handle WITHOUT `FILE_SHARE_DELETE` across `sqlite3.connect()`
+        and `sqlite_master` open, physically blocking OS rename/replace/unlink during open.
+    - Strictly verifies versioned schema DDL, all 12 protective triggers, and `w5_s4_ledger_meta` BEFORE `WAL`
+      or any DDL (P1-4); never silently accepts tampered tables or no-op triggers via `IF NOT EXISTS`.
     """
 
     def __init__(self, db_path: str | Path) -> None:
@@ -1047,56 +1274,100 @@ class W5S4ReviewLedgerStore:
         return self._db_path
 
     def _connect_verified(self) -> sqlite3.Connection:
-        """Open SQLite connection with pre-open & post-open OS file-identity and sidecar verification."""
-        _verify_parent_chain_no_symlinks(self._db_path)
-        _verify_sqlite_sidecars_no_symlinks(self._db_path)
-        pre_id = _capture_file_identity(self._db_path)
-        if pre_id != self._file_identity:
-            raise PermissionError("toctou_file_identity_changed: ledger DB file identity changed since initialization")
+        """Open SQLite connection with OS-level opened FD/handle file-identity proof (closes A->B->A TOCTOU, P1-3).
 
-        conn = sqlite3.connect(str(self._db_path), timeout=30.0, isolation_level=None)
+        POSIX fcntl-lock safety: NEVER close a second `os.open()` FD on the DB or `-wal`/`-shm` inode while
+        an SQLite connection is open in this process (doing so would release SQLite's POSIX fcntl locks).
+        Pre-open `O_NOFOLLOW` inspection closes strictly BEFORE `sqlite3.connect()`; post-open verification
+        inspects `/proc/self/fd` via `os.fstat(fd)` (zero extra open/close) + `os.lstat()`.
+        """
+        _verify_parent_chain_no_symlinks(self._db_path)
+        _verify_sqlite_sidecars_no_symlinks(self._db_path, open_check=True)
+
+        win_pin_handle: Any = None
+        linux_pre_fds: set[tuple[int, int, int]] | None = None
+
         try:
-            conn.execute("PRAGMA busy_timeout = 30000")
-            rows = conn.execute("PRAGMA database_list").fetchall()
-            main_paths = [r[2] for r in rows if len(r) >= 3 and r[1] == "main"]
-            if len(main_paths) != 1 or not main_paths[0]:
-                raise PermissionError("sqlite_database_list_invalid: main database path missing")
-            post_path = Path(main_paths[0])
-            post_id = _capture_file_identity(post_path)
-            if post_id != self._file_identity:
-                raise PermissionError(
-                    "toctou_file_identity_mismatch: opened SQLite file identity does not match verified path"
-                )
-            _verify_sqlite_sidecars_no_symlinks(post_path)
-            return conn
-        except Exception:
-            conn.close()
-            raise
+            if _IS_WINDOWS:
+                # Hold non-following handle WITHOUT FILE_SHARE_DELETE: Windows NTFS kernel blocks rename/replace/unlink!
+                win_pin_handle, pre_id = _win_open_non_delete_share_handle(self._db_path)
+                if pre_id != self._file_identity:
+                    raise PermissionError("toctou_file_identity_changed: ledger DB file identity changed")
+            else:
+                # Pre-open non-following check closed strictly BEFORE sqlite3.connect() to preserve POSIX fcntl locks!
+                pre_id = _capture_file_identity(self._db_path, open_check=True)
+                if pre_id != self._file_identity:
+                    raise PermissionError("toctou_file_identity_changed: ledger DB file identity changed")
+                if Path("/proc/self/fd").is_dir():
+                    linux_pre_fds = _linux_snapshot_regular_fds()
+
+            conn = sqlite3.connect(str(self._db_path), timeout=30.0, isolation_level=None)
+            try:
+                conn.execute("PRAGMA busy_timeout = 30000")
+                # Force SQLite to actually open the underlying OS file descriptor (0 bytes written!)
+                conn.execute("SELECT count(1) FROM sqlite_master").fetchall()
+
+                # P1-3 Linux kernel FD verification: inspect the ACTUAL OS FD(s) opened by sqlite3.connect()!
+                if linux_pre_fds is not None:
+                    allowed_ids: set[tuple[int, int]] = {(int(self._file_identity[0]), int(self._file_identity[1]))}
+                    for suffix in ("-wal", "-shm"):
+                        sc = Path(f"{self._db_path}{suffix}")
+                        try:
+                            lst = os.lstat(sc)
+                        except FileNotFoundError:
+                            continue
+                        if stat.S_ISLNK(lst.st_mode):
+                            raise PermissionError(f"symlink_rejected: path {str(sc)!r} is a symbolic link")
+                        if not stat.S_ISREG(lst.st_mode):
+                            raise PermissionError(f"sqlite_sidecar_not_regular_file: {str(sc)!r}")
+                        allowed_ids.add((int(lst.st_dev), int(lst.st_ino)))
+                    post_fds = _linux_snapshot_regular_fds() - linux_pre_fds
+                    opened_ids = {(dev, ino) for _, dev, ino in post_fds}
+                    if (int(self._file_identity[0]), int(self._file_identity[1])) not in opened_ids:
+                        raise PermissionError(
+                            "toctou_opened_fd_identity_mismatch: SQLite did not open the verified OS file identity"
+                        )
+                    unexpected = opened_ids - allowed_ids
+                    if unexpected:
+                        raise PermissionError(
+                            f"toctou_opened_fd_identity_mismatch: SQLite opened unexpected file identity {unexpected!r}"
+                        )
+
+                rows = conn.execute("PRAGMA database_list").fetchall()
+                main_paths = [r[2] for r in rows if len(r) >= 3 and r[1] == "main"]
+                if len(main_paths) != 1 or not main_paths[0]:
+                    raise PermissionError("sqlite_database_list_invalid: main database path missing")
+                post_path = Path(main_paths[0])
+                post_id = _capture_file_identity(post_path, open_check=False)
+                if post_id != self._file_identity:
+                    raise PermissionError(
+                        "toctou_file_identity_mismatch: opened SQLite file identity does not match verified path"
+                    )
+                _verify_sqlite_sidecars_no_symlinks(post_path, open_check=False)
+                return conn
+            except Exception:
+                conn.close()
+                raise
+        finally:
+            if win_pin_handle is not None:
+                _kernel32.CloseHandle(win_pin_handle)
 
     def _initialize_and_verify_schema(self) -> None:
         conn = self._connect_verified()
         try:
-            # Step 1: Inspect sqlite_master on the exact open connection BEFORE WAL pragma or ANY DDL!
-            # Guarantees ZERO bytes modified if an authoritative UPKB or foreign SQLite DB is passed.
+            # Step 1: Inspect sqlite_master inside BEGIN IMMEDIATE BEFORE WAL pragma or ANY DDL!
+            # Guarantees ZERO bytes modified if an authoritative UPKB, foreign, or tampered DB is passed (P1-4).
             conn.execute("BEGIN IMMEDIATE")
+            is_empty = False
             try:
                 rows = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+                    "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
                 ).fetchall()
-                existing_names = {str(r[0]) for r in rows}
-                forbidden = sorted(existing_names & _AUTHORITATIVE_UPKB_TABLES)
-                if forbidden:
-                    conn.execute("ROLLBACK")
-                    raise PermissionError(
-                        f"authoritative_upkb_database_rejected: W5S4ReviewLedgerStore refuses authoritative "
-                        f"UPKB/World Intelligence tables {forbidden!r}"
-                    )
-                foreign = sorted(existing_names - _W5_S4_LEDGER_TABLES)
-                if foreign:
-                    conn.execute("ROLLBACK")
-                    raise PermissionError(
-                        f"foreign_sqlite_database_rejected: W5S4ReviewLedgerStore refuses non-W5-S4 tables {foreign!r}"
-                    )
+                if len(rows) == 0:
+                    is_empty = True
+                else:
+                    # Existing non-empty DB: strictly verify exact tables, triggers & schema_version (ZERO IF NOT EXISTS!)
+                    _verify_existing_ledger_schema_strict(conn)
             except Exception:
                 try:
                     conn.execute("ROLLBACK")
@@ -1105,170 +1376,55 @@ class W5S4ReviewLedgerStore:
                 raise
             conn.execute("COMMIT")
 
-            # Step 2: Safe to enable WAL + synchronous=FULL and create W5-S4 isolated tables & triggers
+            if not is_empty:
+                # Re-verify WAL/synchronous settings safely on already-verified ledger
+                conn.execute("PRAGMA synchronous = FULL")
+                conn.execute("PRAGMA foreign_keys = ON")
+                _verify_sqlite_sidecars_no_symlinks(self._db_path, open_check=False)
+                return
+
+            # Step 2: Brand-new empty DB -> enable WAL + synchronous=FULL and create exact schema WITHOUT IF NOT EXISTS
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = FULL")
             conn.execute("PRAGMA foreign_keys = ON")
-            _verify_sqlite_sidecars_no_symlinks(self._db_path)
+            _verify_sqlite_sidecars_no_symlinks(self._db_path, open_check=False)
 
             conn.execute("BEGIN IMMEDIATE")
             try:
-                ddl_statements = (
-                    """
-                    CREATE TABLE IF NOT EXISTS w5_s4_trust_watermarks (
-                        singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-                        highest_bundle_epoch INTEGER NOT NULL CHECK (highest_bundle_epoch >= 1),
-                        highest_revocation_seq INTEGER NOT NULL CHECK (highest_revocation_seq >= 1),
-                        updated_at TEXT NOT NULL
+                # Re-check inside BEGIN IMMEDIATE in case a concurrent process initialized the empty DB first
+                rows_after = conn.execute(
+                    "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+                if len(rows_after) == 0:
+                    now_ts = _utc_now_iso()
+                    for tname in (
+                        "w5_s4_ledger_meta",
+                        "w5_s4_trust_watermarks",
+                        "w5_s4_execution_states",
+                        "w5_s4_critic_reviews",
+                        "w5_s4_verification_decisions",
+                        "w5_s4_idempotency_keys",
+                    ):
+                        conn.execute(_EXPECTED_LEDGER_TABLE_DDL[tname])
+                    for trg_name, trg_sql in _EXPECTED_LEDGER_TRIGGER_DDL.items():
+                        conn.execute(trg_sql)
+                    conn.execute(
+                        """
+                        INSERT INTO w5_s4_ledger_meta (singleton_id, schema_version, schema_sha256, created_at)
+                        VALUES (1, ?, ?, ?)
+                        """,
+                        (_W5_S4_LEDGER_SCHEMA_VERSION, _EXPECTED_LEDGER_SCHEMA_SHA256, now_ts),
                     )
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_watermarks_no_rollback
-                    BEFORE UPDATE ON w5_s4_trust_watermarks
-                    WHEN NEW.highest_bundle_epoch < OLD.highest_bundle_epoch
-                      OR NEW.highest_revocation_seq < OLD.highest_revocation_seq
-                    BEGIN
-                        SELECT RAISE(ABORT, 'TRUST_BUNDLE_ROLLBACK_DETECTED');
-                    END
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_watermarks_no_delete
-                    BEFORE DELETE ON w5_s4_trust_watermarks
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_trust_watermarks cannot be deleted');
-                    END
-                    """,
-                    """
-                    CREATE TABLE IF NOT EXISTS w5_s4_execution_states (
-                        execution_id TEXT PRIMARY KEY,
-                        project_id TEXT NOT NULL,
-                        research_task_id TEXT NOT NULL,
-                        state TEXT NOT NULL CHECK (state IN ('CRITIC_REVIEWED', 'VERIFIED', 'REJECTED')),
-                        critic_report_id TEXT NOT NULL,
-                        critic_recommendation TEXT NOT NULL,
-                        epistemic_outcome TEXT NOT NULL,
-                        decision_digest TEXT,
-                        attestation_id TEXT,
-                        updated_at TEXT NOT NULL
+                    conn.execute(
+                        """
+                        INSERT INTO w5_s4_trust_watermarks
+                        (singleton_id, highest_bundle_epoch, highest_revocation_seq, updated_at)
+                        VALUES (1, 1, 1, ?)
+                        """,
+                        (now_ts,),
                     )
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_exec_state_terminal_guard
-                    BEFORE UPDATE ON w5_s4_execution_states
-                    WHEN OLD.state IN ('REJECTED', 'VERIFIED')
-                    BEGIN
-                        SELECT RAISE(ABORT, 'terminal_execution_state_immutable');
-                    END
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_exec_state_no_delete
-                    BEFORE DELETE ON w5_s4_execution_states
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_execution_states cannot be deleted');
-                    END
-                    """,
-                    """
-                    CREATE TABLE IF NOT EXISTS w5_s4_critic_reviews (
-                        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                        idempotency_key TEXT NOT NULL UNIQUE,
-                        execution_id TEXT NOT NULL,
-                        project_id TEXT NOT NULL,
-                        research_task_id TEXT NOT NULL,
-                        critic_report_id TEXT NOT NULL,
-                        reviewer_identity TEXT NOT NULL,
-                        recommendation TEXT NOT NULL,
-                        epistemic_outcome TEXT NOT NULL,
-                        critic_report_jcs_sha256 TEXT NOT NULL,
-                        critic_review_envelope_digest TEXT NOT NULL,
-                        critic_report_json TEXT NOT NULL,
-                        critic_review_envelope_json TEXT NOT NULL,
-                        recorded_at TEXT NOT NULL
-                    )
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_critic_reviews_no_update
-                    BEFORE UPDATE ON w5_s4_critic_reviews
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_critic_reviews is append-only');
-                    END
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_critic_reviews_no_delete
-                    BEFORE DELETE ON w5_s4_critic_reviews
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_critic_reviews is append-only');
-                    END
-                    """,
-                    """
-                    CREATE TABLE IF NOT EXISTS w5_s4_verification_decisions (
-                        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                        record_kind TEXT NOT NULL CHECK (record_kind IN ('GATE_AUDIT', 'T08_VERIFIED', 'T09_REJECTED')),
-                        idempotency_key TEXT NOT NULL UNIQUE,
-                        execution_id TEXT NOT NULL,
-                        project_id TEXT NOT NULL,
-                        research_task_id TEXT NOT NULL,
-                        decision_kind TEXT NOT NULL,
-                        verdict TEXT NOT NULL,
-                        epistemic_outcome TEXT NOT NULL,
-                        critic_recommendation TEXT,
-                        proposed_transition TEXT NOT NULL,
-                        attestation_id TEXT,
-                        attestation_jcs_sha256 TEXT,
-                        decision_envelope_digest TEXT NOT NULL,
-                        decision_envelope_json TEXT NOT NULL,
-                        attestation_json TEXT,
-                        recorded_at TEXT NOT NULL
-                    )
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_decisions_no_update
-                    BEFORE UPDATE ON w5_s4_verification_decisions
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_verification_decisions is append-only');
-                    END
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_decisions_no_delete
-                    BEFORE DELETE ON w5_s4_verification_decisions
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_verification_decisions is append-only');
-                    END
-                    """,
-                    """
-                    CREATE TABLE IF NOT EXISTS w5_s4_idempotency_keys (
-                        idempotency_key TEXT PRIMARY KEY,
-                        transition_id TEXT NOT NULL,
-                        execution_id TEXT NOT NULL,
-                        canonical_digest TEXT NOT NULL,
-                        response_json TEXT NOT NULL,
-                        recorded_at TEXT NOT NULL
-                    )
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_idempotency_no_update
-                    BEFORE UPDATE ON w5_s4_idempotency_keys
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_idempotency_keys is append-only');
-                    END
-                    """,
-                    """
-                    CREATE TRIGGER IF NOT EXISTS trg_w5_s4_idempotency_no_delete
-                    BEFORE DELETE ON w5_s4_idempotency_keys
-                    BEGIN
-                        SELECT RAISE(ABORT, 'w5_s4_idempotency_keys is append-only');
-                    END
-                    """,
-                )
-                for stmt in ddl_statements:
-                    conn.execute(stmt)
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO w5_s4_trust_watermarks
-                    (singleton_id, highest_bundle_epoch, highest_revocation_seq, updated_at)
-                    VALUES (1, 1, 1, ?)
-                    """,
-                    (_utc_now_iso(),),
-                )
+                # Always verify final schema + triggers strictly before committing
+                _verify_existing_ledger_schema_strict(conn)
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -1276,7 +1432,7 @@ class W5S4ReviewLedgerStore:
                 except sqlite3.Error:
                     pass
                 raise
-            _verify_sqlite_sidecars_no_symlinks(self._db_path)
+            _verify_sqlite_sidecars_no_symlinks(self._db_path, open_check=False)
         finally:
             conn.close()
 
@@ -2548,7 +2704,6 @@ class IndependentVerificationGate:
         expected_prebound_critic_id: str | None = None,
         extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
         task_evidence_v2_context: Any = None,
-        expected_v2_commit_sha: str | None = None,
     ) -> VerificationGateResult:
         """Independently verify reviewed W5-S3/S4-A execution and emit one of 4 mutually exclusive Gate outcomes.
 
@@ -2782,11 +2937,12 @@ class IndependentVerificationGate:
             )
 
         # Step 6: Optional Task Evidence v2 Gate (W5-C18, S4-26) — ZERO silent fallback to v1!
+        # P1-2: Commit SHA is ALWAYS strictly derived from the cryptographically verified manifest['tool_code_revision']!
         v2_checked = False
         v2_digest: str | None = None
         if self._policy.evidence_mode == "v2":
             v2_checked = True
-            commit_sha_target = expected_v2_commit_sha or str(manifest["tool_code_revision"])
+            commit_sha_target = str(manifest["tool_code_revision"])
             try:
                 v2_digest = _verify_task_evidence_v2_gate_at(
                     task_evidence_v2_context=task_evidence_v2_context,
@@ -3165,7 +3321,6 @@ class VerificationDecisionVerifier:
         expected_prebound_critic_id: str | None = None,
         extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
         task_evidence_v2_context: Any = None,
-        expected_v2_commit_sha: str | None = None,
     ) -> VerifiedVerificationDecisionResult:
         """Independently verify `VerificationDecisionEnvelope v1` + optional `VerificationAttestation v1` (no caller time/skew!)."""
         now_ts, _ = self._read_trusted_clock()
@@ -3398,12 +3553,12 @@ class VerificationDecisionVerifier:
             extra_upstream_participant_ids=extra_upstream_participant_ids,
         )
 
-        # Re-verify optional Task Evidence v2 context when policy.evidence_mode == "v2"
+        # Re-verify optional Task Evidence v2 context when policy.evidence_mode == "v2" (P1-2: strict manifest commit!)
         v2_digest: str | None = None
         if self._policy.evidence_mode == "v2":
             if decision_envelope["task_evidence_v2_checked"] is not True:
                 raise PermissionError("evidence_mode='v2' requires task_evidence_v2_checked=True")
-            commit_sha_target = expected_v2_commit_sha or str(manifest["tool_code_revision"])
+            commit_sha_target = str(manifest["tool_code_revision"])
             v2_digest = _verify_task_evidence_v2_gate_at(
                 task_evidence_v2_context=task_evidence_v2_context,
                 policy=self._policy,
@@ -3560,7 +3715,6 @@ def verify_verification_decision(
     expected_prebound_critic_id: str | None = None,
     extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     task_evidence_v2_context: Any = None,
-    expected_v2_commit_sha: str | None = None,
     min_bundle_epoch: int = 1,
     min_revocation_seq: int = 1,
     require_production_crypto: bool = False,
@@ -3600,7 +3754,6 @@ def verify_verification_decision(
         expected_prebound_critic_id=expected_prebound_critic_id,
         extra_upstream_participant_ids=extra_upstream_participant_ids,
         task_evidence_v2_context=task_evidence_v2_context,
-        expected_v2_commit_sha=expected_v2_commit_sha,
     )
 
 
@@ -3729,29 +3882,29 @@ def build_default_s4_criterion_specs(platform_name: str | None = None) -> tuple[
         ("S4-02", "Critic identity collides with Executor/Author/Authorizer/Attestor/Issuer/Source or non-ASCII/case alias", "Colliding or Unicode-confusable Critic identity", "Fail-closed PermissionError reject (W5-C08)", f"{s4a_critic}.test_s4_02_critic_identity_collisions_including_case_aliases_and_sources", default_lim),
         ("S4-03", "Verifier identity collides with Critic/Executor/Author/Authorizer/Attestor/Issuer/Recording/Source", "Verifier ID colliding with any upstream role including case aliases", "Fail-closed OPERATIONAL_VERIFICATION_REFUSAL & T08 reject (W5-C07/C09)", f"{s4b_gate}.test_s4_03_verifier_identity_collisions_with_all_roles_fail_closed", default_lim),
         ("S4-04", "Public key reused across roles (including trust root) or post-construction TrustBundle mutation", "Duplicate pubkeys across roles and dict mutation after construction", "Fail-closed reject and deep-freeze immutability verified", f"{s4a_trust}.test_s4_04_trust_bundle_cross_role_and_intra_role_key_and_id_disjointness_and_deep_freeze", default_lim),
-        ("S4-05", "Unsigned/forged W5S4TrustBundle or unknown/unpinned Critic or Verifier key", "Forged root signature or unpinned Verifier key", "Unauthenticated local refusal with ZERO signed artifacts (W5-C09)", f"{s4b_gate}.test_s4_05_06_07_unauthenticated_local_refusal_emits_zero_signed_artifacts", default_lim),
-        ("S4-06", "Revoked Critic/Verifier key_id, pubkey, attestation_id, or rolled-back bundle epoch/revocation seq", "Revoked Verifier key/attestation or watermark rollback", "Unauthenticated local refusal with ZERO signed artifacts (W5-C09)", f"{s4b_gate}.test_s4_05_06_07_unauthenticated_local_refusal_emits_zero_signed_artifacts", default_lim),
-        ("S4-07", "Expired, future-skewed, or stale W5S4TrustBundle or revocation snapshot (including pre-sign)", "Expired/stale W5S4TrustBundle or revocation snapshot", "Unauthenticated local refusal with ZERO signed artifacts", f"{s4b_gate}.test_s4_05_06_07_unauthenticated_local_refusal_emits_zero_signed_artifacts", default_lim),
+        ("S4-05", "Unsigned/forged W5S4TrustBundle or unknown/unpinned Critic or Verifier key", "Forged root signature or unpinned Verifier key", "Unauthenticated local refusal with ZERO signed artifacts (W5-C09)", f"{s4b_gate}.test_s4_05_unpinned_key_and_forged_root_trust_anchor_refused", default_lim),
+        ("S4-06", "Revoked Critic/Verifier key_id, pubkey, attestation_id, or rolled-back bundle epoch/revocation seq", "Revoked Verifier key/attestation or watermark rollback", "Unauthenticated local refusal with ZERO signed artifacts (W5-C09)", f"{s4b_gate}.test_s4_06_revoked_verifier_key_attestation_and_watermark_rollback_refused", default_lim),
+        ("S4-07", "Expired, future-skewed, or stale W5S4TrustBundle or revocation snapshot (including pre-sign)", "Expired/stale W5S4TrustBundle or revocation snapshot", "Unauthenticated local refusal with ZERO signed artifacts", f"{s4b_gate}.test_s4_07_expired_stale_and_presign_expiring_trust_bundle_refused", default_lim),
         ("S4-08", "Attempt to pass caller reference_time/verified_at override or trusted clock regression/outage", "Caller timestamp kwarg + regressing/failing clock callback", "TypeError for absent override; PermissionError/RuntimeError on clock fault", f"{s4b_gate}.test_s4_08_exclusive_trusted_clock_no_override_regression_outage_and_prod_guard", default_lim),
         ("S4-09", "Placeholder Critic ID (W5-CRITIC-PENDING), mismatched prebound critic_id, or policy/evaluator digest", "Mismatched critic_policy_digest / evaluator_config_digest / prebound critic", "Fail-closed reject / OPERATIONAL_VERIFICATION_REFUSAL", f"{s4a_critic}.test_s4_09_prebound_critic_id_and_policy_code_evaluator_pinning", default_lim),
         ("S4-10", "Single-field mutation of CriticReport v1 or CriticReviewEnvelope v1 or unsigned standalone CriticReport", "Mutated CriticReport/Envelope and unsigned CriticReport for T07", "Digest / Ed25519 verification fails closed (W5-C10)", f"{s4a_critic}.test_s4_10_12_13_14_tampering_unsigned_report_and_s3_dag_refusal", default_lim),
-        ("S4-11", "Single-field mutation of VerificationAttestation v1 or VerificationDecisionEnvelope v1", "Mutated subject_digest, evidence_digest, verdict, verified_at, signature", "Ed25519 / digest verification fails closed (W5-C10)", f"{s4b_gate}.test_s4_11_12_13_14_15_attestation_tamper_dag_refusal_expiry_and_verified_invariants", default_lim),
-        ("S4-12", "CriticReport / CriticReviewEnvelope bound to mismatched execution_id, project_id, or provenance_receipt_sha256", "Cross-execution / cross-project Critic binding mismatch", "Fail-closed OPERATIONAL_VERIFICATION_REFUSAL", f"{s4b_gate}.test_s4_11_12_13_14_15_attestation_tamper_dag_refusal_expiry_and_verified_invariants", default_lim),
-        ("S4-13", "Tampered W5-S3 Receipt DAG or output artifact bytes passed to Critic or Verification Gate", "Mutated artifact byte or forged S3 provenance receipt", "Gate emits OPERATIONAL_VERIFICATION_REFUSAL with attestation=None (never false REJECTED science)", f"{s4b_gate}.test_s4_11_12_13_14_15_attestation_tamper_dag_refusal_expiry_and_verified_invariants", default_lim),
-        ("S4-14", "Causal timestamp violation, expired max_age_seconds, or omitted optional max_age_seconds exceeding policy", "Attestation with present/omitted max_age_seconds and causal skew violation", "Accepts omitted max_age_seconds within policy; fails closed when expired or predating review", f"{s4b_gate}.test_s4_11_12_13_14_15_attestation_tamper_dag_refusal_expiry_and_verified_invariants", default_lim),
-        ("S4-15", "VERIFIED attestation missing provenance_receipt_sha256 or external_pin_verified=false / key_revoked=true", "Schema-invalid or revoked VERIFIED attestation", "Schema & runtime fail-closed reject", f"{s4b_gate}.test_s4_11_12_13_14_15_attestation_tamper_dag_refusal_expiry_and_verified_invariants", default_lim),
+        ("S4-11", "Single-field mutation of VerificationAttestation v1 or VerificationDecisionEnvelope v1", "Mutated subject_digest, evidence_digest, verdict, verified_at, signature", "Ed25519 / digest verification fails closed (W5-C10)", f"{s4b_gate}.test_s4_11_single_field_mutation_on_attestation_and_decision_envelope", default_lim),
+        ("S4-12", "CriticReport / CriticReviewEnvelope bound to mismatched execution_id, project_id, or provenance_receipt_sha256", "Cross-execution / cross-project Critic binding mismatch", "Fail-closed OPERATIONAL_VERIFICATION_REFUSAL", f"{s4b_gate}.test_s4_12_critic_report_bound_to_mismatched_execution_refused", default_lim),
+        ("S4-13", "Tampered W5-S3 Receipt DAG or output artifact bytes passed to Critic or Verification Gate", "Mutated artifact byte or forged S3 provenance receipt", "Gate emits OPERATIONAL_VERIFICATION_REFUSAL with attestation=None (never false REJECTED science)", f"{s4b_gate}.test_s4_13_tampered_s3_dag_or_artifact_bytes_refused_without_attestation", default_lim),
+        ("S4-14", "Causal timestamp violation, expired max_age_seconds, or omitted optional max_age_seconds exceeding policy", "Attestation with present/omitted max_age_seconds and causal skew violation", "Accepts omitted max_age_seconds within policy; fails closed when expired or predating review", f"{s4b_gate}.test_s4_14_causal_timestamp_expiry_and_optional_max_age_seconds", default_lim),
+        ("S4-15", "VERIFIED attestation missing provenance_receipt_sha256 or external_pin_verified=false / key_revoked=true", "Schema-invalid or revoked VERIFIED attestation", "Schema & runtime fail-closed reject", f"{s4b_gate}.test_s4_15_verified_attestation_mandatory_provenance_and_pin_invariants", default_lim),
         ("S4-16", "Failed or incomplete sandbox execution (execution_succeeded=False, TIMEOUT, CRASH, exit_status!=0)", "Failed/timed-out S3 execution passed to IndependentCritic", "CRITIC_CHK_02 aborts with CRITIC_REVIEW_REFUSED (no CriticReport)", f"{s4a_critic}.test_s4_16_failed_or_timed_out_sandbox_execution_refused_without_critic_report", default_lim),
         ("S4-17", "Valid SHA-256 digest over output missing primary metric, containing NaN/Infinity, or bad direction", "Malformed/NaN ExperimentMetricsOutput with intact SHA-256", "CRITIC_CHK_03/04 = FAIL; Critic rejects (W5-C19)", f"{s4a_critic}.test_s4_17_18_directional_gain_all_three_directions_gte_lte_eq_and_conjunctive_and", default_lim),
         ("S4-18", "Missing primary metric, secondary criterion, missing negative_control, unit mismatch, or gain <= margin", "Vacuous pass attempts across gte/lte/eq and unit mismatches", "CRITIC_CHK_03/04 = FAIL; Critic emits CHALLENGE/REJECT (W5-C19)", f"{s4a_critic}.test_s4_18_vacuous_pass_attempts_missing_negative_control_secondary_criterion_and_unit_mismatch", default_lim),
         ("S4-19", "Primary metric fails success_criteria (gte/lte/eq beyond eq_tolerance) or hypothesis claimed as fact", "Threshold failure and fact overclaim", "CRITIC_CHK_07 = FAIL; Critic rejects (W5-C15, W5-C19)", f"{s4a_critic}.test_s4_19_20_21_confounders_overclaim_fact_ood_abstain_and_incomplete_check_guard", default_lim),
-        ("S4-20", "Out-of-distribution domain/entity or degenerate holdout support", "OOD evaluation output", "CRITIC_CHK_06 = ABSTAIN; Critic emits ABSTAIN (W5-C20)", f"{s4a_critic}.test_s4_19_20_21_confounders_overclaim_fact_ood_abstain_and_incomplete_check_guard", default_lim),
-        ("S4-21", "Partial checks_executed (6/7), duplicate check ID, inconsistent check_results, or APPROVE with findings", "Incomplete/inconsistent CriticReviewEnvelope", "Schema & Gate fail-closed reject", f"{s4a_critic}.test_s4_19_20_21_confounders_overclaim_fact_ood_abstain_and_incomplete_check_guard", default_lim),
-        ("S4-22", "Attempt to verify directly from EXECUTED without CriticReport (EXECUTED -> VERIFIED)", "Gate called with critic_report=None & Ledger T08 without T07", "Gate emits OPERATIONAL_VERIFICATION_REFUSAL; Ledger T08 raises PermissionError", f"{s4b_ledger}.test_s4_22_23_24_transitions_non_verification_audit_and_terminal_rejected_immutability", default_lim),
-        ("S4-23", "Critic recommends CHALLENGE, REJECT, or ABSTAIN", "All three non-approving Critic recommendations through Gate + Orchestrator T09", "Gate emits NON_VERIFICATION_AUDIT; Orchestrator T09 uses frozen CriticReport v1 preserving distinct epistemic_outcome", f"{s4b_ledger}.test_s4_22_23_24_transitions_non_verification_audit_and_terminal_rejected_immutability", default_lim),
-        ("S4-24", "Terminal REJECTED run re-submitted for VERIFIED (REJECTED -> VERIFIED)", "T08 attempted on execution already in terminal REJECTED state", "Strictly forbidden PermissionError; ledger state unchanged", f"{s4b_ledger}.test_s4_22_23_24_transitions_non_verification_audit_and_terminal_rejected_immutability", default_lim),
+        ("S4-20", "Out-of-distribution domain/entity or degenerate holdout support", "OOD evaluation output through Critic and Verification Gate", "CRITIC_CHK_06 = ABSTAIN; Gate emits NON_VERIFICATION_AUDIT (SCIENTIFIC_ABSTAIN, never VERIFIED, W5-C20)", f"{s4b_gate}.test_s4_20_ood_and_unsupported_domain_abstain_never_verified", default_lim),
+        ("S4-21", "Partial checks_executed (6/7), duplicate check ID, inconsistent check_results, or APPROVE with findings", "Incomplete/inconsistent CriticReviewEnvelope passed to Gate & Verifier", "Schema & Gate fail-closed OPERATIONAL_VERIFICATION_REFUSAL", f"{s4b_gate}.test_s4_21_incomplete_critic_checks_and_inconsistent_envelope_rejected_by_gate", default_lim),
+        ("S4-22", "Attempt to verify directly from EXECUTED without CriticReport (EXECUTED -> VERIFIED)", "Gate called with critic_report=None & Ledger T08 without T07", "Gate emits OPERATIONAL_VERIFICATION_REFUSAL; Ledger T08 raises PermissionError", f"{s4b_ledger}.test_s4_22_executed_to_verified_bypass_blocked_at_gate_and_ledger", default_lim),
+        ("S4-23", "Critic recommends CHALLENGE, REJECT, or ABSTAIN", "All three non-approving Critic recommendations through Gate + Orchestrator T09", "Gate emits NON_VERIFICATION_AUDIT; Orchestrator T09 uses frozen CriticReport v1 preserving distinct epistemic_outcome", f"{s4b_ledger}.test_s4_23_non_approving_critic_non_verification_audit_and_t09_epistemic_preservation", default_lim),
+        ("S4-24", "Terminal REJECTED run re-submitted for VERIFIED (REJECTED -> VERIFIED)", "T08 attempted on execution already in terminal REJECTED state", "Strictly forbidden PermissionError; ledger state unchanged", f"{s4b_ledger}.test_s4_24_terminal_rejected_to_verified_permanently_blocked", default_lim),
         ("S4-25", "Idempotent replay of identical T07/T08/T09 vs conflicting digest replay & multiprocess concurrency", "Sequential replay, conflicting digest, concurrent OS subprocesses & crash recovery", "Identical replay returns stored record (0 duplicates); conflicting digest fails closed", f"{s4b_ledger}.test_s4_25_idempotency_conflict_multiprocess_race_and_crash_recovery", default_lim),
-        ("S4-26", "Opt-in evidence_mode='v2' with missing, stale, forged, or wrong-job Task Evidence v2 context (W5-C18)", "Valid v2 context passes; missing/stale/wrong-job/forged v2 fails closed; default v1 offline", "Fail-closed OPERATIONAL_VERIFICATION_REFUSAL with ZERO fallback to v1; v1 default unaffected", f"{s4b_gate}.test_s4_26_opt_in_task_evidence_v2_gate_and_zero_fallback_to_v1", default_lim),
-        ("S4-27", "Authoritative UPKB (0001-0006) / World Intelligence DB or symlink/junction/sidecar passed to W5S4ReviewLedgerStore", "UPKB SQLite DB, symlink/junction DB/parent/-wal/-shm sidecars", "Zero bytes modified; fail-closed PermissionError; state_committed=False", f"{s4b_ledger}.test_s4_27_authoritative_upkb_db_symlinks_junctions_and_wal_sidecars_rejected_zero_bytes_modified", default_lim),
+        ("S4-26", "Opt-in evidence_mode='v2' with missing, stale, forged, wrong-commit, unauthenticated-object, or wrong-job v2 context (W5-C18)", "Valid signed v2 context passes; missing/stale/wrong-job/wrong-commit/forged/unauthenticated-object fails closed; default v1 offline", "Fail-closed OPERATIONAL_VERIFICATION_REFUSAL with ZERO fallback to v1; v1 default unaffected", f"{s4b_gate}.test_s4_26_opt_in_task_evidence_v2_gate_and_zero_fallback_to_v1", default_lim),
+        ("S4-27", "Authoritative UPKB (0001-0006) / World Intelligence DB, symlink/junction/sidecar, A->B->A TOCTOU, or tampered schema/trigger passed to W5S4ReviewLedgerStore", "UPKB SQLite DB, symlink/junction DB/parent/-wal/-shm sidecars, A->B->A TOCTOU swap, and tampered trigger/table DB", "Zero bytes modified; fail-closed PermissionError; state_committed=False", f"{s4b_ledger}.test_s4_27_authoritative_upkb_db_symlinks_junctions_toctou_and_schema_tamper_rejected", default_lim),
         ("S4-28", "End-to-end W5-S1 -> S2 -> S3 -> S4 verified run on real OS sandbox (Linux bwrap & Windows AppContainer)", "Live OS sandbox execution into IndependentCritic -> IndependentVerificationGate -> VerificationDecisionVerifier -> Ledger", "Full verified CriticReport v1 + CriticReviewEnvelope v1 + VerificationAttestation v1 (state_committed=False)", f"{s4b_e2e}.test_s4_28_live_e2e_w5_s1_s2_s3_os_sandbox_into_critic_gate_and_ledger", os_lim),
     ]
     return tuple(
@@ -3968,11 +4121,12 @@ def execute_w5_s4_conformance_matrix(
         "git_revision": rev,
         "platform": plat,
         "total_criteria": len(serialized),
+        "unique_test_nodes": len(node_cache),
         "passed_criteria": passed_count,
         "failed_criteria": len(serialized) - passed_count,
         "evidence_verified": True,
         "live_execution_verified": True,
-        "all_passed": passed_count == 28 and len(serialized) == 28,
+        "all_passed": passed_count == 28 and len(serialized) == 28 and len(node_cache) == 28,
         "external_anti_rollback": False,
         "records": serialized,
     }

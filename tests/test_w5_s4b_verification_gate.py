@@ -1,30 +1,28 @@
 """W5-S4-B Conformance & Security Suite: Independent Verification Gate, W5S4ReviewLedgerStore & S4-01..S4-28.
 
-Covers every W5-S4-B requirement frozen in `docs/W5_S4_INDEPENDENT_CRITIC_AND_VERIFIER_SPEC_2026-12-24.md`:
-- Four mutually exclusive Verification Gate outcomes:
-  1. `VERIFIED_PROPOSAL` (`verdict="VERIFIED"`, `T08` proposal, `state_committed=False`)
-  2. `NON_VERIFICATION_AUDIT` (`verdict="REJECTED"`, preserving distinct `REJECT`/`CHALLENGE`/`ABSTAIN`
-     epistemic outcomes; Orchestrator executes `T09` using frozen `CriticReport v1`)
-  3. `OPERATIONAL_VERIFICATION_REFUSAL` (`verdict="REFUSED"`, NO `VerificationAttestation v1`,
-     signed `VerificationDecisionEnvelope v1` only)
-  4. `UNAUTHENTICATED_LOCAL_REFUSAL` (aborts locally with `PermissionError`/`RuntimeError` and emits ZERO
-     signed artifacts when Verifier trust bundle, root sig, watermarks, key, or clock fails)
+Covers every W5-S4-B requirement frozen in `docs/W5_S4_INDEPENDENT_CRITIC_AND_VERIFIER_SPEC_2026-12-24.md`
+with a strict 1-to-1 mapping of all 28 criteria (`S4-01`–`S4-28`) to 28 unique isolated unittest nodes:
+- Four mutually exclusive Verification Gate outcomes (`VERIFIED_PROPOSAL`, `NON_VERIFICATION_AUDIT`,
+  `OPERATIONAL_VERIFICATION_REFUSAL`, `UNAUTHENTICATED_LOCAL_REFUSAL`), always `state_committed=False`.
 - Verifier pairwise identity disjointness against ALL roles including Critic & case aliases (`S4-03`).
-- Exclusive trusted clock (zero caller-supplied `reference_time`/`verified_at` overrides, regression/outage
-  guards) and `PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE` guard (`S4-08`).
+- Exclusive trusted clock (zero caller-supplied timestamp/skew overrides, regression/outage guards) &
+  `PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE` guard (`S4-08`).
 - Single-field tamper on `VerificationAttestation v1` / `VerificationDecisionEnvelope v1`, S3 DAG tampering,
   optional `max_age_seconds` present & omitted, expiry, causal timestamp checks, and frozen `VERIFIED`
   invariants (`S4-11`–`S4-15`).
+- OOD `ABSTAIN` never verified (`S4-20`), incomplete 6/7 Critic checks refused by Gate (`S4-21`).
 - Forbidden `EXECUTED -> VERIFIED` (`S4-22`), `T09` distinct epistemic preservation (`S4-23`), terminal
   `REJECTED -> VERIFIED` immutability (`S4-24`), idempotent replay vs. conflicting digest + real multiprocess
   concurrency & crash-during-write recovery (`S4-25`).
-- Opt-in `evidence_mode="v2"` Task Evidence v2 gate with zero silent fallback to `v1`, while default `v1`
-  remains completely offline and untouched (`S4-26`).
-- Isolated `W5S4ReviewLedgerStore` rejecting authoritative UPKB (`0001–0006`) & World Intelligence SQLite DBs
-  with ZERO bytes modified, plus POSIX symlink and Windows NTFS junction/reparse-point rejection on DB, parent
-  directory, AND `-wal`/`-shm` companion files (`S4-27`).
+- Opt-in `evidence_mode="v2"` Task Evidence v2 gate (`S4-26`): Ed25519-signed context ONLY (rejecting manually
+  constructed `TrustedTaskEvidenceV2` & duck-typed objects, P1-1), strict binding to `manifest["tool_code_revision"]`
+  with zero `expected_v2_commit_sha` override (P1-2), and ZERO silent fallback to `v1`.
+- Isolated `W5S4ReviewLedgerStore` (`S4-27`): authoritative UPKB (`0001–0006`) & World Intelligence DBs rejected
+  with ZERO bytes modified, POSIX symlink & Windows NTFS junction rejection (DB, parent, `-wal`/`-shm`),
+  adversarial A->B->A TOCTOU swap defense (Linux `/proc/self/fd` inode check & Windows non-delete-share kernel lock,
+  P1-3), and strict versioned schema + protective trigger verification rejecting no-op triggers & tampered tables (P1-4).
 - Live OS sandbox E2E (`W5-S1 -> S2 -> S3 ControlledSandboxSupervisor -> W5-S4-A -> W5-S4-B -> Ledger`) on
-  Linux `bubblewrap` and Windows `AppContainer`, plus `S4-01`–`S4-28` conformance matrix harness guards (`S4-28`).
+  Linux `bubblewrap` and Windows `AppContainer`, plus live 28/28 unique-node `S4-01`–`S4-28` conformance matrix (`S4-28`).
 """
 from __future__ import annotations
 
@@ -40,7 +38,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +53,7 @@ for _p in (str(TOOLS_DIR), str(TESTS_DIR), str(ROOT)):
 from scientific_center import (  # noqa: E402
     ALL_28_S4_CRITERIA,
     DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+    DOMAIN_CRITIC_REVIEW_ENVELOPE_V1,
     DOMAIN_VERIFICATION_ATTESTATION_V1,
     ControlledSandboxSupervisor,
     CriticPolicy,
@@ -70,7 +71,6 @@ from scientific_center import (  # noqa: E402
     PlatformResourcePolicy,
     ResearchTaskRequest,
     SourceCandidate,
-    TrustBundle,
     VerificationDecisionVerifier,
     VerificationGatePolicy,
     W5S4ConformanceRecord,
@@ -79,9 +79,6 @@ from scientific_center import (  # noqa: E402
     build_execution_binding_manifest,
     build_w5_s4_conformance_report,
     compute_canonical_dataset_manifest,
-    compute_verification_evidence_digest,
-    compute_verification_subject_digest,
-    compute_w5_s4_idempotency_key,
     derive_key_id,
     execute_w5_s4_conformance_matrix,
     generate_ed25519_keypair,
@@ -91,7 +88,6 @@ from scientific_center import (  # noqa: E402
     sign_execution_recording_provenance,
     sign_source_actor_provenance,
     sign_task_evidence_v2_context,
-    sign_w5_s4_trust_bundle,
     verify_critic_review,
     verify_verification_attestation,
     verify_verification_decision,
@@ -102,20 +98,15 @@ from scientific_center.w5_execution_auth import (  # noqa: E402
     _load_w5_contract_validator,
 )
 from scientific_center.w5_execution_supervisor import (  # noqa: E402
-    resolve_git_head_sha,
     verify_git_worktree_clean,
 )
+from scientific_center.w5_independent_critic import _unfreeze_for_json  # noqa: E402
+import scientific_center.w5_verification_gate as w5_vg_mod  # noqa: E402
 from test_w5_s4a_independent_critic import (  # noqa: E402
     ATTESTOR_POL_SHA,
     AUTH_POL_SHA,
     CRITIC_CODE_REV,
-    FIXED_AUTH_EXPIRES,
-    FIXED_AUTH_ISSUED,
-    FIXED_BUNDLE_EXPIRES,
-    FIXED_BUNDLE_ISSUED,
-    FIXED_FINISHED_AT,
     FIXED_REVIEW_TS,
-    FIXED_REV_OBS,
     FIXED_VERIFY_TS,
     SAMPLE_DATASET_FILES,
     SAMPLE_DATASET_FP,
@@ -237,6 +228,50 @@ def _run_gate(
     return gate.verify_reviewed_execution(**kwargs)
 
 
+def _verify_critic_res(
+    critic: IndependentCritic,
+    critic_res: Any,
+    bundle: dict[str, Any],
+    s4_tb: Any,
+    pinned_roots: Any,
+    *,
+    clock: Any = None,
+) -> Any:
+    w5_val = _load_w5_contract_validator()
+    return CriticReviewVerifier(
+        trust_bundle=s4_tb,
+        pinned_trust_root_pubkeys=pinned_roots,
+        clock=clock or (lambda: FIXED_VERIFY_TS),
+    ).verify(
+        critic_report=critic_res.critic_report,
+        critic_review_envelope=critic_res.critic_review_envelope,
+        research_task=bundle["research_task"],
+        hypothesis_set=bundle["hypothesis_set"],
+        evidence_bundle=bundle["evidence_bundle"],
+        manifest=bundle["manifest"],
+        execution_receipt=bundle["execution_receipt"],
+        raw_provenance_receipt=bundle["raw_provenance_receipt"],
+        telemetry_envelope=bundle["telemetry_envelope"],
+        source_actor_provenance=bundle["source_actor_provenance"],
+        recording_provenance=bundle["recording_provenance"],
+        expected_project_id=bundle["research_task"]["project_id"],
+        expected_experiment_id=bundle["experiment_spec"]["experiment_id"],
+        expected_execution_id=bundle["execution_receipt"]["execution_id"],
+        expected_experiment_spec_digest=w5_val.canonical_contract_digest(bundle["experiment_spec"]),
+        expected_protocol_digest=bundle["experiment_spec"]["protocol"]["protocol_digest"],
+        expected_evidence_bundle_digest=w5_val.canonical_contract_digest(bundle["evidence_bundle"]),
+        expected_execution_receipt_digest=critic_res.verified_s3_dag.execution_receipt_digest,
+        expected_provenance_receipt_sha256=critic_res.verified_s3_dag.provenance_receipt_sha256,
+        expected_telemetry_envelope_digest=critic_res.verified_s3_dag.telemetry_envelope_sha256,
+        expected_input_digest=bundle["execution_receipt"]["input_digest"],
+        expected_output_digest=bundle["execution_receipt"]["output_digest"],
+        expected_finished_at=bundle["execution_receipt"]["finished_at"],
+        expected_critic_policy_digest=critic.policy.digest(),
+        expected_critic_code_revision=critic.critic_code_revision,
+        expected_evaluator_config_digest=critic.evaluator_config_digest,
+    )
+
+
 def _verify_gate_decision(
     gate_res: Any,
     bundle: dict[str, Any],
@@ -283,7 +318,7 @@ def _verify_gate_decision(
 
 
 class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
-    """Covers S4-01, S4-03, S4-05..08, S4-11..15, and S4-26."""
+    """Covers S4-01, S4-03, S4-05..08, S4-11..15, S4-20, S4-21, and S4-26 (1 unique method per criterion)."""
 
     def test_s4_01_happy_path_verified_proposal_and_orchestrator_t08_guard(self) -> None:
         keys = _make_key_bundle()
@@ -305,7 +340,6 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         self.assertEqual(gate_res.evidence_mode, "v1")
         self.assertFalse(gate_res.task_evidence_v2_checked)
 
-        # Verify frozen VerificationAttestation v1 contract fields & deterministic digests
         att = gate_res.verification_attestation
         assert att is not None
         self.assertEqual(att["contract"], "factory.w5.verification-attestation")
@@ -316,7 +350,6 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         self.assertFalse(att["revocation_check"]["key_revoked"])
         self.assertEqual(att["max_age_seconds"], gate.policy.max_attestation_age_s)
 
-        # Independent Orchestrator T08 verification passes
         verified = _verify_gate_decision(gate_res, bundle, critic, critic_res, s4_tb, pinned_roots)
         self.assertEqual(verified.verdict, "VERIFIED")
         self.assertEqual(verified.decision_kind, "VERIFIED_PROPOSAL")
@@ -328,7 +361,6 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         s3_tb = _make_s3_trust_bundle(keys)
         s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
 
-        # Collisions against executor (case alias), planner/author, source actor, recording actor, source_id
         for label, bundle_kwargs in (
             ("executor_case_alias", {"executor_id": "w5-verifier-1"}),
             ("planner_author", {"created_by": "W5-VERIFIER-1"}),
@@ -345,7 +377,6 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             self.assertIsNone(res.verification_attestation, label)
             self.assertTrue(any("verifier_identity_collision" in r for r in res.rejection_reasons), label)
 
-        # Extra upstream participant collision (case-insensitive)
         bundle_ok = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
         critic_ok, critic_res_ok = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle_ok)
         gate_ok = _make_gate(keys, s4_tb, pinned_roots, critic_ok)
@@ -355,7 +386,6 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         self.assertEqual(res_extra.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
         self.assertIsNone(res_extra.verification_attestation)
 
-        # Direct Verifier == Critic collision is also blocked at W5S4TrustBundle construction (cross-role disjointness)
         with self.assertRaisesRegex(PermissionError, "cross_role_agent_collision"):
             _make_s4_trust_bundle(
                 keys,
@@ -363,14 +393,14 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
                 pinned_verifier_pubkeys={"w5-critic-1": {keys["verifier"]["kid"]: keys["verifier"]["pub"]}},
             )
 
-    def test_s4_05_06_07_unauthenticated_local_refusal_emits_zero_signed_artifacts(self) -> None:
+    def test_s4_05_unpinned_key_and_forged_root_trust_anchor_refused(self) -> None:
         keys = _make_key_bundle()
         s3_tb = _make_s3_trust_bundle(keys)
         s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
         bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
         critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
 
-        # S4-05: Unpinned Verifier key -> Outcome 3B PermissionError (ZERO signed artifacts!)
+        # Unpinned Verifier key -> Outcome 3B PermissionError (ZERO signed artifacts!)
         rogue_priv, _ = generate_ed25519_keypair()
         keys_rogue = dict(keys)
         keys_rogue["rogue"] = {"priv": rogue_priv, "pub": "", "kid": ""}
@@ -378,38 +408,59 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "unpinned_verifier_key"):
             _run_gate(gate_unpinned, bundle, critic_res)
 
-        # S4-05: Wrong pinned trust root -> TRUST_ANCHOR_UNAUTHENTICATED
+        # Wrong pinned trust root -> TRUST_ANCHOR_UNAUTHENTICATED (ZERO signed artifacts!)
         _, other_root_pub = generate_ed25519_keypair()
         wrong_roots = {"W5-TRUST-ROOT-1": {derive_key_id(other_root_pub): other_root_pub}}
         gate_bad_root = _make_gate(keys, s4_tb, wrong_roots, critic)
         with self.assertRaisesRegex(PermissionError, "TRUST_ANCHOR_UNAUTHENTICATED"):
             _run_gate(gate_bad_root, bundle, critic_res)
 
-        # S4-06: Revoked Verifier key_id -> Outcome 3B PermissionError
+    def test_s4_06_revoked_verifier_key_attestation_and_watermark_rollback_refused(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+
+        # Revoked Verifier key_id & pubkey -> Outcome 3B
         s4_tb_rev_kid, roots_rev = _make_s4_trust_bundle(
             keys, s3_tb, revoked_verifier_key_ids=frozenset({keys["verifier"]["kid"]})
         )
-        gate_rev_kid = _make_gate(keys, s4_tb_rev_kid, roots_rev, critic)
         with self.assertRaisesRegex(PermissionError, "verifier_key_revoked"):
-            _run_gate(gate_rev_kid, bundle, critic_res)
+            _run_gate(_make_gate(keys, s4_tb_rev_kid, roots_rev, critic), bundle, critic_res)
 
-        # S4-06: Revoked Verifier pubkey -> Outcome 3B PermissionError
         s4_tb_rev_pub, roots_rev2 = _make_s4_trust_bundle(
             keys, s3_tb, revoked_verifier_pubkeys=frozenset({keys["verifier"]["pub"]})
         )
-        gate_rev_pub = _make_gate(keys, s4_tb_rev_pub, roots_rev2, critic)
         with self.assertRaisesRegex(PermissionError, "verifier_key_revoked"):
-            _run_gate(gate_rev_pub, bundle, critic_res)
+            _run_gate(_make_gate(keys, s4_tb_rev_pub, roots_rev2, critic), bundle, critic_res)
 
-        # S4-06: Rolled-back trust_bundle_epoch / revocation_snapshot_seq -> Outcome 3B PermissionError
-        gate_rb_epoch = _make_gate(keys, s4_tb, pinned_roots, critic, min_bundle_epoch=2)
+        # Rolled-back trust_bundle_epoch / revocation_snapshot_seq -> Outcome 3B
         with self.assertRaisesRegex(PermissionError, "TRUST_BUNDLE_ROLLBACK_DETECTED"):
-            _run_gate(gate_rb_epoch, bundle, critic_res)
-        gate_rb_seq = _make_gate(keys, s4_tb, pinned_roots, critic, min_revocation_seq=2)
+            _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic, min_bundle_epoch=2), bundle, critic_res)
         with self.assertRaisesRegex(PermissionError, "TRUST_BUNDLE_ROLLBACK_DETECTED"):
-            _run_gate(gate_rb_seq, bundle, critic_res)
+            _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic, min_revocation_seq=2), bundle, critic_res)
 
-        # S4-07: Expired / stale W5S4TrustBundle (including expiring right before pre-sign re-check!)
+        # Revoked attestation_id -> rejected both pre-sign at Gate and at VerificationDecisionVerifier
+        ok_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic), bundle, critic_res)
+        assert ok_res.verification_attestation is not None
+        att_id = ok_res.verification_attestation["attestation_id"]
+        s4_tb_rev_att, roots_rev_att = _make_s4_trust_bundle(
+            keys, s3_tb, revoked_attestation_ids=frozenset({att_id})
+        )
+        with self.assertRaisesRegex(PermissionError, "attestation_revoked"):
+            _run_gate(_make_gate(keys, s4_tb_rev_att, roots_rev_att, critic), bundle, critic_res)
+        with self.assertRaisesRegex(PermissionError, "attestation_revoked"):
+            _verify_gate_decision(ok_res, bundle, critic, critic_res, s4_tb_rev_att, roots_rev_att)
+
+    def test_s4_07_expired_stale_and_presign_expiring_trust_bundle_refused(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+
+        # Expired W5S4TrustBundle -> Outcome 3B PermissionError (ZERO signed artifacts)
         gate_expired = _make_gate(keys, s4_tb, pinned_roots, critic, clock=lambda: "2026-12-25T20:00:00Z")
         with self.assertRaisesRegex(PermissionError, "TRUST_ANCHOR_STALE_OR_UNAVAILABLE"):
             _run_gate(gate_expired, bundle, critic_res)
@@ -420,22 +471,7 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "TRUST_ANCHOR_STALE_OR_UNAVAILABLE"):
             _run_gate(gate_presign_exp, bundle, critic_res)
 
-        # Revoked attestation_id detected at pre-sign & verifier -> PermissionError
-        gate_ok = _make_gate(keys, s4_tb, pinned_roots, critic)
-        ok_res = _run_gate(gate_ok, bundle, critic_res)
-        assert ok_res.verification_attestation is not None
-        att_id = ok_res.verification_attestation["attestation_id"]
-        s4_tb_rev_att, roots_rev_att = _make_s4_trust_bundle(
-            keys, s3_tb, revoked_attestation_ids=frozenset({att_id})
-        )
-        gate_rev_att = _make_gate(keys, s4_tb_rev_att, roots_rev_att, critic)
-        with self.assertRaisesRegex(PermissionError, "attestation_revoked"):
-            _run_gate(gate_rev_att, bundle, critic_res)
-        with self.assertRaisesRegex(PermissionError, "attestation_revoked"):
-            _verify_gate_decision(ok_res, bundle, critic, critic_res, s4_tb_rev_att, roots_rev_att)
-
     def test_s4_08_exclusive_trusted_clock_no_override_regression_outage_and_prod_guard(self) -> None:
-        # Zero caller-supplied timestamp / skew bypasses on ALL public verification APIs
         for fn in (
             IndependentVerificationGate.verify_reviewed_execution,
             VerificationDecisionVerifier.verify,
@@ -453,13 +489,11 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             ):
                 self.assertNotIn(forbidden, params, f"{fn.__qualname__} exposed forbidden {forbidden!r}")
 
-        # Production anti-rollback fail-closed guard on VerificationGatePolicy
         with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
             VerificationGatePolicy(trust_tier="isolated_privileged_service")
         with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
             VerificationGatePolicy(external_anti_rollback=True)
 
-        # Policy immutability
         pol = VerificationGatePolicy()
         with self.assertRaises(AttributeError):
             pol.evidence_mode = "v2"  # type: ignore[misc]
@@ -470,23 +504,17 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
         critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
 
-        # Clock regression between Step 0 and Step 7 pre-sign -> Outcome 3B PermissionError("clock_regression")
         reg_ticks = iter(["2026-12-25T10:27:10Z", "2026-12-25T10:27:05Z"])
-        gate_reg = _make_gate(keys, s4_tb, pinned_roots, critic, clock=lambda: next(reg_ticks))
         with self.assertRaisesRegex(PermissionError, "clock_regression"):
-            _run_gate(gate_reg, bundle, critic_res)
+            _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic, clock=lambda: next(reg_ticks)), bundle, critic_res)
 
-        # Clock outage -> Outcome 3B RuntimeError("trusted_clock_unavailable")
         def _dead_clock() -> str:
             raise OSError("rtc failure")
 
-        gate_dead = _make_gate(keys, s4_tb, pinned_roots, critic, clock=_dead_clock)
         with self.assertRaisesRegex(RuntimeError, "trusted_clock_unavailable"):
-            _run_gate(gate_dead, bundle, critic_res)
+            _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic, clock=_dead_clock), bundle, critic_res)
 
-        # Verifier clock regression & outage also fail closed
-        gate_ok = _make_gate(keys, s4_tb, pinned_roots, critic)
-        ok_res = _run_gate(gate_ok, bundle, critic_res)
+        ok_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic), bundle, critic_res)
         v_ticks = iter(["2026-12-25T10:27:10Z", "2026-12-25T10:27:00Z"])
         verifier = VerificationDecisionVerifier(
             trust_bundle=s4_tb,
@@ -497,59 +525,39 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             expected_evaluator_config_digest=critic.evaluator_config_digest,
             clock=lambda: next(v_ticks),
         )
-        verifier.verify(
-            decision_envelope=ok_res.decision_envelope,
-            verification_attestation=ok_res.verification_attestation,
-            research_task=bundle["research_task"],
-            hypothesis_set=bundle["hypothesis_set"],
-            evidence_bundle=bundle["evidence_bundle"],
-            experiment_spec=bundle["experiment_spec"],
-            manifest=bundle["manifest"],
-            execution_receipt=bundle["execution_receipt"],
-            raw_provenance_receipt=bundle["raw_provenance_receipt"],
-            telemetry_envelope=bundle["telemetry_envelope"],
-            source_actor_provenance=bundle["source_actor_provenance"],
-            recording_provenance=bundle["recording_provenance"],
-            critic_report=critic_res.critic_report,
-            critic_review_envelope=critic_res.critic_review_envelope,
-            expected_input_digest=bundle["execution_receipt"]["input_digest"],
-            expected_output_digest=bundle["execution_receipt"]["output_digest"],
-            input_artifacts=bundle["input_artifacts"],
-            output_artifacts=bundle["output_artifacts"],
-        )
+        v_kwargs = {
+            "decision_envelope": ok_res.decision_envelope,
+            "verification_attestation": ok_res.verification_attestation,
+            "research_task": bundle["research_task"],
+            "hypothesis_set": bundle["hypothesis_set"],
+            "evidence_bundle": bundle["evidence_bundle"],
+            "experiment_spec": bundle["experiment_spec"],
+            "manifest": bundle["manifest"],
+            "execution_receipt": bundle["execution_receipt"],
+            "raw_provenance_receipt": bundle["raw_provenance_receipt"],
+            "telemetry_envelope": bundle["telemetry_envelope"],
+            "source_actor_provenance": bundle["source_actor_provenance"],
+            "recording_provenance": bundle["recording_provenance"],
+            "critic_report": critic_res.critic_report,
+            "critic_review_envelope": critic_res.critic_review_envelope,
+            "expected_input_digest": bundle["execution_receipt"]["input_digest"],
+            "expected_output_digest": bundle["execution_receipt"]["output_digest"],
+            "input_artifacts": bundle["input_artifacts"],
+            "output_artifacts": bundle["output_artifacts"],
+        }
+        verifier.verify(**v_kwargs)
         with self.assertRaisesRegex(PermissionError, "clock_regression"):
-            verifier.verify(
-                decision_envelope=ok_res.decision_envelope,
-                verification_attestation=ok_res.verification_attestation,
-                research_task=bundle["research_task"],
-                hypothesis_set=bundle["hypothesis_set"],
-                evidence_bundle=bundle["evidence_bundle"],
-                experiment_spec=bundle["experiment_spec"],
-                manifest=bundle["manifest"],
-                execution_receipt=bundle["execution_receipt"],
-                raw_provenance_receipt=bundle["raw_provenance_receipt"],
-                telemetry_envelope=bundle["telemetry_envelope"],
-                source_actor_provenance=bundle["source_actor_provenance"],
-                recording_provenance=bundle["recording_provenance"],
-                critic_report=critic_res.critic_report,
-                critic_review_envelope=critic_res.critic_review_envelope,
-                expected_input_digest=bundle["execution_receipt"]["input_digest"],
-                expected_output_digest=bundle["execution_receipt"]["output_digest"],
-                input_artifacts=bundle["input_artifacts"],
-                output_artifacts=bundle["output_artifacts"],
-            )
+            verifier.verify(**v_kwargs)
 
-    def test_s4_11_12_13_14_15_attestation_tamper_dag_refusal_expiry_and_verified_invariants(self) -> None:
+    def test_s4_11_single_field_mutation_on_attestation_and_decision_envelope(self) -> None:
         keys = _make_key_bundle()
         s3_tb = _make_s3_trust_bundle(keys)
         s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
         bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
         critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
-        gate = _make_gate(keys, s4_tb, pinned_roots, critic)
-        ok_res = _run_gate(gate, bundle, critic_res)
+        ok_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic), bundle, critic_res)
         assert ok_res.verification_attestation is not None
 
-        # S4-11: Single-field mutation on VerificationAttestation v1 -> fail closed!
         for field, bad_val in (
             ("subject_digest", "0" * 64),
             ("evidence_digest", "0" * 64),
@@ -557,35 +565,47 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             ("verified_at", "2026-12-25T10:27:01Z"),
             ("signature", "f" * 128),
         ):
-            mut_att = dict(ok_res.verification_attestation)
+            mut_att = dict(_unfreeze_for_json(ok_res.verification_attestation))
             mut_att[field] = bad_val
             with self.assertRaises(PermissionError, msg=f"attestation mutation on {field} must fail"):
                 _verify_gate_decision(
                     ok_res, bundle, critic, critic_res, s4_tb, pinned_roots, verification_attestation=mut_att
                 )
 
-        # S4-11: Single-field mutation on VerificationDecisionEnvelope v1 -> invalid signature!
-        mut_env = dict(ok_res.decision_envelope)
+        mut_env = dict(_unfreeze_for_json(ok_res.decision_envelope))
         mut_env["envelope_id"] = "VDE-TAMPERED-1234"
         with self.assertRaisesRegex(PermissionError, "invalid_verifier_signature"):
             _verify_gate_decision(
                 ok_res, bundle, critic, critic_res, s4_tb, pinned_roots, decision_envelope=mut_env
             )
 
-        # S4-12: CriticReport / CriticReviewEnvelope bound to wrong execution -> OPERATIONAL_VERIFICATION_REFUSAL
+    def test_s4_12_critic_report_bound_to_mismatched_execution_refused(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, seed=42)
         other_bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, seed=99)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+        gate = _make_gate(keys, s4_tb, pinned_roots, critic)
+
         mismatch_res = _run_gate(gate, other_bundle, critic_res)
         self.assertEqual(mismatch_res.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
         self.assertEqual(mismatch_res.verdict, "REFUSED")
         self.assertIsNone(mismatch_res.verification_attestation)
-        # Verify the signed OPERATIONAL_VERIFICATION_REFUSAL envelope itself passes VerificationDecisionVerifier!
         verified_refusal = _verify_gate_decision(
             mismatch_res, other_bundle, critic, critic_res, s4_tb, pinned_roots
         )
         self.assertEqual(verified_refusal.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
         self.assertIsNone(verified_refusal.verification_attestation)
 
-        # S4-13: Tampered S3 output artifact bytes -> OPERATIONAL_VERIFICATION_REFUSAL (attestation=None, NEVER REJECTED!)
+    def test_s4_13_tampered_s3_dag_or_artifact_bytes_refused_without_attestation(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+        gate = _make_gate(keys, s4_tb, pinned_roots, critic)
+
         tampered_b = copy.deepcopy(bundle)
         tampered_b["output_artifacts"] = {"experiment_metrics_output.json": b'{"tampered": 1}'}
         tampered_res = _run_gate(gate, tampered_b, critic_res)
@@ -594,41 +614,41 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         self.assertEqual(tampered_res.epistemic_outcome, "UNINTERPRETABLE_OPERATIONAL_REFUSAL")
         self.assertIsNone(tampered_res.verification_attestation)
 
-        # S4-14: Causal timestamp violation (Gate clock precedes critic.reviewed_at) -> OPERATIONAL_VERIFICATION_REFUSAL
+    def test_s4_14_causal_timestamp_expiry_and_optional_max_age_seconds(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+
+        # Causal violation: Gate clock precedes critic.reviewed_at -> OPERATIONAL_VERIFICATION_REFUSAL
         early_gate = _make_gate(keys, s4_tb, pinned_roots, critic, clock=lambda: "2026-12-25T10:25:30Z")
         early_res = _run_gate(early_gate, bundle, critic_res)
         self.assertEqual(early_res.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
         self.assertIsNone(early_res.verification_attestation)
 
-        # S4-14: Expired max_age_seconds (present) -> PermissionError("attestation_expired")
+        # Expired present max_age_seconds -> PermissionError("attestation_expired")
         short_pol = VerificationGatePolicy(max_attestation_age_s=60.0)
-        short_gate = _make_gate(keys, s4_tb, pinned_roots, critic, policy=short_pol)
-        short_res = _run_gate(short_gate, bundle, critic_res)
+        short_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic, policy=short_pol), bundle, critic_res)
         with self.assertRaisesRegex(PermissionError, "attestation_expired"):
             _verify_gate_decision(
-                short_res,
-                bundle,
-                critic,
-                critic_res,
-                s4_tb,
-                pinned_roots,
-                policy=short_pol,
-                clock=lambda: "2026-12-25T10:30:00Z",  # +180s > 60s
+                short_res, bundle, critic, critic_res, s4_tb, pinned_roots,
+                policy=short_pol, clock=lambda: "2026-12-25T10:30:00Z",
             )
 
-        # S4-14: Schema-valid VerificationAttestation v1 OMITTING optional `max_age_seconds`:
-        # Accepted within `policy.max_attestation_age_s`, rejected once elapsed > `policy.max_attestation_age_s`!
-        unsigned_no_age = {k: v for k, v in ok_res.verification_attestation.items() if k not in {"signature", "max_age_seconds"}}
-        sig_no_age = _ed25519_sign_payload(
+        # Schema-valid VerificationAttestation v1 OMITTING optional max_age_seconds
+        ok_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic), bundle, critic_res)
+        assert ok_res.verification_attestation is not None
+        unsigned_no_age = {
+            k: v for k, v in _unfreeze_for_json(ok_res.verification_attestation).items()
+            if k not in {"signature", "max_age_seconds"}
+        }
+        att_no_age = dict(unsigned_no_age)
+        att_no_age["signature"] = _ed25519_sign_payload(
             keys["verifier"]["priv"],
             _domain_signing_bytes(DOMAIN_VERIFICATION_ATTESTATION_V1, unsigned_no_age),
         )
-        att_no_age = dict(unsigned_no_age)
-        att_no_age["signature"] = sig_no_age
-        from scientific_center.w5_verification_gate import _verify_attestation_at
-
-        # Within policy (30s < 60s) -> PASS
-        ver_id, ver_kid, _ = _verify_attestation_at(
+        ver_id, ver_kid, _ = w5_vg_mod._verify_attestation_at(
             verification_attestation=att_no_age,
             trust_bundle=s4_tb,
             policy=short_pol,
@@ -641,9 +661,8 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         )
         self.assertEqual(ver_id, "W5-VERIFIER-1")
         self.assertEqual(ver_kid, keys["verifier"]["kid"])
-        # Beyond policy (120s > 60s) -> FAIL
         with self.assertRaisesRegex(PermissionError, "attestation_expired"):
-            _verify_attestation_at(
+            w5_vg_mod._verify_attestation_at(
                 verification_attestation=att_no_age,
                 trust_bundle=s4_tb,
                 policy=short_pol,
@@ -655,8 +674,14 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
                 trusted_clock_dt=datetime(2026, 12, 25, 10, 29, 0, tzinfo=timezone.utc),
             )
 
-        # S4-15: VERIFIED attestation missing provenance_receipt_sha256 or external_pin_verified=False / key_revoked=True
-        from scientific_center.w5_independent_critic import _unfreeze_for_json
+    def test_s4_15_verified_attestation_mandatory_provenance_and_pin_invariants(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+        ok_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic), bundle, critic_res)
+        assert ok_res.verification_attestation is not None
 
         for mutate_fn in (
             lambda d: d.pop("provenance_receipt_sha256", None),
@@ -672,7 +697,7 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
                 _domain_signing_bytes(DOMAIN_VERIFICATION_ATTESTATION_V1, bad_u),
             )
             with self.assertRaises(PermissionError):
-                _verify_attestation_at(
+                w5_vg_mod._verify_attestation_at(
                     verification_attestation=bad_u,
                     trust_bundle=s4_tb,
                     policy=VerificationGatePolicy(),
@@ -684,7 +709,86 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
                     trusted_clock_dt=datetime(2026, 12, 25, 10, 27, 10, tzinfo=timezone.utc),
                 )
 
+    def test_s4_20_ood_and_unsupported_domain_abstain_never_verified(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        ood_out = {
+            "contract": "factory.w5.experiment-metrics-output",
+            "contract_version": 1,
+            "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.92}],
+            "control_observations": [
+                {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.45}
+            ],
+            "holdout_count": 4,
+            "split_leakage_detected": False,
+            "out_of_distribution": True,
+            "observed_domains": ["biological"],
+            "causal_claim_type": "interventional",
+            "claimed_epistemic_status": "inferred",
+        }
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, metrics_output_obj=ood_out)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle, critic_report_id="CRIT-S4B-OOD")
+        self.assertEqual(critic_res.critic_report["recommendation"], "ABSTAIN")
+        self.assertEqual(critic_res.critic_review_envelope["check_results"]["CRITIC_CHK_06_OOD_SUPPORT"], "ABSTAIN")
+
+        gate = _make_gate(keys, s4_tb, pinned_roots, critic)
+        g_res = _run_gate(gate, bundle, critic_res)
+        self.assertEqual(g_res.decision_kind, "NON_VERIFICATION_AUDIT")
+        self.assertEqual(g_res.verdict, "REJECTED")
+        self.assertEqual(g_res.epistemic_outcome, "SCIENTIFIC_ABSTAIN")
+        self.assertEqual(g_res.critic_recommendation, "ABSTAIN")
+        self.assertEqual(g_res.proposed_transition, "NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT")
+        self.assertFalse(g_res.state_committed)
+
+    def test_s4_21_incomplete_critic_checks_and_inconsistent_envelope_rejected_by_gate(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+        bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
+        gate = _make_gate(keys, s4_tb, pinned_roots, critic)
+
+        # Re-sign a tampered CriticReviewEnvelope with only 6/7 checks_executed (even with genuine Critic key!)
+        partial_unsigned = {
+            k: v for k, v in _unfreeze_for_json(critic_res.critic_review_envelope).items() if k != "signature"
+        }
+        partial_unsigned["checks_executed"] = list(partial_unsigned["checks_executed"])[:6]
+        partial_env = dict(partial_unsigned)
+        partial_env["signature"] = _ed25519_sign_payload(
+            keys["critic"]["priv"],
+            _domain_signing_bytes(DOMAIN_CRITIC_REVIEW_ENVELOPE_V1, partial_unsigned),
+        )
+        res_partial = _run_gate(gate, bundle, critic_res, critic_review_envelope=partial_env)
+        self.assertEqual(res_partial.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
+        self.assertEqual(res_partial.verdict, "REFUSED")
+        self.assertIsNone(res_partial.verification_attestation)
+
+        # Re-sign an envelope claiming APPROVE_FOR_VERIFICATION while check_results contains a FAIL
+        inconsistent_u = {
+            k: v for k, v in _unfreeze_for_json(critic_res.critic_review_envelope).items() if k != "signature"
+        }
+        inconsistent_u["check_results"] = dict(inconsistent_u["check_results"])
+        inconsistent_u["check_results"]["CRITIC_CHK_04_CONTROLS"] = "FAIL"
+        inconsistent_u["failed_check_ids"] = ["CRITIC_CHK_04_CONTROLS"]
+        inconsistent_env = dict(inconsistent_u)
+        inconsistent_env["signature"] = _ed25519_sign_payload(
+            keys["critic"]["priv"],
+            _domain_signing_bytes(DOMAIN_CRITIC_REVIEW_ENVELOPE_V1, inconsistent_u),
+        )
+        res_incons = _run_gate(gate, bundle, critic_res, critic_review_envelope=inconsistent_env)
+        self.assertEqual(res_incons.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
+        self.assertIsNone(res_incons.verification_attestation)
+
     def test_s4_26_opt_in_task_evidence_v2_gate_and_zero_fallback_to_v1(self) -> None:
+        # P1-2: Confirm `expected_v2_commit_sha` override is completely absent from all public Gate/Verifier APIs
+        for fn in (
+            IndependentVerificationGate.verify_reviewed_execution,
+            VerificationDecisionVerifier.verify,
+            verify_verification_decision,
+        ):
+            self.assertNotIn("expected_v2_commit_sha", inspect.signature(fn).parameters)
+
         keys = _make_key_bundle()
         s3_tb = _make_s3_trust_bundle(keys)
         s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
@@ -692,8 +796,7 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
 
         # Default v1 policy remains completely offline & passes with task_evidence_v2_context=None
-        v1_gate = _make_gate(keys, s4_tb, pinned_roots, critic, policy=VerificationGatePolicy())
-        v1_res = _run_gate(v1_gate, bundle, critic_res, task_evidence_v2_context=None)
+        v1_res = _run_gate(_make_gate(keys, s4_tb, pinned_roots, critic), bundle, critic_res, task_evidence_v2_context=None)
         self.assertEqual(v1_res.verdict, "VERIFIED")
         self.assertEqual(v1_res.evidence_mode, "v1")
         self.assertFalse(v1_res.task_evidence_v2_checked)
@@ -730,20 +833,68 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
         self.assertEqual(v2_ok.evidence_mode, "v2")
         self.assertTrue(v2_ok.task_evidence_v2_checked)
         self.assertIsNotNone(v2_ok.task_evidence_v2_context_digest)
-        # Orchestrator verifier confirms v2 independently
         v2_verified = _verify_gate_decision(
-            v2_ok,
-            bundle,
-            critic,
-            critic_res,
-            s4_tb,
-            pinned_roots,
-            policy=v2_pol,
-            task_evidence_v2_context=valid_v2,
+            v2_ok, bundle, critic, critic_res, s4_tb, pinned_roots, policy=v2_pol, task_evidence_v2_context=valid_v2
         )
         self.assertTrue(v2_verified.task_evidence_v2_checked)
 
-        # Negative v2 scenarios: missing, stale, wrong job, wrong SHA, failed verdict, forged sig -> ALL REFUSED, ZERO fallback to v1!
+        # P1-1: Manually constructed TrustedTaskEvidenceV2 AND arbitrary duck-typed object MUST BOTH fail closed!
+        from factory_runner.task_evidence_v2_coordinator import TrustedTaskEvidenceV2
+        from factory_runner.task_ledger import VerificationContext, VerificationContextV2
+
+        forged_dataclass = TrustedTaskEvidenceV2(
+            verification_context=VerificationContextV2(
+                task_context=VerificationContext(
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    repository="sokfrut-tech/Universal-AI-Factory",
+                    base_commit="0" * 40,
+                    tested_commit=commit_sha,
+                    profile_id="factory-core",
+                    required_check_ids=frozenset({"core-tests"}),
+                    allowed_evidence_hosts=frozenset({"github.com"}),
+                ),
+                expected_independent_verification={"verdict": "PASS"},
+            ),
+            independent_verification={
+                "verdict": "PASS",
+                "passed": True,
+                "source_workflow": ".github/workflows/factory-core-tests.yml",
+                "source_job": "core-tests",
+                "observed_at": "2026-12-25T10:20:00Z",
+            },
+            observer_run_id=51841561588,
+            source_run_id=51841229129,
+            context_job_id=99001122,
+            context_job_logs_sha256=_sha(b"forged-logs"),
+            context_payload_sha256=_sha(b"forged-payload"),
+        )
+        duck_typed_fake = types.SimpleNamespace(
+            verification_context=forged_dataclass.verification_context,
+            independent_verification=forged_dataclass.independent_verification,
+            observer_run_id=1,
+            source_run_id=2,
+            context_job_id=3,
+            context_job_logs_sha256=_sha(b"duck-logs"),
+            context_payload_sha256=_sha(b"duck-payload"),
+        )
+
+        # P1-2: Validly signed v2 context for commit X != manifest.tool_code_revision (commit Y) -> REFUSED!
+        wrong_commit_sha = "b" * 40 if commit_sha != "b" * 40 else "c" * 40
+        wrong_commit_v2 = sign_task_evidence_v2_context(
+            repository="sokfrut-tech/Universal-AI-Factory",
+            commit_sha=wrong_commit_sha,
+            observer_run_id=51841561588,
+            source_run_id=51841229129,
+            source_workflow=".github/workflows/factory-core-tests.yml",
+            source_job_name="core-tests",
+            source_job_id=99001122,
+            verdict="PASS",
+            observed_at="2026-12-25T10:20:00Z",
+            context_payload_sha256=_sha(b"v2-payload"),
+            context_job_logs_sha256=_sha(b"v2-logs"),
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        )
         stale_v2 = sign_task_evidence_v2_context(
             repository="sokfrut-tech/Universal-AI-Factory",
             commit_sha=commit_sha,
@@ -753,7 +904,7 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             source_job_name="core-tests",
             source_job_id=99001122,
             verdict="PASS",
-            observed_at="2026-12-25T08:00:00Z",  # > 3600s old
+            observed_at="2026-12-25T08:00:00Z",
             context_payload_sha256=_sha(b"v2-payload"),
             context_job_logs_sha256=_sha(b"v2-logs"),
             issuer_agent_id="W5-PROV-ISSUER-1",
@@ -774,14 +925,17 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             issuer_agent_id="W5-PROV-ISSUER-1",
             issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
         )
-        forged_v2 = dict(valid_v2)
-        forged_v2["signature"] = "0" * 128
+        forged_sig_v2 = dict(valid_v2)
+        forged_sig_v2["signature"] = "0" * 128
 
-        for label, bad_ctx in (
-            ("missing", None),
-            ("stale", stale_v2),
-            ("wrong_job", wrong_job_v2),
-            ("forged_sig", forged_v2),
+        for label, bad_ctx, expected_substr in (
+            ("missing", None, "task_evidence_v2_missing"),
+            ("forged_dataclass", forged_dataclass, "task_evidence_v2_unauthenticated_object_rejected"),
+            ("duck_typed_fake", duck_typed_fake, "task_evidence_v2_unauthenticated_object_rejected"),
+            ("wrong_commit", wrong_commit_v2, "task_evidence_v2_commit_mismatch"),
+            ("stale", stale_v2, "task_evidence_v2_stale"),
+            ("wrong_job", wrong_job_v2, "task_evidence_v2_job_mismatch"),
+            ("forged_sig", forged_sig_v2, "task_evidence_v2_invalid_signature"),
         ):
             ref = _run_gate(v2_gate, bundle, critic_res, task_evidence_v2_context=bad_ctx)
             self.assertEqual(ref.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL", label)
@@ -789,31 +943,30 @@ class TestW5S4BVerificationGateAndAttestation(unittest.TestCase):
             self.assertEqual(ref.evidence_mode, "v2", label)
             self.assertTrue(ref.task_evidence_v2_checked, label)
             self.assertIsNone(ref.verification_attestation, label)
+            self.assertTrue(any(expected_substr in r for r in ref.rejection_reasons), f"{label}: {ref.rejection_reasons}")
 
 
 class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
-    """Covers S4-22, S4-23, S4-24, S4-25, and S4-27."""
+    """Covers S4-22, S4-23, S4-24, S4-25, and S4-27 (1 unique method per criterion)."""
 
-    def test_s4_22_23_24_transitions_non_verification_audit_and_terminal_rejected_immutability(self) -> None:
+    def test_s4_22_executed_to_verified_bypass_blocked_at_gate_and_ledger(self) -> None:
         keys = _make_key_bundle()
         s3_tb = _make_s3_trust_bundle(keys)
         s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
-        w5_val = _load_w5_contract_validator()
+        b_ok = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, seed=10)
+        critic_ok, critic_res_ok = _make_critic_and_review(keys, s4_tb, pinned_roots, b_ok)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            ledger = W5S4ReviewLedgerStore(Path(tmpdir) / "w5_s4_ledger.sqlite3")
-
-            # S4-22: EXECUTED -> VERIFIED bypass blocked at BOTH Verification Gate AND Review Ledger!
-            b_ok = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, seed=10)
-            critic_ok, critic_res_ok = _make_critic_and_review(keys, s4_tb, pinned_roots, b_ok)
+            ledger = W5S4ReviewLedgerStore(Path(tmpdir) / "s4_22.sqlite3")
             gate = _make_gate(keys, s4_tb, pinned_roots, critic_ok, ledger_store=ledger)
 
+            # Gate refuses EXECUTED -> VERIFIED when CriticReport is missing
             bypass_res = _run_gate(gate, b_ok, None)
             self.assertEqual(bypass_res.decision_kind, "OPERATIONAL_VERIFICATION_REFUSAL")
             self.assertEqual(bypass_res.verdict, "REFUSED")
             self.assertIsNone(bypass_res.verification_attestation)
 
-            # Even with a genuine VERIFIED decision, T08 MUST fail if T07 was never recorded!
+            # Ledger T08 refuses even a valid VERIFIED proposal when T07 CRITIC_REVIEWED was never recorded!
             ver_res = _run_gate(gate, b_ok, critic_res_ok)
             verified_dec = _verify_gate_decision(ver_res, b_ok, critic_ok, critic_res_ok, s4_tb, pinned_roots)
             with self.assertRaisesRegex(PermissionError, "forbidden_transition_executed_to_verified"):
@@ -823,71 +976,74 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                     recorded_at=FIXED_VERIFY_TS,
                 )
 
-            # S4-23: All three non-approving Critic outcomes (REJECT, CHALLENGE, ABSTAIN) produce
-            # NON_VERIFICATION_AUDIT at Gate, and Orchestrator executes T09 using frozen CriticReport v1
-            # while preserving distinct critic_recommendation and epistemic_outcome!
-            non_approve_cases = (
-                (
-                    "REJECT",
-                    "SCIENTIFIC_REJECT",
-                    {
-                        "contract": "factory.w5.experiment-metrics-output",
-                        "contract_version": 1,
-                        "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.65}],
-                        "control_observations": [
-                            {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.40}
-                        ],
-                        "holdout_count": 4,
-                        "split_leakage_detected": False,
-                        "out_of_distribution": False,
-                        "observed_domains": ["technological"],
-                        "causal_claim_type": "interventional",
-                        "claimed_epistemic_status": "inferred",
-                    },
-                    21,
-                ),
-                (
-                    "CHALLENGE",
-                    "SCIENTIFIC_CHALLENGE",
-                    {
-                        "contract": "factory.w5.experiment-metrics-output",
-                        "contract_version": 1,
-                        "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.85}],
-                        "control_observations": [
-                            {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.84}
-                        ],
-                        "holdout_count": 4,
-                        "split_leakage_detected": False,
-                        "out_of_distribution": False,
-                        "observed_domains": ["technological"],
-                        "causal_claim_type": "interventional",
-                        "claimed_epistemic_status": "inferred",
-                    },
-                    22,
-                ),
-                (
-                    "ABSTAIN",
-                    "SCIENTIFIC_ABSTAIN",
-                    {
-                        "contract": "factory.w5.experiment-metrics-output",
-                        "contract_version": 1,
-                        "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.90}],
-                        "control_observations": [
-                            {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.50}
-                        ],
-                        "holdout_count": 4,
-                        "split_leakage_detected": False,
-                        "out_of_distribution": True,
-                        "observed_domains": ["technological"],
-                        "causal_claim_type": "interventional",
-                        "claimed_epistemic_status": "inferred",
-                    },
-                    23,
-                ),
-            )
+    def test_s4_23_non_approving_critic_non_verification_audit_and_t09_epistemic_preservation(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
 
+        non_approve_cases = (
+            (
+                "REJECT",
+                "SCIENTIFIC_REJECT",
+                {
+                    "contract": "factory.w5.experiment-metrics-output",
+                    "contract_version": 1,
+                    "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.65}],
+                    "control_observations": [
+                        {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.40}
+                    ],
+                    "holdout_count": 4,
+                    "split_leakage_detected": False,
+                    "out_of_distribution": False,
+                    "observed_domains": ["technological"],
+                    "causal_claim_type": "interventional",
+                    "claimed_epistemic_status": "inferred",
+                },
+                21,
+            ),
+            (
+                "CHALLENGE",
+                "SCIENTIFIC_CHALLENGE",
+                {
+                    "contract": "factory.w5.experiment-metrics-output",
+                    "contract_version": 1,
+                    "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.85}],
+                    "control_observations": [
+                        {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.84}
+                    ],
+                    "holdout_count": 4,
+                    "split_leakage_detected": False,
+                    "out_of_distribution": False,
+                    "observed_domains": ["technological"],
+                    "causal_claim_type": "interventional",
+                    "claimed_epistemic_status": "inferred",
+                },
+                22,
+            ),
+            (
+                "ABSTAIN",
+                "SCIENTIFIC_ABSTAIN",
+                {
+                    "contract": "factory.w5.experiment-metrics-output",
+                    "contract_version": 1,
+                    "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.90}],
+                    "control_observations": [
+                        {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.50}
+                    ],
+                    "holdout_count": 4,
+                    "split_leakage_detected": False,
+                    "out_of_distribution": True,
+                    "observed_domains": ["technological"],
+                    "causal_claim_type": "interventional",
+                    "claimed_epistemic_status": "inferred",
+                },
+                23,
+            ),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
             for exp_rec, exp_epistemic, out_obj, seed_val in non_approve_cases:
-                case_ledger = W5S4ReviewLedgerStore(Path(tmpdir) / f"w5_s4_ledger_{exp_rec}.sqlite3")
+                case_ledger = W5S4ReviewLedgerStore(Path(tmpdir) / f"s4_23_{exp_rec}.sqlite3")
                 b_case = _build_synthetic_s3_execution_bundle(
                     keys=keys, s3_tb=s3_tb, metrics_output_obj=out_obj, seed=seed_val
                 )
@@ -895,6 +1051,7 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                     keys, s4_tb, pinned_roots, b_case, critic_report_id=f"CRIT-S4B-{exp_rec}"
                 )
                 self.assertEqual(c_res.critic_report["recommendation"], exp_rec)
+                gate = _make_gate(keys, s4_tb, pinned_roots, c_case, ledger_store=case_ledger)
                 g_res = _run_gate(gate, b_case, c_res)
                 self.assertEqual(g_res.decision_kind, "NON_VERIFICATION_AUDIT")
                 self.assertEqual(g_res.verdict, "REJECTED")
@@ -904,41 +1061,8 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                 self.assertFalse(g_res.state_committed)
                 self.assertIsNotNone(g_res.verification_attestation)
 
-                v_critic = CriticReviewVerifier(
-                    trust_bundle=s4_tb,
-                    pinned_trust_root_pubkeys=pinned_roots,
-                    clock=lambda: FIXED_VERIFY_TS,
-                ).verify(
-                    critic_report=c_res.critic_report,
-                    critic_review_envelope=c_res.critic_review_envelope,
-                    research_task=b_case["research_task"],
-                    hypothesis_set=b_case["hypothesis_set"],
-                    evidence_bundle=b_case["evidence_bundle"],
-                    manifest=b_case["manifest"],
-                    execution_receipt=b_case["execution_receipt"],
-                    raw_provenance_receipt=b_case["raw_provenance_receipt"],
-                    telemetry_envelope=b_case["telemetry_envelope"],
-                    source_actor_provenance=b_case["source_actor_provenance"],
-                    recording_provenance=b_case["recording_provenance"],
-                    expected_project_id=b_case["research_task"]["project_id"],
-                    expected_experiment_id=b_case["experiment_spec"]["experiment_id"],
-                    expected_execution_id=b_case["execution_receipt"]["execution_id"],
-                    expected_experiment_spec_digest=w5_val.canonical_contract_digest(b_case["experiment_spec"]),
-                    expected_protocol_digest=b_case["experiment_spec"]["protocol"]["protocol_digest"],
-                    expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_case["evidence_bundle"]),
-                    expected_execution_receipt_digest=c_res.verified_s3_dag.execution_receipt_digest,
-                    expected_provenance_receipt_sha256=c_res.verified_s3_dag.provenance_receipt_sha256,
-                    expected_telemetry_envelope_digest=c_res.verified_s3_dag.telemetry_envelope_sha256,
-                    expected_input_digest=b_case["execution_receipt"]["input_digest"],
-                    expected_output_digest=b_case["execution_receipt"]["output_digest"],
-                    expected_finished_at=b_case["execution_receipt"]["finished_at"],
-                    expected_critic_policy_digest=c_case.policy.digest(),
-                    expected_critic_code_revision=c_case.critic_code_revision,
-                    expected_evaluator_config_digest=c_case.evaluator_config_digest,
-                )
+                v_critic = _verify_critic_res(c_case, c_res, b_case, s4_tb, pinned_roots)
                 v_audit = _verify_gate_decision(g_res, b_case, c_case, c_res, s4_tb, pinned_roots)
-
-                # Orchestrator commits T07 then T09 using frozen CriticReport v1!
                 case_ledger.record_t07_critic_reviewed(
                     verified_critic=v_critic,
                     research_task_id=b_case["research_task"]["task_id"],
@@ -966,66 +1090,77 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                 self.assertEqual(st["critic_recommendation"], exp_rec)
                 self.assertEqual(st["epistemic_outcome"], exp_epistemic)
 
-                # S4-24: Attempting REJECTED -> VERIFIED MUST fail closed!
-                fake_verified_for_same_exec = copy.copy(verified_dec)
-                object.__setattr__(fake_verified_for_same_exec, "execution_id", b_case["execution_receipt"]["execution_id"])
-                object.__setattr__(fake_verified_for_same_exec, "research_task_id", b_case["research_task"]["task_id"])
-                with self.assertRaisesRegex(PermissionError, "forbidden_transition_rejected_to_verified"):
-                    case_ledger.record_t08_verified(
-                        verified_decision=fake_verified_for_same_exec,
-                        research_task_id=b_case["research_task"]["task_id"],
-                        recorded_at=FIXED_VERIFY_TS,
-                    )
+    def test_s4_24_terminal_rejected_to_verified_permanently_blocked(self) -> None:
+        keys = _make_key_bundle()
+        s3_tb = _make_s3_trust_bundle(keys)
+        s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
+
+        rej_out = {
+            "contract": "factory.w5.experiment-metrics-output",
+            "contract_version": 1,
+            "metrics": [{"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": 0.65}],
+            "control_observations": [
+                {"control_id": "CTRL-NEG-1", "metric_id": "MET-F1", "unit": "ratio", "observed_value": 0.40}
+            ],
+            "holdout_count": 4,
+            "split_leakage_detected": False,
+            "out_of_distribution": False,
+            "observed_domains": ["technological"],
+            "causal_claim_type": "interventional",
+            "claimed_epistemic_status": "inferred",
+        }
+        b_rej = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, metrics_output_obj=rej_out, seed=24)
+        c_rej, c_rej_res = _make_critic_and_review(keys, s4_tb, pinned_roots, b_rej, critic_report_id="CRIT-S4-24-REJ")
+        v_rej_critic = _verify_critic_res(c_rej, c_rej_res, b_rej, s4_tb, pinned_roots)
+
+        b_ok = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, seed=25)
+        c_ok, c_ok_res = _make_critic_and_review(keys, s4_tb, pinned_roots, b_ok, critic_report_id="CRIT-S4-24-OK")
+        g_ok = _make_gate(keys, s4_tb, pinned_roots, c_ok)
+        ver_dec = _verify_gate_decision(_run_gate(g_ok, b_ok, c_ok_res), b_ok, c_ok, c_ok_res, s4_tb, pinned_roots)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ledger = W5S4ReviewLedgerStore(Path(tmpdir) / "s4_24.sqlite3")
+            ledger.record_t07_critic_reviewed(
+                verified_critic=v_rej_critic,
+                research_task_id=b_rej["research_task"]["task_id"],
+                critic_report=c_rej_res.critic_report,
+                critic_review_envelope=c_rej_res.critic_review_envelope,
+                recorded_at=FIXED_REVIEW_TS,
+            )
+            ledger.record_t09_rejected(
+                verified_critic=v_rej_critic,
+                research_task_id=b_rej["research_task"]["task_id"],
+                critic_report=c_rej_res.critic_report,
+                critic_review_envelope=c_rej_res.critic_review_envelope,
+                recorded_at=FIXED_VERIFY_TS,
+            )
+            retargeted = copy.copy(ver_dec)
+            object.__setattr__(retargeted, "execution_id", b_rej["execution_receipt"]["execution_id"])
+            object.__setattr__(retargeted, "research_task_id", b_rej["research_task"]["task_id"])
+            with self.assertRaisesRegex(PermissionError, "forbidden_transition_rejected_to_verified"):
+                ledger.record_t08_verified(
+                    verified_decision=retargeted,
+                    research_task_id=b_rej["research_task"]["task_id"],
+                    recorded_at=FIXED_VERIFY_TS,
+                )
+            self.assertEqual(ledger.get_execution_state(b_rej["execution_receipt"]["execution_id"])["state"], "REJECTED")
 
     def test_s4_25_idempotency_conflict_multiprocess_race_and_crash_recovery(self) -> None:
         keys = _make_key_bundle()
         s3_tb = _make_s3_trust_bundle(keys)
         s4_tb, pinned_roots = _make_s4_trust_bundle(keys, s3_tb)
-        w5_val = _load_w5_contract_validator()
         bundle = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, seed=55)
         critic, critic_res = _make_critic_and_review(keys, s4_tb, pinned_roots, bundle)
         gate = _make_gate(keys, s4_tb, pinned_roots, critic)
         gate_res = _run_gate(gate, bundle, critic_res)
 
-        v_critic = CriticReviewVerifier(
-            trust_bundle=s4_tb,
-            pinned_trust_root_pubkeys=pinned_roots,
-            clock=lambda: FIXED_VERIFY_TS,
-        ).verify(
-            critic_report=critic_res.critic_report,
-            critic_review_envelope=critic_res.critic_review_envelope,
-            research_task=bundle["research_task"],
-            hypothesis_set=bundle["hypothesis_set"],
-            evidence_bundle=bundle["evidence_bundle"],
-            manifest=bundle["manifest"],
-            execution_receipt=bundle["execution_receipt"],
-            raw_provenance_receipt=bundle["raw_provenance_receipt"],
-            telemetry_envelope=bundle["telemetry_envelope"],
-            source_actor_provenance=bundle["source_actor_provenance"],
-            recording_provenance=bundle["recording_provenance"],
-            expected_project_id=bundle["research_task"]["project_id"],
-            expected_experiment_id=bundle["experiment_spec"]["experiment_id"],
-            expected_execution_id=bundle["execution_receipt"]["execution_id"],
-            expected_experiment_spec_digest=w5_val.canonical_contract_digest(bundle["experiment_spec"]),
-            expected_protocol_digest=bundle["experiment_spec"]["protocol"]["protocol_digest"],
-            expected_evidence_bundle_digest=w5_val.canonical_contract_digest(bundle["evidence_bundle"]),
-            expected_execution_receipt_digest=critic_res.verified_s3_dag.execution_receipt_digest,
-            expected_provenance_receipt_sha256=critic_res.verified_s3_dag.provenance_receipt_sha256,
-            expected_telemetry_envelope_digest=critic_res.verified_s3_dag.telemetry_envelope_sha256,
-            expected_input_digest=bundle["execution_receipt"]["input_digest"],
-            expected_output_digest=bundle["execution_receipt"]["output_digest"],
-            expected_finished_at=bundle["execution_receipt"]["finished_at"],
-            expected_critic_policy_digest=critic.policy.digest(),
-            expected_critic_code_revision=critic.critic_code_revision,
-            expected_evaluator_config_digest=critic.evaluator_config_digest,
-        )
+        v_critic = _verify_critic_res(critic, critic_res, bundle, s4_tb, pinned_roots)
         v_dec = _verify_gate_decision(gate_res, bundle, critic, critic_res, s4_tb, pinned_roots)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "s4_idem.sqlite3"
             ledger = W5S4ReviewLedgerStore(db_path)
 
-            # 1. Identical T07 replay returns stored response with zero duplicate rows
             t07_1 = ledger.record_t07_critic_reviewed(
                 verified_critic=v_critic,
                 research_task_id=bundle["research_task"]["task_id"],
@@ -1044,7 +1179,6 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
             self.assertTrue(t07_2["replayed"])
             self.assertEqual(len(ledger.list_critic_reviews()), 1)
 
-            # 2. Identical T08 replay returns stored response; conflicting digest on same idempotency key fails closed!
             t08_1 = ledger.record_t08_verified(
                 verified_decision=v_dec,
                 research_task_id=bundle["research_task"]["task_id"],
@@ -1059,7 +1193,6 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
             self.assertTrue(t08_2["replayed"])
             self.assertEqual(len(ledger.list_verification_decisions()), 1)
 
-            # Reusing T08 idempotency_key with a DIFFERENT canonical digest -> fail closed!
             conflict_dec = copy.copy(v_dec)
             object.__setattr__(conflict_dec, "decision_envelope_digest", "f" * 64)
             with self.assertRaisesRegex(PermissionError, "idempotency_conflict"):
@@ -1070,15 +1203,13 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                     idempotency_key=t08_1["idempotency_key"],
                 )
 
-            # 3. Monotonic watermarks advance cleanly and block rollback across process restarts
-            self.assertEqual(ledger.advance_trust_watermarks(bundle_epoch=3, revocation_seq=5, updated_at=FIXED_VERIFY_TS), (3, 5))
+            self.assertEqual(
+                ledger.advance_trust_watermarks(bundle_epoch=3, revocation_seq=5, updated_at=FIXED_VERIFY_TS), (3, 5)
+            )
             ledger_reopened = W5S4ReviewLedgerStore(db_path)
             self.assertEqual(ledger_reopened.get_trust_watermarks(), (3, 5))
             with self.assertRaisesRegex(PermissionError, "TRUST_BUNDLE_ROLLBACK_DETECTED"):
                 ledger_reopened.advance_trust_watermarks(bundle_epoch=2, revocation_seq=5, updated_at=FIXED_VERIFY_TS)
-
-            # 4. Real multiprocess OS race on same idempotency key & crash-during-uncommitted-tx recovery
-            from scientific_center.w5_independent_critic import _unfreeze_for_json
 
             env_json_path = Path(tmpdir) / "gate_env.json"
             env_json_path.write_text(
@@ -1110,11 +1241,8 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                 results.append(json.loads(out.strip()))
             self.assertEqual(sum(1 for r in results if not r["replayed"]), 1)
             self.assertEqual(sum(1 for r in results if r["replayed"]), 3)
-            # Only 2 total rows in w5_s4_verification_decisions: 1 T08 + 1 GATE_AUDIT (zero duplicates!)
             self.assertEqual(len(ledger.list_verification_decisions()), 2)
 
-            # 5. Crash-during-write recovery: child process holds uncommitted BEGIN IMMEDIATE write and dies via os._exit(1);
-            # reopening W5S4ReviewLedgerStore MUST recover cleanly with zero corruption or partial rows!
             crash_code = (
                 "import os, sqlite3, sys; "
                 "conn = sqlite3.connect(sys.argv[1], isolation_level=None); "
@@ -1128,7 +1256,7 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
             self.assertEqual(len(recovered.list_verification_decisions()), 2)
             self.assertEqual(recovered.get_execution_state(bundle["execution_receipt"]["execution_id"])["state"], "VERIFIED")
 
-    def test_s4_27_authoritative_upkb_db_symlinks_junctions_and_wal_sidecars_rejected_zero_bytes_modified(self) -> None:
+    def test_s4_27_authoritative_upkb_db_symlinks_junctions_toctou_and_schema_tamper_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
 
@@ -1150,7 +1278,7 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
             self.assertFalse(Path(f"{upkb_db}-wal").exists())
             self.assertFalse(Path(f"{upkb_db}-shm").exists())
 
-            # 2. World Intelligence DB (`world_assertions` / `world_events`) also rejected with ZERO bytes modified!
+            # 2. World Intelligence DB rejected with ZERO bytes modified!
             wi_db = tmp / "world_intelligence.sqlite3"
             conn2 = sqlite3.connect(str(wi_db))
             conn2.execute("CREATE TABLE world_assertions (assertion_id TEXT PRIMARY KEY)")
@@ -1161,9 +1289,85 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                 W5S4ReviewLedgerStore(wi_db)
             self.assertEqual(wi_db.read_bytes(), wi_before)
 
-            # 3. Symlink / NTFS junction attacks on DB path, parent dir, AND -wal/-shm sidecars!
+            # 3. P1-4: Pre-seeded DB with right table names but a no-op protective trigger, missing trigger,
+            #    or altered table DDL MUST fail closed (`ledger_schema_or_trigger_tampered`) with 0 bytes modified!
+            tampered_trg_db = tmp / "tampered_trigger.sqlite3"
+            W5S4ReviewLedgerStore(tampered_trg_db)
+            tc = sqlite3.connect(str(tampered_trg_db))
+            tc.execute("DROP TRIGGER trg_w5_s4_exec_state_terminal_guard")
+            tc.execute(
+                "CREATE TRIGGER trg_w5_s4_exec_state_terminal_guard "
+                "BEFORE UPDATE ON w5_s4_execution_states BEGIN SELECT 1; END"
+            )
+            tc.commit()
+            tc.close()
+            tampered_trg_bytes = tampered_trg_db.read_bytes()
+            with self.assertRaisesRegex(PermissionError, "ledger_schema_or_trigger_tampered"):
+                W5S4ReviewLedgerStore(tampered_trg_db)
+            self.assertEqual(tampered_trg_db.read_bytes(), tampered_trg_bytes)
+
+            missing_trg_db = tmp / "missing_trigger.sqlite3"
+            W5S4ReviewLedgerStore(missing_trg_db)
+            mc = sqlite3.connect(str(missing_trg_db))
+            mc.execute("DROP TRIGGER trg_w5_s4_decisions_no_update")
+            mc.commit()
+            mc.close()
+            with self.assertRaisesRegex(PermissionError, "ledger_schema_or_trigger_tampered"):
+                W5S4ReviewLedgerStore(missing_trg_db)
+
+            altered_tbl_db = tmp / "altered_table.sqlite3"
+            ac = sqlite3.connect(str(altered_tbl_db))
+            ac.execute("CREATE TABLE w5_s4_execution_states (execution_id TEXT PRIMARY KEY, state TEXT)")
+            ac.commit()
+            ac.close()
+            with self.assertRaisesRegex(PermissionError, "ledger_schema_or_trigger_tampered"):
+                W5S4ReviewLedgerStore(altered_tbl_db)
+
+            # 4. P1-3: Adversarial A->B->A TOCTOU swap between pre-check and sqlite3.connect()!
+            toctou_a = tmp / "toctou_a.sqlite3"
+            toctou_b = tmp / "toctou_b.sqlite3"
+            ledger_a = W5S4ReviewLedgerStore(toctou_a)
+            W5S4ReviewLedgerStore(toctou_b)
+            real_connect = sqlite3.connect
+
             if sys.platform == "win32":
-                # Windows NTFS directory junction (works without Administrator privilege via `mklink /J`)
+                # On Windows, _connect_verified holds a non-FILE_SHARE_DELETE handle across sqlite3.connect(),
+                # so the NTFS kernel physically blocks any A->B->A rename/replace attempt during connect!
+                swap_blocked_by_os = False
+
+                def _win_swap_attempt(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+                    nonlocal swap_blocked_by_os
+                    try:
+                        os.replace(toctou_b, toctou_a)
+                    except PermissionError:
+                        swap_blocked_by_os = True
+                    return real_connect(*args, **kwargs)
+
+                with mock.patch.object(w5_vg_mod.sqlite3, "connect", side_effect=_win_swap_attempt):
+                    self.assertEqual(ledger_a.get_trust_watermarks(), (1, 1))
+                self.assertTrue(swap_blocked_by_os, "Windows kernel non-delete-share handle must block A->B->A swap")
+            else:
+                # On Linux, simulate an A->B->A swap strictly around sqlite3.connect():
+                # path points to B during connect(), then is restored to A BEFORE post-check!
+                # Path-only post-check would be fooled, but /proc/self/fd inode verification catches B!
+                stash = tmp / "toctou_stash.sqlite3"
+
+                def _linux_aba_swap(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+                    os.rename(toctou_a, stash)
+                    os.rename(toctou_b, toctou_a)
+                    try:
+                        conn_b = real_connect(*args, **kwargs)
+                    finally:
+                        os.rename(toctou_a, toctou_b)
+                        os.rename(stash, toctou_a)
+                    return conn_b
+
+                with mock.patch.object(w5_vg_mod.sqlite3, "connect", side_effect=_linux_aba_swap):
+                    with self.assertRaisesRegex(PermissionError, "toctou_opened_fd_identity_mismatch"):
+                        ledger_a.get_trust_watermarks()
+
+            # 5. Symlink / NTFS junction attacks on DB path, parent dir, AND -wal/-shm sidecars!
+            if sys.platform == "win32":
                 real_dir = tmp / "real_target_dir"
                 real_dir.mkdir()
                 (real_dir / "target.sqlite3").write_bytes(before_bytes)
@@ -1175,13 +1379,11 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(mk.returncode, 0, f"mklink /J failed: {mk.stderr} {mk.stdout}")
-                # Junction in parent directory -> rejected fail-closed!
                 with self.assertRaisesRegex(PermissionError, "reparse_point_or_junction_rejected"):
                     W5S4ReviewLedgerStore(junc_dir / "ledger.sqlite3")
-                # Junction directly as DB path -> rejected fail-closed!
                 with self.assertRaisesRegex(PermissionError, "reparse_point_or_junction_rejected"):
                     W5S4ReviewLedgerStore(junc_dir)
-                # Junction directly as `-wal` or `-shm` companion path -> rejected fail-closed!
+
                 wal_attack_db = tmp / "sidecar_attack.sqlite3"
                 wal_junc = Path(f"{wal_attack_db}-wal")
                 mk2 = subprocess.run(
@@ -1195,7 +1397,6 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
                     W5S4ReviewLedgerStore(wal_attack_db)
                 self.assertEqual((real_dir / "target.sqlite3").read_bytes(), before_bytes)
             else:
-                # POSIX symlinks on DB file, parent directory, and -wal/-shm sidecars
                 sym_db = tmp / "symlink_to_upkb.sqlite3"
                 os.symlink(upkb_db, sym_db)
                 with self.assertRaisesRegex(PermissionError, "symlink_rejected"):
@@ -1223,7 +1424,7 @@ class TestW5S4BReviewLedgerIsolationAndIdempotency(unittest.TestCase):
 
 
 class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
-    """Covers S4-28 live OS sandbox E2E (Linux bwrap & Windows AppContainer) and S4-01..S4-28 conformance harness."""
+    """Covers S4-28 live OS sandbox E2E (Linux bwrap & Windows AppContainer) and 28/28 unique-node conformance."""
 
     def test_s4_28_live_e2e_w5_s1_s2_s3_os_sandbox_into_critic_gate_and_ledger(self) -> None:
         keys = _make_key_bundle()
@@ -1259,7 +1460,6 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(raw)
 
-            # Part 1: Real OS Sandbox Execution (Linux bwrap / Windows AppContainer) -> Critic -> Gate -> Verifier -> Ledger
             s1 = run_w5_s1_readonly_slice(
                 ResearchTaskRequest(
                     question="Live OS sandbox E2E into Critic and Verification Gate?",
@@ -1464,7 +1664,6 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
                 author_id=hset["author_id"],
                 issued_by="W5-AUTHORIZER-1",
             )
-            # Legacy S3 metrics.json honestly abstains on OOD/leakage -> Gate emits NON_VERIFICATION_AUDIT (SCIENTIFIC_ABSTAIN)
             self.assertEqual(critic_res.critic_report["recommendation"], "ABSTAIN")
 
             s4_ledger = W5S4ReviewLedgerStore(tmp / "s4_live.sqlite3")
@@ -1508,7 +1707,6 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
             self.assertEqual(gate_res.epistemic_outcome, "SCIENTIFIC_ABSTAIN")
             self.assertFalse(gate_res.state_committed)
 
-            # Stateless live UTC verification (no caller clock override)
             w5_val = _load_w5_contract_validator()
             v_critic = verify_critic_review(
                 critic_report=critic_res.critic_report,
@@ -1583,7 +1781,7 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
             self.assertEqual(t09["state"], "REJECTED")
             self.assertEqual(t09["epistemic_outcome"], "SCIENTIFIC_ABSTAIN")
 
-            # Part 2: Full APPROVE_FOR_VERIFICATION -> VERIFIED (T08) path with ExperimentMetricsOutput v1
+            # Part 2: Full APPROVE_FOR_VERIFICATION -> VERIFIED (T08) path
             b_ver = _build_synthetic_s3_execution_bundle(
                 keys=keys, s3_tb=s3_tb, seed=303, finished_at=live_asm_ts
             )
@@ -1591,54 +1789,16 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
                 keys, s4_tb, pinned_roots, b_ver, critic_report_id="CRIT-LIVE-VER-1", review_ts=live_auth_iss
             )
             self.assertEqual(c_ver_res.critic_report["recommendation"], "APPROVE_FOR_VERIFICATION")
-            g_ver = _make_gate(
-                keys, s4_tb, pinned_roots, c_ver, clock=lambda: now_utc.isoformat().replace("+00:00", "Z"), ledger_store=s4_ledger
-            )
+            now_iso = now_utc.isoformat().replace("+00:00", "Z")
+            g_ver = _make_gate(keys, s4_tb, pinned_roots, c_ver, clock=lambda: now_iso, ledger_store=s4_ledger)
             g_ver_res = _run_gate(g_ver, b_ver, c_ver_res)
             self.assertEqual(g_ver_res.verdict, "VERIFIED")
             self.assertEqual(g_ver_res.decision_kind, "VERIFIED_PROPOSAL")
             self.assertFalse(g_ver_res.state_committed)
             v_ver_dec = _verify_gate_decision(
-                g_ver_res,
-                b_ver,
-                c_ver,
-                c_ver_res,
-                s4_tb,
-                pinned_roots,
-                clock=lambda: now_utc.isoformat().replace("+00:00", "Z"),
+                g_ver_res, b_ver, c_ver, c_ver_res, s4_tb, pinned_roots, clock=lambda: now_iso
             )
-            v_ver_critic = CriticReviewVerifier(
-                trust_bundle=s4_tb,
-                pinned_trust_root_pubkeys=pinned_roots,
-                clock=lambda: now_utc.isoformat().replace("+00:00", "Z"),
-            ).verify(
-                critic_report=c_ver_res.critic_report,
-                critic_review_envelope=c_ver_res.critic_review_envelope,
-                research_task=b_ver["research_task"],
-                hypothesis_set=b_ver["hypothesis_set"],
-                evidence_bundle=b_ver["evidence_bundle"],
-                manifest=b_ver["manifest"],
-                execution_receipt=b_ver["execution_receipt"],
-                raw_provenance_receipt=b_ver["raw_provenance_receipt"],
-                telemetry_envelope=b_ver["telemetry_envelope"],
-                source_actor_provenance=b_ver["source_actor_provenance"],
-                recording_provenance=b_ver["recording_provenance"],
-                expected_project_id=b_ver["research_task"]["project_id"],
-                expected_experiment_id=b_ver["experiment_spec"]["experiment_id"],
-                expected_execution_id=b_ver["execution_receipt"]["execution_id"],
-                expected_experiment_spec_digest=w5_val.canonical_contract_digest(b_ver["experiment_spec"]),
-                expected_protocol_digest=b_ver["experiment_spec"]["protocol"]["protocol_digest"],
-                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_ver["evidence_bundle"]),
-                expected_execution_receipt_digest=c_ver_res.verified_s3_dag.execution_receipt_digest,
-                expected_provenance_receipt_sha256=c_ver_res.verified_s3_dag.provenance_receipt_sha256,
-                expected_telemetry_envelope_digest=c_ver_res.verified_s3_dag.telemetry_envelope_sha256,
-                expected_input_digest=b_ver["execution_receipt"]["input_digest"],
-                expected_output_digest=b_ver["execution_receipt"]["output_digest"],
-                expected_finished_at=b_ver["execution_receipt"]["finished_at"],
-                expected_critic_policy_digest=c_ver.policy.digest(),
-                expected_critic_code_revision=c_ver.critic_code_revision,
-                expected_evaluator_config_digest=c_ver.evaluator_config_digest,
-            )
+            v_ver_critic = _verify_critic_res(c_ver, c_ver_res, b_ver, s4_tb, pinned_roots, clock=lambda: now_iso)
             s4_ledger.record_t07_critic_reviewed(
                 verified_critic=v_ver_critic,
                 research_task_id=b_ver["research_task"]["task_id"],
@@ -1656,8 +1816,9 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
         specs = build_default_s4_criterion_specs()
         self.assertEqual(len(specs), 28)
         self.assertEqual({s["criterion_id"] for s in specs}, ALL_28_S4_CRITERIA)
+        # P2-1: Enforce strict 1-to-1 bijection between 28 criteria and 28 unique unittest nodes!
+        self.assertEqual(len({s["evidence_artifact"] for s in specs}), 28)
 
-        # build_w5_s4_conformance_report NEVER emits live_execution_verified=True or all_passed=True
         fake_records = [
             W5S4ConformanceRecord(
                 criterion_id=s["criterion_id"],
@@ -1684,20 +1845,20 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
         self.assertFalse(rep["all_passed"])
         self.assertFalse(rep["external_anti_rollback"])
 
-        # Redirecting any criterion away from canonical mapping fails closed
         tampered_specs = [dict(s) for s in specs]
         tampered_specs[0]["evidence_artifact"] = tampered_specs[1]["evidence_artifact"]
         with self.assertRaisesRegex(ValueError, "non_canonical_conformance_matrix|dirty_git_worktree"):
             execute_w5_s4_conformance_matrix(repo_root=ROOT, criterion_specs=tampered_specs)
 
     def test_s4_01_to_s4_28_live_conformance_matrix_execution(self) -> None:
-        """Execute all 28 canonical Section 7 S4-01..S4-28 criteria live from committed Git HEAD blobs."""
+        """Execute all 28 canonical S4-01..S4-28 criteria in 28 unique isolated Git HEAD subprocesses (P2-1)."""
         head_sha = verify_git_worktree_clean(ROOT)
         report = execute_w5_s4_conformance_matrix(repo_root=ROOT, git_revision=head_sha)
         self.assertEqual(report["contract"], "factory.w5.s4-conformance-report")
         self.assertEqual(report["contract_version"], 1)
         self.assertEqual(report["git_revision"], head_sha)
         self.assertEqual(report["total_criteria"], 28)
+        self.assertEqual(report["unique_test_nodes"], 28)
         self.assertEqual(report["passed_criteria"], 28, report["records"])
         self.assertEqual(report["failed_criteria"], 0)
         self.assertTrue(report["evidence_verified"])
@@ -1705,6 +1866,7 @@ class TestW5S4BEndToEndSandboxAndConformance(unittest.TestCase):
         self.assertTrue(report["all_passed"])
         self.assertFalse(report["external_anti_rollback"])
         self.assertEqual({r["criterion_id"] for r in report["records"]}, ALL_28_S4_CRITERIA)
+        self.assertEqual(len({r["evidence_artifact"] for r in report["records"]}), 28)
         for rec in report["records"]:
             self.assertTrue(rec["passed"], f"{rec['criterion_id']} failed: {rec['observed_outcome']}")
             self.assertIn("PASS (ran=1, failures=0, errors=0, skipped=0", rec["observed_outcome"])
