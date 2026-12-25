@@ -775,9 +775,11 @@ class TestW5S4ATrustPolicyAndCanonicalIdentity(unittest.TestCase):
         self.assertFalse(pol.external_anti_rollback)
         with self.assertRaises(AttributeError):
             pol.min_control_margin = -1.0  # type: ignore[misc]
-        # Cross-domain skew > 5.0s forbidden per W5-S4-0
+        # Cross-domain skew > 5.0s and future skew > 300.0s forbidden per W5-S4-0
         with self.assertRaises(ValueError):
             CriticPolicy(max_cross_domain_clock_skew_s=5.1)
+        with self.assertRaises(ValueError):
+            CriticPolicy(max_future_skew_s=300.1)
         # P1-4: Production tier & external_anti_rollback=True MUST fail closed in W5-S4-A until real external checkpoint exists!
         with self.assertRaisesRegex(PermissionError, "PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE"):
             CriticPolicy(trust_tier="isolated_privileged_service", external_anti_rollback=False)
@@ -2313,6 +2315,55 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 source_actor_provenance=future_src_prov,
                 min_bundle_epoch=2,
                 min_revocation_seq=4,
+            )
+
+        # Problem A: Direct calls to public verify_source_actor_provenance() and verify_execution_recording_provenance()
+        # MUST ALWAYS enforce trusted UTC clock future-timestamp bounds (zero optional trusted_clock_dt=None bypass!)
+        for pub_fn in (verify_source_actor_provenance, verify_execution_recording_provenance):
+            params = inspect.signature(pub_fn).parameters
+            for forbidden in ("trusted_clock_dt", "reference_time", "max_future_skew_s", "max_cross_domain_clock_skew_s"):
+                self.assertNotIn(forbidden, params, f"{pub_fn.__qualname__} must not accept bypass param {forbidden!r}")
+        with self.assertRaisesRegex(PermissionError, "source_actor_provenance_future_timestamp"):
+            verify_source_actor_provenance(
+                source_actor_provenance=future_src_prov,
+                evidence_bundle=b_ok["evidence_bundle"],
+                trust_bundle=s4_tb,
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_ok["evidence_bundle"]),
+            )
+        with self.assertRaisesRegex(PermissionError, "recording_provenance_future_timestamp"):
+            verify_execution_recording_provenance(
+                recording_provenance=future_rec_prov,
+                execution_receipt=b_ok["execution_receipt"],
+                trust_bundle=s4_tb,
+                expected_execution_receipt_digest=w5_val.canonical_contract_digest(b_ok["execution_receipt"]),
+                expected_provenance_receipt_sha256=hashlib.sha256(
+                    b_ok["raw_provenance_receipt"].encode("utf-8")
+                ).hexdigest(),
+            )
+        with self.assertRaises(TypeError):
+            verify_source_actor_provenance(trusted_clock_dt=None)  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            verify_execution_recording_provenance(trusted_clock_dt=None)  # type: ignore[call-arg]
+
+        # Problem B: CriticReviewVerifier.verify() and verify_critic_review() MUST NOT accept per-call max_future_skew_s
+        # or max_cross_domain_clock_skew_s, and CriticReviewVerifier.__init__ MUST reject unbounded skew (>300s / >5s)!
+        for fn in (CriticReviewVerifier.verify, verify_critic_review):
+            params = inspect.signature(fn).parameters
+            for forbidden in ("max_future_skew_s", "max_cross_domain_clock_skew_s"):
+                self.assertNotIn(forbidden, params, f"{fn.__qualname__} must not accept caller skew param {forbidden!r}")
+        with self.assertRaises(TypeError):
+            verify_critic_review(max_future_skew_s=1e9)  # type: ignore[call-arg]
+        with self.assertRaises(ValueError):
+            CriticReviewVerifier(
+                trust_bundle=s4_tb,
+                pinned_trust_root_pubkeys=pinned_roots,
+                max_future_skew_s=301.0,
+            )
+        with self.assertRaises(ValueError):
+            CriticReviewVerifier(
+                trust_bundle=s4_tb,
+                pinned_trust_root_pubkeys=pinned_roots,
+                max_cross_domain_clock_skew_s=5.1,
             )
 
 

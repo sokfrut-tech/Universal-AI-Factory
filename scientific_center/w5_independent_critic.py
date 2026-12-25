@@ -71,6 +71,9 @@ DOMAIN_CRITIC_REVIEW_ENVELOPE_V1 = b"factory.w5.critic-review-envelope.v1"
 DOMAIN_SOURCE_ACTOR_PROVENANCE_V1 = b"factory.w5.source-actor-provenance.v1"
 DOMAIN_EXECUTION_RECORDING_PROVENANCE_V1 = b"factory.w5.execution-recording-provenance.v1"
 
+_MAX_ALLOWED_CROSS_DOMAIN_SKEW_S: float = 5.0
+_MAX_ALLOWED_FUTURE_SKEW_S: float = 300.0
+
 CANONICAL_CRITIC_CHECKS: tuple[str, ...] = (
     "CRITIC_CHK_01_S3_DAG",
     "CRITIC_CHK_02_EXECUTION_OUTCOME",
@@ -903,10 +906,16 @@ class CriticPolicy:
         mhs = _validate_positive_int(min_holdout_samples, "min_holdout_samples")
         mig = _validate_positive_int(min_independence_groups, "min_independence_groups")
         skew = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
-        if skew > 5.0:
-            raise ValueError("max_cross_domain_clock_skew_s must be <= 5.0 seconds per W5-S4-0")
+        if skew > _MAX_ALLOWED_CROSS_DOMAIN_SKEW_S:
+            raise ValueError(
+                f"max_cross_domain_clock_skew_s must be <= {_MAX_ALLOWED_CROSS_DOMAIN_SKEW_S} seconds per W5-S4-0"
+            )
         maa = _validate_finite_num(max_attestation_age_s, "max_attestation_age_s")
         mfs = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
+        if mfs > _MAX_ALLOWED_FUTURE_SKEW_S:
+            raise ValueError(
+                f"max_future_skew_s must be <= {_MAX_ALLOWED_FUTURE_SKEW_S} seconds per W5-S4-0"
+            )
         if trust_tier not in _VALID_TRUST_TIERS:
             raise ValueError(f"invalid trust_tier: {trust_tier!r}")
         if not isinstance(external_anti_rollback, bool):
@@ -1279,18 +1288,23 @@ def sign_source_actor_provenance(
     return signed
 
 
-def verify_source_actor_provenance(
+def _verify_source_actor_provenance_at(
     *,
     source_actor_provenance: Mapping[str, Any] | None,
     evidence_bundle: Mapping[str, Any],
     trust_bundle: W5S4TrustBundle,
     expected_evidence_bundle_digest: str,
+    trusted_clock_dt: datetime,
     expected_issuer_agent_id: str | None = None,
-    trusted_clock_dt: datetime | None = None,
-    max_future_skew_s: float = 300.0,
+    max_future_skew_s: float = _MAX_ALLOWED_FUTURE_SKEW_S,
     require_production_crypto: bool = False,
 ) -> tuple[tuple[str, ...], str]:
-    """Fail-closed verify SourceActorProvenance v1 against W5S4TrustBundle and EvidenceBundle (1-to-1 source_id+content_sha256)."""
+    """Internal fail-closed verifier for SourceActorProvenance v1 with MANDATORY timezone-aware trusted_clock_dt."""
+    if not isinstance(trusted_clock_dt, datetime) or trusted_clock_dt.tzinfo is None:
+        raise TypeError("trusted_clock_dt must be a timezone-aware UTC datetime")
+    skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
+    if skew_fut > _MAX_ALLOWED_FUTURE_SKEW_S:
+        raise ValueError(f"max_future_skew_s must be <= {_MAX_ALLOWED_FUTURE_SKEW_S} seconds per W5-S4-0")
     if source_actor_provenance is None or not isinstance(source_actor_provenance, Mapping):
         raise PermissionError("missing_source_actor_provenance: authenticated SourceActorProvenance v1 is required")
     _validate_exact_keys(source_actor_provenance, _SOURCE_ACTOR_PROV_KEYS, "source_actor_provenance")
@@ -1302,13 +1316,11 @@ def verify_source_actor_provenance(
     if source_actor_provenance["signature_algorithm"] != "Ed25519":
         raise PermissionError("invalid_source_actor_provenance: signature_algorithm must be Ed25519")
     issued_dt = _parse_iso_utc(source_actor_provenance["issued_at"], "source_actor_provenance.issued_at")
-    if trusted_clock_dt is not None:
-        skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
-        if (issued_dt - trusted_clock_dt).total_seconds() > skew_fut:
-            raise PermissionError(
-                f"source_actor_provenance_future_timestamp: issued_at {source_actor_provenance['issued_at']} "
-                f"exceeds trusted clock by more than {skew_fut}s"
-            )
+    if (issued_dt - trusted_clock_dt).total_seconds() > skew_fut:
+        raise PermissionError(
+            f"source_actor_provenance_future_timestamp: issued_at {source_actor_provenance['issued_at']} "
+            f"exceeds trusted clock by more than {skew_fut}s"
+        )
 
     issuer_id = validate_canonical_agent_id(
         source_actor_provenance["issuer_agent_id"], "source_actor_provenance.issuer_agent_id", forbid_placeholders=True
@@ -1376,6 +1388,29 @@ def verify_source_actor_provenance(
     return tuple(sorted(actor_ids)), jcs_sha256(source_actor_provenance)
 
 
+def verify_source_actor_provenance(
+    *,
+    source_actor_provenance: Mapping[str, Any] | None,
+    evidence_bundle: Mapping[str, Any],
+    trust_bundle: W5S4TrustBundle,
+    expected_evidence_bundle_digest: str,
+    expected_issuer_agent_id: str | None = None,
+    require_production_crypto: bool = False,
+) -> tuple[tuple[str, ...], str]:
+    """Public fail-closed verifier for SourceActorProvenance v1 strictly using system UTC clock & bounded future skew."""
+    now_dt = _parse_iso_utc(_utc_now_iso(), "system_clock")
+    return _verify_source_actor_provenance_at(
+        source_actor_provenance=source_actor_provenance,
+        evidence_bundle=evidence_bundle,
+        trust_bundle=trust_bundle,
+        expected_evidence_bundle_digest=expected_evidence_bundle_digest,
+        trusted_clock_dt=now_dt,
+        expected_issuer_agent_id=expected_issuer_agent_id,
+        max_future_skew_s=_MAX_ALLOWED_FUTURE_SKEW_S,
+        require_production_crypto=require_production_crypto,
+    )
+
+
 def sign_execution_recording_provenance(
     *,
     execution_receipt: Mapping[str, Any],
@@ -1422,21 +1457,31 @@ def sign_execution_recording_provenance(
     return signed
 
 
-def verify_execution_recording_provenance(
+def _verify_execution_recording_provenance_at(
     *,
     recording_provenance: Mapping[str, Any] | None,
     execution_receipt: Mapping[str, Any],
     trust_bundle: W5S4TrustBundle,
     expected_execution_receipt_digest: str,
     expected_provenance_receipt_sha256: str,
+    trusted_clock_dt: datetime,
     expected_issuer_agent_id: str | None = None,
-    trusted_clock_dt: datetime | None = None,
     reviewed_at_dt: datetime | None = None,
     max_cross_domain_clock_skew_s: float = 0.0,
-    max_future_skew_s: float = 300.0,
+    max_future_skew_s: float = _MAX_ALLOWED_FUTURE_SKEW_S,
     require_production_crypto: bool = False,
 ) -> tuple[str, str]:
-    """Fail-closed verify ExecutionRecordingProvenance v1 against W5S4TrustBundle, ExecutionReceipt, and causal clock bounds."""
+    """Internal fail-closed verifier for ExecutionRecordingProvenance v1 with MANDATORY timezone-aware trusted_clock_dt."""
+    if not isinstance(trusted_clock_dt, datetime) or trusted_clock_dt.tzinfo is None:
+        raise TypeError("trusted_clock_dt must be a timezone-aware UTC datetime")
+    skew = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
+    if skew > _MAX_ALLOWED_CROSS_DOMAIN_SKEW_S:
+        raise ValueError(
+            f"max_cross_domain_clock_skew_s must be <= {_MAX_ALLOWED_CROSS_DOMAIN_SKEW_S} seconds per W5-S4-0"
+        )
+    skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
+    if skew_fut > _MAX_ALLOWED_FUTURE_SKEW_S:
+        raise ValueError(f"max_future_skew_s must be <= {_MAX_ALLOWED_FUTURE_SKEW_S} seconds per W5-S4-0")
     if recording_provenance is None or not isinstance(recording_provenance, Mapping):
         raise PermissionError(
             "missing_recording_provenance: authenticated ExecutionRecordingProvenance v1 is required"
@@ -1482,16 +1527,12 @@ def verify_execution_recording_provenance(
 
     rec_dt = _parse_iso_utc(recording_provenance["recorded_at"], "recording_provenance.recorded_at")
     fin_dt = _parse_iso_utc(str(execution_receipt["finished_at"]), "execution_receipt.finished_at")
-    skew = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
-    if skew > 5.0:
-        raise ValueError("max_cross_domain_clock_skew_s must be <= 5.0 seconds per W5-S4-0")
-    skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
     if (fin_dt - rec_dt).total_seconds() > skew:
         raise PermissionError(
             f"recording_provenance_causal_violation: recorded_at {recording_provenance['recorded_at']} "
             f"precedes execution finished_at {execution_receipt['finished_at']}"
         )
-    if trusted_clock_dt is not None and (rec_dt - trusted_clock_dt).total_seconds() > skew_fut:
+    if (rec_dt - trusted_clock_dt).total_seconds() > skew_fut:
         raise PermissionError(
             f"recording_provenance_future_timestamp: recorded_at {recording_provenance['recorded_at']} "
             f"exceeds trusted clock by more than {skew_fut}s"
@@ -1503,6 +1544,32 @@ def verify_execution_recording_provenance(
         )
 
     return rec_actor, jcs_sha256(recording_provenance)
+
+
+def verify_execution_recording_provenance(
+    *,
+    recording_provenance: Mapping[str, Any] | None,
+    execution_receipt: Mapping[str, Any],
+    trust_bundle: W5S4TrustBundle,
+    expected_execution_receipt_digest: str,
+    expected_provenance_receipt_sha256: str,
+    expected_issuer_agent_id: str | None = None,
+    require_production_crypto: bool = False,
+) -> tuple[str, str]:
+    """Public fail-closed verifier for ExecutionRecordingProvenance v1 strictly using system UTC clock & bounded skew."""
+    now_dt = _parse_iso_utc(_utc_now_iso(), "system_clock")
+    return _verify_execution_recording_provenance_at(
+        recording_provenance=recording_provenance,
+        execution_receipt=execution_receipt,
+        trust_bundle=trust_bundle,
+        expected_execution_receipt_digest=expected_execution_receipt_digest,
+        expected_provenance_receipt_sha256=expected_provenance_receipt_sha256,
+        trusted_clock_dt=now_dt,
+        expected_issuer_agent_id=expected_issuer_agent_id,
+        max_cross_domain_clock_skew_s=0.0,
+        max_future_skew_s=_MAX_ALLOWED_FUTURE_SKEW_S,
+        require_production_crypto=require_production_crypto,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1805,26 +1872,26 @@ class IndependentCritic:
 
         # Verify authenticated SourceActorProvenance v1 & ExecutionRecordingProvenance v1 (P2-2: zero raw caller actor IDs!)
         try:
-            derived_source_actors, src_prov_digest = verify_source_actor_provenance(
+            derived_source_actors, src_prov_digest = _verify_source_actor_provenance_at(
                 source_actor_provenance=source_actor_provenance,
                 evidence_bundle=evidence_bundle,
                 trust_bundle=self.trust_bundle,
                 expected_evidence_bundle_digest=bundle_digest,
-                expected_issuer_agent_id=expected_provenance_issuer_id,
                 trusted_clock_dt=start_dt,
+                expected_issuer_agent_id=expected_provenance_issuer_id,
                 max_future_skew_s=self.policy.max_future_skew_s,
                 require_production_crypto=self._require_production_crypto,
             )
             rcpt_digest_pre = w5_val.canonical_contract_digest(execution_receipt)
             prov_sha_pre = hashlib.sha256(raw_provenance_receipt.encode("utf-8")).hexdigest()
-            derived_recording_actor, rec_prov_digest = verify_execution_recording_provenance(
+            derived_recording_actor, rec_prov_digest = _verify_execution_recording_provenance_at(
                 recording_provenance=recording_provenance,
                 execution_receipt=execution_receipt,
                 trust_bundle=self.trust_bundle,
                 expected_execution_receipt_digest=rcpt_digest_pre,
                 expected_provenance_receipt_sha256=prov_sha_pre,
-                expected_issuer_agent_id=expected_provenance_issuer_id,
                 trusted_clock_dt=start_dt,
+                expected_issuer_agent_id=expected_provenance_issuer_id,
                 max_cross_domain_clock_skew_s=self.policy.max_cross_domain_clock_skew_s,
                 max_future_skew_s=self.policy.max_future_skew_s,
                 require_production_crypto=self._require_production_crypto,
@@ -2358,7 +2425,7 @@ class IndependentCritic:
 
 
 class CriticReviewVerifier:
-    """Fail-closed T07 Critic Review Verifier using strictly internal trusted clock (zero caller reference_time!)."""
+    """Fail-closed T07 Critic Review Verifier using strictly internal trusted clock & bounded skew policy."""
 
     def __init__(
         self,
@@ -2368,17 +2435,31 @@ class CriticReviewVerifier:
         clock: Callable[[], str] = _utc_now_iso,
         min_bundle_epoch: int = 1,
         min_revocation_seq: int = 1,
+        max_cross_domain_clock_skew_s: float = 0.0,
+        max_future_skew_s: float = _MAX_ALLOWED_FUTURE_SKEW_S,
         require_production_crypto: bool = False,
     ) -> None:
         if not isinstance(trust_bundle, W5S4TrustBundle):
             raise TypeError("trust_bundle must be a W5S4TrustBundle instance")
         if not callable(clock):
             raise TypeError("clock must be a callable returning an RFC 3339 UTC timestamp")
+        skew_cross = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
+        if skew_cross > _MAX_ALLOWED_CROSS_DOMAIN_SKEW_S:
+            raise ValueError(
+                f"max_cross_domain_clock_skew_s must be <= {_MAX_ALLOWED_CROSS_DOMAIN_SKEW_S} seconds per W5-S4-0"
+            )
+        skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
+        if skew_fut > _MAX_ALLOWED_FUTURE_SKEW_S:
+            raise ValueError(
+                f"max_future_skew_s must be <= {_MAX_ALLOWED_FUTURE_SKEW_S} seconds per W5-S4-0"
+            )
         self.trust_bundle = trust_bundle
         self._pinned_roots = _freeze_root_key_map(pinned_trust_root_pubkeys, "pinned_trust_root_pubkeys")
         self._clock = clock
         self._min_bundle_epoch = _validate_positive_int(min_bundle_epoch, "min_bundle_epoch")
         self._min_revocation_seq = _validate_positive_int(min_revocation_seq, "min_revocation_seq")
+        self._max_cross_domain_clock_skew_s = skew_cross
+        self._max_future_skew_s = skew_fut
         self._require_production_crypto = bool(require_production_crypto)
         self._last_clock_dt: datetime | None = None
 
@@ -2432,23 +2513,21 @@ class CriticReviewVerifier:
         expected_hypothesis_id: str | None = None,
         expected_prebound_critic_id: str | None = None,
         extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
-        max_cross_domain_clock_skew_s: float = 0.0,
-        max_future_skew_s: float = 300.0,
     ) -> VerifiedCriticReviewResult:
-        """Independently verify frozen CriticReport v1 + Ed25519 CriticReviewEnvelope v1 for T07 (no caller time!)."""
+        """Independently verify frozen CriticReport v1 + Ed25519 CriticReviewEnvelope v1 for T07 (no caller time/skew!)."""
         if critic_review_envelope is None or not isinstance(critic_review_envelope, Mapping):
             raise PermissionError(
                 "missing_signed_critic_envelope: unsigned standalone CriticReport v1 is rejected fail-closed for T07"
             )
 
-        # P1-2: Read internal trusted clock ONLY (zero caller-supplied reference_time!)
+        # P1-2: Read internal trusted clock ONLY (zero caller-supplied reference_time or future skew!)
         now_ts, _ = self._read_trusted_clock()
         now_dt = self.trust_bundle.assert_fresh_and_authenticated(
             reference_time=now_ts,
             pinned_trust_root_pubkeys=self._pinned_roots,
             min_bundle_epoch=self._min_bundle_epoch,
             min_revocation_seq=self._min_revocation_seq,
-            max_future_skew_seconds=max_future_skew_s,
+            max_future_skew_seconds=self._max_future_skew_s,
             require_production_crypto=self._require_production_crypto,
         )
 
@@ -2646,28 +2725,28 @@ class CriticReviewVerifier:
         clean_prov_issuer = validate_canonical_agent_id(
             prov_issuer_id, "provenance.issuer_agent_id", forbid_placeholders=True
         )
-        derived_source_actors, src_prov_digest = verify_source_actor_provenance(
+        derived_source_actors, src_prov_digest = _verify_source_actor_provenance_at(
             source_actor_provenance=source_actor_provenance,
             evidence_bundle=evidence_bundle,
             trust_bundle=self.trust_bundle,
             expected_evidence_bundle_digest=actual_bundle_digest,
-            expected_issuer_agent_id=clean_prov_issuer,
             trusted_clock_dt=now_dt,
-            max_future_skew_s=max_future_skew_s,
+            expected_issuer_agent_id=clean_prov_issuer,
+            max_future_skew_s=self._max_future_skew_s,
             require_production_crypto=self._require_production_crypto,
         )
         reviewed_dt_pre = _parse_iso_utc(str(critic_report["reviewed_at"]), "critic_report.reviewed_at")
-        derived_recording_actor, rec_prov_digest = verify_execution_recording_provenance(
+        derived_recording_actor, rec_prov_digest = _verify_execution_recording_provenance_at(
             recording_provenance=recording_provenance,
             execution_receipt=execution_receipt,
             trust_bundle=self.trust_bundle,
             expected_execution_receipt_digest=actual_rcpt_digest,
             expected_provenance_receipt_sha256=actual_prov_sha,
-            expected_issuer_agent_id=clean_prov_issuer,
             trusted_clock_dt=now_dt,
+            expected_issuer_agent_id=clean_prov_issuer,
             reviewed_at_dt=reviewed_dt_pre,
-            max_cross_domain_clock_skew_s=max_cross_domain_clock_skew_s,
-            max_future_skew_s=max_future_skew_s,
+            max_cross_domain_clock_skew_s=self._max_cross_domain_clock_skew_s,
+            max_future_skew_s=self._max_future_skew_s,
             require_production_crypto=self._require_production_crypto,
         )
 
@@ -2868,18 +2947,14 @@ class CriticReviewVerifier:
         else:
             raise ValueError(f"invalid recommendation: {rec!r}")
 
-        # 7. Causal timestamp ordering & freshness bounds against internal trusted verifier clock
+        # 7. Causal timestamp ordering & freshness bounds against internal trusted verifier clock & pinned skew policy
         reviewed_dt = _parse_iso_utc(str(critic_report["reviewed_at"]), "critic_report.reviewed_at")
         finished_dt = _parse_iso_utc(expected_finished_at, "expected_finished_at")
-        skew_cross = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
-        if skew_cross > 5.0:
-            raise ValueError("max_cross_domain_clock_skew_s must be <= 5.0 seconds per W5-S4-0")
-        skew_fut = _validate_finite_num(max_future_skew_s, "max_future_skew_s", allow_zero=True)
-        if (finished_dt - reviewed_dt).total_seconds() > skew_cross:
+        if (finished_dt - reviewed_dt).total_seconds() > self._max_cross_domain_clock_skew_s:
             raise PermissionError(
                 f"causal_timestamp_violation: reviewed_at {critic_report['reviewed_at']} precedes finished_at {expected_finished_at}"
             )
-        if (reviewed_dt - now_dt).total_seconds() > skew_fut:
+        if (reviewed_dt - now_dt).total_seconds() > self._max_future_skew_s:
             raise PermissionError("critic_report.reviewed_at exceeds allowed future clock skew")
 
         return VerifiedCriticReviewResult(
@@ -2938,19 +3013,19 @@ def verify_critic_review(
     expected_hypothesis_id: str | None = None,
     expected_prebound_critic_id: str | None = None,
     extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
-    max_cross_domain_clock_skew_s: float = 0.0,
-    max_future_skew_s: float = 300.0,
     min_bundle_epoch: int = 1,
     min_revocation_seq: int = 1,
     require_production_crypto: bool = False,
 ) -> VerifiedCriticReviewResult:
-    """Stateless convenience T07 guard strictly using system UTC clock & signed actor provenance."""
+    """Stateless convenience T07 guard strictly using system UTC clock, bounded skew policy & signed actor provenance."""
     verifier = CriticReviewVerifier(
         trust_bundle=trust_bundle,
         pinned_trust_root_pubkeys=pinned_trust_root_pubkeys,
         clock=_utc_now_iso,
         min_bundle_epoch=min_bundle_epoch,
         min_revocation_seq=min_revocation_seq,
+        max_cross_domain_clock_skew_s=0.0,
+        max_future_skew_s=_MAX_ALLOWED_FUTURE_SKEW_S,
         require_production_crypto=require_production_crypto,
     )
     return verifier.verify(
@@ -2984,6 +3059,4 @@ def verify_critic_review(
         expected_hypothesis_id=expected_hypothesis_id,
         expected_prebound_critic_id=expected_prebound_critic_id,
         extra_upstream_participant_ids=extra_upstream_participant_ids,
-        max_cross_domain_clock_skew_s=max_cross_domain_clock_skew_s,
-        max_future_skew_s=max_future_skew_s,
     )
