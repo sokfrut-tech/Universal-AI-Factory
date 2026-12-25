@@ -133,9 +133,12 @@ _CRITIC_ENVELOPE_KEYS: frozenset[str] = frozenset(
         "envelope_id",
         "project_id",
         "research_task_id",
+        "research_task_digest",
         "hypothesis_id",
+        "hypothesis_set_digest",
         "experiment_id",
         "execution_id",
+        "execution_request_digest",
         "critic_report_id",
         "critic_report_jcs_sha256",
         "critic_report_canonical_sha256",
@@ -147,6 +150,8 @@ _CRITIC_ENVELOPE_KEYS: frozenset[str] = frozenset(
         "telemetry_envelope_digest",
         "input_digest",
         "output_digest",
+        "recording_actor_id",
+        "source_actor_ids",
         "critic_policy_digest",
         "critic_code_revision",
         "evaluator_kind",
@@ -1450,6 +1455,15 @@ class IndependentCritic:
         if str(manifest.get("evidence_bundle_provenance_digest")) != str(evidence_bundle["provenance_digest"]):
             raise PermissionError("CRITIC_REVIEW_REFUSED: manifest.evidence_bundle_provenance_digest mismatch")
 
+        # Verify manifest internal self-digest AND binding to signed telemetry_envelope.execution_request_digest
+        manifest_unsigned = {k: v for k, v in manifest.items() if k != "execution_request_digest"}
+        recomputed_req_digest = jcs_sha256(manifest_unsigned)
+        if (
+            str(manifest.get("execution_request_digest")) != recomputed_req_digest
+            or str(telemetry_envelope.get("execution_request_digest")) != recomputed_req_digest
+        ):
+            raise PermissionError("CRITIC_REVIEW_REFUSED: manifest.execution_request_digest mismatch")
+
         # 1. CRITIC_CHK_01_S3_DAG: Independent re-verification of full W5-S3 Receipt DAG + artifact bytes!
         try:
             verified_dag = verify_execution_receipt_dag(
@@ -1882,15 +1896,30 @@ class IndependentCritic:
         prov_sha = verified_dag.provenance_receipt_sha256
         telem_digest = verified_dag.telemetry_envelope_sha256
 
+        clean_rec_actor = (
+            validate_canonical_agent_id(recording_actor_id, "recording_actor_id", forbid_placeholders=False)
+            if recording_actor_id is not None
+            else None
+        )
+        clean_src_actors = sorted(
+            {
+                validate_canonical_agent_id(s, f"source_actor_ids[{idx}]", forbid_placeholders=False)
+                for idx, s in enumerate(source_actor_ids)
+            }
+        )
+
         unsigned_env: dict[str, Any] = {
             "contract": "factory.w5.critic-review-envelope",
             "contract_version": 1,
             "envelope_id": f"CRE-{critic_report_id}",
             "project_id": proj_id,
             "research_task_id": task_id,
+            "research_task_digest": task_digest,
             "hypothesis_id": hyp_id,
+            "hypothesis_set_digest": hyp_digest,
             "experiment_id": exp_id,
             "execution_id": str(execution_receipt["execution_id"]),
+            "execution_request_digest": recomputed_req_digest,
             "critic_report_id": critic_report_id,
             "critic_report_jcs_sha256": report_jcs_sha,
             "critic_report_canonical_sha256": report_canon_sha,
@@ -1902,6 +1931,8 @@ class IndependentCritic:
             "telemetry_envelope_digest": telem_digest,
             "input_digest": verified_input_digest,
             "output_digest": verified_output_digest,
+            "recording_actor_id": clean_rec_actor,
+            "source_actor_ids": clean_src_actors,
             "critic_policy_digest": self.policy.digest(),
             "critic_code_revision": self.critic_code_revision,
             "evaluator_kind": self.evaluator_kind,
@@ -1998,8 +2029,10 @@ class CriticReviewVerifier:
         research_task: Mapping[str, Any],
         hypothesis_set: Mapping[str, Any],
         evidence_bundle: Mapping[str, Any],
+        manifest: Mapping[str, Any],
         execution_receipt: Mapping[str, Any],
         raw_provenance_receipt: str,
+        telemetry_envelope: Mapping[str, Any],
         expected_project_id: str,
         expected_experiment_id: str,
         expected_execution_id: str,
@@ -2018,6 +2051,8 @@ class CriticReviewVerifier:
         expected_research_task_id: str | None = None,
         expected_hypothesis_id: str | None = None,
         expected_prebound_critic_id: str | None = None,
+        expected_recording_actor_id: str | None = None,
+        expected_source_actor_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
         extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
         max_cross_domain_clock_skew_s: float = 0.0,
         max_future_skew_s: float = 300.0,
@@ -2052,10 +2087,56 @@ class CriticReviewVerifier:
                 w5_val.require_valid_w5_contract(doc)
             except Exception as exc:
                 raise PermissionError(f"invalid_upstream_dag_artifact: {cname} invalid: {exc}") from exc
+        if not isinstance(manifest, Mapping) or not isinstance(telemetry_envelope, Mapping):
+            raise PermissionError("upstream_dag_mismatch: manifest and telemetry_envelope must be JSON objects")
 
+        # Verify full cryptographic digest chain:
+        #   expected_telemetry_envelope_digest == jcs_sha256(telemetry_envelope)
+        #     -> telemetry_envelope.execution_request_digest == manifest.execution_request_digest == jcs_sha256(unsigned_manifest)
+        #       -> manifest.research_task_digest == canonical_contract_digest(research_task)
+        #       -> manifest.hypothesis_set_digest == canonical_contract_digest(hypothesis_set)
+        #       -> manifest.evidence_bundle_digest == canonical_contract_digest(evidence_bundle) == expected_evidence_bundle_digest
+        #       -> manifest.experiment_spec_digest == expected_experiment_spec_digest == telemetry_envelope.experiment_spec_digest
+        #       -> manifest.protocol_digest == expected_protocol_digest == telemetry_envelope.protocol_digest
+        actual_telem_digest = jcs_sha256(telemetry_envelope)
+        if actual_telem_digest != expected_telemetry_envelope_digest:
+            raise PermissionError(
+                "upstream_dag_mismatch: telemetry_envelope JCS SHA-256 != expected_telemetry_envelope_digest"
+            )
+        manifest_unsigned = {k: v for k, v in manifest.items() if k != "execution_request_digest"}
+        recomputed_req_digest = jcs_sha256(manifest_unsigned)
+        if (
+            str(manifest.get("execution_request_digest")) != recomputed_req_digest
+            or str(telemetry_envelope.get("execution_request_digest")) != recomputed_req_digest
+        ):
+            raise PermissionError(
+                "upstream_dag_mismatch: manifest execution_request_digest != telemetry_envelope.execution_request_digest"
+            )
+        actual_task_digest = w5_val.canonical_contract_digest(research_task)
+        if str(manifest.get("research_task_digest")) != actual_task_digest:
+            raise PermissionError("upstream_dag_mismatch: research_task digest != manifest.research_task_digest")
+        actual_hyp_digest = w5_val.canonical_contract_digest(hypothesis_set)
+        if str(manifest.get("hypothesis_set_digest")) != actual_hyp_digest:
+            raise PermissionError("upstream_dag_mismatch: hypothesis_set digest != manifest.hypothesis_set_digest")
         actual_bundle_digest = w5_val.canonical_contract_digest(evidence_bundle)
-        if actual_bundle_digest != expected_evidence_bundle_digest:
-            raise PermissionError("upstream_dag_mismatch: evidence_bundle digest != expected_evidence_bundle_digest")
+        if (
+            actual_bundle_digest != expected_evidence_bundle_digest
+            or str(manifest.get("evidence_bundle_digest")) != actual_bundle_digest
+        ):
+            raise PermissionError("upstream_dag_mismatch: evidence_bundle digest != manifest/expected digest")
+        if str(manifest.get("evidence_bundle_provenance_digest")) != str(evidence_bundle["provenance_digest"]):
+            raise PermissionError("upstream_dag_mismatch: manifest.evidence_bundle_provenance_digest mismatch")
+        if (
+            str(manifest.get("experiment_spec_digest")) != expected_experiment_spec_digest
+            or str(telemetry_envelope.get("experiment_spec_digest")) != expected_experiment_spec_digest
+        ):
+            raise PermissionError("upstream_dag_mismatch: experiment_spec_digest mismatch across manifest/telemetry")
+        if (
+            str(manifest.get("protocol_digest")) != expected_protocol_digest
+            or str(telemetry_envelope.get("protocol_digest")) != expected_protocol_digest
+        ):
+            raise PermissionError("upstream_dag_mismatch: protocol_digest mismatch across manifest/telemetry")
+
         actual_rcpt_digest = w5_val.canonical_contract_digest(execution_receipt)
         if actual_rcpt_digest != expected_execution_receipt_digest:
             raise PermissionError("upstream_dag_mismatch: execution_receipt digest != expected_execution_receipt_digest")
@@ -2069,15 +2150,33 @@ class CriticReviewVerifier:
         prov_doc = parse_strict_json(raw_provenance_receipt)
         if not isinstance(prov_doc, Mapping):
             raise PermissionError("upstream_dag_mismatch: raw_provenance_receipt is not a JSON object")
+        prov_ev_payload = prov_doc.get("evidence_payload")
+        if (
+            not isinstance(prov_ev_payload, Mapping)
+            or prov_ev_payload.get("execution_telemetry_envelope_sha256") != actual_telem_digest
+        ):
+            raise PermissionError(
+                "upstream_dag_mismatch: provenance receipt does not bind telemetry_envelope SHA-256"
+            )
+        if execution_receipt.get("evidence_provenance_receipt_sha256") != actual_prov_sha:
+            raise PermissionError(
+                "upstream_dag_mismatch: execution_receipt does not bind provenance receipt SHA-256"
+            )
 
         if (
             str(research_task["project_id"]) != expected_project_id
             or str(hypothesis_set["project_id"]) != expected_project_id
             or str(evidence_bundle["project_id"]) != expected_project_id
+            or str(manifest.get("project_id")) != expected_project_id
             or str(execution_receipt["project_id"]) != expected_project_id
+            or str(telemetry_envelope.get("project_id")) != expected_project_id
+            or str(manifest.get("experiment_id")) != expected_experiment_id
             or str(execution_receipt["experiment_id"]) != expected_experiment_id
+            or str(telemetry_envelope.get("experiment_id")) != expected_experiment_id
             or str(execution_receipt["execution_id"]) != expected_execution_id
+            or str(telemetry_envelope.get("execution_id")) != expected_execution_id
             or str(hypothesis_set["research_task_id"]) != str(research_task["task_id"])
+            or str(manifest.get("hypothesis_id")) != str(evidence_bundle["hypothesis_id"])
         ):
             raise PermissionError("upstream_dag_mismatch: cross-project, task, experiment, or execution scope mismatch")
         if expected_research_task_id is not None and str(research_task["task_id"]) != expected_research_task_id:
@@ -2136,6 +2235,33 @@ class CriticReviewVerifier:
         if not isinstance(critic_review_envelope["out_of_distribution_detected"], bool):
             raise ValueError("out_of_distribution_detected must be boolean")
 
+        env_rec_actor = critic_review_envelope["recording_actor_id"]
+        if env_rec_actor is not None:
+            env_rec_actor = validate_canonical_agent_id(
+                env_rec_actor, "critic_review_envelope.recording_actor_id", forbid_placeholders=False
+            )
+        env_src_actors_raw = critic_review_envelope["source_actor_ids"]
+        if not isinstance(env_src_actors_raw, list):
+            raise ValueError("critic_review_envelope.source_actor_ids must be a list")
+        env_src_actors = [
+            validate_canonical_agent_id(s, f"critic_review_envelope.source_actor_ids[{i}]", forbid_placeholders=False)
+            for i, s in enumerate(env_src_actors_raw)
+        ]
+        if env_src_actors != sorted(set(env_src_actors)):
+            raise ValueError("critic_review_envelope.source_actor_ids must be canonical sorted unique strings")
+
+        clean_exp_rec = (
+            validate_canonical_agent_id(expected_recording_actor_id, "expected_recording_actor_id", forbid_placeholders=False)
+            if expected_recording_actor_id is not None
+            else None
+        )
+        clean_exp_src = sorted(
+            {
+                validate_canonical_agent_id(s, f"expected_source_actor_ids[{i}]", forbid_placeholders=False)
+                for i, s in enumerate(expected_source_actor_ids)
+            }
+        )
+
         reviewer_id = validate_canonical_agent_id(
             critic_review_envelope["reviewer_identity"], "reviewer_identity", forbid_placeholders=True
         )
@@ -2161,7 +2287,7 @@ class CriticReviewVerifier:
                     f"prebound_critic_mismatch: expected {clean_prebound!r}, got {reviewer_id!r}"
                 )
 
-        # 3. P2-2: Independently derive upstream participant identities from verified S3 DAG + authenticated trust bundle!
+        # 3. P2-2: Independently derive ALL 8 upstream roles from cryptographically-bound S3 DAG + authenticated trust bundle!
         derived_upstream: dict[str, str] = {
             "research_task.created_by": validate_canonical_agent_id(
                 research_task["created_by"], "research_task.created_by", forbid_placeholders=False
@@ -2172,7 +2298,24 @@ class CriticReviewVerifier:
             "execution_receipt.executor_id": validate_canonical_agent_id(
                 execution_receipt["executor_id"], "execution_receipt.executor_id", forbid_placeholders=False
             ),
+            "telemetry_envelope.executor_id": validate_canonical_agent_id(
+                telemetry_envelope.get("executor_id"), "telemetry_envelope.executor_id", forbid_placeholders=False
+            ),
+            "telemetry_envelope.attestor_id": validate_canonical_agent_id(
+                telemetry_envelope.get("attestor_id"), "telemetry_envelope.attestor_id", forbid_placeholders=False
+            ),
+            "manifest.attestor_id": validate_canonical_agent_id(
+                manifest.get("attestor_id"), "manifest.attestor_id", forbid_placeholders=False
+            ),
         }
+        if env_rec_actor is not None:
+            derived_upstream["envelope.recording_actor_id"] = env_rec_actor
+        if clean_exp_rec is not None:
+            derived_upstream["expected.recording_actor_id"] = clean_exp_rec
+        for i, sa in enumerate(env_src_actors):
+            derived_upstream[f"envelope.source_actor_ids[{i}]"] = sa
+        for i, sa in enumerate(clean_exp_src):
+            derived_upstream[f"expected.source_actor_ids[{i}]"] = sa
         for pfield in ("author_id", "executor_id", "issuer_agent_id"):
             pval = prov_doc.get(pfield)
             if not isinstance(pval, str) or not pval.strip():
@@ -2236,12 +2379,15 @@ class CriticReviewVerifier:
         if critic_review_envelope["reviewed_at"] != critic_report["reviewed_at"]:
             raise PermissionError("reviewed_at mismatch between report and envelope")
 
-        expected_bindings = {
+        expected_bindings: dict[str, Any] = {
             "project_id": expected_project_id,
             "research_task_id": str(research_task["task_id"]),
+            "research_task_digest": actual_task_digest,
             "hypothesis_id": str(evidence_bundle["hypothesis_id"]),
+            "hypothesis_set_digest": actual_hyp_digest,
             "experiment_id": expected_experiment_id,
             "execution_id": expected_execution_id,
+            "execution_request_digest": recomputed_req_digest,
             "experiment_spec_digest": expected_experiment_spec_digest,
             "protocol_digest": expected_protocol_digest,
             "evidence_bundle_digest": expected_evidence_bundle_digest,
@@ -2250,6 +2396,8 @@ class CriticReviewVerifier:
             "telemetry_envelope_digest": expected_telemetry_envelope_digest,
             "input_digest": expected_input_digest,
             "output_digest": expected_output_digest,
+            "recording_actor_id": clean_exp_rec,
+            "source_actor_ids": clean_exp_src,
             "critic_policy_digest": expected_critic_policy_digest,
             "critic_code_revision": expected_critic_code_revision,
             "evaluator_config_digest": expected_evaluator_config_digest,
@@ -2356,8 +2504,10 @@ def verify_critic_review(
     research_task: Mapping[str, Any],
     hypothesis_set: Mapping[str, Any],
     evidence_bundle: Mapping[str, Any],
+    manifest: Mapping[str, Any],
     execution_receipt: Mapping[str, Any],
     raw_provenance_receipt: str,
+    telemetry_envelope: Mapping[str, Any],
     expected_project_id: str,
     expected_experiment_id: str,
     expected_execution_id: str,
@@ -2376,6 +2526,8 @@ def verify_critic_review(
     expected_research_task_id: str | None = None,
     expected_hypothesis_id: str | None = None,
     expected_prebound_critic_id: str | None = None,
+    expected_recording_actor_id: str | None = None,
+    expected_source_actor_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     max_cross_domain_clock_skew_s: float = 0.0,
     max_future_skew_s: float = 300.0,
@@ -2398,8 +2550,10 @@ def verify_critic_review(
         research_task=research_task,
         hypothesis_set=hypothesis_set,
         evidence_bundle=evidence_bundle,
+        manifest=manifest,
         execution_receipt=execution_receipt,
         raw_provenance_receipt=raw_provenance_receipt,
+        telemetry_envelope=telemetry_envelope,
         expected_project_id=expected_project_id,
         expected_experiment_id=expected_experiment_id,
         expected_execution_id=expected_execution_id,
@@ -2418,6 +2572,8 @@ def verify_critic_review(
         expected_research_task_id=expected_research_task_id,
         expected_hypothesis_id=expected_hypothesis_id,
         expected_prebound_critic_id=expected_prebound_critic_id,
+        expected_recording_actor_id=expected_recording_actor_id,
+        expected_source_actor_ids=expected_source_actor_ids,
         extra_upstream_participant_ids=extra_upstream_participant_ids,
         max_cross_domain_clock_skew_s=max_cross_domain_clock_skew_s,
         max_future_skew_s=max_future_skew_s,

@@ -869,8 +869,10 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             "research_task": bundle["research_task"],
             "hypothesis_set": bundle["hypothesis_set"],
             "evidence_bundle": bundle["evidence_bundle"],
+            "manifest": bundle["manifest"],
             "execution_receipt": bundle["execution_receipt"],
             "raw_provenance_receipt": bundle["raw_provenance_receipt"],
+            "telemetry_envelope": bundle["telemetry_envelope"],
             "expected_project_id": bundle["research_task"]["project_id"],
             "expected_research_task_id": bundle["research_task"]["task_id"],
             "expected_hypothesis_id": bundle["experiment_spec"]["hypothesis_id"],
@@ -1630,8 +1632,10 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 research_task=task,
                 hypothesis_set=hset,
                 evidence_bundle=bundle,
+                manifest=manifest,
                 execution_receipt=s3_res.execution_receipt,
                 raw_provenance_receipt=s3_res.raw_provenance_receipt,
+                telemetry_envelope=s3_res.telemetry_envelope,
                 expected_project_id=task["project_id"],
                 expected_research_task_id=task["task_id"],
                 expected_hypothesis_id=spec["hypothesis_id"],
@@ -1708,8 +1712,10 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             "research_task": bundle["research_task"],
             "hypothesis_set": bundle["hypothesis_set"],
             "evidence_bundle": bundle["evidence_bundle"],
+            "manifest": bundle["manifest"],
             "execution_receipt": bundle["execution_receipt"],
             "raw_provenance_receipt": bundle["raw_provenance_receipt"],
+            "telemetry_envelope": bundle["telemetry_envelope"],
             "expected_project_id": bundle["research_task"]["project_id"],
             "expected_research_task_id": bundle["research_task"]["task_id"],
             "expected_hypothesis_id": bundle["experiment_spec"]["hypothesis_id"],
@@ -1765,8 +1771,10 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             research_task=live_bundle["research_task"],
             hypothesis_set=live_bundle["hypothesis_set"],
             evidence_bundle=live_bundle["evidence_bundle"],
+            manifest=live_bundle["manifest"],
             execution_receipt=live_bundle["execution_receipt"],
             raw_provenance_receipt=live_bundle["raw_provenance_receipt"],
+            telemetry_envelope=live_bundle["telemetry_envelope"],
             expected_project_id=live_bundle["research_task"]["project_id"],
             expected_research_task_id=live_bundle["research_task"]["task_id"],
             expected_hypothesis_id=live_bundle["experiment_spec"]["hypothesis_id"],
@@ -1805,8 +1813,10 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 research_task=live_bundle["research_task"],
                 hypothesis_set=live_bundle["hypothesis_set"],
                 evidence_bundle=live_bundle["evidence_bundle"],
+                manifest=live_bundle["manifest"],
                 execution_receipt=live_bundle["execution_receipt"],
                 raw_provenance_receipt=live_bundle["raw_provenance_receipt"],
+                telemetry_envelope=live_bundle["telemetry_envelope"],
                 expected_project_id=live_bundle["research_task"]["project_id"],
                 expected_research_task_id=live_bundle["research_task"]["task_id"],
                 expected_hypothesis_id=live_bundle["experiment_spec"]["hypothesis_id"],
@@ -1892,17 +1902,21 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                     critic_review_envelope=forged_tb, min_bundle_epoch=2, min_revocation_seq=4,
                 )
 
-        # P2-2: Even with ZERO caller-supplied extra_upstream_participant_ids, T07 verifier derives executor/author/source
-        # identities directly from the digest-bound S3 DAG artifacts and rejects any collision OR tampered DAG artifact!
+        # P2-2: Even with ZERO caller-supplied extra_upstream_participant_ids, T07 verifier derives ALL 8 upstream
+        # roles directly from the cryptographically digest-bound S3 DAG + manifest + telemetry_envelope + trust_bundle!
         b_colliding_exec = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, executor_id="w5-critic-1")
         w5_val = _load_w5_contract_validator()
         forged_colliding_env = _resign(
             dict(
                 res_ok.critic_review_envelope,
+                research_task_digest=w5_val.canonical_contract_digest(b_colliding_exec["research_task"]),
+                hypothesis_set_digest=w5_val.canonical_contract_digest(b_colliding_exec["hypothesis_set"]),
+                execution_request_digest=b_colliding_exec["manifest"]["execution_request_digest"],
                 execution_receipt_digest=w5_val.canonical_contract_digest(b_colliding_exec["execution_receipt"]),
                 provenance_receipt_sha256=hashlib.sha256(
                     b_colliding_exec["raw_provenance_receipt"].encode("utf-8")
                 ).hexdigest(),
+                telemetry_envelope_digest=jcs_sha256(b_colliding_exec["telemetry_envelope"]),
                 evidence_bundle_digest=w5_val.canonical_contract_digest(b_colliding_exec["evidence_bundle"]),
             )
         )
@@ -1919,8 +1933,10 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 research_task=b_colliding_exec["research_task"],
                 hypothesis_set=b_colliding_exec["hypothesis_set"],
                 evidence_bundle=b_colliding_exec["evidence_bundle"],
+                manifest=b_colliding_exec["manifest"],
                 execution_receipt=b_colliding_exec["execution_receipt"],
                 raw_provenance_receipt=b_colliding_exec["raw_provenance_receipt"],
+                telemetry_envelope=b_colliding_exec["telemetry_envelope"],
                 expected_project_id=b_colliding_exec["research_task"]["project_id"],
                 expected_research_task_id=b_colliding_exec["research_task"]["task_id"],
                 expected_hypothesis_id=b_colliding_exec["experiment_spec"]["hypothesis_id"],
@@ -1933,7 +1949,7 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 expected_provenance_receipt_sha256=hashlib.sha256(
                     b_colliding_exec["raw_provenance_receipt"].encode("utf-8")
                 ).hexdigest(),
-                expected_telemetry_envelope_digest=res_ok.critic_review_envelope["telemetry_envelope_digest"],
+                expected_telemetry_envelope_digest=jcs_sha256(b_colliding_exec["telemetry_envelope"]),
                 expected_input_digest=b_colliding_exec["execution_receipt"]["input_digest"],
                 expected_output_digest=b_colliding_exec["execution_receipt"]["output_digest"],
                 expected_finished_at=b_colliding_exec["execution_receipt"]["finished_at"],
@@ -1943,13 +1959,119 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 extra_upstream_participant_ids=(),
             )
 
-        # Swapping execution_receipt to a spoofed doc whose digest doesn't match expected_execution_receipt_digest -> rejected!
+        # P2-2a: Mutating ONLY research_task.created_by (preserving task_id, project_id & schema!) -> digest mismatch!
+        spoofed_task = copy.deepcopy(b_ok["research_task"])
+        spoofed_task["created_by"] = "W5-SPOOFED-PLANNER"
+        with self.assertRaisesRegex(PermissionError, "research_task digest != manifest.research_task_digest"):
+            self._verify_result(
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                research_task=spoofed_task, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+
+        # P2-2b: Mutating ONLY hypothesis_set.author_id (preserving IDs & schema!) -> digest mismatch!
+        spoofed_hset = copy.deepcopy(b_ok["hypothesis_set"])
+        spoofed_hset["author_id"] = "W5-SPOOFED-AUTHOR"
+        with self.assertRaisesRegex(PermissionError, "hypothesis_set digest != manifest.hypothesis_set_digest"):
+            self._verify_result(
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                hypothesis_set=spoofed_hset, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+
+        # P2-2c: Mutating manifest to match spoofed_task -> caught by telemetry_envelope.execution_request_digest!
+        spoofed_manifest = copy.deepcopy(b_ok["manifest"])
+        spoofed_manifest["research_task_digest"] = w5_val.canonical_contract_digest(spoofed_task)
+        m_unsigned = {k: v for k, v in spoofed_manifest.items() if k != "execution_request_digest"}
+        spoofed_manifest["execution_request_digest"] = jcs_sha256(m_unsigned)
+        with self.assertRaisesRegex(
+            PermissionError, "manifest execution_request_digest != telemetry_envelope.execution_request_digest"
+        ):
+            self._verify_result(
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                research_task=spoofed_task, manifest=spoofed_manifest, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+
+        # P2-2d: Swapping execution_receipt -> rejected!
         spoofed_rcpt = copy.deepcopy(b_ok["execution_receipt"])
         spoofed_rcpt["executor_id"] = "W5-SPOOFED-EXEC"
         with self.assertRaisesRegex(PermissionError, "upstream_dag_mismatch"):
             self._verify_result(
                 res_ok, b_ok, s4_tb, pinned_roots, critic,
                 execution_receipt=spoofed_rcpt, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+
+        # P2-2e: recording_actor_id & source_actor_ids signed in envelope, pinned in verifier, and checked for collisions!
+        res_actors = self._run_review(
+            critic,
+            b_ok,
+            critic_report_id="CRIT-P2-ACTORS",
+            recording_actor_id="W5-RECORDER-1",
+            source_actor_ids=("W5-SRC-ACTOR-2", "W5-SRC-ACTOR-1"),
+        )
+        self._verify_result(
+            res_actors,
+            b_ok,
+            s4_tb,
+            pinned_roots,
+            critic,
+            expected_recording_actor_id="W5-RECORDER-1",
+            expected_source_actor_ids=("W5-SRC-ACTOR-1", "W5-SRC-ACTOR-2"),
+            min_bundle_epoch=2,
+            min_revocation_seq=4,
+        )
+        # Mismatched expected_recording_actor_id -> critic_binding_mismatch
+        with self.assertRaisesRegex(PermissionError, "critic_binding_mismatch: recording_actor_id"):
+            self._verify_result(
+                res_actors,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                expected_recording_actor_id="W5-OTHER-RECORDER",
+                expected_source_actor_ids=("W5-SRC-ACTOR-1", "W5-SRC-ACTOR-2"),
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            )
+        # Mismatched expected_source_actor_ids -> critic_binding_mismatch
+        with self.assertRaisesRegex(PermissionError, "critic_binding_mismatch: source_actor_ids"):
+            self._verify_result(
+                res_actors,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                expected_recording_actor_id="W5-RECORDER-1",
+                expected_source_actor_ids=("W5-SRC-ACTOR-1",),
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            )
+        # Signed envelope where recording_actor_id or source_actor_ids collides with Critic -> critic_identity_collision!
+        forged_rec_coll = _resign(dict(res_actors.critic_review_envelope, recording_actor_id="w5-critic-1"))
+        with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
+            self._verify_result(
+                res_actors,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                critic_review_envelope=forged_rec_coll,
+                expected_recording_actor_id="w5-critic-1",
+                expected_source_actor_ids=("W5-SRC-ACTOR-1", "W5-SRC-ACTOR-2"),
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
+            )
+        forged_src_coll = _resign(dict(res_actors.critic_review_envelope, source_actor_ids=["W5-SRC-ACTOR-1", "w5-critic-1"]))
+        with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
+            self._verify_result(
+                res_actors,
+                b_ok,
+                s4_tb,
+                pinned_roots,
+                critic,
+                critic_review_envelope=forged_src_coll,
+                expected_recording_actor_id="W5-RECORDER-1",
+                expected_source_actor_ids=("W5-SRC-ACTOR-1", "w5-critic-1"),
+                min_bundle_epoch=2,
+                min_revocation_seq=4,
             )
 
 
