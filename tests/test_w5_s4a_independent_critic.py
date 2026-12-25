@@ -47,7 +47,9 @@ from scientific_center import (  # noqa: E402
     CANONICAL_CRITIC_CHECKS,
     DEFAULT_TOOL_ALLOWLIST_REGISTRY,
     DOMAIN_CRITIC_REVIEW_ENVELOPE_V1,
+    DOMAIN_EXECUTION_RECORDING_PROVENANCE_V1,
     DOMAIN_S4_TRUST_BUNDLE_V1,
+    DOMAIN_SOURCE_ACTOR_PROVENANCE_V1,
     ControlledSandboxSupervisor,
     CriticPolicy,
     CriticReviewVerifier,
@@ -74,11 +76,15 @@ from scientific_center import (  # noqa: E402
     jcs_sha256,
     run_w5_s1_readonly_slice,
     sign_execution_authorization,
+    sign_execution_recording_provenance,
     sign_execution_telemetry_envelope,
+    sign_source_actor_provenance,
     sign_w5_s4_trust_bundle,
     validate_canonical_agent_id,
     validate_experiment_metrics_output,
     verify_critic_review,
+    verify_execution_recording_provenance,
+    verify_source_actor_provenance,
 )
 from scientific_center.w5_execution_auth import (  # noqa: E402
     _domain_signing_bytes,
@@ -213,6 +219,8 @@ def _build_synthetic_s3_execution_bundle(
     executor_id: str = "W5-EXECUTOR-1",
     prebound_critic_id: str = "W5-CRITIC-PENDING",
     source_id: str = "SRC-S4A-1",
+    source_actor_id: str = "W5-SRC-ACTOR-1",
+    recording_actor_id: str = "W5-RECORDER-1",
     finished_at: str = FIXED_FINISHED_AT,
     seed: int = 42,
 ) -> dict[str, Any]:
@@ -480,6 +488,30 @@ def _build_synthetic_s3_execution_bundle(
         }
         w5_val.require_valid_w5_contract(execution_receipt)
 
+        source_actor_provenance = sign_source_actor_provenance(
+            evidence_bundle=bundle,
+            entries=[
+                {
+                    "source_id": src["source_id"],
+                    "content_sha256": src["content_sha256"],
+                    "source_actor_id": source_actor_id,
+                    "actor_role": "source_author",
+                }
+                for src in bundle["sources"]
+            ],
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+            issued_at=FIXED_ASSEMBLED_TS,
+        )
+        recording_provenance = sign_execution_recording_provenance(
+            execution_receipt=execution_receipt,
+            raw_provenance_receipt=raw_prov_str,
+            recording_actor_id=recording_actor_id,
+            recorded_at=finished_at,
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        )
+
         return {
             "research_task": task,
             "hypothesis_set": hset,
@@ -491,6 +523,8 @@ def _build_synthetic_s3_execution_bundle(
             "execution_receipt": execution_receipt,
             "raw_provenance_receipt": raw_prov_str,
             "telemetry_envelope": telem_env,
+            "source_actor_provenance": source_actor_provenance,
+            "recording_provenance": recording_provenance,
             "input_artifacts": SAMPLE_DATASET_FILES,
             "output_artifacts": out_artifacts,
             "author_id": hset["author_id"],
@@ -817,9 +851,17 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
         bundle: dict[str, Any],
         *,
         critic_report_id: str = "CRIT-S4A-1",
-        source_actor_ids: tuple[str, ...] = (),
-        recording_actor_id: str | None = None,
+        source_actor_provenance: Any = None,
+        recording_provenance: Any = None,
+        use_none_source_prov: bool = False,
+        use_none_recording_prov: bool = False,
     ):
+        src_prov = None if use_none_source_prov else (
+            bundle["source_actor_provenance"] if source_actor_provenance is None else source_actor_provenance
+        )
+        rec_prov = None if use_none_recording_prov else (
+            bundle["recording_provenance"] if recording_provenance is None else recording_provenance
+        )
         return critic.review_execution(
             critic_report_id=critic_report_id,
             research_task=bundle["research_task"],
@@ -830,6 +872,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             execution_receipt=bundle["execution_receipt"],
             raw_provenance_receipt=bundle["raw_provenance_receipt"],
             telemetry_envelope=bundle["telemetry_envelope"],
+            source_actor_provenance=src_prov,
+            recording_provenance=rec_prov,
             input_artifacts=bundle["input_artifacts"],
             output_artifacts=bundle["output_artifacts"],
             expected_authorization_digest=bundle["authorization_digest"],
@@ -838,8 +882,6 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             expected_executor_id=bundle["executor_id"],
             author_id=bundle["author_id"],
             issued_by=bundle["issued_by"],
-            recording_actor_id=recording_actor_id,
-            source_actor_ids=source_actor_ids,
         )
 
     def _verify_result(
@@ -873,6 +915,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             "execution_receipt": bundle["execution_receipt"],
             "raw_provenance_receipt": bundle["raw_provenance_receipt"],
             "telemetry_envelope": bundle["telemetry_envelope"],
+            "source_actor_provenance": bundle["source_actor_provenance"],
+            "recording_provenance": bundle["recording_provenance"],
             "expected_project_id": bundle["research_task"]["project_id"],
             "expected_research_task_id": bundle["research_task"]["task_id"],
             "expected_hypothesis_id": bundle["experiment_spec"]["hypothesis_id"],
@@ -934,14 +978,15 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
             self._run_review(critic, b_plan)
 
-        # Collide with source_actor_ids (case-alias)
-        b_ok = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb)
+        # Collide with signed source_actor_provenance (case-alias 'w5-critic-1')
+        b_src_actor = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, source_actor_id="w5-critic-1")
         with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
-            self._run_review(critic, b_ok, source_actor_ids=("w5-critic-1",))
+            self._run_review(critic, b_src_actor)
 
-        # Collide with recording_actor_id
+        # Collide with signed recording_provenance (recording_actor_id)
+        b_rec_actor = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, recording_actor_id="W5-CRITIC-1")
         with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
-            self._run_review(critic, b_ok, recording_actor_id="W5-CRITIC-1")
+            self._run_review(critic, b_rec_actor)
 
         # Collide with evidence_bundle.sources[].source_id
         b_src = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, source_id="W5-CRITIC-1")
@@ -1585,6 +1630,29 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             # P1-3: Legacy S3 `chronological_holdout_eval` `metrics.json` does NOT report `out_of_distribution`,
             # `observed_domains`, or `split_leakage_detected` -> Critic MUST NEVER fabricate PASS/APPROVE;
             # it MUST honestly emit ABSTAIN on CHK_05 & CHK_06 while passing CHK_01..04 & CHK_07!
+            live_src_prov = sign_source_actor_provenance(
+                evidence_bundle=bundle,
+                entries=[
+                    {
+                        "source_id": src["source_id"],
+                        "content_sha256": src["content_sha256"],
+                        "source_actor_id": "W5-LIVE-SRC-ACTOR-1",
+                        "actor_role": "source_author",
+                    }
+                    for src in bundle["sources"]
+                ],
+                issuer_agent_id="W5-PROV-ISSUER-1",
+                issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+                issued_at=live_asm_ts,
+            )
+            live_rec_prov = sign_execution_recording_provenance(
+                execution_receipt=s3_res.execution_receipt,
+                raw_provenance_receipt=s3_res.raw_provenance_receipt,
+                recording_actor_id="W5-LIVE-RECORDER-1",
+                recorded_at=s3_res.execution_receipt["finished_at"],
+                issuer_agent_id="W5-PROV-ISSUER-1",
+                issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+            )
             critic = IndependentCritic(
                 reviewer_identity="W5-CRITIC-1",
                 critic_private_key_seed_hex=keys["critic"]["priv"],
@@ -1603,6 +1671,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 execution_receipt=s3_res.execution_receipt,
                 raw_provenance_receipt=s3_res.raw_provenance_receipt,
                 telemetry_envelope=s3_res.telemetry_envelope,
+                source_actor_provenance=live_src_prov,
+                recording_provenance=live_rec_prov,
                 input_artifacts=SAMPLE_DATASET_FILES,
                 output_artifacts=s3_res.sandbox_result.output_artifacts,
                 expected_authorization_digest=jcs_sha256(auth),
@@ -1636,6 +1706,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 execution_receipt=s3_res.execution_receipt,
                 raw_provenance_receipt=s3_res.raw_provenance_receipt,
                 telemetry_envelope=s3_res.telemetry_envelope,
+                source_actor_provenance=live_src_prov,
+                recording_provenance=live_rec_prov,
                 expected_project_id=task["project_id"],
                 expected_research_task_id=task["task_id"],
                 expected_hypothesis_id=spec["hypothesis_id"],
@@ -1716,6 +1788,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             "execution_receipt": bundle["execution_receipt"],
             "raw_provenance_receipt": bundle["raw_provenance_receipt"],
             "telemetry_envelope": bundle["telemetry_envelope"],
+            "source_actor_provenance": bundle["source_actor_provenance"],
+            "recording_provenance": bundle["recording_provenance"],
             "expected_project_id": bundle["research_task"]["project_id"],
             "expected_research_task_id": bundle["research_task"]["task_id"],
             "expected_hypothesis_id": bundle["experiment_spec"]["hypothesis_id"],
@@ -1775,6 +1849,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
             execution_receipt=live_bundle["execution_receipt"],
             raw_provenance_receipt=live_bundle["raw_provenance_receipt"],
             telemetry_envelope=live_bundle["telemetry_envelope"],
+            source_actor_provenance=live_bundle["source_actor_provenance"],
+            recording_provenance=live_bundle["recording_provenance"],
             expected_project_id=live_bundle["research_task"]["project_id"],
             expected_research_task_id=live_bundle["research_task"]["task_id"],
             expected_hypothesis_id=live_bundle["experiment_spec"]["hypothesis_id"],
@@ -1817,6 +1893,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 execution_receipt=live_bundle["execution_receipt"],
                 raw_provenance_receipt=live_bundle["raw_provenance_receipt"],
                 telemetry_envelope=live_bundle["telemetry_envelope"],
+                source_actor_provenance=live_bundle["source_actor_provenance"],
+                recording_provenance=live_bundle["recording_provenance"],
                 expected_project_id=live_bundle["research_task"]["project_id"],
                 expected_research_task_id=live_bundle["research_task"]["task_id"],
                 expected_hypothesis_id=live_bundle["experiment_spec"]["hypothesis_id"],
@@ -1937,6 +2015,8 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 execution_receipt=b_colliding_exec["execution_receipt"],
                 raw_provenance_receipt=b_colliding_exec["raw_provenance_receipt"],
                 telemetry_envelope=b_colliding_exec["telemetry_envelope"],
+                source_actor_provenance=b_colliding_exec["source_actor_provenance"],
+                recording_provenance=b_colliding_exec["recording_provenance"],
                 expected_project_id=b_colliding_exec["research_task"]["project_id"],
                 expected_research_task_id=b_colliding_exec["research_task"]["task_id"],
                 expected_hypothesis_id=b_colliding_exec["experiment_spec"]["hypothesis_id"],
@@ -1999,79 +2079,150 @@ class TestW5S4AIndependentCriticAndT07Guard(unittest.TestCase):
                 execution_receipt=spoofed_rcpt, min_bundle_epoch=2, min_revocation_seq=4,
             )
 
-        # P2-2e: recording_actor_id & source_actor_ids signed in envelope, pinned in verifier, and checked for collisions!
-        res_actors = self._run_review(
-            critic,
-            b_ok,
-            critic_report_id="CRIT-P2-ACTORS",
-            recording_actor_id="W5-RECORDER-1",
-            source_actor_ids=("W5-SRC-ACTOR-2", "W5-SRC-ACTOR-1"),
-        )
-        self._verify_result(
-            res_actors,
-            b_ok,
-            s4_tb,
-            pinned_roots,
-            critic,
-            expected_recording_actor_id="W5-RECORDER-1",
-            expected_source_actor_ids=("W5-SRC-ACTOR-1", "W5-SRC-ACTOR-2"),
-            min_bundle_epoch=2,
-            min_revocation_seq=4,
-        )
-        # Mismatched expected_recording_actor_id -> critic_binding_mismatch
+        # P2-2e: Verify ZERO raw caller-supplied recording_actor_id / source_actor_ids parameters exist on public APIs!
+        for fn in (IndependentCritic.review_execution, CriticReviewVerifier.verify, verify_critic_review):
+            params = inspect.signature(fn).parameters
+            for forbidden in (
+                "recording_actor_id",
+                "source_actor_ids",
+                "expected_recording_actor_id",
+                "expected_source_actor_ids",
+            ):
+                self.assertNotIn(forbidden, params, f"{fn.__qualname__} must not accept raw caller {forbidden!r}")
+
+        # P2-2f: Missing (None) authenticated provenance records MUST fail closed in both Critic and Verifier!
+        with self.assertRaisesRegex(PermissionError, "missing_source_actor_provenance"):
+            self._run_review(critic, b_ok, critic_report_id="CRIT-NO-SRC-PROV", use_none_source_prov=True)
+        with self.assertRaisesRegex(PermissionError, "missing_recording_provenance"):
+            self._run_review(critic, b_ok, critic_report_id="CRIT-NO-REC-PROV", use_none_recording_prov=True)
+        with self.assertRaisesRegex(PermissionError, "missing_source_actor_provenance"):
+            self._verify_result(
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                source_actor_provenance=None, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+        with self.assertRaisesRegex(PermissionError, "missing_recording_provenance"):
+            self._verify_result(
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                recording_provenance=None, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+
+        # P2-2g: Anti-collusion test (GPT): even if Critic+caller collude to re-sign CriticReviewEnvelope with a
+        # spoofed recording_actor_id or source_actor_ids, the unchanged trusted provenance records catch it!
+        forged_rec_spoof = _resign(dict(res_ok.critic_review_envelope, recording_actor_id="W5-FAKE-RECORDER"))
         with self.assertRaisesRegex(PermissionError, "critic_binding_mismatch: recording_actor_id"):
             self._verify_result(
-                res_actors,
-                b_ok,
-                s4_tb,
-                pinned_roots,
-                critic,
-                expected_recording_actor_id="W5-OTHER-RECORDER",
-                expected_source_actor_ids=("W5-SRC-ACTOR-1", "W5-SRC-ACTOR-2"),
-                min_bundle_epoch=2,
-                min_revocation_seq=4,
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                critic_review_envelope=forged_rec_spoof, min_bundle_epoch=2, min_revocation_seq=4,
             )
-        # Mismatched expected_source_actor_ids -> critic_binding_mismatch
+        forged_src_spoof = _resign(dict(res_ok.critic_review_envelope, source_actor_ids=["W5-FAKE-SRC-ACTOR"]))
         with self.assertRaisesRegex(PermissionError, "critic_binding_mismatch: source_actor_ids"):
             self._verify_result(
-                res_actors,
-                b_ok,
-                s4_tb,
-                pinned_roots,
-                critic,
-                expected_recording_actor_id="W5-RECORDER-1",
-                expected_source_actor_ids=("W5-SRC-ACTOR-1",),
-                min_bundle_epoch=2,
-                min_revocation_seq=4,
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                critic_review_envelope=forged_src_spoof, min_bundle_epoch=2, min_revocation_seq=4,
             )
-        # Signed envelope where recording_actor_id or source_actor_ids collides with Critic -> critic_identity_collision!
-        forged_rec_coll = _resign(dict(res_actors.critic_review_envelope, recording_actor_id="w5-critic-1"))
-        with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
+
+        # P2-2h: Forging provenance records with Critic's key (instead of pinned provenance_issuer) MUST fail closed!
+        bad_sig_src = copy.deepcopy(b_ok["source_actor_provenance"])
+        bad_sig_src["entries"][0]["source_actor_id"] = "W5-FORGED-ACTOR"
+        bad_sig_src["signature"] = _ed25519_sign_payload(
+            keys["critic"]["priv"],
+            _domain_signing_bytes(
+                DOMAIN_SOURCE_ACTOR_PROVENANCE_V1, {k: v for k, v in bad_sig_src.items() if k != "signature"}
+            ),
+        )
+        with self.assertRaisesRegex(PermissionError, "invalid_source_actor_provenance_signature"):
             self._verify_result(
-                res_actors,
-                b_ok,
-                s4_tb,
-                pinned_roots,
-                critic,
-                critic_review_envelope=forged_rec_coll,
-                expected_recording_actor_id="w5-critic-1",
-                expected_source_actor_ids=("W5-SRC-ACTOR-1", "W5-SRC-ACTOR-2"),
-                min_bundle_epoch=2,
-                min_revocation_seq=4,
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                source_actor_provenance=bad_sig_src, min_bundle_epoch=2, min_revocation_seq=4,
             )
-        forged_src_coll = _resign(dict(res_actors.critic_review_envelope, source_actor_ids=["W5-SRC-ACTOR-1", "w5-critic-1"]))
-        with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
+        bad_sig_rec = copy.deepcopy(b_ok["recording_provenance"])
+        bad_sig_rec["recording_actor_id"] = "W5-FORGED-RECORDER"
+        bad_sig_rec["signature"] = _ed25519_sign_payload(
+            keys["critic"]["priv"],
+            _domain_signing_bytes(
+                DOMAIN_EXECUTION_RECORDING_PROVENANCE_V1, {k: v for k, v in bad_sig_rec.items() if k != "signature"}
+            ),
+        )
+        with self.assertRaisesRegex(PermissionError, "invalid_recording_provenance_signature"):
             self._verify_result(
-                res_actors,
-                b_ok,
-                s4_tb,
-                pinned_roots,
-                critic,
-                critic_review_envelope=forged_src_coll,
-                expected_recording_actor_id="W5-RECORDER-1",
-                expected_source_actor_ids=("W5-SRC-ACTOR-1", "w5-critic-1"),
-                min_bundle_epoch=2,
-                min_revocation_seq=4,
+                res_ok, b_ok, s4_tb, pinned_roots, critic,
+                recording_provenance=bad_sig_rec, min_bundle_epoch=2, min_revocation_seq=4,
+            )
+
+        # P2-2i: Incomplete, duplicate, dangling, or content_sha256-mismatched SourceActorProvenance entries -> fail closed!
+        def _issuer_sign_raw_src_prov(unsigned_doc: dict[str, Any]) -> dict[str, Any]:
+            signed = dict(unsigned_doc)
+            signed["signature"] = _ed25519_sign_payload(
+                keys["provenance_issuer"]["priv"],
+                _domain_signing_bytes(DOMAIN_SOURCE_ACTOR_PROVENANCE_V1, unsigned_doc),
+            )
+            return signed
+
+        base_unsigned_src = {k: v for k, v in b_ok["source_actor_provenance"].items() if k != "signature"}
+        # 1. Empty / incomplete entries
+        inc_prov = _issuer_sign_raw_src_prov(dict(base_unsigned_src, entries=[]))
+        with self.assertRaisesRegex(PermissionError, "incomplete_source_actor_provenance"):
+            verify_source_actor_provenance(
+                source_actor_provenance=inc_prov,
+                evidence_bundle=b_ok["evidence_bundle"],
+                trust_bundle=s4_tb,
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_ok["evidence_bundle"]),
+            )
+        # 2. Duplicate source_id entries
+        e0 = dict(base_unsigned_src["entries"][0])
+        dup_prov = _issuer_sign_raw_src_prov(dict(base_unsigned_src, entries=[e0, dict(e0, source_actor_id="W5-OTHER")]))
+        with self.assertRaisesRegex(PermissionError, "duplicate_source_actor_entry"):
+            verify_source_actor_provenance(
+                source_actor_provenance=dup_prov,
+                evidence_bundle=b_ok["evidence_bundle"],
+                trust_bundle=s4_tb,
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_ok["evidence_bundle"]),
+            )
+        # 3. Dangling unknown source_id entry
+        extra_prov = _issuer_sign_raw_src_prov(
+            dict(base_unsigned_src, entries=[e0, dict(e0, source_id="SRC-UNKNOWN-999")])
+        )
+        with self.assertRaisesRegex(PermissionError, "unexpected_source_actor_entry"):
+            verify_source_actor_provenance(
+                source_actor_provenance=extra_prov,
+                evidence_bundle=b_ok["evidence_bundle"],
+                trust_bundle=s4_tb,
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_ok["evidence_bundle"]),
+            )
+        # 4. Content SHA-256 mismatch against EvidenceBundle
+        bad_sha_prov = _issuer_sign_raw_src_prov(
+            dict(base_unsigned_src, entries=[dict(e0, content_sha256="f" * 64)])
+        )
+        with self.assertRaisesRegex(PermissionError, "source_content_sha256_mismatch"):
+            verify_source_actor_provenance(
+                source_actor_provenance=bad_sha_prov,
+                evidence_bundle=b_ok["evidence_bundle"],
+                trust_bundle=s4_tb,
+                expected_evidence_bundle_digest=w5_val.canonical_contract_digest(b_ok["evidence_bundle"]),
+            )
+
+        # P2-2j: ExecutionRecordingProvenance with colliding recording_actor_id OR causal timestamp violation -> fail closed!
+        b_coll_rec = _build_synthetic_s3_execution_bundle(keys=keys, s3_tb=s3_tb, recording_actor_id="w5-critic-1")
+        with self.assertRaisesRegex(PermissionError, "critic_identity_collision"):
+            self._run_review(critic, b_coll_rec, critic_report_id="CRIT-REC-COLL")
+
+        early_rec_prov = sign_execution_recording_provenance(
+            execution_receipt=b_ok["execution_receipt"],
+            raw_provenance_receipt=b_ok["raw_provenance_receipt"],
+            recording_actor_id="W5-RECORDER-1",
+            recorded_at="2026-12-25T10:20:00Z",
+            issuer_agent_id="W5-PROV-ISSUER-1",
+            issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        )
+        with self.assertRaisesRegex(PermissionError, "recording_provenance_causal_violation"):
+            verify_execution_recording_provenance(
+                recording_provenance=early_rec_prov,
+                execution_receipt=b_ok["execution_receipt"],
+                trust_bundle=s4_tb,
+                expected_execution_receipt_digest=w5_val.canonical_contract_digest(b_ok["execution_receipt"]),
+                expected_provenance_receipt_sha256=hashlib.sha256(
+                    b_ok["raw_provenance_receipt"].encode("utf-8")
+                ).hexdigest(),
             )
 
 

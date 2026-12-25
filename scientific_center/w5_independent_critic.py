@@ -68,6 +68,8 @@ from .ed25519_pure import public_key_from_seed as _ed25519_public_key_from_seed
 
 DOMAIN_S4_TRUST_BUNDLE_V1 = b"factory.w5.s4-trust-bundle.v1"
 DOMAIN_CRITIC_REVIEW_ENVELOPE_V1 = b"factory.w5.critic-review-envelope.v1"
+DOMAIN_SOURCE_ACTOR_PROVENANCE_V1 = b"factory.w5.source-actor-provenance.v1"
+DOMAIN_EXECUTION_RECORDING_PROVENANCE_V1 = b"factory.w5.execution-recording-provenance.v1"
 
 CANONICAL_CRITIC_CHECKS: tuple[str, ...] = (
     "CRITIC_CHK_01_S3_DAG",
@@ -126,6 +128,43 @@ _CONTROL_OBS_KEYS: frozenset[str] = frozenset(
     {"control_id", "metric_id", "unit", "observed_value"}
 )
 
+_VALID_SOURCE_ACTOR_ROLES: frozenset[str] = frozenset(
+    {"source_author", "data_curator", "publisher", "external_actor"}
+)
+_SOURCE_ACTOR_PROV_KEYS: frozenset[str] = frozenset(
+    {
+        "contract",
+        "contract_version",
+        "project_id",
+        "evidence_bundle_digest",
+        "evidence_bundle_provenance_digest",
+        "entries",
+        "issuer_agent_id",
+        "issued_at",
+        "signature_algorithm",
+        "signature",
+    }
+)
+_SOURCE_ACTOR_ENTRY_KEYS: frozenset[str] = frozenset(
+    {"source_id", "content_sha256", "source_actor_id", "actor_role"}
+)
+_RECORDING_PROV_KEYS: frozenset[str] = frozenset(
+    {
+        "contract",
+        "contract_version",
+        "project_id",
+        "experiment_id",
+        "execution_id",
+        "execution_receipt_digest",
+        "provenance_receipt_sha256",
+        "recording_actor_id",
+        "recorded_at",
+        "issuer_agent_id",
+        "signature_algorithm",
+        "signature",
+    }
+)
+
 _CRITIC_ENVELOPE_KEYS: frozenset[str] = frozenset(
     {
         "contract",
@@ -151,7 +190,9 @@ _CRITIC_ENVELOPE_KEYS: frozenset[str] = frozenset(
         "input_digest",
         "output_digest",
         "recording_actor_id",
+        "recording_provenance_digest",
         "source_actor_ids",
+        "source_actor_provenance_digest",
         "critic_policy_digest",
         "critic_code_revision",
         "evaluator_kind",
@@ -1154,6 +1195,292 @@ def _extract_verified_metrics_output(
 
 
 # ---------------------------------------------------------------------------
+# 3b. Authenticated Source Actor & Execution Recording Provenance (P2-2)
+# ---------------------------------------------------------------------------
+
+
+def sign_source_actor_provenance(
+    *,
+    evidence_bundle: Mapping[str, Any],
+    entries: tuple[Mapping[str, Any], ...] | list[Mapping[str, Any]],
+    issuer_agent_id: str,
+    issuer_private_key_seed_hex: str,
+    issued_at: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Sign an authenticated SourceActorProvenance v1 record binding every EvidenceBundle source to its actor."""
+    w5_val = _load_w5_contract_validator()
+    w5_val.require_valid_w5_contract(evidence_bundle)
+    issuer_id = validate_canonical_agent_id(issuer_agent_id, "issuer_agent_id", forbid_placeholders=True)
+    seed_hex = _validate_lower_hex(issuer_private_key_seed_hex, _SHA256_LOWER_RE, "issuer_private_key_seed_hex")
+    _parse_iso_utc(issued_at, "source_actor_provenance.issued_at")
+
+    if not isinstance(entries, (list, tuple)) or not entries:
+        raise ValueError("source_actor_provenance.entries must be a non-empty list")
+
+    bundle_sources: dict[str, str] = {}
+    for src in evidence_bundle["sources"]:
+        sid = _validate_nonempty_trimmed(src["source_id"], "evidence_bundle.source_id")
+        sha = _validate_lower_hex(src["content_sha256"], _SHA256_LOWER_RE, "evidence_bundle.content_sha256")
+        if sid in bundle_sources:
+            raise ValueError(f"duplicate source_id in evidence_bundle: {sid!r}")
+        bundle_sources[sid] = sha
+
+    clean_entries: list[dict[str, str]] = []
+    seen_sids: set[str] = set()
+    for idx, entry in enumerate(entries):
+        _validate_exact_keys(entry, _SOURCE_ACTOR_ENTRY_KEYS, f"source_actor_provenance.entries[{idx}]")
+        sid = _validate_nonempty_trimmed(entry["source_id"], f"entries[{idx}].source_id")
+        sha = _validate_lower_hex(entry["content_sha256"], _SHA256_LOWER_RE, f"entries[{idx}].content_sha256")
+        actor_id = validate_canonical_agent_id(
+            entry["source_actor_id"], f"entries[{idx}].source_actor_id", forbid_placeholders=True
+        )
+        role = entry["actor_role"]
+        if role not in _VALID_SOURCE_ACTOR_ROLES:
+            raise ValueError(f"entries[{idx}].actor_role invalid: {role!r}")
+        if sid in seen_sids:
+            raise ValueError(f"duplicate_source_actor_entry: duplicate source_id {sid!r}")
+        if sid not in bundle_sources:
+            raise ValueError(f"unknown_source_id: {sid!r} is not declared in EvidenceBundle")
+        if bundle_sources[sid] != sha:
+            raise ValueError(f"source_content_sha256_mismatch: {sid!r} sha256 {sha!r} != bundle {bundle_sources[sid]!r}")
+        seen_sids.add(sid)
+        clean_entries.append(
+            {
+                "source_id": sid,
+                "content_sha256": sha,
+                "source_actor_id": actor_id,
+                "actor_role": str(role),
+            }
+        )
+    missing_sids = sorted(set(bundle_sources.keys()) - seen_sids)
+    if missing_sids:
+        raise ValueError(f"incomplete_source_actor_provenance: missing entries for sources {missing_sids!r}")
+    clean_entries.sort(key=lambda e: e["source_id"])
+
+    unsigned: dict[str, Any] = {
+        "contract": "factory.w5.source-actor-provenance",
+        "contract_version": 1,
+        "project_id": str(evidence_bundle["project_id"]),
+        "evidence_bundle_digest": w5_val.canonical_contract_digest(evidence_bundle),
+        "evidence_bundle_provenance_digest": str(evidence_bundle["provenance_digest"]),
+        "entries": clean_entries,
+        "issuer_agent_id": issuer_id,
+        "issued_at": issued_at.strip(),
+        "signature_algorithm": "Ed25519",
+    }
+    sig_hex = _ed25519_sign_payload(
+        seed_hex,
+        _domain_signing_bytes(DOMAIN_SOURCE_ACTOR_PROVENANCE_V1, unsigned),
+        require_production_crypto=require_production_crypto,
+    )
+    signed = dict(unsigned)
+    signed["signature"] = sig_hex
+    return signed
+
+
+def verify_source_actor_provenance(
+    *,
+    source_actor_provenance: Mapping[str, Any] | None,
+    evidence_bundle: Mapping[str, Any],
+    trust_bundle: W5S4TrustBundle,
+    expected_evidence_bundle_digest: str,
+    expected_issuer_agent_id: str | None = None,
+    require_production_crypto: bool = False,
+) -> tuple[tuple[str, ...], str]:
+    """Fail-closed verify SourceActorProvenance v1 against W5S4TrustBundle and EvidenceBundle (1-to-1 source_id+content_sha256)."""
+    if source_actor_provenance is None or not isinstance(source_actor_provenance, Mapping):
+        raise PermissionError("missing_source_actor_provenance: authenticated SourceActorProvenance v1 is required")
+    _validate_exact_keys(source_actor_provenance, _SOURCE_ACTOR_PROV_KEYS, "source_actor_provenance")
+    if (
+        source_actor_provenance["contract"] != "factory.w5.source-actor-provenance"
+        or source_actor_provenance["contract_version"] != 1
+    ):
+        raise PermissionError("invalid_source_actor_provenance: invalid contract/version")
+    if source_actor_provenance["signature_algorithm"] != "Ed25519":
+        raise PermissionError("invalid_source_actor_provenance: signature_algorithm must be Ed25519")
+    _parse_iso_utc(source_actor_provenance["issued_at"], "source_actor_provenance.issued_at")
+
+    issuer_id = validate_canonical_agent_id(
+        source_actor_provenance["issuer_agent_id"], "source_actor_provenance.issuer_agent_id", forbid_placeholders=True
+    )
+    if expected_issuer_agent_id is not None and issuer_id != expected_issuer_agent_id:
+        raise PermissionError(
+            f"source_actor_provenance_issuer_mismatch: got {issuer_id!r}, expected {expected_issuer_agent_id!r}"
+        )
+    issuer_pub = trust_bundle.s3_trust_bundle.resolve_provenance_issuer_pubkey(agent_id=issuer_id)
+    sig = _validate_lower_hex(source_actor_provenance["signature"], _ED25519_SIG_LOWER_RE, "source_actor_provenance.signature")
+    unsigned = {k: v for k, v in source_actor_provenance.items() if k != "signature"}
+    if not _ed25519_verify_payload(
+        issuer_pub,
+        _domain_signing_bytes(DOMAIN_SOURCE_ACTOR_PROVENANCE_V1, unsigned),
+        sig,
+        require_production_crypto=require_production_crypto,
+    ):
+        raise PermissionError("invalid_source_actor_provenance_signature: Ed25519 signature invalid")
+
+    if str(source_actor_provenance["project_id"]) != str(evidence_bundle["project_id"]):
+        raise PermissionError("source_actor_provenance_mismatch: project_id mismatch with EvidenceBundle")
+    if str(source_actor_provenance["evidence_bundle_digest"]) != expected_evidence_bundle_digest:
+        raise PermissionError("source_actor_provenance_mismatch: evidence_bundle_digest mismatch")
+    if str(source_actor_provenance["evidence_bundle_provenance_digest"]) != str(evidence_bundle["provenance_digest"]):
+        raise PermissionError("source_actor_provenance_mismatch: evidence_bundle_provenance_digest mismatch")
+
+    raw_entries = source_actor_provenance["entries"]
+    if not isinstance(raw_entries, list) or not raw_entries:
+        raise PermissionError("incomplete_source_actor_provenance: entries must be a non-empty list")
+
+    bundle_sources: dict[str, str] = {}
+    for src in evidence_bundle["sources"]:
+        sid = _validate_nonempty_trimmed(src["source_id"], "evidence_bundle.source_id")
+        sha = _validate_lower_hex(src["content_sha256"], _SHA256_LOWER_RE, "evidence_bundle.content_sha256")
+        if sid in bundle_sources:
+            raise PermissionError(f"duplicate_bundle_source_id: {sid!r}")
+        bundle_sources[sid] = sha
+
+    seen_sids: set[str] = set()
+    actor_ids: set[str] = set()
+    for idx, entry in enumerate(raw_entries):
+        _validate_exact_keys(entry, _SOURCE_ACTOR_ENTRY_KEYS, f"source_actor_provenance.entries[{idx}]")
+        sid = _validate_nonempty_trimmed(entry["source_id"], f"entries[{idx}].source_id")
+        sha = _validate_lower_hex(entry["content_sha256"], _SHA256_LOWER_RE, f"entries[{idx}].content_sha256")
+        actor_id = validate_canonical_agent_id(
+            entry["source_actor_id"], f"entries[{idx}].source_actor_id", forbid_placeholders=True
+        )
+        if entry["actor_role"] not in _VALID_SOURCE_ACTOR_ROLES:
+            raise PermissionError(f"invalid_source_actor_role: {entry['actor_role']!r}")
+        if sid in seen_sids:
+            raise PermissionError(f"duplicate_source_actor_entry: duplicate source_id {sid!r}")
+        if sid not in bundle_sources:
+            raise PermissionError(f"unexpected_source_actor_entry: source_id {sid!r} not in EvidenceBundle")
+        if bundle_sources[sid] != sha:
+            raise PermissionError(
+                f"source_content_sha256_mismatch: entry {sid!r} sha256 {sha!r} != EvidenceBundle {bundle_sources[sid]!r}"
+            )
+        seen_sids.add(sid)
+        actor_ids.add(actor_id)
+
+    missing_sids = sorted(set(bundle_sources.keys()) - seen_sids)
+    if missing_sids:
+        raise PermissionError(f"incomplete_source_actor_provenance: missing entries for {missing_sids!r}")
+
+    return tuple(sorted(actor_ids)), jcs_sha256(source_actor_provenance)
+
+
+def sign_execution_recording_provenance(
+    *,
+    execution_receipt: Mapping[str, Any],
+    raw_provenance_receipt: str,
+    recording_actor_id: str,
+    recorded_at: str,
+    issuer_agent_id: str,
+    issuer_private_key_seed_hex: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Sign an authenticated ExecutionRecordingProvenance v1 binding execution receipt to recording_actor_id."""
+    w5_val = _load_w5_contract_validator()
+    w5_val.require_valid_w5_contract(execution_receipt)
+    rec_actor = validate_canonical_agent_id(recording_actor_id, "recording_actor_id", forbid_placeholders=True)
+    issuer_id = validate_canonical_agent_id(issuer_agent_id, "issuer_agent_id", forbid_placeholders=True)
+    seed_hex = _validate_lower_hex(issuer_private_key_seed_hex, _SHA256_LOWER_RE, "issuer_private_key_seed_hex")
+    _parse_iso_utc(recorded_at, "recording_provenance.recorded_at")
+    if not isinstance(raw_provenance_receipt, str) or not raw_provenance_receipt:
+        raise ValueError("raw_provenance_receipt must be a non-empty UTF-8 string")
+    prov_sha = hashlib.sha256(raw_provenance_receipt.encode("utf-8")).hexdigest()
+    if execution_receipt.get("evidence_provenance_receipt_sha256") != prov_sha:
+        raise ValueError("execution_receipt.evidence_provenance_receipt_sha256 does not match raw_provenance_receipt")
+
+    unsigned: dict[str, Any] = {
+        "contract": "factory.w5.execution-recording-provenance",
+        "contract_version": 1,
+        "project_id": str(execution_receipt["project_id"]),
+        "experiment_id": str(execution_receipt["experiment_id"]),
+        "execution_id": str(execution_receipt["execution_id"]),
+        "execution_receipt_digest": w5_val.canonical_contract_digest(execution_receipt),
+        "provenance_receipt_sha256": prov_sha,
+        "recording_actor_id": rec_actor,
+        "recorded_at": recorded_at.strip(),
+        "issuer_agent_id": issuer_id,
+        "signature_algorithm": "Ed25519",
+    }
+    sig_hex = _ed25519_sign_payload(
+        seed_hex,
+        _domain_signing_bytes(DOMAIN_EXECUTION_RECORDING_PROVENANCE_V1, unsigned),
+        require_production_crypto=require_production_crypto,
+    )
+    signed = dict(unsigned)
+    signed["signature"] = sig_hex
+    return signed
+
+
+def verify_execution_recording_provenance(
+    *,
+    recording_provenance: Mapping[str, Any] | None,
+    execution_receipt: Mapping[str, Any],
+    trust_bundle: W5S4TrustBundle,
+    expected_execution_receipt_digest: str,
+    expected_provenance_receipt_sha256: str,
+    expected_issuer_agent_id: str | None = None,
+    max_cross_domain_clock_skew_s: float = 0.0,
+    require_production_crypto: bool = False,
+) -> tuple[str, str]:
+    """Fail-closed verify ExecutionRecordingProvenance v1 against W5S4TrustBundle and ExecutionReceipt."""
+    if recording_provenance is None or not isinstance(recording_provenance, Mapping):
+        raise PermissionError(
+            "missing_recording_provenance: authenticated ExecutionRecordingProvenance v1 is required"
+        )
+    _validate_exact_keys(recording_provenance, _RECORDING_PROV_KEYS, "recording_provenance")
+    if (
+        recording_provenance["contract"] != "factory.w5.execution-recording-provenance"
+        or recording_provenance["contract_version"] != 1
+    ):
+        raise PermissionError("invalid_recording_provenance: invalid contract/version")
+    if recording_provenance["signature_algorithm"] != "Ed25519":
+        raise PermissionError("invalid_recording_provenance: signature_algorithm must be Ed25519")
+
+    rec_actor = validate_canonical_agent_id(
+        recording_provenance["recording_actor_id"], "recording_provenance.recording_actor_id", forbid_placeholders=True
+    )
+    issuer_id = validate_canonical_agent_id(
+        recording_provenance["issuer_agent_id"], "recording_provenance.issuer_agent_id", forbid_placeholders=True
+    )
+    if expected_issuer_agent_id is not None and issuer_id != expected_issuer_agent_id:
+        raise PermissionError(
+            f"recording_provenance_issuer_mismatch: got {issuer_id!r}, expected {expected_issuer_agent_id!r}"
+        )
+    issuer_pub = trust_bundle.s3_trust_bundle.resolve_provenance_issuer_pubkey(agent_id=issuer_id)
+    sig = _validate_lower_hex(recording_provenance["signature"], _ED25519_SIG_LOWER_RE, "recording_provenance.signature")
+    unsigned = {k: v for k, v in recording_provenance.items() if k != "signature"}
+    if not _ed25519_verify_payload(
+        issuer_pub,
+        _domain_signing_bytes(DOMAIN_EXECUTION_RECORDING_PROVENANCE_V1, unsigned),
+        sig,
+        require_production_crypto=require_production_crypto,
+    ):
+        raise PermissionError("invalid_recording_provenance_signature: Ed25519 signature invalid")
+
+    if (
+        str(recording_provenance["project_id"]) != str(execution_receipt["project_id"])
+        or str(recording_provenance["experiment_id"]) != str(execution_receipt["experiment_id"])
+        or str(recording_provenance["execution_id"]) != str(execution_receipt["execution_id"])
+        or str(recording_provenance["execution_receipt_digest"]) != expected_execution_receipt_digest
+        or str(recording_provenance["provenance_receipt_sha256"]) != expected_provenance_receipt_sha256
+    ):
+        raise PermissionError("recording_provenance_mismatch: receipt scope or digest mismatch")
+
+    rec_dt = _parse_iso_utc(recording_provenance["recorded_at"], "recording_provenance.recorded_at")
+    fin_dt = _parse_iso_utc(str(execution_receipt["finished_at"]), "execution_receipt.finished_at")
+    skew = _validate_finite_num(max_cross_domain_clock_skew_s, "max_cross_domain_clock_skew_s", allow_zero=True)
+    if (fin_dt - rec_dt).total_seconds() > skew:
+        raise PermissionError(
+            f"recording_provenance_causal_violation: recorded_at {recording_provenance['recorded_at']} "
+            f"precedes execution finished_at {execution_receipt['finished_at']}"
+        )
+
+    return rec_actor, jcs_sha256(recording_provenance)
+
+
+# ---------------------------------------------------------------------------
 # 4. Critic Review Result & IndependentCritic Engine (T07)
 # ---------------------------------------------------------------------------
 
@@ -1357,6 +1684,8 @@ class IndependentCritic:
         execution_receipt: Mapping[str, Any],
         raw_provenance_receipt: str,
         telemetry_envelope: Mapping[str, Any],
+        source_actor_provenance: Mapping[str, Any],
+        recording_provenance: Mapping[str, Any],
         input_artifacts: Mapping[str, bytes],
         output_artifacts: Mapping[str, bytes],
         expected_authorization_digest: str,
@@ -1365,14 +1694,12 @@ class IndependentCritic:
         expected_executor_id: str,
         author_id: str,
         issued_by: str,
-        recording_actor_id: str | None = None,
-        source_actor_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     ) -> CriticReviewResult:
-        """Independently review a completed W5-S3 execution using strictly trusted Critic clock (zero caller time args!)."""
+        """Independently review a completed W5-S3 execution using strictly trusted Critic clock & signed actor provenance."""
         if not isinstance(critic_report_id, str) or not _CRITIC_REPORT_ID_RE.fullmatch(critic_report_id):
             raise ValueError(f"invalid critic_report_id: {critic_report_id!r}")
 
-        # 0. Pre-review trusted clock, root-authenticated trust bundle, key non-revocation & identity independence
+        # 0. Pre-review trusted clock, root-authenticated trust bundle & key non-revocation
         start_ts, _ = self._read_trusted_clock()
         self.trust_bundle.assert_fresh_and_authenticated(
             reference_time=start_ts,
@@ -1390,20 +1717,6 @@ class IndependentCritic:
         if pinned_pub != self._critic_pub:
             raise PermissionError("CRITIC_REVIEW_REFUSED: Critic private key does not match pinned public key")
 
-        self._check_identity_independence(
-            research_task=research_task,
-            hypothesis_set=hypothesis_set,
-            evidence_bundle=evidence_bundle,
-            raw_provenance_receipt=raw_provenance_receipt,
-            expected_executor_id=expected_executor_id,
-            expected_attestor_id=expected_attestor_id,
-            expected_provenance_issuer_id=expected_provenance_issuer_id,
-            author_id=author_id,
-            issued_by=issued_by,
-            recording_actor_id=recording_actor_id,
-            source_actor_ids=source_actor_ids,
-        )
-
         # Validate frozen upstream W5-S0 contracts before trusting any fields
         w5_val = _load_w5_contract_validator()
         for cname, doc in (
@@ -1411,6 +1724,7 @@ class IndependentCritic:
             ("hypothesis_set", hypothesis_set),
             ("evidence_bundle", evidence_bundle),
             ("experiment_spec", experiment_spec),
+            ("execution_receipt", execution_receipt),
         ):
             try:
                 w5_val.require_valid_w5_contract(doc)
@@ -1463,6 +1777,45 @@ class IndependentCritic:
             or str(telemetry_envelope.get("execution_request_digest")) != recomputed_req_digest
         ):
             raise PermissionError("CRITIC_REVIEW_REFUSED: manifest.execution_request_digest mismatch")
+
+        # Verify authenticated SourceActorProvenance v1 & ExecutionRecordingProvenance v1 (P2-2: zero raw caller actor IDs!)
+        try:
+            derived_source_actors, src_prov_digest = verify_source_actor_provenance(
+                source_actor_provenance=source_actor_provenance,
+                evidence_bundle=evidence_bundle,
+                trust_bundle=self.trust_bundle,
+                expected_evidence_bundle_digest=bundle_digest,
+                expected_issuer_agent_id=expected_provenance_issuer_id,
+                require_production_crypto=self._require_production_crypto,
+            )
+            rcpt_digest_pre = w5_val.canonical_contract_digest(execution_receipt)
+            prov_sha_pre = hashlib.sha256(raw_provenance_receipt.encode("utf-8")).hexdigest()
+            derived_recording_actor, rec_prov_digest = verify_execution_recording_provenance(
+                recording_provenance=recording_provenance,
+                execution_receipt=execution_receipt,
+                trust_bundle=self.trust_bundle,
+                expected_execution_receipt_digest=rcpt_digest_pre,
+                expected_provenance_receipt_sha256=prov_sha_pre,
+                expected_issuer_agent_id=expected_provenance_issuer_id,
+                max_cross_domain_clock_skew_s=self.policy.max_cross_domain_clock_skew_s,
+                require_production_crypto=self._require_production_crypto,
+            )
+        except Exception as exc:
+            raise PermissionError(f"CRITIC_REVIEW_REFUSED: actor_provenance_verification_failed: {exc}") from exc
+
+        self._check_identity_independence(
+            research_task=research_task,
+            hypothesis_set=hypothesis_set,
+            evidence_bundle=evidence_bundle,
+            raw_provenance_receipt=raw_provenance_receipt,
+            expected_executor_id=expected_executor_id,
+            expected_attestor_id=expected_attestor_id,
+            expected_provenance_issuer_id=expected_provenance_issuer_id,
+            author_id=author_id,
+            issued_by=issued_by,
+            recording_actor_id=derived_recording_actor,
+            source_actor_ids=derived_source_actors,
+        )
 
         # 1. CRITIC_CHK_01_S3_DAG: Independent re-verification of full W5-S3 Receipt DAG + artifact bytes!
         try:
@@ -1896,18 +2249,6 @@ class IndependentCritic:
         prov_sha = verified_dag.provenance_receipt_sha256
         telem_digest = verified_dag.telemetry_envelope_sha256
 
-        clean_rec_actor = (
-            validate_canonical_agent_id(recording_actor_id, "recording_actor_id", forbid_placeholders=False)
-            if recording_actor_id is not None
-            else None
-        )
-        clean_src_actors = sorted(
-            {
-                validate_canonical_agent_id(s, f"source_actor_ids[{idx}]", forbid_placeholders=False)
-                for idx, s in enumerate(source_actor_ids)
-            }
-        )
-
         unsigned_env: dict[str, Any] = {
             "contract": "factory.w5.critic-review-envelope",
             "contract_version": 1,
@@ -1931,8 +2272,10 @@ class IndependentCritic:
             "telemetry_envelope_digest": telem_digest,
             "input_digest": verified_input_digest,
             "output_digest": verified_output_digest,
-            "recording_actor_id": clean_rec_actor,
-            "source_actor_ids": clean_src_actors,
+            "recording_actor_id": derived_recording_actor,
+            "recording_provenance_digest": rec_prov_digest,
+            "source_actor_ids": list(derived_source_actors),
+            "source_actor_provenance_digest": src_prov_digest,
             "critic_policy_digest": self.policy.digest(),
             "critic_code_revision": self.critic_code_revision,
             "evaluator_kind": self.evaluator_kind,
@@ -2033,6 +2376,8 @@ class CriticReviewVerifier:
         execution_receipt: Mapping[str, Any],
         raw_provenance_receipt: str,
         telemetry_envelope: Mapping[str, Any],
+        source_actor_provenance: Mapping[str, Any],
+        recording_provenance: Mapping[str, Any],
         expected_project_id: str,
         expected_experiment_id: str,
         expected_execution_id: str,
@@ -2051,8 +2396,6 @@ class CriticReviewVerifier:
         expected_research_task_id: str | None = None,
         expected_hypothesis_id: str | None = None,
         expected_prebound_critic_id: str | None = None,
-        expected_recording_actor_id: str | None = None,
-        expected_source_actor_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
         extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
         max_cross_domain_clock_skew_s: float = 0.0,
         max_future_skew_s: float = 300.0,
@@ -2235,31 +2578,56 @@ class CriticReviewVerifier:
         if not isinstance(critic_review_envelope["out_of_distribution_detected"], bool):
             raise ValueError("out_of_distribution_detected must be boolean")
 
-        env_rec_actor = critic_review_envelope["recording_actor_id"]
-        if env_rec_actor is not None:
-            env_rec_actor = validate_canonical_agent_id(
-                env_rec_actor, "critic_review_envelope.recording_actor_id", forbid_placeholders=False
-            )
+        env_rec_actor = validate_canonical_agent_id(
+            critic_review_envelope["recording_actor_id"],
+            "critic_review_envelope.recording_actor_id",
+            forbid_placeholders=True,
+        )
+        _validate_lower_hex(
+            critic_review_envelope["recording_provenance_digest"],
+            _SHA256_LOWER_RE,
+            "critic_review_envelope.recording_provenance_digest",
+        )
         env_src_actors_raw = critic_review_envelope["source_actor_ids"]
-        if not isinstance(env_src_actors_raw, list):
-            raise ValueError("critic_review_envelope.source_actor_ids must be a list")
+        if not isinstance(env_src_actors_raw, list) or not env_src_actors_raw:
+            raise ValueError("critic_review_envelope.source_actor_ids must be a non-empty list")
         env_src_actors = [
-            validate_canonical_agent_id(s, f"critic_review_envelope.source_actor_ids[{i}]", forbid_placeholders=False)
+            validate_canonical_agent_id(s, f"critic_review_envelope.source_actor_ids[{i}]", forbid_placeholders=True)
             for i, s in enumerate(env_src_actors_raw)
         ]
         if env_src_actors != sorted(set(env_src_actors)):
             raise ValueError("critic_review_envelope.source_actor_ids must be canonical sorted unique strings")
-
-        clean_exp_rec = (
-            validate_canonical_agent_id(expected_recording_actor_id, "expected_recording_actor_id", forbid_placeholders=False)
-            if expected_recording_actor_id is not None
-            else None
+        _validate_lower_hex(
+            critic_review_envelope["source_actor_provenance_digest"],
+            _SHA256_LOWER_RE,
+            "critic_review_envelope.source_actor_provenance_digest",
         )
-        clean_exp_src = sorted(
-            {
-                validate_canonical_agent_id(s, f"expected_source_actor_ids[{i}]", forbid_placeholders=False)
-                for i, s in enumerate(expected_source_actor_ids)
-            }
+
+        # P2-2: Independently verify Ed25519-signed SourceActorProvenance v1 & ExecutionRecordingProvenance v1
+        # against W5S4TrustBundle, EvidenceBundle (1-to-1 source_id+content_sha256) and ExecutionReceipt!
+        prov_issuer_id = prov_doc.get("issuer_agent_id")
+        if not isinstance(prov_issuer_id, str) or not prov_issuer_id.strip():
+            raise PermissionError("upstream_dag_mismatch: provenance receipt missing 'issuer_agent_id'")
+        clean_prov_issuer = validate_canonical_agent_id(
+            prov_issuer_id, "provenance.issuer_agent_id", forbid_placeholders=True
+        )
+        derived_source_actors, src_prov_digest = verify_source_actor_provenance(
+            source_actor_provenance=source_actor_provenance,
+            evidence_bundle=evidence_bundle,
+            trust_bundle=self.trust_bundle,
+            expected_evidence_bundle_digest=actual_bundle_digest,
+            expected_issuer_agent_id=clean_prov_issuer,
+            require_production_crypto=self._require_production_crypto,
+        )
+        derived_recording_actor, rec_prov_digest = verify_execution_recording_provenance(
+            recording_provenance=recording_provenance,
+            execution_receipt=execution_receipt,
+            trust_bundle=self.trust_bundle,
+            expected_execution_receipt_digest=actual_rcpt_digest,
+            expected_provenance_receipt_sha256=actual_prov_sha,
+            expected_issuer_agent_id=clean_prov_issuer,
+            max_cross_domain_clock_skew_s=max_cross_domain_clock_skew_s,
+            require_production_crypto=self._require_production_crypto,
         )
 
         reviewer_id = validate_canonical_agent_id(
@@ -2287,7 +2655,7 @@ class CriticReviewVerifier:
                     f"prebound_critic_mismatch: expected {clean_prebound!r}, got {reviewer_id!r}"
                 )
 
-        # 3. P2-2: Independently derive ALL 8 upstream roles from cryptographically-bound S3 DAG + authenticated trust bundle!
+        # 3. P2-2: Independently derive ALL 8 upstream roles from cryptographically-bound S3 DAG + signed provenance + trust bundle!
         derived_upstream: dict[str, str] = {
             "research_task.created_by": validate_canonical_agent_id(
                 research_task["created_by"], "research_task.created_by", forbid_placeholders=False
@@ -2307,15 +2675,13 @@ class CriticReviewVerifier:
             "manifest.attestor_id": validate_canonical_agent_id(
                 manifest.get("attestor_id"), "manifest.attestor_id", forbid_placeholders=False
             ),
+            "recording_provenance.recording_actor_id": derived_recording_actor,
+            "envelope.recording_actor_id": env_rec_actor,
         }
-        if env_rec_actor is not None:
-            derived_upstream["envelope.recording_actor_id"] = env_rec_actor
-        if clean_exp_rec is not None:
-            derived_upstream["expected.recording_actor_id"] = clean_exp_rec
+        for i, sa in enumerate(derived_source_actors):
+            derived_upstream[f"source_actor_provenance.source_actor_ids[{i}]"] = sa
         for i, sa in enumerate(env_src_actors):
             derived_upstream[f"envelope.source_actor_ids[{i}]"] = sa
-        for i, sa in enumerate(clean_exp_src):
-            derived_upstream[f"expected.source_actor_ids[{i}]"] = sa
         for pfield in ("author_id", "executor_id", "issuer_agent_id"):
             pval = prov_doc.get(pfield)
             if not isinstance(pval, str) or not pval.strip():
@@ -2396,8 +2762,10 @@ class CriticReviewVerifier:
             "telemetry_envelope_digest": expected_telemetry_envelope_digest,
             "input_digest": expected_input_digest,
             "output_digest": expected_output_digest,
-            "recording_actor_id": clean_exp_rec,
-            "source_actor_ids": clean_exp_src,
+            "recording_actor_id": derived_recording_actor,
+            "recording_provenance_digest": rec_prov_digest,
+            "source_actor_ids": list(derived_source_actors),
+            "source_actor_provenance_digest": src_prov_digest,
             "critic_policy_digest": expected_critic_policy_digest,
             "critic_code_revision": expected_critic_code_revision,
             "evaluator_config_digest": expected_evaluator_config_digest,
@@ -2508,6 +2876,8 @@ def verify_critic_review(
     execution_receipt: Mapping[str, Any],
     raw_provenance_receipt: str,
     telemetry_envelope: Mapping[str, Any],
+    source_actor_provenance: Mapping[str, Any],
+    recording_provenance: Mapping[str, Any],
     expected_project_id: str,
     expected_experiment_id: str,
     expected_execution_id: str,
@@ -2526,8 +2896,6 @@ def verify_critic_review(
     expected_research_task_id: str | None = None,
     expected_hypothesis_id: str | None = None,
     expected_prebound_critic_id: str | None = None,
-    expected_recording_actor_id: str | None = None,
-    expected_source_actor_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
     max_cross_domain_clock_skew_s: float = 0.0,
     max_future_skew_s: float = 300.0,
@@ -2535,7 +2903,7 @@ def verify_critic_review(
     min_revocation_seq: int = 1,
     require_production_crypto: bool = False,
 ) -> VerifiedCriticReviewResult:
-    """Stateless convenience T07 guard strictly using system UTC clock (zero caller-supplied reference_time!)."""
+    """Stateless convenience T07 guard strictly using system UTC clock & signed actor provenance."""
     verifier = CriticReviewVerifier(
         trust_bundle=trust_bundle,
         pinned_trust_root_pubkeys=pinned_trust_root_pubkeys,
@@ -2554,6 +2922,8 @@ def verify_critic_review(
         execution_receipt=execution_receipt,
         raw_provenance_receipt=raw_provenance_receipt,
         telemetry_envelope=telemetry_envelope,
+        source_actor_provenance=source_actor_provenance,
+        recording_provenance=recording_provenance,
         expected_project_id=expected_project_id,
         expected_experiment_id=expected_experiment_id,
         expected_execution_id=expected_execution_id,
@@ -2572,8 +2942,6 @@ def verify_critic_review(
         expected_research_task_id=expected_research_task_id,
         expected_hypothesis_id=expected_hypothesis_id,
         expected_prebound_critic_id=expected_prebound_critic_id,
-        expected_recording_actor_id=expected_recording_actor_id,
-        expected_source_actor_ids=expected_source_actor_ids,
         extra_upstream_participant_ids=extra_upstream_participant_ids,
         max_cross_domain_clock_skew_s=max_cross_domain_clock_skew_s,
         max_future_skew_s=max_future_skew_s,
