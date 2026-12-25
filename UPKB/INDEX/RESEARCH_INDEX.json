@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-25",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -1011,6 +1011,45 @@
           "version_ref": null
         }
       ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-CANCEL-SIGNATURE-COMPAT-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "OpenAI BrowserToolset driver cancellation signature compatibility audit",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_CANCELLATION_SIGNATURE_COMPATIBILITY_0.1.md",
+      "source_date": "2026-12-25",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "driver-cancellation",
+        "python-introspection",
+        "effect-reconciliation"
+      ],
+      "summary": "Pinned OpenAI Python v3.74.1 source review finds cancellation predicate forwarding depends on inspect.signature and a keyword-capable parameter named cancelled. An exact-source-algorithm Python 3.13.5 experiment showed opaque *args/**kwargs wrappers do not receive the predicate, while functools.wraps-preserved signatures do. This is not SDK runtime verification; exact package test remains blocked by unavailable dependencies and PyPI DNS.",
+      "license": "Apache-2.0",
+      "provenance": "Static inspection of openai-python v3.74.1 pinned source blobs plus a local Python 3.13.5 experiment reproducing the invoke() signature-selection algorithm. No SDK package imported or browser launched.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "research/SKYDIVE/BROWSERTOOLSET_CANCELLATION_SIGNATURE_COMPATIBILITY_0.1.md",
+        "UPKB/JOURNAL/global/2026-12-25-skydive-signature-compatibility.md"
+      ],
+      "tags": [
+        "research-only",
+        "browser-toolset",
+        "cooperative-cancellation",
+        "signature-introspection",
+        "wrapper-compatibility",
+        "effect-reconciliation",
+        "not-sdk-runtime-verified"
+      ],
+      "lifecycle_status": "RESEARCHING",
+      "record_version": "1.0.0",
+      "technology": "OpenAI Python BrowserToolset",
+      "version": "3.74.1"
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
