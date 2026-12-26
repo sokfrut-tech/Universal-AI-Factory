@@ -48,7 +48,11 @@ def build_case(case):
         "file_sha256": "sha256:abc",
     }
     if "approval" in case:
-        approval_values = case["approval"]
+        override = case["approval"]
+        if override is None:
+            approval_values = None
+        else:
+            approval_values.update(override)
     approval = Approval(**approval_values) if approval_values is not None else None
     return (
         Grant(**grant_values),
