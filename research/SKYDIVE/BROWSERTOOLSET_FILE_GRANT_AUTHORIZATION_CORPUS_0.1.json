@@ -144,6 +144,33 @@
       "expected": "AUTHORIZED_AND_CONSUMED",
       "consumed_after": true,
       "follow_up_attempt_expected": "GRANT_ALREADY_CONSUMED"
+    },
+    {
+      "id": "GRANT-015",
+      "title": "Reject approval bound to a different transfer direction",
+      "approval": {
+        "direction": "download"
+      },
+      "expected": "APPROVAL_DIRECTION_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-016",
+      "title": "Reject boolean byte count",
+      "request": {
+        "size_bytes": true
+      },
+      "expected": "INVALID_FILE_SIZE",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-017",
+      "title": "Reject negative byte count",
+      "request": {
+        "size_bytes": -1
+      },
+      "expected": "INVALID_FILE_SIZE",
+      "consumed_after": false
     }
   ]
 }
