@@ -105,3 +105,19 @@ These CI results validate the merged repository workflows and synthetic model. T
 ## Change boundary
 
 Research documentation only. No Factory runtime, production source, dependency manifest, SQL schema, workflow, secret, API key, browser profile, external provider, or deployment changed.
+
+## Follow-up source audit — 2026-12-26: SDK-only test boundary
+
+A second pass over the exact v3.74.1 source narrows the dependency requirement for the first runtime test:
+
+- `browser.py` imports the SDK's own modules and `httpx2`, but does not import Playwright. `AsyncBrowserToolset` accepts an application-supplied async driver; it is not coupled to a Playwright implementation.
+- The SDK's `AsyncBrowserToolset._dispatch()` calls the registered driver handler via `invoke(..., cancelled=...)`, then `_action_result()` checks cancellation in `finally`. Only after that does it obtain the post-action state. If `_action_result()` raises `BrowserCancelledError`, that post-action state path is skipped.
+- Therefore the first exact SDK runtime test can use a minimal in-memory fake async driver with `state()` and `click(..., *, cancelled=None)`. It can mutate an in-memory page-state variable, flip cancellation after the mutation, and assert both the persisted mutation and the raised `BrowserCancelledError`. This exercises the actual pinned SDK dispatch and cancellation path without Playwright, Chromium, a browser profile, API key, or network request.
+- Playwright `1.65.3` is only needed for a later separate driver-integration test, not for the SDK helper-level cancellation test. This corrects the earlier over-broad dependency gate; it does not remove the need for the exact `openai==3.74.1` package and its declared runtime dependencies.
+
+### Revised staged verification
+
+1. **Stage A — SDK-only:** obtain/install `openai==3.74.1` and its normal dependencies in a disposable environment; no Playwright requirement. Run `AsyncBrowserToolset.execute()` with the fake async driver, verify callback forwarding, mutation-before-cancellation, `BrowserCancelledError`, missing post-action state, and reconcile-required classification.
+2. **Stage B — driver integration:** separately obtain `playwright==1.65.3` and run a local isolated browser fixture with Chromium. This validates the Playwright adapter/driver, not the SDK's cancellation core.
+
+Source references: pinned `browser.py` blob `6b7688938b7c5d94196f21511296ca21889955ab`; pinned `_tool_lifecycle.py` blob `021a81c55aebf4e830baeba778730234175ed045`. This is static source evidence and a revised test design only. Neither Stage A nor Stage B has been executed. PyPI DNS remains unavailable; no package was installed and no browser launched.
