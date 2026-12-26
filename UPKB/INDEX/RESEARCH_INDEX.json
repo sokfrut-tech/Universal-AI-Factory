@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-25",
+  "updated_at": "2026-12-26",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -1025,9 +1025,9 @@
         "python-introspection",
         "effect-reconciliation"
       ],
-      "summary": "Pinned OpenAI Python v3.74.1 source review finds cancellation predicate forwarding depends on inspect.signature and a keyword-capable parameter named cancelled. An exact-source-algorithm Python 3.13.5 experiment showed opaque *args/**kwargs wrappers do not receive the predicate, while functools.wraps-preserved signatures do. This is not SDK runtime verification; exact package test remains blocked by unavailable dependencies and PyPI DNS.",
+      "summary": "Pinned OpenAI Python v3.74.1 source review finds cancellation predicate forwarding depends on inspect.signature and a keyword-capable parameter named cancelled. An exact-source-algorithm Python 3.13.5 experiment showed opaque *args/**kwargs wrappers do not receive the predicate, while functools.wraps-preserved signatures do. This is not SDK runtime verification; exact package test remains blocked by unavailable dependencies and PyPI DNS. Follow-up 2026-12-26 source audit: the first exact SDK runtime cancellation test can use a fake async driver; Playwright is not imported by BrowserToolset and is only needed for a later Playwright-driver integration test. Stage A requires openai==3.74.1 and its dependencies; it remains NOT_RUN due to PyPI DNS.",
       "license": "Apache-2.0",
-      "provenance": "Static inspection of openai-python v3.74.1 pinned source blobs plus a local Python 3.13.5 experiment reproducing the invoke() signature-selection algorithm. No SDK package imported or browser launched.",
+      "provenance": "Static inspection of openai-python v3.74.1 pinned source blobs plus a local Python 3.13.5 experiment reproducing the invoke() signature-selection algorithm. No SDK package imported or browser launched. Additional static source review of pinned browser.py confirms no Playwright import and app-supplied async driver boundary; revised SDK-only test plan remains unexecuted.",
       "adoption_status": "under-review",
       "verification_status": "REPORTED",
       "evidence": [
@@ -1035,7 +1035,8 @@
         "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
         "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
         "research/SKYDIVE/BROWSERTOOLSET_CANCELLATION_SIGNATURE_COMPATIBILITY_0.1.md",
-        "UPKB/JOURNAL/global/2026-12-25-skydive-signature-compatibility.md"
+        "UPKB/JOURNAL/global/2026-12-25-skydive-signature-compatibility.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py"
       ],
       "tags": [
         "research-only",
@@ -1044,7 +1045,8 @@
         "signature-introspection",
         "wrapper-compatibility",
         "effect-reconciliation",
-        "not-sdk-runtime-verified"
+        "not-sdk-runtime-verified",
+        "sdk-only-test-no-playwright"
       ],
       "lifecycle_status": "RESEARCHING",
       "record_version": "1.0.0",
