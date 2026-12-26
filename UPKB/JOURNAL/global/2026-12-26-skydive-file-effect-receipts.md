@@ -14,3 +14,8 @@ Details: `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_
 Added the 15-case corpus `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json`, a pure host-side model `research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py`, and corpus-driven tests `test_browser_file_outcome_conformance.py`. README now documents running both BrowserToolset model suites with unittest discovery.
 
 The cases cover the five valid status/effect pairs; malformed pairs and strict schema failures; bool version rejection; cleanup independence; and a separate business-action verification gate. This is a host-policy model only, not the SDK's own validator or a real file-transfer test. New suite awaits CI verification.
+
+
+## First CI attempt and correction — 2026-12-26
+
+Run 51908116881 on HEAD 0de219ab688a1607ae14c9c6959f8b0507ce8c8b reached the BrowserToolset synthetic contract step. The new suite exposed a test-harness defect (the inventory assertion attempted to build a set from JSON list pairs, causing TypeError: unhashable type: 'list'); the implementation model itself compiled and the earlier CI steps passed. Corrected the assertion to normalize each JSON pair to a tuple in commit 459991bac064747757392497b1fd1b62e4bb3b2f. A fresh run 51908174911 is now validating that corrected HEAD. This is a test defect found and fixed, not a production/runtime failure.
