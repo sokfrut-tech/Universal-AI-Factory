@@ -1560,7 +1560,7 @@
         "effect-receipt",
         "conformance-testing"
       ],
-      "description": "15-case corpus and Python host-side model for pinned v3.76.1 BrowserFileOutcome status/effect/cleanup semantics. Added to PR #79 research branch; the new suite still requires CI on the final updated HEAD. Not an SDK runtime or file-transfer test.",
+      "description": "15-case corpus and Python host-side model for pinned v3.76.1 BrowserFileOutcome status/effect/cleanup semantics. UPKB validation run 51908174911 (attempt 2) passed all steps, including the new synthetic conformance tests, on code/index HEAD 459991bac064747757392497b1fd1b62e4bb3b2f. Not an SDK runtime or file-transfer test.",
       "created_at": "2026-12-26T06:30:00Z",
       "updated_at": "2026-12-26T06:30:00Z",
       "created_by_agent": null,
@@ -1577,7 +1577,8 @@
         "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/8af0117615c16264395c458c8ced77077215a75a",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/bbb9e5e75cb2b7c811b3f8de790d04d838412359",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d959685b30c65446c710b993b54d46eb79a1317c"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d959685b30c65446c710b993b54d46eb79a1317c",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51908174911"
       ],
       "tags": [
         "skydive",
