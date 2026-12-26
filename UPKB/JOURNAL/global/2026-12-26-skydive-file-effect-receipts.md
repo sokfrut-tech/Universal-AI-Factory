@@ -53,3 +53,14 @@ Artifacts:
 The model binds a grant to owner, task, direction, file digest, byte limit, expiry and one-use state; separate approval is bound to the same grant and file. It checks all conditions before atomic consume, uses an in-process lock to model a race, and does not restore a grant after dispatch when the effect is unknown. Tests include 2-thread consume race, wrong owner/task/direction, expiry boundary, revocation, prior consumption, file mismatch, size limits and malformed/mismatched approval.
 
 UPKB validation run `52005114902` SUCCESS on HEAD `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`, all 29 steps. This covers the 17 grant cases, 15 file receipt cases and 20 READ/CANCEL cases in synthetic host-side models only. The in-memory lock is not durable or cross-process. No SDK runtime, Playwright, browser, API request or real file transfer.
+
+
+## Final checkpoint update — 2026-12-26 20:38 UTC
+
+Current UPKB validation run `52005265386` completed SUCCESS on exact HEAD `569ae9b382251432e6d851e300ea750ed1f80b3f`. All 29 steps passed: UPKB index/schema validation, context generation, schema/context contracts, worker mock contracts, Desktop Operator compile/contracts, BrowserToolset model compile and synthetic conformance contracts. This current-head run validates the new 17-case grant model alongside the 15-case receipt model and 20-case READ/CANCEL model, plus the UPKB indexes.
+
+The 17-case grant model itself was first exercised in run `52005114902` (SUCCESS on code/test HEAD `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`). Run `52005265386` then validates the later document/index updates.
+
+PR #79 remains OPEN / DRAFT / UNMERGED. At this checkpoint, branch HEAD `569ae9b382251432e6d851e300ea750ed1f80b3f`, 60 commits ahead / 2 behind main `c7de32dae099be87a17b13b6e00179c97083579d`; merge base `946bc2adc130adf9f5d98818b9a736d071e4aed2`. No rebase or merge.
+
+Exact SDK package installation remains blocked by PyPI DNS; no SDK runtime, Playwright/browser, API request, real file transfer or external provider was used. Host grant model is synthetic and its in-process lock is not durable/cross-process. No production code, runtime dependency, SQL schema, workflow, secret or main branch changed.
