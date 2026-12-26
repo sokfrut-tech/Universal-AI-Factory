@@ -26,3 +26,8 @@ Run 51908116881 on HEAD 0de219ab688a1607ae14c9c6959f8b0507ce8c8b reached the Bro
 Rerun attempt 2 of workflow `51908174911` completed SUCCESS on corrected code HEAD `459991bac064747757392497b1fd1b62e4bb3b2f`. All 29 workflow steps succeeded, including UPKB index/schema validation, context generation, Desktop Operator contracts, BrowserToolset prototype compile, and BrowserToolset synthetic conformance contracts. This executes the new 15-case file-effect suite together with the existing 20-case read/cancellation suite. The workflow run is green on that code/index snapshot; two later commits only append journal/checkpoint status, and do not alter model/tests/indexes.
 
 A disposable environment attempt to install exact `openai==3.76.1` under Python 3.13.5 still failed because PyPI DNS resolution is unavailable (`Temporary failure in name resolution`). No SDK package was installed; no SDK runtime test, Playwright, browser, API request, or file transfer was run.
+
+
+## Final-head CI confirmation — 2026-12-26
+
+Latest PR head `a9545de03a63bee6a71273285d7d0873639e3bd3` was validated by UPKB validation run `51908388443`: SUCCESS. All 29 workflow steps completed successfully, including index/schema validation, context generation, Desktop Operator contracts, BrowserToolset model compile and both synthetic conformance suites. This is the current-head CI confirmation; still not an OpenAI SDK runtime or browser/file-transfer test.
