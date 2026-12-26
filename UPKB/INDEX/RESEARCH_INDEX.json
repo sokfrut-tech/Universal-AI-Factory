@@ -1121,6 +1121,43 @@
         "cooperative-cancellation",
         "research-only"
       ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-FILE-EFFECT-CONFORMANCE-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset file-effect receipt host-side conformance model",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "cleanup-state",
+        "business-action-verification",
+        "conformance-testing"
+      ],
+      "summary": "Research-only 15-case corpus and pure host-side Python model for the pinned OpenAI Python v3.76.1 BrowserFileOutcome contract. Covers five valid status/effect pairs, strict schema failures, independent cleanup state, uncertain-effect reconciliation, and separation of file transfer from later business-action verification. The new suite was added after the previous successful CI run and awaits its own CI result.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Pinned official openai/openai-python v3.76.1 browser.py blob 6b7688938b7c5d94196f21511296ca21889955ab; project-authored corpus and host-side model; no SDK import or file transfer.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json",
+        "research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py",
+        "research/SKYDIVE/prototype/python/test_browser_file_outcome_conformance.py",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "cleanup-state",
+        "synthetic-model",
+        "conformance",
+        "research-only"
+      ]
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
