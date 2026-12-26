@@ -90,3 +90,12 @@ Research-only additions to PR #79 branch. No production runtime, dependency, SQL
 
 ### PR state
 PR #79 remains OPEN / DRAFT / UNMERGED. No rebase or merge. No production code, runtime dependency, SQL schema, workflow, secret, main branch or unrelated PR changed.
+
+
+## Final-head validation confirmation — 2026-12-26
+
+- Latest observed PR head before this checkpoint append: `a9545de03a63bee6a71273285d7d0873639e3bd3`.
+- UPKB validation run `51908388443` completed `SUCCESS` on that exact HEAD. All 29 steps succeeded, including UPKB index/schema validation, context packet generation, worker mock contracts, Desktop Operator research contracts, BrowserToolset model compile, and BrowserToolset synthetic conformance contracts.
+- This run covers the final file receipt corpus/model and the existing read/cancellation model on the latest PR HEAD at that point.
+- Exact OpenAI SDK runtime remains NOT_RUN: disposable installation of `openai==3.76.1` failed because PyPI DNS resolution is unavailable. No SDK package, Playwright, browser, API key/request, or real file transfer was used.
+- PR #79 remains OPEN / DRAFT / UNMERGED; mergeability metadata has fluctuated between true and false. Do not treat it as merge approval. No rebase/merge.
