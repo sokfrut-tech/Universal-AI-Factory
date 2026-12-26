@@ -7,3 +7,10 @@ This provides a useful narrow receipt shape for Factory's effect ledger, but not
 Also re-confirmed cooperative cancellation: driver calls may continue/effect state after cancellation; `draining` requires awaiting the original call. SDK source accepts keyword-only or positional-or-keyword cancelled parameters, while docs recommend keyword-only; Factory should use the stricter keyword-only contract.
 
 Details: `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md`. Static source/docs review only, no SDK runtime.
+
+
+## Model-level conformance added — 2026-12-26
+
+Added the 15-case corpus `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json`, a pure host-side model `research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py`, and corpus-driven tests `test_browser_file_outcome_conformance.py`. README now documents running both BrowserToolset model suites with unittest discovery.
+
+The cases cover the five valid status/effect pairs; malformed pairs and strict schema failures; bool version rejection; cleanup independence; and a separate business-action verification gate. This is a host-policy model only, not the SDK's own validator or a real file-transfer test. New suite awaits CI verification.
