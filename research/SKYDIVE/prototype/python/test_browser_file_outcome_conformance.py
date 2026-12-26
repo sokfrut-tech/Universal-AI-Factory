@@ -34,7 +34,7 @@ class BrowserFileOutcomeCorpusTests(unittest.TestCase):
             "6b7688938b7c5d94196f21511296ca21889955ab",
         )
         self.assertEqual(
-            set(CORPUS["valid_pairs"]),
+            {tuple(pair) for pair in CORPUS["valid_pairs"]},
             {
                 ("completed", "completed"),
                 ("refused", "none"),
