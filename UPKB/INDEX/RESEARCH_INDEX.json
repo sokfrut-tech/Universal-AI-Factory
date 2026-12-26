@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-26",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -1010,6 +1010,224 @@
           "published_at": "2026-11-17",
           "version_ref": null
         }
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-CANCEL-SIGNATURE-COMPAT-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "OpenAI BrowserToolset driver cancellation signature compatibility audit",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_CANCELLATION_SIGNATURE_COMPATIBILITY_0.1.md",
+      "source_date": "2026-12-25",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "driver-cancellation",
+        "python-introspection",
+        "effect-reconciliation"
+      ],
+      "summary": "Pinned OpenAI Python v3.74.1 source review finds cancellation predicate forwarding depends on inspect.signature and a keyword-capable parameter named cancelled. An exact-source-algorithm Python 3.13.5 experiment showed opaque *args/**kwargs wrappers do not receive the predicate, while functools.wraps-preserved signatures do. This is not SDK runtime verification; exact package test remains blocked by unavailable dependencies and PyPI DNS. Follow-up 2026-12-26 source audit: the first exact SDK runtime cancellation test can use a fake async driver; Playwright is not imported by BrowserToolset and is only needed for a later Playwright-driver integration test. Stage A requires openai==3.74.1 and its dependencies; it remains NOT_RUN due to PyPI DNS.",
+      "license": "Apache-2.0",
+      "provenance": "Static inspection of openai-python v3.74.1 pinned source blobs plus a local Python 3.13.5 experiment reproducing the invoke() signature-selection algorithm. No SDK package imported or browser launched. Additional static source review of pinned browser.py confirms no Playwright import and app-supplied async driver boundary; revised SDK-only test plan remains unexecuted.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "research/SKYDIVE/BROWSERTOOLSET_CANCELLATION_SIGNATURE_COMPATIBILITY_0.1.md",
+        "UPKB/JOURNAL/global/2026-12-25-skydive-signature-compatibility.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py"
+      ],
+      "tags": [
+        "research-only",
+        "browser-toolset",
+        "cooperative-cancellation",
+        "signature-introspection",
+        "wrapper-compatibility",
+        "effect-reconciliation",
+        "not-sdk-runtime-verified",
+        "sdk-only-test-no-playwright"
+      ],
+      "lifecycle_status": "RESEARCHING",
+      "record_version": "1.0.0",
+      "technology": "OpenAI Python BrowserToolset",
+      "version": "3.74.1"
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-SDK-CANCEL-SCOPE-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "OpenAI Python SDK BrowserToolset vs ResponsesToolRunner cancellation scope comparison 3.74.1–3.76.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_SDK_3_74_1_TO_3_76_1_CANCELLATION_SCOPE_0.1.md",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "openai-python-sdk",
+        "responses-tool-runner",
+        "retry-cancellation",
+        "effect-reconciliation"
+      ],
+      "summary": "Exact tag/blob comparison finds BrowserToolset browser.py and _tool_lifecycle.py unchanged from v3.74.1 through v3.76.1, while v3.75.0 fixes cancellation during ResponsesToolRunner HTTP retry backoff. The latter does not resolve post-dispatch browser action ambiguity. Static source audit only; no SDK runtime executed.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Official openai/openai-python v3.74.1, v3.75.0 and v3.76.1 tags, exact source blob SHAs, and upstream fix commit 2e6187e21368ab838aa9d866517fe7908d441644.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/releases/tag/v3.75.0",
+        "https://github.com/openai/openai-python/releases/tag/v3.76.1",
+        "https://github.com/openai/openai-python/commit/2e6187e21368ab838aa9d866517fe7908d441644",
+        "research/SKYDIVE/BROWSERTOOLSET_SDK_3_74_1_TO_3_76_1_CANCELLATION_SCOPE_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "responses-tool-runner",
+        "retry-cancellation",
+        "source-comparison",
+        "pinned-source",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-FILE-EFFECT-RECEIPTS-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset typed file effect receipts and cooperative cancellation",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "effect-ledger",
+        "cancellation",
+        "upkb"
+      ],
+      "summary": "Pinned OpenAI Python SDK v3.76.1 defines BrowserFileOutcome with closed status/effect pairs and independent cleanup state. Upload/download require task-scoped caller-issued grants and separate approval; completed file transfer does not prove a later business action. Cooperative cancellation cannot undo arbitrary in-progress driver effects. Static source/docs review only.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Official openai/openai-python v3.76.1 source browser.py blob 6b7688938b7c5d94196f21511296ca21889955ab and _tool_lifecycle.py blob 021a81c55aebf4e830baeba778730234175ed045; official API driver guide.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/_tool_lifecycle.py",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "cleanup-state",
+        "cooperative-cancellation",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-FILE-EFFECT-CONFORMANCE-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset file-effect receipt host-side conformance model",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "cleanup-state",
+        "business-action-verification",
+        "conformance-testing"
+      ],
+      "summary": "Research-only 15-case corpus and pure host-side Python model for the pinned OpenAI Python v3.76.1 BrowserFileOutcome contract. Covers five valid status/effect pairs, strict schema failures, independent cleanup state, uncertain-effect reconciliation, and separation of file transfer from later business-action verification. The model suite passed UPKB validation CI run 51908174911 (attempt 2) on code/index HEAD 459991bac064747757392497b1fd1b62e4bb3b2f; this is not SDK runtime evidence.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Pinned official openai/openai-python v3.76.1 browser.py blob 6b7688938b7c5d94196f21511296ca21889955ab; project-authored corpus and host-side model; no SDK import or file transfer.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json",
+        "research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py",
+        "research/SKYDIVE/prototype/python/test_browser_file_outcome_conformance.py",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51908174911"
+      ],
+      "tags": [
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "cleanup-state",
+        "synthetic-model",
+        "conformance",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-FILE-UPSTREAM-TEST-AUDIT-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "OpenAI BrowserToolset file-transfer upstream test audit v3.76.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_FILE_TRANSFER_UPSTREAM_TEST_AUDIT_0.1.md",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "sdk-test-audit",
+        "grant-validation",
+        "effect-receipts"
+      ],
+      "summary": "Static audit of the dedicated upstream tests/lib/test_browser_files.py at OpenAI Python SDK v3.76.1. Maps six parametrized test functions for explicit member selection/consent, malformed grant arguments, outcome snapshotting, invalid result ordering, and safe generic errors. Clarifies that task ownership, grant expiry, one-time consumption, file identity, size policy and separate file-owner approval remain host responsibilities. Upstream tests were inspected, not executed.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Exact openai/openai-python v3.76.1 tag source; test file blob 1a4b2fb42f31866847d475096e9421381be56f6f and implementation blob 6b7688938b7c5d94196f21511296ca21889955ab.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.76.1/tests/lib/test_browser_files.py",
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_TRANSFER_UPSTREAM_TEST_AUDIT_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "file-transfer",
+        "upstream-tests",
+        "grant-validation",
+        "effect-receipt",
+        "static-audit",
+        "research-only"
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-HOST-FILE-GRANT-AUTH-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset host-side file grant authorization model",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_HOST_FILE_GRANT_AUTHORIZATION_0.1.md",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "host-authorization",
+        "grant-lifecycle",
+        "research-model"
+      ],
+      "summary": "Proposed host-side authorization policy and 17-case synthetic model for one-use file grants bound to owner, task, direction, file digest, byte limit, expiry and separate approval. Includes in-process atomic consume race and no-reuse after unknown post-dispatch outcome. Not an SDK contract or production authorization service; CI run 52005114902 passed on pre-document/index HEAD ca4e47a70b6b29b45be6754f5d2c1247cd36a354.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Factory research model informed by OpenAI Python v3.76.1 BrowserToolset source and dedicated file-transfer tests; upstream test source was inspected, not executed.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52005114902",
+        "research/SKYDIVE/BROWSERTOOLSET_HOST_FILE_GRANT_AUTHORIZATION_0.1.md",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_GRANT_AUTHORIZATION_CORPUS_0.1.json",
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py"
+      ],
+      "tags": [
+        "browser-toolset",
+        "file-transfer",
+        "host-authorization",
+        "grant-lifecycle",
+        "one-time-consumption",
+        "atomicity-model",
+        "research-only",
+        "synthetic-tests"
       ]
     }
   ],
