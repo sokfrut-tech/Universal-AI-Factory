@@ -66,3 +66,11 @@ The 15 cases cover all five valid status/effect pairs, malformed pairs, exact fi
 
 ### Current action boundary
 Research-only additions to PR #79 branch. No production runtime, dependency, SQL, workflow, main branch, secret, API request, browser, or real file transfer changed. The new tests are not yet reported as executed until the corresponding GitHub Actions run completes.
+
+
+## CI diagnostic and test correction — 2026-12-26
+
+- Run `51908116881` on HEAD `0de219ab688a1607ae14c9c6959f8b0507ce8c8b` reached the BrowserToolset test step; UPKB/schema/context checks and Desktop Operator compile/contracts passed. BrowserToolset synthetic contracts failed in the new inventory assertion because JSON pair arrays were used directly in a Python set (`TypeError: unhashable type: 'list'`).
+- Corrected the assertion by converting each pair to a tuple. Fix commit: `459991bac064747757392497b1fd1b62e4bb3b2f`.
+- Fresh run `51908174911` is validating the corrected HEAD. Do not mark the new 15-case model passed until this run completes.
+- This was a defect in the newly added test assertion, not a production code or SDK runtime failure.
