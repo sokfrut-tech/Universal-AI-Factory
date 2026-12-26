@@ -4,7 +4,7 @@ Status: MODEL-LEVEL TEST HARNESS / NOT AN SDK DRIVER / NOT A BROWSER TEST.
 
 ## Run
 
-Run both model suites:
+Run all three model suites:
 
 ```bash
 python -m unittest discover -s research/SKYDIVE/prototype/python -p 'test_*.py' -v
@@ -32,3 +32,11 @@ python -m unittest discover -s research/SKYDIVE/prototype/python -p 'test_browse
 These prototypes do not import or execute the OpenAI SDK, Playwright, a browser, a network provider, SQLite, OS process supervision or a real cancellation primitive. Their in-memory state is not crash-durable. The recovery case models the decision after a missing receipt; it does not simulate an OS crash or power loss.
 
 Passing tests demonstrate only that these synthetic models enforce their encoded invariants. They do not certify a future adapter or upstream SDK. The JSON corpora are the normative specifications; Python harnesses are executable interpretations, not independent second implementations of the oracle.
+
+The file-grant authorization model can also be run alone:
+
+```bash
+python -m unittest discover -s research/SKYDIVE/prototype/python -p 'test_browser_file_grant_authorization.py' -v
+```
+
+The 14 file-grant cases are a proposed host-side policy model. They are not part of the OpenAI SDK contract and do not implement durable authorization. The in-memory lock only demonstrates atomic one-use behavior within one process; a production host would need a durable transactional compare-and-set or equivalent cross-process primitive.
