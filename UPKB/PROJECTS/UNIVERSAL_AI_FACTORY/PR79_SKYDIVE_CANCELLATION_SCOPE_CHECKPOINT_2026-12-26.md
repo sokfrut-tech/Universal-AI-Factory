@@ -25,3 +25,13 @@ New commits in this continuation: `2b8b5c64` (research audit), `70f202ea` (journ
 
 ## Verification boundary
 Only GitHub source fetches, exact blob comparison, and upstream fix commit inspection completed. No SDK package installed or imported, no local runtime test, Playwright, browser, API key, live API request, or user profile used. No production code, runtime dependency, workflow, SQL, main branch or unrelated PR changed.
+
+
+## Additional continuation — BrowserToolset file-effect receipts
+- Reviewed exact v3.76.1 `browser.py` blob `6b7688938b7c5d94196f21511296ca21889955ab` and `_tool_lifecycle.py` blob `021a81c55aebf4e830baeba778730234175ed045`.
+- New research doc: `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md`; journal: `UPKB/JOURNAL/global/2026-12-26-skydive-file-effect-receipts.md`.
+- `BrowserFileOutcome` is a closed tagged union: completed/completed, refused/none, unknown/unknown, interrupted/none or interrupted/unknown, plus independent cleanup state. Upload/download are opt-in, require task-scoped grant and separate file approval. A completed file transfer does not prove a later business action.
+- Official current docs say driver cancellation is cooperative; arbitrary in-progress calls cannot always be undone; `draining` requires awaiting the original call. Exact source accepts keyword-only and positional-or-keyword `cancelled`; docs recommend keyword-only. Factory should follow keyword-only.
+- Suggested Factory mapping: keep effect and cleanup separate; unknown remains reconcile-required; grants require owner/task/expiry/one-time checks; subsequent business action needs its own receipt/postcondition.
+- This is static source/docs review only; no SDK runtime, browser, file transfer, API key or live API request.
+- CI run `51886995433` on prior HEAD `89cce7a50f3002875ff1001789bfab1beeff862c` completed SUCCESS, including UPKB validation, Desktop Operator research compile/contracts and BrowserToolset synthetic conformance compile/contracts. New commits added after that run still need their own CI.
