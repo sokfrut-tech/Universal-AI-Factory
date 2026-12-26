@@ -19,3 +19,10 @@ The cases cover the five valid status/effect pairs; malformed pairs and strict s
 ## First CI attempt and correction — 2026-12-26
 
 Run 51908116881 on HEAD 0de219ab688a1607ae14c9c6959f8b0507ce8c8b reached the BrowserToolset synthetic contract step. The new suite exposed a test-harness defect (the inventory assertion attempted to build a set from JSON list pairs, causing TypeError: unhashable type: 'list'); the implementation model itself compiled and the earlier CI steps passed. Corrected the assertion to normalize each JSON pair to a tuple in commit 459991bac064747757392497b1fd1b62e4bb3b2f. A fresh run 51908174911 is now validating that corrected HEAD. This is a test defect found and fixed, not a production/runtime failure.
+
+
+## Corrected CI result and SDK package gate — 2026-12-26
+
+Rerun attempt 2 of workflow `51908174911` completed SUCCESS on corrected code HEAD `459991bac064747757392497b1fd1b62e4bb3b2f`. All 29 workflow steps succeeded, including UPKB index/schema validation, context generation, Desktop Operator contracts, BrowserToolset prototype compile, and BrowserToolset synthetic conformance contracts. This executes the new 15-case file-effect suite together with the existing 20-case read/cancellation suite. The workflow run is green on that code/index snapshot; two later commits only append journal/checkpoint status, and do not alter model/tests/indexes.
+
+A disposable environment attempt to install exact `openai==3.76.1` under Python 3.13.5 still failed because PyPI DNS resolution is unavailable (`Temporary failure in name resolution`). No SDK package was installed; no SDK runtime test, Playwright, browser, API request, or file transfer was run.
