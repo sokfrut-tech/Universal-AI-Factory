@@ -20,7 +20,7 @@ python -m unittest discover -s research/SKYDIVE/prototype/python -p 'test_browse
 
 - 20 deterministic tests map one-to-one to READ-001..008 and CANCEL-001..012.
 - 15 file-effect receipt cases cover the pinned v3.76.1 result shape, valid/invalid status-effect pairs, strict fields/version, independent cleanup, and separation from later business actions.
-- 14 host-grant cases cover task/owner/direction binding, exact file digest, size, expiry, revocation, separate approval, atomic one-use consumption and no reuse after an uncertain dispatched effect.
+- 17 host-grant cases cover task/owner/direction binding, exact file digest, size, expiry, revocation, separate approval, atomic one-use consumption and no reuse after an uncertain dispatched effect.
 - Tests load expected classifications and case metadata from canonical JSON corpora rather than maintaining a second hard-coded classification table.
 - Read tests use an in-memory synthetic page with session ownership, origin checks, document generations, bounded state projection and stale-reference rejection.
 - Cancellation tests use an in-memory action ledger, a fake authoritative system-of-record, resource holds and fencing checks.
