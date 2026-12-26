@@ -45,3 +45,24 @@ Only GitHub source fetches, exact blob comparison, and upstream fix commit inspe
 - PR #79 remains OPEN / DRAFT / UNMERGED; current main remains `c7de32dae099be87a17b13b6e00179c97083579d`; compare diverged 21 ahead / 2 behind; merge base `946bc2adc130adf9f5d98818b9a736d071e4aed2`. GitHub mergeable=true at latest metadata read; do not infer approval or merge.
 - New UPKB validation run `51887198272` for latest HEAD is QUEUED; no job result yet. Previous run `51886995433` on prior HEAD `89cce7a50f3002875ff1001789bfab1beeff862c` completed SUCCESS.
 - No production code, runtime dependency, SQL, workflow, main branch or unrelated PR changed. No SDK runtime/browser/API call/file transfer executed.
+
+
+## Continuation update — file receipt model and current CI (2026-12-26)
+
+### New model-level artifacts
+- Corpus: `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json` — 15 cases FILE-001..FILE-015.
+- Model: `research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py`.
+- Tests: `research/SKYDIVE/prototype/python/test_browser_file_outcome_conformance.py`.
+- README updated to run both test suites using unittest discovery.
+- Existing source audit extended with explicit model scope and verification limits.
+
+The 15 cases cover all five valid status/effect pairs, malformed pairs, exact fields, missing/extra fields, strict integer version (including bool rejection), cleanup enum, transfer completion independent of cleanup, uncertain effect despite completed cleanup, and a separate business-action verification gate. The host model does not import or execute the SDK's own validator.
+
+### CI before this model update
+- Run `51887223526` (UPKB validation #1352) on prior HEAD `5e289cd6cf2a2ab62941d7479c5c09693f2920ad`: SUCCESS.
+- All job steps succeeded, including UPKB index/schema validation, context packet generation, schema/context contracts, worker mock contracts, Desktop Operator research compile/contracts, and BrowserToolset synthetic conformance compile/contracts.
+- Run `51887198272` on preceding HEAD `c0ef8e1690c9bb66eac9258d508a1b23039f6624`: CANCELLED.
+- The new file-effect model commits were created after run `51887223526`; they are NOT covered by that successful run. Await a new CI run on the new final HEAD.
+
+### Current action boundary
+Research-only additions to PR #79 branch. No production runtime, dependency, SQL, workflow, main branch, secret, API request, browser, or real file transfer changed. The new tests are not yet reported as executed until the corresponding GitHub Actions run completes.
