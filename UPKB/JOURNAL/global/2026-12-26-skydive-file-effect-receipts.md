@@ -38,3 +38,18 @@ Latest PR head `a9545de03a63bee6a71273285d7d0873639e3bd3` was validated by UPKB 
 Fetched the exact OpenAI Python v3.76.1 dedicated test file `tests/lib/test_browser_files.py`, blob `1a4b2fb42f31866847d475096e9421381be56f6f`. Static audit maps six parametrized test functions: explicit member selection/consent; malformed grant arguments rejected before driver call; terminal outcome snapshot before final state; malformed outcome rejected before final-state read; generic error hiding for hostile keys; and rejection of key aliases.
 
 New audit: `research/SKYDIVE/BROWSERTOOLSET_FILE_TRANSFER_UPSTREAM_TEST_AUDIT_0.1.md`. These upstream tests were inspected but not executed. They show SDK syntax/selection safeguards, not host authorization: task ownership, grant expiry, one-time consumption, file identity, size policy and separate file-owner approval remain application responsibilities. Factory's 15-case model remains host-side only.
+
+
+## Host-side grant authorization model — 2026-12-26
+
+Added a separate proposed host policy model; it is not an OpenAI SDK contract or production authorization service.
+
+Artifacts:
+- `research/SKYDIVE/BROWSERTOOLSET_HOST_FILE_GRANT_AUTHORIZATION_0.1.md`
+- `research/SKYDIVE/BROWSERTOOLSET_FILE_GRANT_AUTHORIZATION_CORPUS_0.1.json` — 17 cases GRANT-001..GRANT-017.
+- `research/SKYDIVE/prototype/python/browser_file_grant_authorization.py`
+- `research/SKYDIVE/prototype/python/test_browser_file_grant_authorization.py`
+
+The model binds a grant to owner, task, direction, file digest, byte limit, expiry and one-use state; separate approval is bound to the same grant and file. It checks all conditions before atomic consume, uses an in-process lock to model a race, and does not restore a grant after dispatch when the effect is unknown. Tests include 2-thread consume race, wrong owner/task/direction, expiry boundary, revocation, prior consumption, file mismatch, size limits and malformed/mismatched approval.
+
+UPKB validation run `52005114902` SUCCESS on HEAD `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`, all 29 steps. This covers the 17 grant cases, 15 file receipt cases and 20 READ/CANCEL cases in synthetic host-side models only. The in-memory lock is not durable or cross-process. No SDK runtime, Playwright, browser, API request or real file transfer.
