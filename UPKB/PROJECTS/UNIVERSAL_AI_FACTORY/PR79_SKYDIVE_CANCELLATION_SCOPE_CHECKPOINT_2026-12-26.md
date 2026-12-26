@@ -74,3 +74,19 @@ Research-only additions to PR #79 branch. No production runtime, dependency, SQL
 - Corrected the assertion by converting each pair to a tuple. Fix commit: `459991bac064747757392497b1fd1b62e4bb3b2f`.
 - Fresh run `51908174911` is validating the corrected HEAD. Do not mark the new 15-case model passed until this run completes.
 - This was a defect in the newly added test assertion, not a production code or SDK runtime failure.
+
+
+## Corrected model CI passed — 2026-12-26
+
+- Workflow run `51908174911`, attempt 2, completed `SUCCESS` on code/index HEAD `459991bac064747757392497b1fd1b62e4bb3b2f`.
+- All job steps succeeded, including UPKB index/schema validation, context packet generation, worker mock contracts, Desktop Operator compile/contracts, BrowserToolset prototype compile, and BrowserToolset synthetic conformance contracts.
+- The passing test step includes the new 15-case FILE corpus/model and the existing 20-case READ/CANCEL suite. This is model-level CI evidence only; it is not OpenAI SDK runtime, Playwright/browser, or real file-transfer evidence.
+- Two later commits append only this journal/checkpoint status; the corpus, model, tests, README and indexes are unchanged from the successful run. Latest branch head at this checkpoint refresh is `[REFRESH AFTER COMMIT]`.
+
+### Exact SDK package attempt
+- Attempted to install `openai==3.76.1` in a disposable virtual environment under Python 3.13.5.
+- Installation could not reach PyPI because DNS resolution failed (`Temporary failure in name resolution`). No SDK package was installed and no SDK runtime test was run.
+- Playwright remains separately out of scope until the SDK-only stage is available.
+
+### PR state
+PR #79 remains OPEN / DRAFT / UNMERGED. No rebase or merge. No production code, runtime dependency, SQL schema, workflow, secret, main branch or unrelated PR changed.
