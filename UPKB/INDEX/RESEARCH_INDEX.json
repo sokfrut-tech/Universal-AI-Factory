@@ -1137,7 +1137,7 @@
         "business-action-verification",
         "conformance-testing"
       ],
-      "summary": "Research-only 15-case corpus and pure host-side Python model for the pinned OpenAI Python v3.76.1 BrowserFileOutcome contract. Covers five valid status/effect pairs, strict schema failures, independent cleanup state, uncertain-effect reconciliation, and separation of file transfer from later business-action verification. The new suite was added after the previous successful CI run and awaits its own CI result.",
+      "summary": "Research-only 15-case corpus and pure host-side Python model for the pinned OpenAI Python v3.76.1 BrowserFileOutcome contract. Covers five valid status/effect pairs, strict schema failures, independent cleanup state, uncertain-effect reconciliation, and separation of file transfer from later business-action verification. The model suite passed UPKB validation CI run 51908174911 (attempt 2) on code/index HEAD 459991bac064747757392497b1fd1b62e4bb3b2f; this is not SDK runtime evidence.",
       "license": "Apache-2.0 (upstream SDK source reviewed)",
       "provenance": "Pinned official openai/openai-python v3.76.1 browser.py blob 6b7688938b7c5d94196f21511296ca21889955ab; project-authored corpus and host-side model; no SDK import or file transfer.",
       "adoption_status": "under-review",
@@ -1147,7 +1147,8 @@
         "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json",
         "research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py",
         "research/SKYDIVE/prototype/python/test_browser_file_outcome_conformance.py",
-        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md"
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51908174911"
       ],
       "tags": [
         "browser-toolset",
