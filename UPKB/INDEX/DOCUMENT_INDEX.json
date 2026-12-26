@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-25",
+  "updated_at": "2026-12-26",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -1456,6 +1456,49 @@
         "cooperative-cancellation",
         "signature-introspection",
         "research-only"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-CANCEL-SCOPE-2026-12-26",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "OpenAI SDK BrowserToolset and ResponsesToolRunner cancellation scope comparison",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-sdk-runtime-followup-2026-12-25/research/SKYDIVE/BROWSERTOOLSET_SDK_3_74_1_TO_3_76_1_CANCELLATION_SCOPE_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-sdk-runtime-followup-2026-12-25",
+      "commit_hash": "2b8b5c64b305221e25b58e67d5a9a5eb86832ca3",
+      "affected_area": [
+        "skydive",
+        "browser-toolset",
+        "sdk-cancellation",
+        "responses-tool-runner",
+        "retry-safety"
+      ],
+      "description": "Compares exact upstream SDK source blobs at v3.74.1, v3.75.0 and v3.76.1. Distinguishes the v3.75.0 ResponsesToolRunner retry-cancellation fix from unchanged BrowserToolset post-handler cancellation behavior. Static source audit; no runtime test.",
+      "created_at": "2026-12-26T05:00:00Z",
+      "updated_at": "2026-12-26T05:00:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-SDK-CANCEL-SCOPE-001",
+      "status": "active",
+      "checkpoint_id": "PR79_SKYDIVE_CANCELLATION_SCOPE_CHECKPOINT_2026-12-26",
+      "continuation_point": "Run exact-package mock-transport retry-cancellation comparison for 3.74.1 vs 3.75.0, then SDK-only BrowserToolset fake-driver cancellation test.",
+      "dependencies": [
+        "FACTORY-SKYDIVE-BROWSERTOOLSET-SDK-3.74.1-001",
+        "FACTORY-SKYDIVE-BROWSERTOOLSET-COOPERATIVE-CANCEL-001"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/commit/2e6187e21368ab838aa9d866517fe7908d441644",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/2b8b5c64b305221e25b58e67d5a9a5eb86832ca3"
+      ],
+      "tags": [
+        "skydive",
+        "browser-toolset",
+        "cancellation",
+        "retry-safety",
+        "research-only",
+        "handoff"
       ]
     }
   ],
