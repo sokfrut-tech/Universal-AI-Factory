@@ -1,0 +1,149 @@
+{
+  "corpus_id": "browsertoolset-host-file-grant-authorization",
+  "version": "0.1.0",
+  "status": "DESIGN_ONLY_NOT_EXECUTED",
+  "scope": "Synthetic host-side model of a narrow, task-bound, one-use file grant. This is a proposed Factory security contract, not an OpenAI SDK contract or production authorization implementation.",
+  "source": {
+    "sdk_repository": "openai/openai-python",
+    "sdk_tag": "v3.76.1",
+    "sdk_file": "src/openai/lib/browser.py",
+    "sdk_blob_sha": "6b7688938b7c5d94196f21511296ca21889955ab",
+    "upstream_test_file": "tests/lib/test_browser_files.py",
+    "upstream_test_blob_sha": "1a4b2fb42f31866847d475096e9421381be56f6f",
+    "boundary": "SDK validates the grant argument shape; task ownership, expiry, one-time consumption, file identity, size policy and separate approval are host responsibilities."
+  },
+  "invariants": [
+    "Grant is bound to owner, task, direction, exact file digest and maximum byte count.",
+    "Separate approval is bound to the same owner, grant ID, direction and file digest.",
+    "Expiry is exclusive: now >= expires_at is expired.",
+    "Authorization checks occur before atomic one-time consumption.",
+    "A denied request does not consume the grant.",
+    "The successful authorization and consume operation is atomic; concurrent requests cannot both consume one grant.",
+    "After dispatch begins, uncertain outcome does not restore or reuse the grant."
+  ],
+  "cases": [
+    {
+      "id": "GRANT-001",
+      "title": "Valid task-bound one-use grant",
+      "request": {},
+      "expected": "AUTHORIZED_AND_CONSUMED",
+      "consumed_after": true
+    },
+    {
+      "id": "GRANT-002",
+      "title": "Reject wrong owner",
+      "request": {
+        "owner_id": "other-owner"
+      },
+      "expected": "OWNER_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-003",
+      "title": "Reject wrong task",
+      "request": {
+        "task_id": "other-task"
+      },
+      "expected": "TASK_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-004",
+      "title": "Reject wrong transfer direction",
+      "request": {
+        "direction": "download"
+      },
+      "expected": "DIRECTION_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-005",
+      "title": "Reject at exclusive expiry boundary",
+      "now": 200,
+      "grant": {
+        "expires_at": 200
+      },
+      "expected": "GRANT_EXPIRED",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-006",
+      "title": "Reject revoked grant",
+      "grant": {
+        "revoked": true
+      },
+      "expected": "GRANT_REVOKED",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-007",
+      "title": "Reject already consumed grant",
+      "grant": {
+        "consumed": true
+      },
+      "expected": "GRANT_ALREADY_CONSUMED",
+      "consumed_after": true
+    },
+    {
+      "id": "GRANT-008",
+      "title": "Reject changed file identity",
+      "request": {
+        "file_sha256": "sha256:other"
+      },
+      "expected": "FILE_IDENTITY_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-009",
+      "title": "Reject file exceeding approved byte limit",
+      "request": {
+        "size_bytes": 4097
+      },
+      "expected": "FILE_SIZE_EXCEEDED",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-010",
+      "title": "Reject absent separate approval",
+      "approval": null,
+      "expected": "APPROVAL_REQUIRED",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-011",
+      "title": "Reject approval from a different owner",
+      "approval": {
+        "owner_id": "other-owner"
+      },
+      "expected": "APPROVAL_OWNER_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-012",
+      "title": "Reject approval for a different file digest",
+      "approval": {
+        "file_sha256": "sha256:other"
+      },
+      "expected": "APPROVAL_FILE_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-013",
+      "title": "Reject approval bound to a different grant ID",
+      "approval": {
+        "grant_id": "grant-other"
+      },
+      "expected": "APPROVAL_GRANT_MISMATCH",
+      "consumed_after": false
+    },
+    {
+      "id": "GRANT-014",
+      "title": "Do not reuse grant after dispatched outcome is unknown",
+      "request": {},
+      "post_dispatch_effect": "unknown",
+      "expected": "AUTHORIZED_AND_CONSUMED",
+      "consumed_after": true,
+      "follow_up_attempt_expected": "GRANT_ALREADY_CONSUMED"
+    }
+  ]
+}
