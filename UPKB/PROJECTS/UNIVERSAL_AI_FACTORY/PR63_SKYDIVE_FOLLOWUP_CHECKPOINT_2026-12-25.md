@@ -45,3 +45,13 @@ Research documentation only. No production source, runtime dependency, workflow,
 - Branch HEAD at PR creation: `6fa839ed36feafa6b388f7209c0b731345484d3f`; base main `946bc2adc130adf9f5d98818b9a736d071e4aed2`.
 - PR state OPEN / DRAFT / UNMERGED; GitHub reports mergeable=true at last read.
 - No push or pull_request Actions runs were listed at the first post-creation query. Recheck after GitHub workflow dispatch settles; no CI result is claimed here.
+
+## Follow-up — 2026-12-26: narrowed SDK runtime dependency gate
+
+A fresh read of pinned OpenAI Python v3.74.1 `browser.py` and `_tool_lifecycle.py` established that BrowserToolset does not import Playwright. `AsyncBrowserToolset` accepts a supplied async driver. Thus the first exact SDK runtime test does not require Playwright or Chromium: use a fake in-memory async driver with `state()` and `click(..., *, cancelled=None)`, mutate state, flip cancellation after mutation, and assert the mutation remains while `BrowserCancelledError` is raised and post-action state is skipped.
+
+Revised gates:
+- Stage A: exact `openai==3.74.1` package plus its dependencies; SDK-only fake-driver test. No API key, network request, Playwright, or browser required.
+- Stage B: exact `playwright==1.65.3` plus isolated Chromium fixture for separate driver integration.
+
+This reduces the immediate dependency blocker from two exact packages to the OpenAI SDK package and its dependencies. PyPI DNS is still unavailable, so Stage A and B remain NOT_RUN. No package installation, browser launch, repo runtime code, or production integration occurred in this continuation.
