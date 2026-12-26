@@ -119,3 +119,14 @@ PR #79 remains OPEN / DRAFT / UNMERGED. No rebase or merge. No production code, 
 - Current-head CI run `52005114902` SUCCESS on `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`, all 29 steps. BrowserToolset synthetic tests include 17 grant cases + race, 15 file receipt cases and 20 READ/CANCEL cases.
 - Important limitation: in-process lock is only a model of atomicity; not durable, cross-process or multi-host. This is a proposed host policy, not an OpenAI SDK requirement and not production authorization code.
 - Exact OpenAI SDK install/runtime remains blocked by PyPI DNS; no SDK runtime, Playwright/browser, API request, or real file transfer used.
+
+
+## Final grant-model and index CI checkpoint — 2026-12-26 20:38 UTC
+
+- Latest validation run `52005265386`: SUCCESS on exact HEAD `569ae9b382251432e6d851e300ea750ed1f80b3f`.
+- All 29 steps passed, including UPKB index/schema validation, context packet generation, schema/context tests, worker mock contracts, Desktop Operator compile/contracts, BrowserToolset compile and synthetic conformance contracts.
+- This current-head run covers the 17-case grant authorization model, 15-case BrowserFileOutcome receipt model, 20-case READ/CANCEL model and updated UPKB indexes.
+- The 17-case model itself was introduced and first tested by run `52005114902` SUCCESS on `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`; run 52005265386 confirms the later docs/index state.
+- PR #79 at that run: OPEN / DRAFT / UNMERGED; HEAD `569ae9b382251432e6d851e300ea750ed1f80b3f`; 60 ahead / 2 behind main `c7de32dae099be87a17b13b6e00179c97083579d`; merge base `946bc2adc130adf9f5d98818b9a736d071e4aed2`.
+- Exact SDK runtime remains NOT_RUN due PyPI DNS failure. No SDK package, Playwright, browser, API request, or real file transfer used.
+- Host grant model is a research policy proposal; in-process lock is not durable or cross-process. No production/runtime code, dependencies, SQL, workflows, secrets or main changed.
