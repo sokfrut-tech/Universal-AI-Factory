@@ -108,3 +108,14 @@ PR #79 remains OPEN / DRAFT / UNMERGED. No rebase or merge. No production code, 
 - Six upstream test functions cover explicit file-method selection/consent, malformed grant arguments blocked before handler, immutable outcome snapshot before final state, malformed outcome rejected before final state, generic error hiding for hostile keys, and key-alias rejection.
 - Critical boundary: these SDK tests validate grant argument shape, not host authorization. Task/user ownership, expiry, one-time consumption, file identity, size/type limits and separate file-owner approval remain host responsibilities.
 - The 15-case Factory file receipt model passed CI; the upstream pytest suite was only inspected, not executed. No exact SDK package, browser, file transfer or API request was used.
+
+
+## Host-side grant authorization model — 2026-12-26
+
+- New document: `research/SKYDIVE/BROWSERTOOLSET_HOST_FILE_GRANT_AUTHORIZATION_0.1.md`.
+- Corpus: `research/SKYDIVE/BROWSERTOOLSET_FILE_GRANT_AUTHORIZATION_CORPUS_0.1.json`, 17 cases GRANT-001..GRANT-017.
+- Model/test: `prototype/python/browser_file_grant_authorization.py` and `test_browser_file_grant_authorization.py`; README updated.
+- The model binds grant to owner, task, direction, file digest, max bytes, expiry and one-use state; separate approval is bound to the same owner/grant/direction/digest. Checks precede atomic consumption. A two-thread race must produce exactly one successful consume. A denied attempt does not consume; an unknown outcome after dispatch does not restore the grant.
+- Current-head CI run `52005114902` SUCCESS on `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`, all 29 steps. BrowserToolset synthetic tests include 17 grant cases + race, 15 file receipt cases and 20 READ/CANCEL cases.
+- Important limitation: in-process lock is only a model of atomicity; not durable, cross-process or multi-host. This is a proposed host policy, not an OpenAI SDK requirement and not production authorization code.
+- Exact OpenAI SDK install/runtime remains blocked by PyPI DNS; no SDK runtime, Playwright/browser, API request, or real file transfer used.
