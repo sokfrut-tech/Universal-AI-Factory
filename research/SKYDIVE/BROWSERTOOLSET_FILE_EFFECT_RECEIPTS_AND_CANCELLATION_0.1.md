@@ -67,3 +67,15 @@ Suggested conformance additions (DESIGNED / NOT EXECUTED):
 - Current official API driver guide reviewed for cancellation, grant and effect-result semantics.
 - No SDK package installed/imported; no test or browser run; no file upload/download; no API key or live API request.
 - No Factory production code, SQL schema, runtime dependency, workflow or main branch changed.
+
+
+## Model-level conformance extension — 2026-12-26
+
+Added a research-only machine-readable corpus and pure host-side model:
+- `research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_CONFORMANCE_CORPUS_0.1.json` — 15 cases, FILE-001..FILE-015.
+- `research/SKYDIVE/prototype/python/browser_file_outcome_conformance.py` — strict shape/pair/version/cleanup validator model and separate business-action classification.
+- `research/SKYDIVE/prototype/python/test_browser_file_outcome_conformance.py` — corpus-driven tests.
+
+Coverage includes all five valid status/effect pairs; invalid pair rejection; exact field set; missing/extra fields; bool-as-version rejection; unsupported version; cleanup enum validation; completed transfer with pending cleanup; interrupted/unknown effect with cleanup completed; and the requirement for independent evidence before marking a later business action successful.
+
+The model is deliberately not copied from/importing the SDK implementation. It is an executable host-policy interpretation of the pinned source contract. It does not test the actual SDK validator, upload/download driver, grant lifecycle, browser, or external business system. Status before CI: ADDED / NOT YET EXECUTED.
