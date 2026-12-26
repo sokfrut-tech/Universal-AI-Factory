@@ -31,3 +31,10 @@ A disposable environment attempt to install exact `openai==3.76.1` under Python 
 ## Final-head CI confirmation — 2026-12-26
 
 Latest PR head `a9545de03a63bee6a71273285d7d0873639e3bd3` was validated by UPKB validation run `51908388443`: SUCCESS. All 29 workflow steps completed successfully, including index/schema validation, context generation, Desktop Operator contracts, BrowserToolset model compile and both synthetic conformance suites. This is the current-head CI confirmation; still not an OpenAI SDK runtime or browser/file-transfer test.
+
+
+## Upstream file-transfer tests audited — 2026-12-26
+
+Fetched the exact OpenAI Python v3.76.1 dedicated test file `tests/lib/test_browser_files.py`, blob `1a4b2fb42f31866847d475096e9421381be56f6f`. Static audit maps six parametrized test functions: explicit member selection/consent; malformed grant arguments rejected before driver call; terminal outcome snapshot before final state; malformed outcome rejected before final-state read; generic error hiding for hostile keys; and rejection of key aliases.
+
+New audit: `research/SKYDIVE/BROWSERTOOLSET_FILE_TRANSFER_UPSTREAM_TEST_AUDIT_0.1.md`. These upstream tests were inspected but not executed. They show SDK syntax/selection safeguards, not host authorization: task ownership, grant expiry, one-time consumption, file identity, size policy and separate file-owner approval remain application responsibilities. Factory's 15-case model remains host-side only.
