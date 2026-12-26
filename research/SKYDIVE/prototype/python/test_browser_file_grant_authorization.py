@@ -65,7 +65,7 @@ def build_case(case):
 class BrowserToolsetHostGrantCorpusTests(unittest.TestCase):
     def test_corpus_inventory_and_source_pin(self):
         self.assertEqual(CORPUS["status"], "DESIGN_ONLY_NOT_EXECUTED")
-        self.assertEqual(len(CASES), 14)
+        self.assertEqual(len(CASES), 17)
         self.assertEqual(len(CASES), len(CORPUS["cases"]))
         self.assertEqual(CORPUS["source"]["sdk_tag"], "v3.76.1")
         self.assertEqual(
