@@ -1052,6 +1052,41 @@
       "record_version": "1.0.0",
       "technology": "OpenAI Python BrowserToolset",
       "version": "3.74.1"
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-SDK-CANCEL-SCOPE-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "OpenAI Python SDK BrowserToolset vs ResponsesToolRunner cancellation scope comparison 3.74.1–3.76.1",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_SDK_3_74_1_TO_3_76_1_CANCELLATION_SCOPE_0.1.md",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "openai-python-sdk",
+        "responses-tool-runner",
+        "retry-cancellation",
+        "effect-reconciliation"
+      ],
+      "summary": "Exact tag/blob comparison finds BrowserToolset browser.py and _tool_lifecycle.py unchanged from v3.74.1 through v3.76.1, while v3.75.0 fixes cancellation during ResponsesToolRunner HTTP retry backoff. The latter does not resolve post-dispatch browser action ambiguity. Static source audit only; no SDK runtime executed.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Official openai/openai-python v3.74.1, v3.75.0 and v3.76.1 tags, exact source blob SHAs, and upstream fix commit 2e6187e21368ab838aa9d866517fe7908d441644.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/releases/tag/v3.74.1",
+        "https://github.com/openai/openai-python/releases/tag/v3.75.0",
+        "https://github.com/openai/openai-python/releases/tag/v3.76.1",
+        "https://github.com/openai/openai-python/commit/2e6187e21368ab838aa9d866517fe7908d441644",
+        "research/SKYDIVE/BROWSERTOOLSET_SDK_3_74_1_TO_3_76_1_CANCELLATION_SCOPE_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "responses-tool-runner",
+        "retry-cancellation",
+        "source-comparison",
+        "pinned-source",
+        "research-only"
+      ]
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
