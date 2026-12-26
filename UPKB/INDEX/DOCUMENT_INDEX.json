@@ -1500,6 +1500,49 @@
         "research-only",
         "handoff"
       ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-FILE-EFFECT-RECEIPTS-2026-12-26",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "BrowserToolset file effect receipts and cancellation contract",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-sdk-runtime-followup-2026-12-25/research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-sdk-runtime-followup-2026-12-25",
+      "commit_hash": "10fbb21e17a9f89258510e36ab7f77c87ed0293d",
+      "affected_area": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "effect-ledger",
+        "cancellation"
+      ],
+      "description": "Documents the pinned SDK BrowserFileOutcome status/effect/cleanup union, task-scoped file grants, and cooperative cancellation limitations. Static source/docs review only.",
+      "created_at": "2026-12-26T05:30:00Z",
+      "updated_at": "2026-12-26T05:30:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-FILE-EFFECT-RECEIPTS-001",
+      "status": "active",
+      "checkpoint_id": "PR79_SKYDIVE_CANCELLATION_SCOPE_CHECKPOINT_2026-12-26",
+      "continuation_point": "Add model-level conformance for BrowserFileOutcome pairs and separate effect/cleanup dimensions; then run exact SDK package tests when package is obtainable.",
+      "dependencies": [
+        "FACTORY-SKYDIVE-SDK-CANCEL-SCOPE-001"
+      ],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/10fbb21e17a9f89258510e36ab7f77c87ed0293d"
+      ],
+      "tags": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "research-only",
+        "handoff"
+      ]
     }
   ],
   "note": "Source-backed initial inventory. VERIFIED means the file and cited revision were fetched from GitHub on 2026-11-24; it does not prove implementation claims. Historical handoffs remain historical. Placeholder READMEs are indexed as explicit unknown-scope evidence."
