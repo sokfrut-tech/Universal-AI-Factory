@@ -81,7 +81,7 @@ Research-only additions to PR #79 branch. No production runtime, dependency, SQL
 - Workflow run `51908174911`, attempt 2, completed `SUCCESS` on code/index HEAD `459991bac064747757392497b1fd1b62e4bb3b2f`.
 - All job steps succeeded, including UPKB index/schema validation, context packet generation, worker mock contracts, Desktop Operator compile/contracts, BrowserToolset prototype compile, and BrowserToolset synthetic conformance contracts.
 - The passing test step includes the new 15-case FILE corpus/model and the existing 20-case READ/CANCEL suite. This is model-level CI evidence only; it is not OpenAI SDK runtime, Playwright/browser, or real file-transfer evidence.
-- Two later commits append only this journal/checkpoint status; the corpus, model, tests, README and indexes are unchanged from the successful run. Latest branch head at this checkpoint refresh is `[REFRESH AFTER COMMIT]`.
+- Two later commits append only this journal/checkpoint status; the corpus, model, tests, README and indexes are unchanged from the successful run. The checkpoint commit at the time of this note was `25b3a783d03708bf984f5d373703a6219d983d51`; refresh PR metadata on resume before further action.
 
 ### Exact SDK package attempt
 - Attempted to install `openai==3.76.1` in a disposable virtual environment under Python 3.13.5.
