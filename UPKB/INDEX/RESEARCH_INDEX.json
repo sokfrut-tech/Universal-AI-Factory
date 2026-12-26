@@ -1087,6 +1087,40 @@
         "pinned-source",
         "research-only"
       ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-FILE-EFFECT-RECEIPTS-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset typed file effect receipts and cooperative cancellation",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md",
+      "source_date": "2026-12-26",
+      "project_scope": [
+        "skydive",
+        "browser-toolset",
+        "file-transfer",
+        "effect-ledger",
+        "cancellation",
+        "upkb"
+      ],
+      "summary": "Pinned OpenAI Python SDK v3.76.1 defines BrowserFileOutcome with closed status/effect pairs and independent cleanup state. Upload/download require task-scoped caller-issued grants and separate approval; completed file transfer does not prove a later business action. Cooperative cancellation cannot undo arbitrary in-progress driver effects. Static source/docs review only.",
+      "license": "Apache-2.0 (upstream SDK source reviewed)",
+      "provenance": "Official openai/openai-python v3.76.1 source browser.py blob 6b7688938b7c5d94196f21511296ca21889955ab and _tool_lifecycle.py blob 021a81c55aebf4e830baeba778730234175ed045; official API driver guide.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/_tool_lifecycle.py",
+        "https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_EFFECT_RECEIPTS_AND_CANCELLATION_0.1.md"
+      ],
+      "tags": [
+        "browser-toolset",
+        "file-transfer",
+        "effect-receipt",
+        "cleanup-state",
+        "cooperative-cancellation",
+        "research-only"
+      ]
     }
   ],
   "note": "Research records retain legacy fields for compatibility. New records should use typed sources and claim-level evidence; VERIFIED claims require independent verifier evidence. Research lifecycle is separate from task status."
