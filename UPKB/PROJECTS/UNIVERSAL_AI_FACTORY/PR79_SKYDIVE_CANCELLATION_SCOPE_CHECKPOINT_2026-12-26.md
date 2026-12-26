@@ -99,3 +99,12 @@ PR #79 remains OPEN / DRAFT / UNMERGED. No rebase or merge. No production code, 
 - This run covers the final file receipt corpus/model and the existing read/cancellation model on the latest PR HEAD at that point.
 - Exact OpenAI SDK runtime remains NOT_RUN: disposable installation of `openai==3.76.1` failed because PyPI DNS resolution is unavailable. No SDK package, Playwright, browser, API key/request, or real file transfer was used.
 - PR #79 remains OPEN / DRAFT / UNMERGED; mergeability metadata has fluctuated between true and false. Do not treat it as merge approval. No rebase/merge.
+
+
+## Upstream file-transfer test source audit — 2026-12-26
+
+- New document: `research/SKYDIVE/BROWSERTOOLSET_FILE_TRANSFER_UPSTREAM_TEST_AUDIT_0.1.md`.
+- Pinned upstream test file: `openai/openai-python@v3.76.1/tests/lib/test_browser_files.py`, blob `1a4b2fb42f31866847d475096e9421381be56f6f`; implementation blob `6b7688938b7c5d94196f21511296ca21889955ab`.
+- Six upstream test functions cover explicit file-method selection/consent, malformed grant arguments blocked before handler, immutable outcome snapshot before final state, malformed outcome rejected before final state, generic error hiding for hostile keys, and key-alias rejection.
+- Critical boundary: these SDK tests validate grant argument shape, not host authorization. Task/user ownership, expiry, one-time consumption, file identity, size/type limits and separate file-owner approval remain host responsibilities.
+- The 15-case Factory file receipt model passed CI; the upstream pytest suite was only inspected, not executed. No exact SDK package, browser, file transfer or API request was used.
