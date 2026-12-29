@@ -227,6 +227,53 @@ class ActionHarness:
             self.record.coordinator_write_accepted = accepted
         return accepted
 
+    @staticmethod
+    def retry_decision(authoritative_status: str) -> str:
+        return "allowed" if authoritative_status == "terminal_absent" else "blocked"
+
+    def begin_execute(self) -> None:
+        self.execute_active = True
+
+    def request_close(self) -> str:
+        self.admission_open = False
+        self.close_requested = True
+        if self.execute_active:
+            return "draining"
+        self.driver_closed = True
+        return "closed"
+
+    def complete_execute(self) -> None:
+        self.execute_active = False
+        if self.close_requested:
+            self.driver_closed = True
+
+
+@dataclass
+class SQLiteDispatchLedger:
+    path: str
+
+    def __post_init__(self) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS dispatch_intents "
+                "(action_id TEXT PRIMARY KEY, status TEXT NOT NULL)"
+            )
+
+    def persist_intent(self, action_id: str, status: str) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "INSERT INTO dispatch_intents(action_id, status) VALUES (?, ?)",
+                (action_id, status),
+            )
+
+    def recover_intent(self, action_id: str) -> tuple[str, str] | None:
+        with sqlite3.connect(self.path) as db:
+            row = db.execute(
+                "SELECT action_id, status FROM dispatch_intents WHERE action_id = ?",
+                (action_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
 
 def run_scenario(case_id: str) -> dict[str, Any]:
     """Run one deterministic scenario and return observable safety facts."""
