@@ -37,14 +37,14 @@ The upstream test suite already tests this post-handler cancellation ordering fo
 PR [#83](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83) is OPEN / DRAFT / UNMERGED.
 
 Branch: `research/skydive-sdk-adapter-conformance-2026-12-29`  
-Current branch HEAD at checkpoint: `00913794d9e7b0dad66efd9b5032d8af69fcf5bb`.
+Current branch HEAD before the final evidence update: `e24c8acf7dc20d1900e866de13e826323125d9c8`.
 
 Added:
 - `research/SKYDIVE/prototype/python/test_pinned_sdk_browsertoolset_adapter.py`
 - `research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md`
 - UPKB validation workflow steps to install exact `openai==3.74.1`, compile the test, and run it.
 
-Four tests are designed:
+Five tests are implemented:
 - exact SDK version assertion;
 - sync mutation then cancellation exception;
 - async mutation then cancellation exception;
@@ -64,4 +64,4 @@ A green run would establish only that the exact SDK version can raise cancellati
 
 After any post-dispatch cancellation, timeout or lost output, Factory must keep the effect in reconciliation-required state until authoritative evidence resolves it. Do not retry an ambiguous non-idempotent action.
 
-No merge or deployment is requested by PR #83.
+PR #83 remains Draft/Open/Unmerged; no merge or deployment was performed.
