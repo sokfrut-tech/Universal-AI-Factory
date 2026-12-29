@@ -64,7 +64,7 @@ def build_case(case):
 
 class BrowserToolsetHostGrantCorpusTests(unittest.TestCase):
     def test_corpus_inventory_and_source_pin(self):
-        self.assertEqual(CORPUS["status"], "DESIGN_ONLY_NOT_EXECUTED")
+        self.assertEqual(CORPUS["status"], "MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED")
         self.assertEqual(len(CASES), 17)
         self.assertEqual(len(CASES), len(CORPUS["cases"]))
         self.assertEqual(CORPUS["source"]["sdk_tag"], "v3.76.1")
@@ -116,6 +116,20 @@ class BrowserToolsetHostGrantCorpusTests(unittest.TestCase):
             "FILE_IDENTITY_MISMATCH",
         )
         self.assertFalse(store.consumed)
+        # A denied pre-dispatch request does not burn the grant. A subsequent
+        # valid request may consume it exactly once.
+        valid_request = Request(
+            "owner-001", "task-001", "upload", "sha256:abc", 1024
+        )
+        self.assertEqual(
+            store.authorize_and_consume(valid_request, now=now),
+            "AUTHORIZED_AND_CONSUMED",
+        )
+        self.assertTrue(store.consumed)
+        self.assertEqual(
+            store.authorize_and_consume(valid_request, now=now),
+            "GRANT_ALREADY_CONSUMED",
+        )
 
 
 def _scenario_test(case_id):
