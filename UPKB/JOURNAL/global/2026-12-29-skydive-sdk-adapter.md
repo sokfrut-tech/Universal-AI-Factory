@@ -11,3 +11,8 @@
 
 - First PR #83 validation attempt #1381 (`52588563805`) failed before SDK installation: the broad synthetic discovery pattern `test_*.py` also imported the new SDK adapter test, producing `ModuleNotFoundError: No module named 'openai'`. Existing UPKB/worker/Desktop Operator checks and py_compile passed; BrowserToolset synthetic suite was blocked at import, and SDK steps were skipped.
 - Corrected test discovery by renaming the adapter module to `pinned_sdk_browsertoolset_adapter_tests.py` and making the dedicated post-install step discover only that exact pattern. Current fixed head: `00913794d9e7b0dad66efd9b5032d8af69fcf5bb`; fresh PR workflow result pending.
+
+- Fixed UPKB checkpoint format: `CHECKPOINT_INDEX.json` must reference a JSON checkpoint matching `UPKB/SCHEMA/checkpoint.schema.json`; added `PR63_PR83_SKYDIVE_CONTINUATION_CHECKPOINT_2026-12-29.json` and corrected the index path. Run #1387 had failed on this path mismatch; the corrected run #1388 passed validation.
+- Final successful PR #83 run #1388 (`52589080922`), job `162725533964`: UPKB validation PASS; existing UPKB, worker and Desktop Operator contracts PASS; BrowserToolset synthetic suite 21/21 PASS; installed exact `openai==3.74.1`; adapter module py_compile PASS; adapter unittest suite **5/5 PASS**. Logs show both sync/async fake-click mutation-before-`BrowserCancelledError` and both pre-dispatch no-driver-call cases.
+- The SDK adapter result is a real execution of the pinned SDK with an in-memory fake driver. It does not verify Playwright, a real browser, an OS process boundary, external application effects, or exactly-once behavior.
+- PR #83 remains Draft/Open/Unmerged. No merge or deployment.
