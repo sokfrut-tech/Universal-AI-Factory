@@ -1,0 +1,56 @@
+{
+  "checkpoint_id": "FACTORY_PR63_SKYDIVE_POST_MERGE_2026-12-29",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "PR #63 Skydive/BrowserToolset merged at 0ba4f68a8632993bb1de4798282fd1fd1ca158b8; current main c7de32dae099be87a17b13b6e00179c97083579d retains identical model/test/report blobs. GitHub Actions executed the synthetic BrowserToolset suite successfully.",
+  "last_commit": "c7de32dae099be87a17b13b6e00179c97083579d",
+  "last_verified_build": "UPKB validation run 51354678378 / job 158659004292; Factory Core & Scientific Center run 51354678228",
+  "last_test_result": "On merge commit 0ba4f68a8632993bb1de4798282fd1fd1ca158b8: BrowserToolset py_compile PASS and 21/21 unittest PASS; UPKB suite 141/141; Desktop Operator research 147/147; local Ollama worker 15/15; UPKB validation 15 projects, 79 records, 12 schemas. Factory Core job: 115 tests PASS, Event Intelligence E0 20/20 PASS, UPKB 141/141 PASS; Windows recovery 33/33 PASS. SDK/browser adapter tests were not run.",
+  "known_problems": [
+    "Synthetic model coverage is incomplete against some corpus evidence oracles: READ-002 byte budget, READ-006 action-dispatch assertion, CANCEL-002 second-dispatch preservation, CANCEL-004 durable receipt semantics, CANCEL-007 explicit execute/close lifecycle, CANCEL-008 durable restart recovery, CANCEL-010/011 actual retry gate, CANCEL-012 independent original-effect reconciliation.",
+    "The 21 passing tests validate the in-memory model, not OpenAI SDK behavior, a real browser/driver, supervisor process lifecycle, or external effects.",
+    "The canonical 20-case corpus remains DESIGN_ONLY_NOT_EXECUTED at the SDK/runtime boundary."
+  ],
+  "active_tasks": [
+    "Prepare a narrowly scoped follow-up PR to strengthen synthetic model coverage without changing production/runtime code.",
+    "Keep the pinned OpenAI Python v3.74.1 adapter test as a separate gated research task."
+  ],
+  "blocked_tasks": [
+    "SDK/browser adapter execution remains blocked until the disposable local browser sandbox, exact dependencies, no-user-profile boundary and no-external-network policy are reviewed."
+  ],
+  "pending_tasks": [
+    "Add tests for serialized state byte budgets and explicit rejection/omission.",
+    "Preserve the original dispatch record and prove second dispatch is denied after cancellation.",
+    "Model driver return, durable receipt, coordinator restart/recovery and retry decision separately.",
+    "Model explicit execute/draining/close ordering and reconcile stale worker results against the original effect identity."
+  ],
+  "next_action": "Create a small follow-up model-only PR for the audited coverage gaps; do not merge without fresh tests and independent review. Do not treat synthetic model PASS as SDK/runtime conformance.",
+  "required_files": [
+    "research/SKYDIVE/prototype/python/browser_toolset_conformance.py",
+    "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
+    "research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json",
+    "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+    "research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md",
+    "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md"
+  ],
+  "required_access": [
+    "Read access to sokfrut-tech/Universal-AI-Factory and GitHub Actions logs; no production credentials or external account access required."
+  ],
+  "environment_state": [
+    "PR #63 is CLOSED / MERGED; merge commit 0ba4f68a8632993bb1de4798282fd1fd1ca158b8 dated 2026-12-23.",
+    "Current main verified as c7de32dae099be87a17b13b6e00179c97083579d on 2026-12-29.",
+    "Merged model, test and harness-report blob SHAs match current main.",
+    "All verification evidence above is tied to merge commit 0ba4f68a8632993bb1de4798282fd1fd1ca158b8; no current-main test rerun was performed in this continuation.",
+    "No production/runtime code, dependencies, secrets, database or external provider were touched."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/63",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/c7de32dae099be87a17b13b6e00179c97083579d",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228",
+    "research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md"
+  ],
+  "verification_status": "REPORTED",
+  "updated_at": "2026-12-29T20:05:00Z",
+  "updated_by": "ChatGPT"
+}
