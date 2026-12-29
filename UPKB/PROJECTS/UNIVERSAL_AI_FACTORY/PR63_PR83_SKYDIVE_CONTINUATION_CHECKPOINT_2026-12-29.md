@@ -37,7 +37,7 @@ The upstream test suite already tests this post-handler cancellation ordering fo
 PR [#83](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83) is OPEN / DRAFT / UNMERGED.
 
 Branch: `research/skydive-sdk-adapter-conformance-2026-12-29`  
-Current branch HEAD at checkpoint: pending final refresh.
+Current branch HEAD at checkpoint: `00913794d9e7b0dad66efd9b5032d8af69fcf5bb`.
 
 Added:
 - `research/SKYDIVE/prototype/python/test_pinned_sdk_browsertoolset_adapter.py`
@@ -56,7 +56,7 @@ No Playwright/browser, API key, API call, external site, local server or real ne
 
 ## CI state at checkpoint
 
-PR #83 workflow run [#1380](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588473609) was queued when this checkpoint was prepared. No SDK adapter test result is claimed until its job completes and logs are inspected.
+PR #83 run [#1380](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588473609) was cancelled by a subsequent push. Run [#1381](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588563805) reached the synthetic BrowserToolset test step but failed because the generic `test_*.py` discovery imported the pinned SDK test module before the SDK install step; the exact error was `ModuleNotFoundError: No module named 'openai'`. The SDK install and adapter steps were skipped. This was a workflow discovery-order defect, not an SDK test failure. Fixed by renaming the module to `pinned_sdk_browsertoolset_adapter_tests.py` (outside generic `test_*.py` discovery) and changing the later dedicated discovery pattern to run only after `openai==3.74.1` installation. Latest run for the fixed head is pending; no SDK adapter PASS is claimed.
 
 ## Acceptance and evidence boundary
 
