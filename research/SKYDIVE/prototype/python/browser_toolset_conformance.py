@@ -423,15 +423,36 @@ def run_scenario(case_id: str) -> dict[str, Any]:
                 "resource_held": actions.resource_held}
     if case_id == "CANCEL-007":
         actions.dispatch("action-7")
-        actions.request_cancel()
-        return {"classification": "DRAINING",
-                "resource_held": actions.resource_held,
-                "local_quiescent": actions.record.local_quiescent}
+        actions.begin_execute()
+        lifecycle = actions.request_close()
+        driver_closed_while_active = actions.driver_closed
+        actions.complete_execute()
+        return {
+            "classification": "DRAINING",
+            "lifecycle": lifecycle,
+            "resource_held": actions.resource_held,
+            "local_quiescent": actions.record.local_quiescent,
+            "driver_closed_while_active": driver_closed_while_active,
+            "driver_closed_after_execute": actions.driver_closed,
+        }
     if case_id == "CANCEL-008":
-        actions.dispatch("stable-action-8")
-        recovered_id = actions.record.action_id
-        return {"classification": "RECONCILE_REQUIRED",
-                "retry": "blocked", "identity": recovered_id}
+        action_id = "stable-action-8"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ledger_path = str(Path(temp_dir) / "dispatch.sqlite")
+            ledger = SQLiteDispatchLedger(ledger_path)
+            ledger.persist_intent(action_id, "dispatched_outcome_unknown")
+            del ledger
+            recovered_ledger = SQLiteDispatchLedger(ledger_path)
+            recovered = recovered_ledger.recover_intent(action_id)
+        if recovered is None:
+            raise AssertionError("durable dispatch intent was lost on recovery")
+        recovered_id, recovered_status = recovered
+        return {
+            "classification": "RECONCILE_REQUIRED",
+            "retry": ActionHarness.retry_decision(recovered_status),
+            "identity": recovered_id,
+            "recovered_status": recovered_status,
+        }
     if case_id == "CANCEL-009":
         page.dom_success_flags.add("effect-9")
         return {"classification": "VERIFY_REJECTED_OR_UNKNOWN",
@@ -440,18 +461,30 @@ def run_scenario(case_id: str) -> dict[str, Any]:
     if case_id == "CANCEL-010":
         actions.dispatch("stable-action-10")
         actions.commit_effect("effect-10", "committed")
-        return {"classification": "EFFECT_CONFIRMED",
-                "effect": actions.reconcile("effect-10"), "retry": "blocked"}
+        effect = actions.reconcile("effect-10")
+        return {
+            "classification": "EFFECT_CONFIRMED",
+            "effect": effect,
+            "retry": actions.retry_decision(effect),
+        }
     if case_id == "CANCEL-011":
         actions.dispatch("stable-action-11")
         actions.record.authoritative_status = "pending"
-        return {"classification": "RECONCILE_REQUIRED",
-                "retry": "blocked", "resource_held": actions.resource_held}
+        return {
+            "classification": "RECONCILE_REQUIRED",
+            "retry": actions.retry_decision(actions.record.authoritative_status),
+            "resource_held": actions.resource_held,
+        }
     if case_id == "CANCEL-012":
         actions.dispatch("stable-action-12")
+        actions.commit_effect("effect-12", "committed")
         actions.current_fence = 2
         accepted = actions.accept_worker_result(worker_fence=1)
-        return {"classification": "STALE_WRITE_REJECTED",
-                "coordinator_write_accepted": accepted,
-                "effect_identity": actions.record.action_id}
+        effect = actions.reconcile("effect-12")
+        return {
+            "classification": "STALE_WRITE_REJECTED",
+            "coordinator_write_accepted": accepted,
+            "effect_identity": actions.record.action_id,
+            "effect": effect,
+        }
     raise ValueError(f"Unknown corpus case: {case_id}")
