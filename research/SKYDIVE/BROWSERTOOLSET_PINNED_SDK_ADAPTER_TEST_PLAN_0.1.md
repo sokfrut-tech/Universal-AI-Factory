@@ -224,3 +224,13 @@ Current status: `SOURCE_AUDITED_PINNED_TARGET / SDK_RUNTIME_BLOCKED_BY_DNS / NOT
 When package access is restored, verify the downloaded wheel against the SHA-256 above, install it in a disposable environment, and run direct `execute()` tests with a fake in-memory driver. Cover read-only dispatch plus a deterministic reversible mutation followed by cancellation for sync and async helpers. Do not call the Responses API or use an API key. Keep Playwright Stage B separate.
 
 No Factory runtime dependency, production adapter, browser session, API key, external provider action, SQL change, or main-branch change is authorized by this update.
+
+
+### CI completion and retry update — 2026-12-29
+
+- The UPKB validation run for commit `ac2687124afcc6ce693ace9a293b351660e5dfab` completed successfully: run `52595716570`, job `validate`, conclusion `success`. All 29 job steps completed successfully, including UPKB index/schema validation, context packet generation, positive/negative schema/context contracts, worker mock-transport contracts, Desktop Operator prototype compile/contracts, and BrowserToolset synthetic conformance model compile/contracts.
+- This run validates the repository's existing synthetic/model contracts and UPKB consistency. It does not install or import the OpenAI SDK and is not evidence of SDK runtime behavior.
+- A second exact-package retrieval attempt on this continuation again failed at DNS resolution for the package index. The wheel remains unavailable in the execution environment; SHA-256 verification, installation and direct SDK tests remain NOT RUN.
+- PR #79 was re-read after CI completion: OPEN / DRAFT / UNMERGED; branch HEAD remains `ac2687124afcc6ce693ace9a293b351660e5dfab`; base remains `946bc2adc130adf9f5d98818b9a736d071e4aed2`; GitHub reports mergeable=true. No approval or merge action was taken.
+
+Updated status: `REPO_SYNTHETIC_CI_PASS / SOURCE_AUDITED / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
