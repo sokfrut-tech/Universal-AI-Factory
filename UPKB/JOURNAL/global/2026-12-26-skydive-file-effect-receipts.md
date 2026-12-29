@@ -64,3 +64,15 @@ The 17-case grant model itself was first exercised in run `52005114902` (SUCCESS
 PR #79 remains OPEN / DRAFT / UNMERGED. At this checkpoint, branch HEAD `569ae9b382251432e6d851e300ea750ed1f80b3f`, 60 commits ahead / 2 behind main `c7de32dae099be87a17b13b6e00179c97083579d`; merge base `946bc2adc130adf9f5d98818b9a736d071e4aed2`. No rebase or merge.
 
 Exact SDK package installation remains blocked by PyPI DNS; no SDK runtime, Playwright/browser, API request, real file transfer or external provider was used. Host grant model is synthetic and its in-process lock is not durable/cross-process. No production code, runtime dependency, SQL schema, workflow, secret or main branch changed.
+
+
+## Host grant model refinement — 2026-12-29
+
+- Re-audited the current grant corpus/model/test/README against the earlier CI evidence. Found stale corpus status `DESIGN_ONLY_NOT_EXECUTED` despite its model interpretation already passing CI, and stale README count (14 instead of 17). Corrected corpus status to `MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED` and README count to 17.
+- Added explicit GRANT-015..017: mismatched approval direction, boolean byte count (reject bool despite Python bool subclassing int), and negative byte count.
+- Strengthened denied-request test: a rejected pre-dispatch file identity mismatch must not consume the grant; a subsequent valid request can consume once; another attempt must fail as already consumed.
+- Updated host policy document with the verification boundary and pending CI requirement.
+- Prior successful runs: 52005114902 on code/test HEAD `ca4e47a70b6b29b45be6754f5d2c1247cd36a354`; 52005265386 on docs/index HEAD `569ae9b382251432e6d851e300ea750ed1f80b3f`; 52005376481 SUCCESS on exact HEAD `daab07fed48d080573abe602ccd516e16ba30cf4` (all 29 steps). These do NOT cover the 2026-12-29 corpus-status/test/README/doc refinements.
+- New current branch HEAD after these edits: `7b2af3ce53a3beaafd7aa9fe97770a5d465ce963` at time of note; fresh CI required. PR remains OPEN / DRAFT / UNMERGED; no rebase/merge.
+- The in-process lock only models same-process atomicity for callers sharing one GrantStore instance. It is not durable, cross-process or multi-host. Production would require durable transactional consume and explicit crash-boundary design.
+- Exact OpenAI SDK runtime remains NOT_RUN because package installation previously failed due PyPI DNS; no Playwright/browser/API key/request/real file transfer. No production code, runtime dependency, SQL, workflow, secret or main changed.
