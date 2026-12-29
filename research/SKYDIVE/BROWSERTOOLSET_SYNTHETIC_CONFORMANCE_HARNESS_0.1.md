@@ -1,7 +1,7 @@
 # BrowserToolset synthetic conformance harness — 0.1
 
 Date: 2026-12-22  
-Status: IMPLEMENTED_AS_RESEARCH_MODEL / LOCAL_TESTS_PASS / SDK_NOT_TESTED  
+Status: IMPLEMENTED_AS_RESEARCH_MODEL / GITHUB_ACTIONS_TESTS_PASS / SDK_NOT_TESTED  
 Scope: host-side read and cancellation safety invariants for the 20-case BrowserToolset design corpus.
 
 ## What was added
@@ -44,3 +44,22 @@ A separate adapter-level test must use a pinned SDK version and an isolated loca
 - Current-head push #1222 (51122855269), job 157872797364, and pull_request #1223 (51122867503), job 157872841221, completed with steps=null and no log URL. No CI step ran. CI is NOT_RUN, not source-test failure or pass.
 - The exact committed unittest module and workflow compile step remain pending a runner. SDK/browser adapter tests remain out of scope and not executed.
 - No production code, runtime dependency, browser, API key, account, external site, network operation, SQL migration, main branch or unrelated PR was changed.
+
+
+## Post-merge verification and coverage audit — 2026-12-29
+
+PR #63 was merged on 2026-12-23 at merge commit `0ba4f68a8632993bb1de4798282fd1fd1ca158b8`. The current `main` HEAD checked on 2026-12-29 is `c7de32dae099be87a17b13b6e00179c97083579d`; the model, test and harness-report blob SHAs match the merge commit.
+
+The actual UPKB validation job log for run [#1311](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378), job `158659004292`, records:
+- model/test `py_compile`: successful;
+- BrowserToolset synthetic suite: **21 tests passed**;
+- UPKB test suite: **141 tests passed**;
+- Desktop Operator research suite: **147 tests passed**;
+- local Ollama worker suite: **15 tests passed**;
+- UPKB validator: 15 projects, 79 indexed records, 12 JSON schemas checked.
+
+Factory Core & Scientific Center run [#271](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228) also completed successfully: 115 core tests, 20 Event Intelligence E0 tests, 141 UPKB tests, and 33 Windows recovery tests passed.
+
+This confirms CI execution of the synthetic model on the merge commit. It does **not** make the 20-case corpus SDK/runtime-verified. A follow-up static coverage audit found model fidelity gaps in READ-002, READ-006, CANCEL-002, CANCEL-004, CANCEL-007, CANCEL-008, CANCEL-010/011 and CANCEL-012. The details and recommended refinements are recorded in `research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md`.
+
+The earlier notes above about a final-branch local rerun being pending and Actions not assigning a runner describe the pre-merge branch state; they are superseded for the merged commit by the successful Actions evidence listed here. The pinned SDK/browser adapter remains untested.
