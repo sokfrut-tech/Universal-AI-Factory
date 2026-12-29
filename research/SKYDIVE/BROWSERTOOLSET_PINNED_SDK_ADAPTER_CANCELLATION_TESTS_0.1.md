@@ -1,7 +1,7 @@
 # Pinned BrowserToolset SDK adapter cancellation tests — 0.1
 
 Date: 2026-12-29  
-Status: IMPLEMENTED_AS_ISOLATED_TEST / CI_PENDING / NO_RUNTIME_BROWSER  
+Status: SDK_FAKE_DRIVER_TESTS_PASS / CI_VERIFIED / REAL_BROWSER_NOT_TESTED  
 Target: `openai==3.74.1`, upstream tag `v3.74.1`, commit `e50441c3e4c1fdd8803d23fc84d7c8dbdf49ee25`.
 
 ## Purpose
@@ -12,7 +12,7 @@ The earlier synthetic host-boundary model tests Factory-side invariants without 
 
 File: `research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py`
 
-Four unittest cases cover:
+Five unittest cases cover:
 
 1. Exact installed distribution version is `3.74.1`.
 2. Sync `BrowserToolset`: fake `click()` commits a fixture effect, sets cancellation, returns; SDK then raises `BrowserCancelledError`. Test asserts the effect remains, one driver call occurred, no final state read occurred, and the final diagnostic is action/cancelled rather than completed.
@@ -33,7 +33,7 @@ The UPKB validation workflow installs only the exact SDK distribution for this r
 - The effect is a synthetic fixture list append, not a real application side effect.
 - A passing test confirms this SDK release can raise cancellation after the fake driver has committed its simulated mutation. It does not prove a specific browser driver, OS process, remote application or external service behaves identically.
 - It does not establish exactly-once semantics or authorize retries. After dispatch, a cancellation exception still requires authoritative reconciliation before retry.
-- Dependency installation and CI execution are pending until the workflow has run. No PASS is claimed in this document before that evidence exists.
+- CI verification: UPKB validation run [#1388](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922) completed successfully on 2026-12-29. It installed `openai==3.74.1`, compiled this module, and ran all five tests successfully (0 failures/errors). The log shows both sync and async mutation-before-cancellation cases passing, both pre-dispatch cases passing, and the exact-version assertion passing.
 
 ## References
 
