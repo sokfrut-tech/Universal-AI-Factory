@@ -1,0 +1,56 @@
+{
+  "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "PR #63 merged on 2026-12-23. Post-merge UPKB validation run #1311 passed BrowserToolset model py_compile and all 21 synthetic conformance tests on Python 3.12.16; Factory Core & Scientific Center Tests run #271 also passed.",
+  "last_commit": "67133be9c4b5c6fbd6ab633b8d0b494c98665d14",
+  "last_verified_build": null,
+  "last_test_result": "PR #63 post-merge: 21/21 synthetic BrowserToolset tests passed, zero failures/errors; compile passed. PR #83 adapter test CI has not yet passed. Run #1387 failed at UPKB validation because CHECKPOINT_INDEX.json referenced a Markdown file that the validator attempted to parse as JSON. This is a checkpoint-index format error; SDK install/test steps were skipped.",
+  "known_problems": [
+    "PR #83 first CI attempt imported the pinned SDK adapter test during generic test_*.py discovery before the SDK install step; corrected by renaming the module and using a dedicated post-install discovery pattern.",
+    "PR #83 next CI attempt failed UPKB validation because CHECKPOINT_INDEX.json pointed to a Markdown checkpoint; corrected by adding a schema-conforming JSON checkpoint and changing the index path. Fresh full CI verification is pending.",
+    "Pinned OpenAI SDK adapter cancellation tests have not yet executed successfully; no SDK adapter PASS is claimed."
+  ],
+  "active_tasks": [
+    "Complete PR #83 pinned openai==3.74.1 sync/async post-handler cancellation tests using an in-memory fake driver.",
+    "Verify that BrowserCancelledError can occur after the fake driver records a mutation and before the SDK emits its normal result."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Run full UPKB validation after checkpoint index path correction.",
+    "Inspect exact SDK adapter test step and logs; fix any real SDK/test mismatch.",
+    "Keep PR #83 Draft/Open until the evidence is reviewed; no automatic merge."
+  ],
+  "next_action": "Obtain a fresh green UPKB validation run on the latest PR #83 head; inspect the pinned SDK installation, compile and four adapter test results.",
+  "required_files": [
+    "research/SKYDIVE/prototype/python/browser_toolset_conformance.py",
+    "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
+    "research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py",
+    "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md",
+    "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md",
+    ".github/workflows/upkb-validation.yml",
+    "UPKB/INDEX/CHECKPOINT_INDEX.json",
+    "UPKB/INDEX/RESEARCH_INDEX.json",
+    "UPKB/INDEX/DOCUMENT_INDEX.json"
+  ],
+  "required_access": [
+    "GitHub read/write access to the Universal-AI-Factory research branch and Actions logs; no API key or browser account is needed for these fake-driver tests."
+  ],
+  "environment_state": [
+    "PR #63 merged as 0ba4f68a8632993bb1de4798282fd1fd1ca158b8; current main at PR #83 branch creation was c7de32dae099be87a17b13b6e00179c97083579d.",
+    "PR #83 branch research/skydive-sdk-adapter-conformance-2026-12-29; latest known head before checkpoint-format fix was 67133be9c4b5c6fbd6ab633b8d0b494c98665d14.",
+    "All adapter tests use an in-memory fake driver. No Playwright/browser process, profile, API key, API request, external site or local server is used.",
+    "The exact SDK is installed only in the GitHub Actions validation environment; no Factory runtime dependency or production adapter is added."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/63",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588898740",
+    "UPKB/SCHEMA/checkpoint.schema.json"
+  ],
+  "verification_status": "REPORTED",
+  "updated_at": "2026-12-29T18:46:00Z",
+  "updated_by": "GPT-6"
+}
