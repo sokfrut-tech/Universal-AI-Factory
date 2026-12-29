@@ -573,6 +573,18 @@ def verify_collected_evidence(
         raise IndependentVerificationError("observer API returned a different run ID")
     if _object(observer_run.get("repository"), "observer repository").get("full_name") != repository:
         raise IndependentVerificationError("observer run belongs to a different repository")
+    repository_metadata = _object(api.get_repository(), "repository metadata")
+    default_branch = repository_metadata.get("default_branch")
+    if not isinstance(default_branch, str) or not default_branch:
+        raise IndependentVerificationError("repository default branch is unavailable")
+    if observer_run.get("path") != ".github/workflows/trusted-evidence-collector.yml":
+        raise IndependentVerificationError("observer run did not use the reviewed trusted workflow path")
+    if observer_run.get("head_branch") != default_branch:
+        raise IndependentVerificationError("observer run did not execute from the authoritative default branch")
+    if observer_run.get("status") not in {"in_progress", "completed"}:
+        raise IndependentVerificationError("observer workflow run is not active or completed")
+    if observer_run.get("status") == "completed" and observer_run.get("conclusion") != "success":
+        raise IndependentVerificationError("observer workflow run completed unsuccessfully")
     if observer_run.get("event") != "workflow_run":
         raise IndependentVerificationError("observer workflow was not triggered by workflow_run")
     observer_jobs = api.get_jobs(observer_run_id)
