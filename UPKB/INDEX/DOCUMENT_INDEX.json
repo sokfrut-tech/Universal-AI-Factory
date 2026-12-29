@@ -1432,7 +1432,7 @@
         "cancellation",
         "upkb"
       ],
-      "description": "Corrects PR #63 status to merged and records post-merge 21/21 synthetic tests. Tracks PR #83 pinned SDK adapter test and its initial test-discovery ordering failure/fix; fixed-head CI pending.",
+      "description": "Corrects PR #63 status to merged and records post-merge 21/21 synthetic tests. Tracks PR #83; final UPKB validation run #1388 passed schema/index validation and all five pinned SDK fake-driver adapter tests.",
       "created_at": "2026-12-29T18:48:00Z",
       "updated_at": "2026-12-29T18:48:00Z",
       "created_by_agent": "GPT-6",
@@ -1442,11 +1442,12 @@
       "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
       "continuation_point": "Inspect latest PR #83 UPKB validation run logs; confirm the pinned SDK tests execute only after openai==3.74.1 install; correct any failures and preserve exact evidence.",
       "dependencies": [],
-      "verification_status": "REPORTED",
+      "verification_status": "VERIFIED",
       "evidence": [
         "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588563805"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588563805",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922"
       ],
       "tags": [
         "skydive",
@@ -1471,7 +1472,7 @@
         "cancellation",
         "adapter-conformance"
       ],
-      "description": "Narrow sync/async post-handler cancellation tests using openai==3.74.1 and an in-memory fake driver; no browser/API/network. CI pending after fixing discovery order.",
+      "description": "Five pinned SDK fake-driver tests passed in UPKB validation run #1388: exact openai==3.74.1, sync/async mutation before BrowserCancelledError, and sync/async pre-dispatch cancellation. No real browser/API/network.",
       "created_at": "2026-12-29T18:48:00Z",
       "updated_at": "2026-12-29T18:48:00Z",
       "created_by_agent": "GPT-6",
@@ -1481,10 +1482,11 @@
       "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
       "continuation_point": "Verify four tests and exact SDK version in CI logs.",
       "dependencies": [],
-      "verification_status": "REPORTED",
+      "verification_status": "VERIFIED",
       "evidence": [
         "research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922"
       ],
       "tags": [
         "browser-toolset",
