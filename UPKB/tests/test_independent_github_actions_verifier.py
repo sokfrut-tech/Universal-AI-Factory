@@ -48,8 +48,9 @@ class FakeAPI:
             },
             900: {
                 "id": 900, "name": "Trusted GitHub Actions Evidence Collector",
+                "path": ".github/workflows/trusted-evidence-collector.yml",
                 "event": "workflow_run", "status": "in_progress", "conclusion": None,
-                "repository": {"full_name": REPO},
+                "head_branch": "main", "repository": {"full_name": REPO},
             },
         }
         self.jobs = {
@@ -65,6 +66,9 @@ class FakeAPI:
             ],
         }
         self.logs = {}
+
+    def get_repository(self):
+        return {"full_name": REPO, "default_branch": "main"}
 
     def get_run(self, run_id):
         return dict(self.runs[run_id])
@@ -425,6 +429,36 @@ class IndependentVerifierTests(unittest.TestCase):
                 "upkb-contract-tests.xml",
             },
         )
+
+
+    def test_rejects_observer_workflow_path_mismatch(self):
+        self.api.runs[900]["path"] = ".github/workflows/untrusted.yml"
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "reviewed trusted workflow path"
+        ):
+            self.verify()
+
+    def test_rejects_observer_run_not_from_default_branch(self):
+        self.api.runs[900]["head_branch"] = "attacker-branch"
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "authoritative default branch"
+        ):
+            self.verify()
+
+    def test_rejects_unavailable_authoritative_default_branch(self):
+        self.api.get_repository = lambda: {"full_name": REPO}
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "default branch is unavailable"
+        ):
+            self.verify()
+
+    def test_rejects_completed_unsuccessful_observer_run(self):
+        self.api.runs[900]["status"] = "completed"
+        self.api.runs[900]["conclusion"] = "failure"
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "completed unsuccessfully"
+        ):
+            self.verify()
 
     def test_rejects_source_workflow_path_or_required_job_mismatch(self):
         self.api.runs[123]["path"] = ".github/workflows/attacker.yml"
