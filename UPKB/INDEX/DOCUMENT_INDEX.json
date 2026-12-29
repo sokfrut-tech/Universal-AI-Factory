@@ -1650,7 +1650,7 @@
         "host-authorization",
         "grant-lifecycle"
       ],
-      "description": "Proposed host-side file grant policy with 17-case synthetic corpus and in-memory Python model. Binds grants to owner/task/direction/file digest/size/expiry and separate approval; demonstrates one-use consume race and denied-then-valid retry. Python interpretation has passed prior CI; latest refinements await fresh CI. Not SDK runtime or production authorization; in-process lock is not durable or cross-process.",
+      "description": "Proposed host-side file grant policy with 17-case synthetic corpus and in-memory Python model. Binds grants to owner/task/direction/file digest/size/expiry and separate approval; demonstrates one-use consume race and denied-then-valid retry. Refined model and UPKB metadata passed run 52587994395 on HEAD 17cfb1198a5026eb03003b308ae887b872b709c6. Not SDK runtime or production authorization; in-process lock is not durable or cross-process.",
       "created_at": "2026-12-26T20:36:20Z",
       "updated_at": "2026-12-29T21:40:00Z",
       "created_by_agent": null,
@@ -1658,7 +1658,7 @@
       "task_id": "FACTORY-SKYDIVE-HOST-FILE-GRANT-AUTH-001",
       "status": "active",
       "checkpoint_id": "PR79_SKYDIVE_CANCELLATION_SCOPE_CHECKPOINT_2026-12-26",
-      "continuation_point": "Await CI for corpus status/test refinements, then review durable transactional consumption, identity and approval semantics before any real adapter. SDK runtime test still blocked by package availability.",
+      "continuation_point": "Review durable transactional consumption, identity and approval semantics before any real adapter. SDK runtime test still blocked by package availability.",
       "dependencies": [
         "FACTORY-SKYDIVE-FILE-EFFECT-RECEIPTS-001",
         "FACTORY-SKYDIVE-FILE-UPSTREAM-TEST-AUDIT-001"
@@ -1668,7 +1668,8 @@
         "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52005114902",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d32faca14a7e776743f38b7b5b694cace7251628",
         "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
-        "research/SKYDIVE/BROWSERTOOLSET_FILE_GRANT_AUTHORIZATION_CORPUS_0.1.json"
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_GRANT_AUTHORIZATION_CORPUS_0.1.json",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52587994395"
       ],
       "tags": [
         "skydive",
