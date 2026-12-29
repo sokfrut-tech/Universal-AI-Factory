@@ -8,3 +8,6 @@
 - Opened draft PR #83 from `research/skydive-sdk-adapter-conformance-2026-12-29`: adds four in-memory fake-driver tests for sync/async post-click mutation cancellation and pre-dispatch cancellation; installs exact `openai==3.74.1` only in CI. No browser, Playwright, API key, provider call or production dependency.
 - PR #83 initial UPKB validation run #1380 (`52588473609`) was queued at checkpoint time; adapter tests remain CI_PENDING until logs show completion.
 - No merge/deploy performed. Keep ambiguous post-dispatch effects in RECONCILE_REQUIRED; no automatic retry.
+
+- First PR #83 validation attempt #1381 (`52588563805`) failed before SDK installation: the broad synthetic discovery pattern `test_*.py` also imported the new SDK adapter test, producing `ModuleNotFoundError: No module named 'openai'`. Existing UPKB/worker/Desktop Operator checks and py_compile passed; BrowserToolset synthetic suite was blocked at import, and SDK steps were skipped.
+- Corrected test discovery by renaming the adapter module to `pinned_sdk_browsertoolset_adapter_tests.py` and making the dedicated post-install step discover only that exact pattern. Current fixed head: `00913794d9e7b0dad66efd9b5032d8af69fcf5bb`; fresh PR workflow result pending.
