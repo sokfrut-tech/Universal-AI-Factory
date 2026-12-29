@@ -1208,11 +1208,11 @@
         "grant-lifecycle",
         "research-model"
       ],
-      "summary": "Proposed host-side authorization policy and 17-case synthetic model for one-use file grants bound to owner, task, direction, file digest, byte limit, expiry and separate approval. Model suite includes approval-direction, bool/negative size edge cases, denied-then-valid retry and same-process one-use race. Status MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED; latest refinements await CI on new HEAD. In-process lock is not durable or cross-process.",
+      "summary": "Proposed host-side authorization policy and 17-case synthetic model for one-use file grants bound to owner, task, direction, file digest, byte limit, expiry and separate approval. Model suite includes approval-direction, bool/negative size edge cases, denied-then-valid retry and same-process one-use race. Python interpretation has passed prior CI but latest refinements await fresh CI. Not SDK runtime or production authorization; in-process lock is not durable or cross-process.",
       "license": "Apache-2.0 (upstream SDK source reviewed)",
       "provenance": "Factory research model informed by OpenAI Python v3.76.1 BrowserToolset source and dedicated file-transfer tests; upstream test source was inspected, not executed.",
       "adoption_status": "under-review",
-      "verification_status": "MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED",
+      "verification_status": "REPORTED",
       "evidence": [
         "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52005114902",
         "research/SKYDIVE/BROWSERTOOLSET_HOST_FILE_GRANT_AUTHORIZATION_0.1.md",
