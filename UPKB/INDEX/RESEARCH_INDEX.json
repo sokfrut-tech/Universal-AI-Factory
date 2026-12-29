@@ -1027,18 +1027,19 @@
         "ambiguous-effects",
         "adapter-conformance"
       ],
-      "summary": "Four research-only tests target openai==3.74.1 with an in-memory fake driver: sync/async click effect recorded before BrowserCancelledError, plus sync/async pre-dispatch cancellation. Initial CI attempt exposed test-discovery ordering (SDK module imported before install); renamed module outside generic test_*.py discovery and moved it to an explicit post-install pattern. Fixed-head CI is pending; no SDK adapter PASS claimed.",
+      "summary": "Research-only adapter tests against exact openai==3.74.1 passed in GitHub Actions run #1388: exact version, sync/async fake-click mutation before BrowserCancelledError, and sync/async pre-dispatch cancellation; 5/5 tests passed. No browser, Playwright, API request, external site or production adapter.",
       "license": "Apache-2.0 (upstream SDK); test code project-authored",
       "provenance": "Pinned OpenAI Python v3.74.1 source review and upstream cancellation regression test; project-specific fake-driver conformance test.",
       "adoption_status": "under-review",
-      "verification_status": "REPORTED",
+      "verification_status": "VERIFIED",
       "evidence": [
         "research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py",
         "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md",
         "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md",
         "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
         "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
-        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83"
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922"
       ],
       "tags": [
         "browser-toolset",
