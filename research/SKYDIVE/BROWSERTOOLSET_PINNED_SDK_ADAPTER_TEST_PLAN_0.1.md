@@ -190,3 +190,37 @@ Official Playwright references:
 - `page.set_content()`: https://playwright.dev/python/docs/api/class-page
 
 This is documentation-based sandbox design, not an executed isolation proof. A later test must verify that the host egress rule is active and that the browser process cannot reach any non-loopback destination.
+
+
+## 7. Superseding currency and execution update — 2026-12-29
+
+This section supersedes the v3.74.1 package target in Sections 1 and 3 for any experiment started after this date. The earlier v3.74.1 audit remains historical evidence and is not the current install target.
+
+### Current pinned target
+
+- Distribution: `openai==3.76.1`; upstream tag: `v3.76.1`.
+- Official release page lists v3.76.1 as the latest published stable release at the time of this check (2026-12-29): https://github.com/openai/openai-python/releases
+- PyPI wheel: `openai-3.76.1-py3-none-any.whl`; SHA-256: `7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8`.
+- PyPI provenance identifies upstream commit `81c165b9793f72bc6d5f1d55ba318b2adde8a27f`.
+- `src/openai/lib/browser.py` blob: `6b7688938b7c5d94196f21511296ca21889955ab`.
+- `src/openai/lib/_tool_lifecycle.py` blob: `021a81c55aebf4e830baeba778730234175ed045`.
+- `tests/lib/test_browser.py` blob: `4d05211cc23b54aae0b0a7f7f5975db6f64678f5`.
+- `tests/lib/test_browser_files.py` blob: `1a4b2fb42f31866847d475096e9421381be56f6f`.
+- `pyproject.toml` blob: `b40395128492daa111daba87903daf0a20156251`.
+- Package optional extras `provider-browser` and `browser-demo` both pin `playwright==1.65.3`; the v3.76.1 quickstart still says `1.64.1`. For package-aligned Stage B, retain 1.65.3 and record the docs discrepancy.
+
+### Fresh source-level cancellation finding
+
+At v3.76.1, both sync and async dispatch paths call the selected driver handler first, then pass its result through `_action_result`. That function validates/snapshots the result and invokes `_check_cancelled(cancelled)` in a `finally` block. A cancellation observed after the driver has returned can therefore raise `BrowserCancelledError` before normal output/state construction; it does not reverse a browser effect already performed by the handler.
+
+The upstream test `test_browser_post_handler_cancel_precedes_output_validation` (in `tests/lib/test_browser.py`, around lines 1655–1680) covers sync and async screenshot handlers. It does not exercise a click/type mutation. A local reversible mutation-after-handler test remains an explicit Stage A acceptance requirement.
+
+### Execution attempt and status
+
+On 2026-12-29, a direct attempt to download the exact wheel with `python -m pip download --no-deps --only-binary=:all: openai==3.76.1` failed because the execution environment could not resolve the package index hostname (`Temporary failure in name resolution`). No package was installed, no import was run, and no SDK runtime test was executed.
+
+Current status: `SOURCE_AUDITED_PINNED_TARGET / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
+
+When package access is restored, verify the downloaded wheel against the SHA-256 above, install it in a disposable environment, and run direct `execute()` tests with a fake in-memory driver. Cover read-only dispatch plus a deterministic reversible mutation followed by cancellation for sync and async helpers. Do not call the Responses API or use an API key. Keep Playwright Stage B separate.
+
+No Factory runtime dependency, production adapter, browser session, API key, external provider action, SQL change, or main-branch change is authorized by this update.
