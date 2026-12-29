@@ -10,7 +10,7 @@ The earlier synthetic host-boundary model tests Factory-side invariants without 
 
 ## Tests
 
-File: `research/SKYDIVE/prototype/python/test_pinned_sdk_browsertoolset_adapter.py`
+File: `research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py`
 
 Four unittest cases cover:
 
