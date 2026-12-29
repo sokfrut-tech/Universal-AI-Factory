@@ -9,7 +9,7 @@ import json
 import unittest
 from pathlib import Path
 
-from browser_toolset_conformance import run_scenario
+from browser_toolset_conformance import ActionHarness, run_scenario
 
 
 CORPUS_PATH = (
@@ -25,6 +25,11 @@ EXPECTED_IDS = {
 
 
 class BrowserToolsetCorpusTests(unittest.TestCase):
+    def test_retry_gate_only_allows_authoritative_terminal_absence(self):
+        for status in ("unknown", "pending", "effect_confirmed", "not_found"):
+            self.assertEqual(ActionHarness.retry_decision(status), "blocked")
+        self.assertEqual(ActionHarness.retry_decision("terminal_absent"), "allowed")
+
     def test_corpus_inventory_and_design_status(self):
         self.assertEqual(CORPUS["status"], "DESIGN_ONLY_NOT_EXECUTED")
         self.assertEqual(len(CASES), 20)
