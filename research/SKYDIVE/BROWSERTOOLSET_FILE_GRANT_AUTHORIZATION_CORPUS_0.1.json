@@ -1,7 +1,7 @@
 {
   "corpus_id": "browsertoolset-host-file-grant-authorization",
   "version": "0.1.0",
-  "status": "DESIGN_ONLY_NOT_EXECUTED",
+  "status": "MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED",
   "scope": "Synthetic host-side model of a narrow, task-bound, one-use file grant. This is a proposed Factory security contract, not an OpenAI SDK contract or production authorization implementation.",
   "source": {
     "sdk_repository": "openai/openai-python",
