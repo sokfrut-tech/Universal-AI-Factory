@@ -39,4 +39,4 @@ The file-grant authorization model can also be run alone:
 python -m unittest discover -s research/SKYDIVE/prototype/python -p 'test_browser_file_grant_authorization.py' -v
 ```
 
-The 14 file-grant cases are a proposed host-side policy model. They are not part of the OpenAI SDK contract and do not implement durable authorization. The in-memory lock only demonstrates atomic one-use behavior within one process; a production host would need a durable transactional compare-and-set or equivalent cross-process primitive.
+The 17 file-grant cases are a proposed host-side policy model. The corpus status is MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED because its Python interpretation has passed repository CI. They are not part of the OpenAI SDK contract and do not implement durable authorization. The in-memory lock only demonstrates atomic one-use behavior within one process; a production host would need a durable transactional compare-and-set or equivalent cross-process primitive.
