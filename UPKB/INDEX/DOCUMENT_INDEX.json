@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-29",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -625,10 +625,10 @@
       "project_id": "UNIVERSAL_AI_FACTORY",
       "document_type": "report",
       "title": "BrowserToolset synthetic conformance harness — 0.1",
-      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/0ba4f68a8632993bb1de4798282fd1fd1ca158b8/research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
-      "branch": "research/skydive-computer-use-2026-12-20",
-      "commit_hash": "d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
+      "branch": "main",
+      "commit_hash": "0ba4f68a8632993bb1de4798282fd1fd1ca158b8",
       "affected_area": [
         "browser-toolset",
         "computer-use",
@@ -636,9 +636,9 @@
         "read-safety",
         "cancellation"
       ],
-      "description": "Scope, local verification and limitations of the 20-scenario synthetic host-boundary model. Explicitly not an OpenAI SDK or real-browser certification.",
+      "description": "Scope and limitations of the 20-scenario synthetic host-boundary model. Post-merge UPKB Actions run #1311 passed py_compile and all 21 tests on Python 3.12.16; explicitly not OpenAI SDK or real-browser certification.",
       "created_at": "2026-12-22T17:20:00Z",
-      "updated_at": "2026-12-22T17:20:00Z",
+      "updated_at": "2026-12-29T18:48:00Z",
       "created_by_agent": null,
       "agent_type": null,
       "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS-001",
@@ -649,7 +649,8 @@
       "verification_status": "REPORTED",
       "evidence": [
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
-        "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py"
+        "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378"
       ],
       "tags": [
         "browser-toolset",
@@ -1413,6 +1414,83 @@
         "crash-recovery",
         "SQLite",
         "fault-injection"
+      ]
+    },
+    {
+      "document_id": "DOC-UAF-SKYDIVE-CONTINUATION-2026-12-29",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "checkpoint",
+      "title": "Skydive BrowserToolset continuation checkpoint — PR #63 merge and PR #83 adapter tests",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/6ff721683458d51758ce20d5bee780e40ed14022/UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_PR83_SKYDIVE_CONTINUATION_CHECKPOINT_2026-12-29.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-sdk-adapter-conformance-2026-12-29",
+      "commit_hash": "6ff721683458d51758ce20d5bee780e40ed14022",
+      "affected_area": [
+        "browser-toolset",
+        "computer-use",
+        "sdk-adapter",
+        "cancellation",
+        "upkb"
+      ],
+      "description": "Corrects PR #63 status to merged and records post-merge 21/21 synthetic tests. Tracks PR #83 pinned SDK adapter test and its initial test-discovery ordering failure/fix; fixed-head CI pending.",
+      "created_at": "2026-12-29T18:48:00Z",
+      "updated_at": "2026-12-29T18:48:00Z",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "FACTORY-SKYDIVE-SDK-ADAPTER-2026-12-29",
+      "status": "active",
+      "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
+      "continuation_point": "Inspect latest PR #83 UPKB validation run logs; confirm the pinned SDK tests execute only after openai==3.74.1 install; correct any failures and preserve exact evidence.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588563805"
+      ],
+      "tags": [
+        "skydive",
+        "browser-toolset",
+        "checkpoint",
+        "sdk-adapter",
+        "research-only"
+      ]
+    },
+    {
+      "document_id": "DOC-SKYDIVE-PINNED-SDK-ADAPTER-TESTS-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "research",
+      "title": "Pinned BrowserToolset SDK adapter cancellation tests — 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/196c59f055b5abd7c2754c7c2cfff393876652cc/research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "research/skydive-sdk-adapter-conformance-2026-12-29",
+      "commit_hash": "196c59f055b5abd7c2754c7c2cfff393876652cc",
+      "affected_area": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "cancellation",
+        "adapter-conformance"
+      ],
+      "description": "Narrow sync/async post-handler cancellation tests using openai==3.74.1 and an in-memory fake driver; no browser/API/network. CI pending after fixing discovery order.",
+      "created_at": "2026-12-29T18:48:00Z",
+      "updated_at": "2026-12-29T18:48:00Z",
+      "created_by_agent": "GPT-6",
+      "agent_type": "GPT",
+      "task_id": "FACTORY-SKYDIVE-SDK-ADAPTER-2026-12-29",
+      "status": "active",
+      "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
+      "continuation_point": "Verify four tests and exact SDK version in CI logs.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83"
+      ],
+      "tags": [
+        "browser-toolset",
+        "openai-python-3.74.1",
+        "cancellation",
+        "adapter-tests"
       ]
     }
   ],
