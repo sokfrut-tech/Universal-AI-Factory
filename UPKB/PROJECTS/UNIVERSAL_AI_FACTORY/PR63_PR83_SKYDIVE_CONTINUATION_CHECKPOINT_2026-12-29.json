@@ -2,13 +2,13 @@
   "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
   "project_id": "UNIVERSAL_AI_FACTORY",
   "last_successful_step": "PR #63 merged on 2026-12-23. Post-merge UPKB validation run #1311 passed BrowserToolset model py_compile and all 21 synthetic conformance tests on Python 3.12.16; Factory Core & Scientific Center Tests run #271 also passed.",
-  "last_commit": "67133be9c4b5c6fbd6ab633b8d0b494c98665d14",
+  "last_commit": "e24c8acf7dc20d1900e866de13e826323125d9c8",
   "last_verified_build": null,
-  "last_test_result": "PR #63 post-merge: 21/21 synthetic BrowserToolset tests passed, zero failures/errors; compile passed. PR #83 adapter test CI has not yet passed. Run #1387 failed at UPKB validation because CHECKPOINT_INDEX.json referenced a Markdown file that the validator attempted to parse as JSON. This is a checkpoint-index format error; SDK install/test steps were skipped.",
+  "last_test_result": "PR #63 post-merge: 21/21 synthetic BrowserToolset tests passed, zero failures/errors; compile passed. PR #83 UPKB validation run #1388 (52589080922) completed successfully: UPKB schema validation, all existing research contracts, BrowserToolset synthetic suite 21/21, exact openai==3.74.1 installation, adapter module py_compile, and 5/5 pinned SDK adapter tests passed. The adapter tests confirmed sync and async fake-driver mutation before BrowserCancelledError and sync/async pre-dispatch cancellation with no driver calls.",
   "known_problems": [
-    "PR #83 first CI attempt imported the pinned SDK adapter test during generic test_*.py discovery before the SDK install step; corrected by renaming the module and using a dedicated post-install discovery pattern.",
-    "PR #83 next CI attempt failed UPKB validation because CHECKPOINT_INDEX.json pointed to a Markdown checkpoint; corrected by adding a schema-conforming JSON checkpoint and changing the index path. Fresh full CI verification is pending.",
-    "Pinned OpenAI SDK adapter cancellation tests have not yet executed successfully; no SDK adapter PASS is claimed."
+    "Earlier PR #83 run #1381 exposed test discovery ordering: generic test_*.py discovery imported the SDK module before SDK installation. Corrected by moving it to pinned_sdk_browsertoolset_adapter_tests.py and running a dedicated post-install discovery pattern.",
+    "Earlier PR #83 run #1387 exposed a checkpoint index path format mismatch: checkpoint index requires JSON. Corrected by adding a schema-conforming JSON checkpoint and pointing the index to it. The next run #1388 passed.",
+    "Real Playwright/browser/driver and external application side-effect behavior remain untested; no production adapter or retry authorization is implied."
   ],
   "active_tasks": [
     "Complete PR #83 pinned openai==3.74.1 sync/async post-handler cancellation tests using an in-memory fake driver.",
@@ -16,11 +16,10 @@
   ],
   "blocked_tasks": [],
   "pending_tasks": [
-    "Run full UPKB validation after checkpoint index path correction.",
-    "Inspect exact SDK adapter test step and logs; fix any real SDK/test mismatch.",
-    "Keep PR #83 Draft/Open until the evidence is reviewed; no automatic merge."
+    "Keep PR #83 Draft/Open pending user review; do not merge automatically.",
+    "If a real-browser adapter experiment is later approved, design OS/container egress denial and disposable browser context first; do not substitute Playwright routing for an authoritative network boundary."
   ],
-  "next_action": "Obtain a fresh green UPKB validation run on the latest PR #83 head; inspect the pinned SDK installation, compile and four adapter test results.",
+  "next_action": "Review PR #83 and its five passing pinned SDK fake-driver tests; preserve RECONCILE_REQUIRED for any real post-dispatch ambiguous effect.",
   "required_files": [
     "research/SKYDIVE/prototype/python/browser_toolset_conformance.py",
     "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
@@ -51,6 +50,6 @@
     "UPKB/SCHEMA/checkpoint.schema.json"
   ],
   "verification_status": "REPORTED",
-  "updated_at": "2026-12-29T18:46:00Z",
+  "updated_at": "2026-12-29T18:46:30Z",
   "updated_by": "GPT-6"
 }
