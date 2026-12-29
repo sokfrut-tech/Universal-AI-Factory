@@ -1,7 +1,7 @@
 # Pinned OpenAI BrowserToolset SDK and isolated adapter-test plan — 0.1
 
 Date: 2026-12-22  
-Status: SOURCE_REVIEW_PINNED / TEST_TARGET_SELECTED / NOT_INSTALLED / NOT_RUNTIME_VERIFIED  
+Status: SOURCE_REVIEW_PINNED / TEST_TARGET_SELECTED / FAKE_DRIVER_ADAPTER_TESTS_PASS / REAL_BROWSER_NOT_RUN  
 Scope: PR #63 research only. No Factory runtime dependency or adapter is introduced.
 
 ## 1. Selected reproducible SDK target
@@ -190,3 +190,11 @@ Official Playwright references:
 - `page.set_content()`: https://playwright.dev/python/docs/api/class-page
 
 This is documentation-based sandbox design, not an executed isolation proof. A later test must verify that the host egress rule is active and that the browser process cannot reach any non-loopback destination.
+
+
+## Follow-up adapter test result — 2026-12-29
+
+- Implemented and ran the narrow SDK test against exact `openai==3.74.1` with an in-memory fake driver; no Playwright/browser/API/network.
+- UPKB validation run [#1388](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922) passed. The pinned SDK was installed successfully; the adapter module compiled; 5 unittest cases passed.
+- Both sync and async fake click handlers recorded the fixture effect, then set the cancellation predicate; the SDK raised `BrowserCancelledError`, emitted action/cancelled diagnostic, and did not proceed to final state/output. Both pre-dispatch cancellation cases prevented driver state/click invocation.
+- This confirms the SDK cancellation boundary for the fake driver only. A real browser/driver/remote side effect remains untested. Keep external effects in reconciliation-required state after ambiguous cancellation.
