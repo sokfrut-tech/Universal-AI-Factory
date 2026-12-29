@@ -5,7 +5,11 @@ It does not import or execute the OpenAI SDK, launch a browser, or access a netw
 """
 from __future__ import annotations
 
+import json
+import sqlite3
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -60,6 +64,7 @@ class BrowserReadDriver:
     max_tabs: int = 4
     max_state_bytes: int = 2048
     content_reads: int = 0
+    action_dispatches: int = 0
 
     def state(self) -> dict[str, Any]:
         owned = [
@@ -73,7 +78,9 @@ class BrowserReadDriver:
              "generation": t.generation, "active": t.active}
             for t in owned
         ]
-        encoded_size = sum(len(str(item).encode("utf-8")) for item in projected)
+        encoded_size = len(
+            json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
         if encoded_size > self.max_state_bytes:
             raise PolicyReject("state byte budget exceeded")
         return {"tabs": projected}
@@ -143,13 +150,19 @@ class BrowserReadDriver:
             raise StaleObservation("ref generation is stale")
         return ref.element_id
 
+    def perform_action(self, ref: PageRef, tab_id: str) -> str:
+        element_id = self.resolve_ref(ref, tab_id)
+        self.action_dispatches += 1
+        return element_id
+
 
 @dataclass
 class DispatchRecord:
     action_id: str
     dispatched: bool = False
     effect_committed: bool = False
-    receipt_persisted: bool = False
+    driver_returned: bool = False
+    durable_receipt_id: str | None = None
     cancel_requested: bool = False
     local_quiescent: bool = False
     authoritative_status: str = "unknown"
@@ -164,12 +177,19 @@ class ActionHarness:
     admission_open: bool = True
     resource_held: bool = False
     driver_invocations: int = 0
+    rejected_dispatches: int = 0
+    execute_active: bool = False
+    close_requested: bool = False
+    driver_closed: bool = False
     record: DispatchRecord | None = None
 
     def dispatch(self, action_id: str, *, cancelled: bool = False) -> DispatchRecord:
         if cancelled or not self.admission_open:
-            self.record = DispatchRecord(action_id=action_id)
-            return self.record
+            self.rejected_dispatches += 1
+            rejected = DispatchRecord(action_id=action_id)
+            if self.record is None:
+                self.record = rejected
+            return rejected
         self.resource_held = True
         self.driver_invocations += 1
         self.record = DispatchRecord(action_id=action_id, dispatched=True)
