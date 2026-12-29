@@ -1,5 +1,8 @@
 # Universal AI Factory — PR #63 Skydive/BrowserToolset checkpoint
 
+> **Status correction — 2026-12-29:** PR #63 was merged on 2026-12-23 at 14:20:53 UTC as merge commit `0ba4f68a8632993bb1de4798282fd1fd1ca158b8` (PR head `027cadc0e8fc3f7ed02e8b1a357d92df1a311bd9`). The earlier OPEN / DRAFT / UNMERGED and CI NOT_RUN statements below are historical, not current. Post-merge UPKB validation run [#1311](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378) passed; its log confirms BrowserToolset py_compile and all 21 synthetic conformance tests passed on Python 3.12.16. Factory Core & Scientific Center Tests run [#271](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228) also passed. Current follow-up work is tracked separately in [PR #83](https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83).
+
+
 Date: 2026-12-22  
 Repository: `sokfrut-tech/Universal-AI-Factory`  
 Branch: `research/skydive-computer-use-2026-12-20`  
