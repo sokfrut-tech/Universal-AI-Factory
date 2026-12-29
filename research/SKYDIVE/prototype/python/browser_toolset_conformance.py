@@ -79,7 +79,9 @@ class BrowserReadDriver:
             for t in owned
         ]
         encoded_size = len(
-            json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            json.dumps(
+                {"tabs": projected}, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
         )
         if encoded_size > self.max_state_bytes:
             raise PolicyReject("state byte budget exceeded")
