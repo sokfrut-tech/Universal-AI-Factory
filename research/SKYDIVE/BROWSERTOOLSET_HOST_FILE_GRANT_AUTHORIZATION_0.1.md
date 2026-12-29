@@ -56,3 +56,14 @@ UPKB validation workflow run `52005114902` completed SUCCESS on HEAD `ca4e47a70b
 ## Next review gate
 
 Before implementing any grant service, independently review: identity/ownership semantics, approval UX and audit evidence, atomic durable consumption, revocation races, file immutability and digest timing, maximum size and content policy, cancellation after dispatch, and recovery after process crash. Keep file methods disabled by default until those gates are satisfied.
+
+
+## Verification status clarification and added edge case — 2026-12-29
+
+The canonical corpus status is now `MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED`: the Python interpretation has passed repository CI, but neither the OpenAI SDK runtime nor a production authorization service has been exercised.
+
+Added explicit cases GRANT-015..017 for approval-direction mismatch, boolean byte count (rejected because Python bool is an int subclass), and negative byte count. Strengthened the denied-request test: after a pre-dispatch file-identity mismatch leaves the grant unused, a valid request may consume it once, and the next attempt is rejected as already consumed.
+
+The current CI runs listed above predate these latest status/test refinements. A fresh workflow run on the resulting HEAD is required before claiming the refined test set passes.
+
+The README's grant corpus count is 17. The in-memory lock still proves only same-process serialization when callers share the same GrantStore instance; it is not a distributed atomicity guarantee.
