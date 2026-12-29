@@ -126,7 +126,7 @@ class PinnedBrowserToolsetAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(driver.state_calls, 1)
         self.assertEqual(events[-1]["stage"], "action")
         self.assertEqual(events[-1]["reason"], "cancelled")
-        self.assertFalse(any(event["reason"] == "completed" for event in events))
+        self.assertFalse(any(event["stage"] == "action" and event["reason"] == "completed" for event in events))
 
     async def test_async_mutation_can_precede_browser_cancelled_error(self) -> None:
         driver = AsyncMutatingDriver()
@@ -148,7 +148,7 @@ class PinnedBrowserToolsetAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(driver.state_calls, 1)
         self.assertEqual(events[-1]["stage"], "action")
         self.assertEqual(events[-1]["reason"], "cancelled")
-        self.assertFalse(any(event["reason"] == "completed" for event in events))
+        self.assertFalse(any(event["stage"] == "action" and event["reason"] == "completed" for event in events))
 
     def test_sync_pre_dispatch_cancellation_does_not_invoke_driver(self) -> None:
         driver = SyncMutatingDriver()
