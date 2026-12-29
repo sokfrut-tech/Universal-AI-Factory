@@ -142,3 +142,14 @@ PR #79 remains OPEN / DRAFT / UNMERGED. No rebase or merge. No production code, 
 - New current branch HEAD after these edits: `7b2af3ce53a3beaafd7aa9fe97770a5d465ce963` at time of note; fresh CI required. PR remains OPEN / DRAFT / UNMERGED; no rebase/merge.
 - The in-process lock only models same-process atomicity for callers sharing one GrantStore instance. It is not durable, cross-process or multi-host. Production would require durable transactional consume and explicit crash-boundary design.
 - Exact OpenAI SDK runtime remains NOT_RUN because package installation previously failed due PyPI DNS; no Playwright/browser/API key/request/real file transfer. No production code, runtime dependency, SQL, workflow, secret or main changed.
+
+
+## Final refined host-grant CI result — 2026-12-29
+
+- Run `52587994395` completed SUCCESS on exact PR HEAD `17cfb1198a5026eb03003b308ae887b872b709c6`; all 29 steps passed.
+- Passed steps include UPKB index/schema validation, context generation, schema/context contracts, worker mock contracts, Desktop Operator compile/contracts, BrowserToolset model compile and synthetic conformance contracts.
+- This run covers the corrected schema-valid index metadata, corpus status `MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED`, all 17 GRANT cases, denied-then-valid grant retry assertion, 15 FILE receipt cases and 20 READ/CANCEL cases.
+- The immediately preceding run `52587845785` failed only because custom verification status text was written into an enum-constrained UPKB index field. The failure was diagnosed from job logs; both index fields were corrected to schema-valid `REPORTED`, while the more precise model verification state remains in corpus and prose. The corrected HEAD passed in run 52587994395.
+- Latest PR state at this checkpoint: OPEN / DRAFT / UNMERGED, HEAD `17cfb1198a5026eb03003b308ae887b872b709c6`, 72 ahead / 2 behind main `c7de32dae099be87a17b13b6e00179c97083579d`, merge base `946bc2adc130adf9f5d98818b9a736d071e4aed2`. No rebase/merge.
+- SDK release currency check: GitHub Releases lists v3.76.1 as latest published stable. PR #4552 for 3.77.0 remains OPEN / UNMERGED at last check; keep v3.76.1 pinned until an actual tag/release is published.
+- SDK runtime remains NOT_RUN: exact package install failed earlier due PyPI DNS. No Playwright/browser/API request/file transfer. No production code, runtime dependency, SQL, workflow, secret or main changed.
