@@ -1642,7 +1642,7 @@
       "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-sdk-runtime-followup-2026-12-25/research/SKYDIVE/BROWSERTOOLSET_HOST_FILE_GRANT_AUTHORIZATION_0.1.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
       "branch": "research/skydive-sdk-runtime-followup-2026-12-25",
-      "commit_hash": "d32faca14a7e776743f38b7b5b694cace7251628",
+      "commit_hash": "7b2af3ce53a3beaafd7aa9fe97770a5d465ce963",
       "affected_area": [
         "skydive",
         "browser-toolset",
@@ -1650,24 +1650,25 @@
         "host-authorization",
         "grant-lifecycle"
       ],
-      "description": "Proposed host-side file grant policy with 17-case synthetic corpus and in-memory Python model. Binds grants to owner/task/direction/file digest/size/expiry and separate approval; demonstrates one-use consume race and no reuse after unknown effect. Not production authorization; in-process lock is not durable or cross-process.",
+      "description": "Proposed host-side file grant policy with 17-case synthetic corpus and in-memory Python model. Binds grants to owner/task/direction/file digest/size/expiry and separate approval; demonstrates one-use consume race and denied-then-valid retry. Corpus status MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED; latest refinements await fresh CI. Not production authorization; in-process lock is not durable or cross-process.",
       "created_at": "2026-12-26T20:36:20Z",
-      "updated_at": "2026-12-26T20:36:20Z",
+      "updated_at": "2026-12-29T21:40:00Z",
       "created_by_agent": null,
       "agent_type": null,
       "task_id": "FACTORY-SKYDIVE-HOST-FILE-GRANT-AUTH-001",
       "status": "active",
       "checkpoint_id": "PR79_SKYDIVE_CANCELLATION_SCOPE_CHECKPOINT_2026-12-26",
-      "continuation_point": "Review durable transactional consumption, identity and approval semantics before any real adapter. SDK runtime test still blocked by package availability.",
+      "continuation_point": "Await CI for corpus status/test refinements, then review durable transactional consumption, identity and approval semantics before any real adapter. SDK runtime test still blocked by package availability.",
       "dependencies": [
         "FACTORY-SKYDIVE-FILE-EFFECT-RECEIPTS-001",
         "FACTORY-SKYDIVE-FILE-UPSTREAM-TEST-AUDIT-001"
       ],
-      "verification_status": "REPORTED",
+      "verification_status": "MODEL_TESTED_NOT_SDK_OR_PRODUCTION_VERIFIED",
       "evidence": [
         "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52005114902",
         "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/d32faca14a7e776743f38b7b5b694cace7251628",
-        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py"
+        "https://github.com/openai/openai-python/blob/v3.76.1/src/openai/lib/browser.py",
+        "research/SKYDIVE/BROWSERTOOLSET_FILE_GRANT_AUTHORIZATION_CORPUS_0.1.json"
       ],
       "tags": [
         "skydive",
