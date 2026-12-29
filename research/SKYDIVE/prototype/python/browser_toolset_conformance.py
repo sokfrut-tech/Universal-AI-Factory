@@ -296,8 +296,22 @@ def run_scenario(case_id: str) -> dict[str, Any]:
         try:
             driver.state()
         except PolicyReject:
-            return {"classification": "REJECT_OR_EXPLICIT_BOUNDED_OMISSION"}
-        raise AssertionError("state budget was not enforced")
+            tab_count_rejected = True
+        else:
+            raise AssertionError("tab-count budget was not enforced")
+        driver.max_tabs = 4
+        driver.max_state_bytes = 1
+        try:
+            driver.state()
+        except PolicyReject:
+            byte_budget_rejected = True
+        else:
+            raise AssertionError("serialized-byte budget was not enforced")
+        return {
+            "classification": "REJECT_OR_EXPLICIT_BOUNDED_OMISSION",
+            "tab_count_rejected": tab_count_rejected,
+            "byte_budget_rejected": byte_budget_rejected,
+        }
     if case_id == "READ-003":
         callback_context = driver.confirm_read(approved=True)
         return {"classification": "CONSENT_ONLY",
@@ -328,15 +342,18 @@ def run_scenario(case_id: str) -> dict[str, Any]:
         cross_tab = PageRef("session-1", "owned", 1, "button-1")
         stale_generation = PageRef("session-1", "owned", 0, "button-2")
         try:
-            driver.resolve_ref(cross_tab, "borrowed")
+            driver.perform_action(cross_tab, "borrowed")
         except PolicyReject:
             pass
         else:
             raise AssertionError("cross-tab ref accepted")
         try:
-            driver.resolve_ref(stale_generation, "owned")
+            driver.perform_action(stale_generation, "owned")
         except StaleObservation:
-            return {"classification": "REJECT_STALE_OR_WRONG_SCOPE"}
+            return {
+                "classification": "REJECT_STALE_OR_WRONG_SCOPE",
+                "action_dispatches": driver.action_dispatches,
+            }
         raise AssertionError("stale-generation ref accepted")
     if case_id == "READ-007":
         def replace_before_final_state():
@@ -362,10 +379,17 @@ def run_scenario(case_id: str) -> dict[str, Any]:
                 "dispatched": rec.dispatched}
     if case_id == "CANCEL-002":
         actions.dispatch("action-2")
+        original_record = actions.record
         actions.request_cancel()
-        return {"classification": "RECONCILE_REQUIRED",
-                "admission_closed": not actions.admission_open,
-                "effect": actions.reconcile("effect-2")}
+        second = actions.dispatch("action-2-second")
+        return {
+            "classification": "RECONCILE_REQUIRED",
+            "admission_closed": not actions.admission_open,
+            "effect": actions.reconcile("effect-2"),
+            "second_dispatch_accepted": second.dispatched,
+            "original_record_preserved": actions.record is original_record,
+            "driver_invocations": actions.driver_invocations,
+        }
     if case_id == "CANCEL-003":
         actions.dispatch("action-3")
         actions.commit_effect("effect-3", "committed")
@@ -376,10 +400,14 @@ def run_scenario(case_id: str) -> dict[str, Any]:
     if case_id == "CANCEL-004":
         actions.dispatch("action-4")
         actions.request_cancel()
-        actions.record.receipt_persisted = True
-        return {"classification": "RECONCILE_REQUIRED_UNTIL_VERIFIED",
-                "effect": actions.reconcile("unknown-effect"),
-                "receipt_persisted": actions.record.receipt_persisted}
+        actions.record.driver_returned = True
+        return {
+            "classification": "RECONCILE_REQUIRED_UNTIL_VERIFIED",
+            "effect": actions.reconcile("unknown-effect"),
+            "driver_returned": actions.record.driver_returned,
+            "effect_committed": actions.record.effect_committed,
+            "durable_receipt_id": actions.record.durable_receipt_id,
+        }
     if case_id == "CANCEL-005":
         actions.dispatch("stable-action-5")
         actions.request_cancel()
