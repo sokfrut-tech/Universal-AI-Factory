@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-29",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -63,7 +63,7 @@
         "conformance-testing",
         "synthetic-fixtures"
       ],
-      "summary": "Research-only in-memory model and 20 scenario tests for host-side BrowserToolset read/cancellation invariants. Local Python compile and 21 unittest tests passed; this does not execute the OpenAI SDK or a real browser.",
+      "summary": "Research-only in-memory model and 20 scenario tests for host-side BrowserToolset read/cancellation invariants. Post-merge UPKB Actions run #1311 passed py_compile and all 21 synthetic tests on Python 3.12.16; this does not execute the OpenAI SDK or a real browser.",
       "license": null,
       "provenance": "Project-specific model derived from the PR #63 adapter contract, SDK compatibility/read-state/cancellation source audits, and the 20-case machine-readable design corpus.",
       "adoption_status": "under-review",
@@ -73,7 +73,9 @@
         "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
         "research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json",
         "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
-        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md"
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8"
       ],
       "tags": [
         "browser-toolset",
@@ -1010,6 +1012,42 @@
           "published_at": "2026-11-17",
           "version_ref": null
         }
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-PINNED-SDK-CANCEL-ADAPTER-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "Pinned OpenAI BrowserToolset SDK post-handler cancellation adapter tests",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md",
+      "source_date": "2026-12-29",
+      "project_scope": [
+        "browser-toolset",
+        "openai-python-sdk",
+        "cancellation",
+        "ambiguous-effects",
+        "adapter-conformance"
+      ],
+      "summary": "Research-only adapter tests against exact openai==3.74.1 passed in GitHub Actions run #1388: exact version, sync/async fake-click mutation before BrowserCancelledError, and sync/async pre-dispatch cancellation; 5/5 tests passed. No browser, Playwright, API request, external site or production adapter.",
+      "license": "Apache-2.0 (upstream SDK); test code project-authored",
+      "provenance": "Pinned OpenAI Python v3.74.1 source review and upstream cancellation regression test; project-specific fake-driver conformance test.",
+      "adoption_status": "under-review",
+      "verification_status": "VERIFIED",
+      "evidence": [
+        "research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md",
+        "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_TEST_PLAN_0.1.md",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/browser.py",
+        "https://github.com/openai/openai-python/blob/v3.74.1/src/openai/lib/_tool_lifecycle.py",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922"
+      ],
+      "tags": [
+        "browser-toolset",
+        "openai-python-3.74.1",
+        "adapter-test",
+        "cancellation",
+        "fake-driver",
+        "research-only"
       ]
     }
   ],

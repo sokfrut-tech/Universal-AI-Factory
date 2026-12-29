@@ -1,0 +1,55 @@
+{
+  "checkpoint_id": "UAF_SKYDIVE_PR63_PR83_2026-12-29",
+  "project_id": "UNIVERSAL_AI_FACTORY",
+  "last_successful_step": "PR #63 merged on 2026-12-23. Post-merge UPKB validation run #1311 passed BrowserToolset model py_compile and all 21 synthetic conformance tests on Python 3.12.16; Factory Core & Scientific Center Tests run #271 also passed.",
+  "last_commit": "e24c8acf7dc20d1900e866de13e826323125d9c8",
+  "last_verified_build": null,
+  "last_test_result": "PR #63 post-merge: 21/21 synthetic BrowserToolset tests passed, zero failures/errors; compile passed. PR #83 UPKB validation run #1388 (52589080922) completed successfully: UPKB schema validation, all existing research contracts, BrowserToolset synthetic suite 21/21, exact openai==3.74.1 installation, adapter module py_compile, and 5/5 pinned SDK adapter tests passed. The adapter tests confirmed sync and async fake-driver mutation before BrowserCancelledError and sync/async pre-dispatch cancellation with no driver calls.",
+  "known_problems": [
+    "Earlier PR #83 run #1381 exposed test discovery ordering: generic test_*.py discovery imported the SDK module before SDK installation. Corrected by moving it to pinned_sdk_browsertoolset_adapter_tests.py and running a dedicated post-install discovery pattern.",
+    "Earlier PR #83 run #1387 exposed a checkpoint index path format mismatch: checkpoint index requires JSON. Corrected by adding a schema-conforming JSON checkpoint and pointing the index to it. The next run #1388 passed.",
+    "Real Playwright/browser/driver and external application side-effect behavior remain untested; no production adapter or retry authorization is implied."
+  ],
+  "active_tasks": [
+    "Complete PR #83 pinned openai==3.74.1 sync/async post-handler cancellation tests using an in-memory fake driver.",
+    "Verify that BrowserCancelledError can occur after the fake driver records a mutation and before the SDK emits its normal result."
+  ],
+  "blocked_tasks": [],
+  "pending_tasks": [
+    "Keep PR #83 Draft/Open pending user review; do not merge automatically.",
+    "If a real-browser adapter experiment is later approved, design OS/container egress denial and disposable browser context first; do not substitute Playwright routing for an authoritative network boundary."
+  ],
+  "next_action": "Review PR #83 and its five passing pinned SDK fake-driver tests; preserve RECONCILE_REQUIRED for any real post-dispatch ambiguous effect.",
+  "required_files": [
+    "research/SKYDIVE/prototype/python/browser_toolset_conformance.py",
+    "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
+    "research/SKYDIVE/prototype/python/pinned_sdk_browsertoolset_adapter_tests.py",
+    "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_ADAPTER_CANCELLATION_TESTS_0.1.md",
+    "research/SKYDIVE/BROWSERTOOLSET_PINNED_SDK_AUDIT_3.74.1.md",
+    ".github/workflows/upkb-validation.yml",
+    "UPKB/INDEX/CHECKPOINT_INDEX.json",
+    "UPKB/INDEX/RESEARCH_INDEX.json",
+    "UPKB/INDEX/DOCUMENT_INDEX.json"
+  ],
+  "required_access": [
+    "GitHub read/write access to the Universal-AI-Factory research branch and Actions logs; no API key or browser account is needed for these fake-driver tests."
+  ],
+  "environment_state": [
+    "PR #63 merged as 0ba4f68a8632993bb1de4798282fd1fd1ca158b8; current main at PR #83 branch creation was c7de32dae099be87a17b13b6e00179c97083579d.",
+    "PR #83 branch research/skydive-sdk-adapter-conformance-2026-12-29; latest known head before checkpoint-format fix was 67133be9c4b5c6fbd6ab633b8d0b494c98665d14.",
+    "All adapter tests use an in-memory fake driver. No Playwright/browser process, profile, API key, API request, external site or local server is used.",
+    "The exact SDK is installed only in the GitHub Actions validation environment; no Factory runtime dependency or production adapter is added."
+  ],
+  "evidence": [
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/63",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/pull/83",
+    "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52588898740",
+    "UPKB/SCHEMA/checkpoint.schema.json"
+  ],
+  "verification_status": "REPORTED",
+  "updated_at": "2026-12-29T18:46:30Z",
+  "updated_by": "GPT-6"
+}

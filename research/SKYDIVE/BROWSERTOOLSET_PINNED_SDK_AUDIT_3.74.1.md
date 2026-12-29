@@ -1,7 +1,7 @@
 # Pinned OpenAI Python BrowserToolset source audit — v3.74.1
 
 Date: 2026-12-22  
-Status: PINNED_SOURCE_REVIEW / DESIGN_RECONCILIATION / NOT_RUNTIME_TESTED  
+Status: PINNED_SOURCE_REVIEW / FAKE_DRIVER_ADAPTER_TESTED / REAL_BROWSER_NOT_TESTED  
 Scope: exact upstream SDK release and its BrowserToolset cancellation, read approval, state and lifecycle behavior.
 
 ## 1. Pinned upstream identity
@@ -111,3 +111,8 @@ The current OpenAI API guide, [Browser and desktop drivers](https://developers.o
 - Cooperative `cancelled` callbacks cannot forcibly stop arbitrary in-progress driver methods or undo effects. A `draining` helper must remain owned until the original call completes.
 
 This is documentation reconciliation, not a runtime test. It does not change the pinned v3.74.1 source identity or authorize installing dependencies.
+
+
+## Runtime test boundary update — 2026-12-29
+
+The pinned SDK was executed in GitHub Actions against an in-memory fake driver using exact `openai==3.74.1`. UPKB validation run [#1388](https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/52589080922) passed five adapter tests: exact package version, sync and async post-handler mutation followed by `BrowserCancelledError`, and sync/async pre-dispatch cancellation. This upgrades the prior static source review to a narrow SDK/fake-driver runtime test. It does not test Playwright, a real browser process, an external application or network side effects.
