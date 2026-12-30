@@ -33,6 +33,8 @@ jobs:
   core-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -85,6 +87,8 @@ jobs:
   windows-recovery-tests:
     runs-on: windows-latest
     timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Checkout source
         uses: actions/checkout@v4

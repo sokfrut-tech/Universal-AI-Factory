@@ -11,11 +11,12 @@ specified in `docs/W5_S5_CONTROLLED_PUBLICATION_AND_SELF_IMPROVEMENT_SPEC_2026-1
     `split_leakage_detected`/`out_of_distribution`/`observed_domains`), and proves `W5-S5-A` (`T10`) fails
     closed with **ZERO rows mutated in `W5S5PublicationStagingStore`** (verified via pre/post table-count
     snapshot across all staging tables) AND **ZERO bytes modified in authoritative UPKB**.
-  - **Part 2 (Separate Attested Contract-Complete S3 Bundle -> S4-A -> S4-B -> S5-A -> S5-B (real 0001-0006 DB) -> S5-C Promotion + Rollback):**
-    Explicitly scoped as a separate contract-complete attested `ExperimentMetricsOutput v1` S3 bundle
-    (`EXEC-ATTESTED-S5D-2`, with platform-accurate host OS/backend metadata and BOTH `holdout_f1` and
-    `brier_score` metrics + negative controls — NOT claiming receipt continuity with Part 1's `EXEC-LIVE-S5D-1`).
-    Exercises the full downstream cryptographic chain: `IndependentCritic` (`APPROVE_FOR_VERIFICATION`)
+  - **Part 2 (Separate Synthetic Signed S3 Contract Fixture — NOT a live sandbox execution):**
+    Explicitly scoped as a separate synthetic signed S3 contract fixture (`EXEC-SYNTHETIC-FIXTURE-S5D-2`,
+    with platform-accurate host OS/backend metadata and BOTH `holdout_f1` and `brier_score` metrics +
+    negative controls; `ControlledSandboxSupervisor` is NOT called in Part 2 and Part 2 makes ZERO claim
+    of live sandbox execution or receipt continuity with Part 1's `EXEC-LIVE-S5D-1`).
+    Verifies downstream `S4–S5` cryptographic contract lineage: `IndependentCritic` (`APPROVE_FOR_VERIFICATION`)
     -> `IndependentVerificationGate` (`VERIFIED_PROPOSAL` + Ed25519 `VerificationAttestation v1` +
        `VerificationDecisionVerifier`)
     -> `KnowledgeProposalEngine` (`T10` in isolated staging; authoritative UPKB byte-unchanged)
@@ -28,8 +29,9 @@ specified in `docs/W5_S5_CONTROLLED_PUBLICATION_AND_SELF_IMPROVEMENT_SPEC_2026-1
     explicitly-authorized `W5-S3` handler upgrade computing verifiable leakage/OOD/domain evidence inside
     the sandbox (intentionally deferred outside `W5-S5-D` to preserve the hard freeze on `W5-S0`–`W5-S4`).
 - `S5-32`: Unified 32-unique-node (`S5-01`–`S5-32`) conformance matrix governance (rejecting redirection,
-  missing/extra criteria, mismatched HEAD, dirty tracked files, AND untracked files anywhere in the repo)
-  and frozen boundary invariants (`W5-S0`–`W5-S4`, `0001–0006` migrations, `PipelineConfig.evidence_mode="v1"`).
+  missing/extra criteria, mismatched HEAD, dirty tracked files, AND ANY untracked file anywhere in the repo
+  including `.pyc` bytecode with zero exemptions) and frozen boundary invariants (`W5-S0`–`W5-S4`,
+  `0001–0006` migrations, `PipelineConfig.evidence_mode="v1"`).
 - `TestW5S5DLiveFull32NodeConformanceMatrix`: Live isolated execution of ALL 32 unique nodes (`S5-01`–`S5-32`)
   from committed Git `HEAD` (`git -c core.autocrlf=false archive <HEAD>`), verifying `unique_test_nodes == 32`,
   `all_passed == True`, `strict_worktree_clean_verified == True`, and honest `external_anti_rollback == False`.
@@ -198,7 +200,7 @@ def _build_separable_chronological_dataset() -> dict[str, bytes]:
     return {"data/chronological_holdout.csv": ("\n".join(lines) + "\n").encode("utf-8")}
 
 
-def _build_contract_complete_attested_s3_bundle(
+def _build_synthetic_signed_s3_contract_fixture(
     *,
     keys: dict[str, dict[str, str]],
     s3_tb: Any,
@@ -210,12 +212,13 @@ def _build_contract_complete_attested_s3_bundle(
     negative_control_brier: float,
     holdout_count: int,
 ) -> dict[str, Any]:
-    """Build a separate contract-complete attested S3 bundle (`EXEC-ATTESTED-S5D-2`) for Part 2.
+    """Build a separate synthetic signed S3 contract fixture (`EXEC-SYNTHETIC-FIXTURE-S5D-2`) for Part 2.
 
-    Uses platform-accurate host OS/backend metadata (`windows` / `windows_appcontainer_job_v1` on Windows;
-    `linux` / `bwrap_linux_v1` on Linux) and binds BOTH `holdout_f1` and `brier_score` (plus their
-    negative controls) inside `ExperimentSpec` and `ExperimentMetricsOutput v1`.
-    Explicitly independent from Part 1's `EXEC-LIVE-S5D-1` receipt (which stops at honest frozen W5-S4 ABSTAIN).
+    NOT a live OS sandbox execution (`ControlledSandboxSupervisor` is NOT invoked here).
+    Constructs a schema-valid, Ed25519-signed S3 contract fixture with platform-accurate host OS/backend
+    metadata and BOTH `holdout_f1` and `brier_score` (plus negative controls) in `ExperimentSpec` and
+    `ExperimentMetricsOutput v1` to verify downstream `S4 -> S5-A -> S5-B -> S5-C` contract integration
+    under the hard freeze on `W5-S0`–`W5-S4`.
     """
     is_win = sys.platform == "win32"
     host_os = "windows" if is_win else "linux"
@@ -224,7 +227,7 @@ def _build_contract_complete_attested_s3_bundle(
 
     s1 = run_w5_s1_readonly_slice(
         ResearchTaskRequest(
-            question="Does attested chronological holdout evaluation satisfy F1 and Brier calibration criteria?",
+            question="Does synthetic signed S3 contract fixture satisfy downstream S4-S5 verification?",
             project_id="UNIVERSAL_AI_FACTORY",
             allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
             domains=("technological",),
@@ -243,7 +246,7 @@ def _build_contract_complete_attested_s3_bundle(
     hset = s1.hypotheses.hypothesis_set
     target_hyp = hset["hypotheses"][0]["hypothesis_id"]
 
-    s2_store = EphemeralW5S2Store(work_dir / "s2_attested_part2.sqlite3")
+    s2_store = EphemeralW5S2Store(work_dir / "s2_synthetic_fixture_part2.sqlite3")
     bundle = EvidenceRouter(store=s2_store).route_evidence(
         EvidenceRouteRequest(
             research_task=task,
@@ -251,24 +254,24 @@ def _build_contract_complete_attested_s3_bundle(
             target_hypothesis_id=target_hyp,
             sources=(
                 SourceCandidate(
-                    source_id="SRC-ATTESTED-S5D-2",
+                    source_id="SRC-SYNTHETIC-FIXTURE-S5D-2",
                     project_id="UNIVERSAL_AI_FACTORY",
                     source_type="paper",
                     canonical_uri="https://doi.org/10.1234/factory.2026.s5d.part2",
                     observed_at=FIXED_OBS_TS,
-                    content_sha256=_sha(b"part2 attested source document"),
+                    content_sha256=_sha(b"part2 synthetic contract fixture source"),
                     license_id="CC-BY-4.0",
                     origin=OriginIdentity(kind="doi", identifier="10.1234/factory.2026.s5d.part2"),
                 ),
             ),
             evidence_items=(
                 EvidenceItemCandidate(
-                    evidence_id="EV-ATTESTED-S5D-2",
-                    source_id="SRC-ATTESTED-S5D-2",
+                    evidence_id="EV-SYNTHETIC-FIXTURE-S5D-2",
+                    source_id="SRC-SYNTHETIC-FIXTURE-S5D-2",
                     evidence_role="supports",
-                    excerpt="Attested contract-complete chronological holdout F1 and Brier evaluation.",
+                    excerpt="Synthetic signed S3 contract fixture carrying holdout_f1 and brier_score.",
                     locator="sec:5.31.part2",
-                    artifact_sha256=_sha(b"part2 attested excerpt"),
+                    artifact_sha256=_sha(b"part2 synthetic contract fixture excerpt"),
                     hypothesis_id=target_hyp,
                 ),
             ),
@@ -288,9 +291,9 @@ def _build_contract_complete_attested_s3_bundle(
             hypothesis_set=hset,
             evidence_bundle=bundle,
             target_hypothesis_id=target_hyp,
-            protocol_id="PROTO-ATTESTED-S5D-2",
+            protocol_id="PROTO-SYNTHETIC-FIXTURE-S5D-2",
             design_type="interventional",
-            steps=("Run deterministic chronological holdout F1 and Brier evaluation against shuffled negative control.",),
+            steps=("Declarative chronological holdout F1 and Brier fixture protocol against shuffled negative control.",),
             controls=(
                 {
                     "control_id": "CTRL-NEG-S5D-2",
@@ -335,7 +338,7 @@ def _build_contract_complete_attested_s3_bundle(
         resource_policy_digest=res_policy.digest(),
     )
     auth = sign_execution_authorization(
-        authorization_id="AUTH-ATTESTED-S5D-2",
+        authorization_id="AUTH-SYNTHETIC-FIXTURE-S5D-2",
         nonce="55556666777788889999000011112222",
         issued_by="W5-AUTHORIZER-1",
         issued_at=FIXED_AUTH_ISSUED,
@@ -387,7 +390,7 @@ def _build_contract_complete_attested_s3_bundle(
         input_artifacts=dataset_files,
         output_artifacts=out_artifacts,
     )
-    execution_id = "EXEC-ATTESTED-S5D-2"
+    execution_id = "EXEC-SYNTHETIC-FIXTURE-S5D-2"
     telem_env = sign_execution_telemetry_envelope(
         execution_id=execution_id,
         experiment_id=spec["experiment_id"],
@@ -546,7 +549,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
     """Canonical Section 9.2 nodes S5-31 and S5-32 (1-to-1 mapped in `w5_s5_conformance.py`)."""
 
     def test_s5_31_live_os_sandbox_full_lifecycle_e2e_s1_to_s5c(self) -> None:
-        """S5-31: Two-part lifecycle under frozen W5-S0..S4 boundaries (Part 1 real OS sandbox -> ABSTAIN -> T10 fail-closed; Part 2 separate attested S3 -> S4 -> S5-A/B/C)."""
+        """S5-31: Two-part lifecycle under frozen W5-S0..S4 boundaries (Part 1 real OS sandbox -> ABSTAIN -> T10 fail-closed; Part 2 separate synthetic signed S3 contract fixture -> S4 -> S5-A/B/C)."""
         # Verify PipelineConfig default evidence_mode='v1' BEFORE & AFTER full lifecycle
         self.assertIsNotNone(PipelineConfig)
         self.assertEqual(
@@ -929,16 +932,15 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             self.assertEqual(upkb_db.read_bytes(), upkb_bytes_initial)
 
             # =====================================================================
-            # PART 2: Separate Attested Contract-Complete S3 Bundle (`EXEC-ATTESTED-S5D-2`)
-            #         Platform-accurate OS/backend + BOTH holdout_f1 & brier_score ->
-            #         S4-A (APPROVE_FOR_VERIFICATION) -> S4-B (VERIFIED_PROPOSAL + Attestation)
-            #         -> S5-A (T10) -> S5-B (T11 on real 0001-0006 DB) -> S5-C (Promotion + Rollback)
+            # PART 2: Separate Synthetic Signed S3 Contract Fixture (`EXEC-SYNTHETIC-FIXTURE-S5D-2`)
+            #         NOT a live OS sandbox execution; verifies downstream S4 -> S5-A ->
+            #         S5-B (real 0001-0006 UPKB DB) -> S5-C (Promotion + Rollback) contracts
             # =====================================================================
             s3_tb_v = _make_s3_trust_bundle(keys)
             s4_tb_v, s4_roots_v = _make_s4_trust_bundle(keys, s3_tb_v)
             s5_tb_v, s5_roots_v = _make_s5_trust_bundle(keys, s4_tb_v)
 
-            v_bundle = _build_contract_complete_attested_s3_bundle(
+            v_bundle = _build_synthetic_signed_s3_contract_fixture(
                 keys=keys,
                 s3_tb=s3_tb_v,
                 work_dir=tmp,
@@ -1014,7 +1016,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             engine = _make_engine(fx_v, policy=prop_policy, trust_bundle=s5_tb_v, staging_store=staging)
             cand_v1 = _default_candidate(version=1)
             cand_v1["object_value"] = (
-                "attested_chronological_holdout_f1=0.9500 brier=0.0400 (exec=EXEC-ATTESTED-S5D-2)"
+                "synthetic_fixture_chronological_holdout_f1=0.9500 brier=0.0400 (exec=EXEC-SYNTHETIC-FIXTURE-S5D-2)"
             )
             prop_v1 = _create_proposal_from_fx(
                 engine,
@@ -1111,7 +1113,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
 
             # 2) SUPERSEDE_REVISION (v1 -> v2)
             cand_v2 = _default_candidate(version=2, supersedes_assertion_id=pub_v1.published_assertion_id)
-            cand_v2["object_value"] = "refined_attested_chronological_holdout_f1=0.9500 brier=0.0400"
+            cand_v2["object_value"] = "refined_synthetic_fixture_holdout_f1=0.9500 brier=0.0400"
             prop_v2 = _create_proposal_from_fx(
                 engine,
                 fx_v,
@@ -1175,7 +1177,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             #          -> PROMOTED_ACTIVE -> explicit signed PromotionRevocation rollback)
             # =====================================================================
             champion_bytes = b"champion-scorer-v1-stable"
-            candidate_bytes = b"candidate-scorer-v2-attested-f1=0.9500-brier=0.0400"
+            candidate_bytes = b"candidate-scorer-v2-synthetic-fixture-f1=0.9500-brier=0.0400"
             champion_digest = _sha(champion_bytes)
             candidate_digest = _sha(candidate_bytes)
 
@@ -1477,7 +1479,15 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
                 execute_w5_s5_full_conformance_matrix(repo_root=td)
             sneaky_py.unlink()
 
-            # 4c. Reject modified tracked file
+            # 4c. Reject untracked .pyc bytecode inside __pycache__/ (ZERO bytecode exemptions!)
+            sneaky_pyc = pycache_dir / "sneaky.cpython-312.pyc"
+            sneaky_pyc.write_bytes(b"\x00\x00\x00\x00bytecode-payload")
+            with self.assertRaisesRegex(ValueError, "git_worktree_dirty"):
+                execute_w5_s5_full_conformance_matrix(repo_root=td)
+            sneaky_pyc.unlink()
+            pycache_dir.rmdir()
+
+            # 4d. Reject modified tracked file
             (td / "hello.txt").write_text("dirty\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 execute_w5_s5_full_conformance_matrix(repo_root=td)
@@ -1530,7 +1540,7 @@ class TestW5S5DLiveFull32NodeConformanceMatrix(unittest.TestCase):
         self.assertEqual(report["trust_tier"], "ci_same_host_supervisor")
         self.assertEqual(
             report["e2e_scope"],
-            "two_part_real_os_sandbox_abstain_plus_attested_s4_s5_lifecycle_frozen_s3_boundary",
+            "two_part_real_os_sandbox_abstain_plus_synthetic_signed_s3_fixture_s4_s5_chain_frozen_s3_boundary",
         )
         self.assertTrue(report["strict_worktree_clean_verified"])
         self.assertFalse(report["external_anti_rollback"])
