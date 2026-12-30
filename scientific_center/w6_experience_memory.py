@@ -51,6 +51,7 @@ under explicit architectural & cryptographic guarantees aligned with frozen `W6-
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 import ctypes
 from dataclasses import dataclass
 import hashlib
@@ -132,7 +133,12 @@ from .world_intelligence import _reject_upkb_sql_core_connection
 
 _IS_WINDOWS = sys.platform == "win32"
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if _IS_WINDOWS else None
-_LINUX_FD_OPEN_LOCK = threading.Lock()
+_LINUX_FD_OPEN_LOCK = threading.RLock()
+
+
+def _linux_fd_guard() -> Any:
+    """Serialize in-process SQLite open/tx/close on Linux to prevent `/proc/self/fd` cross-thread sidecar races."""
+    return nullcontext() if _IS_WINDOWS else _LINUX_FD_OPEN_LOCK
 
 # ---------------------------------------------------------------------------
 # Constants, Domain Separation Tags & Schema Validation
@@ -528,9 +534,18 @@ class W6MemoryStore:
                 if win_pin_handle is not None and _kernel32 is not None:
                     _kernel32.CloseHandle(win_pin_handle)
 
+    @contextmanager
+    def _verified_connection(self) -> Any:
+        """Open and close a verified SQLite connection under `_linux_fd_guard()` (no cross-thread `-wal`/`-shm` FD races)."""
+        with _linux_fd_guard():
+            conn = self._connect_verified()
+            try:
+                yield conn
+            finally:
+                conn.close()
+
     def _initialize_and_verify_schema(self) -> None:
-        conn = self._connect_verified()
-        try:
+        with self._verified_connection() as conn:
             # Inspect sqlite_master inside BEGIN IMMEDIATE BEFORE WAL or ANY DDL -> ZERO bytes written on reject!
             conn.execute("BEGIN IMMEDIATE")
             is_empty = False
@@ -567,16 +582,13 @@ class W6MemoryStore:
                 conn.executescript(_W6M_SCHEMA_SQL)
             else:
                 conn.execute("PRAGMA foreign_keys = ON")
-        finally:
-            conn.close()
 
     def run_atomic_memory_tx(
         self,
         prepare_fn: Callable[[sqlite3.Connection], _AtomicMemoryPlan | tuple[None, Any]],
     ) -> tuple[bool, str | None, Any]:
         """Execute read-validate-append atomically inside a single `BEGIN IMMEDIATE` transaction."""
-        conn = self._connect_verified()
-        try:
+        with self._verified_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 planned = prepare_fn(conn)
@@ -647,8 +659,6 @@ class W6MemoryStore:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        finally:
-            conn.close()
 
     def _verify_integrity_on_conn(
         self, conn: sqlite3.Connection, *, project_id: str | None = None
@@ -896,11 +906,8 @@ class W6MemoryStore:
 
     def verify_integrity(self, *, project_id: str | None = None) -> W6MemoryIntegrityReport:
         """Verify all 10 append-only triggers, hash-chain, and all 4 domain tables against event replay."""
-        conn = self._connect_verified()
-        try:
+        with self._verified_connection() as conn:
             return self._verify_integrity_on_conn(conn, project_id=project_id)
-        finally:
-            conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1452,15 +1459,16 @@ class EvidenceMemoryIndex:
     def _load_verified_episode_from_experience_store(
         self, *, project_id: str, episode_id: str, now_iso: str
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        self._exp.verify_integrity(project_id=project_id)
-        conn = self._exp._connect_verified()
-        try:
-            rec = self._exp._get_episode_row_on_conn(conn, project_id=project_id, episode_id=episode_id)
-            if rec is None:
-                raise KeyError(f"w6_episode_not_found: {episode_id!r}")
-            raw_ep, _, raw_prov = rec
-        finally:
-            conn.close()
+        with _linux_fd_guard():
+            self._exp.verify_integrity(project_id=project_id)
+            conn = self._exp._connect_verified()
+            try:
+                rec = self._exp._get_episode_row_on_conn(conn, project_id=project_id, episode_id=episode_id)
+                if rec is None:
+                    raise KeyError(f"w6_episode_not_found: {episode_id!r}")
+                raw_ep, _, raw_prov = rec
+            finally:
+                conn.close()
         ep = verify_cognitive_episode(raw_ep, trust_bundle=self._w6_tb, now_iso=now_iso)
         prov: dict[str, Any] | None = None
         if ep.get("outcome_provenance_digest") is not None:
@@ -1875,8 +1883,7 @@ class EvidenceMemoryIndex:
         """Atomically verify store integrity & all W5/W6 signatures and return project-scoped indexed records."""
         proj = self._check_project(project_id)
         now_iso = self._now()
-        conn = self._mem._connect_verified()
-        try:
+        with self._mem._verified_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 recs = self._load_verified_records_on_conn(conn, project_id=proj, now_iso=now_iso)
@@ -1885,8 +1892,6 @@ class EvidenceMemoryIndex:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        finally:
-            conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -2044,8 +2049,7 @@ class ExperienceRetriever:
         }
         query_digest = jcs_sha256(query_ctx_doc)
 
-        conn = self._idx.memory_store._connect_verified()
-        try:
+        with self._idx.memory_store._verified_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 verified_recs = self._idx._load_verified_records_on_conn(conn, project_id=proj, now_iso=now_iso)
@@ -2054,8 +2058,6 @@ class ExperienceRetriever:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        finally:
-            conn.close()
 
         # Map episode_id & hypothesis_id -> unresolved HIGH contradiction IDs
         ep_to_high: dict[str, set[str]] = {}
@@ -2463,7 +2465,8 @@ class ContradictionEngine:
                 result=("DELIVERED", cur_status, f"Atomic CAS {cur_status} -> {new_status} for {contradiction_id}"),
             )
 
-        _, _, outcome = self._exp.run_atomic_event_tx(_prepare_graph_cas)
+        with _linux_fd_guard():
+            _, _, outcome = self._exp.run_atomic_event_tx(_prepare_graph_cas)
         return outcome
 
     def reconcile_pending_graph_sync(
@@ -2481,8 +2484,7 @@ class ContradictionEngine:
             raise ValueError("max_cas_rounds must be a positive int")
 
         def _fetch_pending() -> list[dict[str, str]]:
-            conn = self._mem._connect_verified()
-            try:
+            with self._mem._verified_connection() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     self._mem._verify_integrity_on_conn(conn, project_id=proj)
@@ -2516,8 +2518,6 @@ class ContradictionEngine:
                 except Exception:
                     conn.execute("ROLLBACK")
                     raise
-            finally:
-                conn.close()
 
         delivered_cnt = 0
         skipped_cnt = 0
@@ -2703,8 +2703,7 @@ class ContradictionEngine:
 
         # First verify & load both indexed episodes under BEGIN IMMEDIATE to decide whether target node must be checked
         def _inspect_pair() -> tuple[dict[str, Any], dict[str, Any], list[tuple[str, str, dict[str, Any] | None, dict[str, Any], list[str]]]]:
-            conn = self._mem._connect_verified()
-            try:
+            with self._mem._verified_connection() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     self._mem._verify_integrity_on_conn(conn, project_id=proj)
@@ -2724,8 +2723,6 @@ class ContradictionEngine:
                 except Exception:
                     conn.execute("ROLLBACK")
                     raise
-            finally:
-                conn.close()
 
             # Canonical deterministic ordering (prevents duplicate mirror contradictions (A,B) vs (B,A))
             if (rec1["episode_id"], rec1["episode_digest"]) <= (rec2["episode_id"], rec2["episode_digest"]):
@@ -3062,8 +3059,7 @@ class ContradictionEngine:
         now_iso = self._now()
 
         # Load and cryptographically verify contradiction + episodes A, B, and C
-        conn = self._mem._connect_verified()
-        try:
+        with self._mem._verified_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 self._mem._verify_integrity_on_conn(conn, project_id=proj)
@@ -3101,8 +3097,6 @@ class ContradictionEngine:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        finally:
-            conn.close()
 
         # Shared independence & project checks: C must be distinct from A & B, verified scientific outcome, distinct execution!
         if c_eid in (str(rec_a["episode_id"]), str(rec_b["episode_id"])):
@@ -3154,10 +3148,11 @@ class ContradictionEngine:
                 raise PermissionError("w6_resolution_w5_artifact_digest_mismatch_with_episode_c")
 
             # 2. Fetch stored PreRegisteredPrediction v1 from W6ExperienceStore & run FULL verify_preregistration_before_execution()!
-            self._exp.verify_integrity(project_id=proj)
-            stored_pred = self._exp.get_prediction(
-                project_id=proj, signed_prediction_digest=str(ep_c["signed_prediction_digest"])
-            )
+            with _linux_fd_guard():
+                self._exp.verify_integrity(project_id=proj)
+                stored_pred = self._exp.get_prediction(
+                    project_id=proj, signed_prediction_digest=str(ep_c["signed_prediction_digest"])
+                )
             if stored_pred is None:
                 raise PermissionError("w6_resolution_missing_preregistered_prediction")
             verify_preregistration_before_execution(
@@ -3381,8 +3376,7 @@ class ContradictionEngine:
     def list_contradictions(self, *, project_id: str, only_unresolved: bool = False) -> list[dict[str, Any]]:
         """List current (replayed) contradictions for `project_id` after verifying `W6MemoryStore` integrity."""
         proj = self._check_project(project_id)
-        conn = self._mem._connect_verified()
-        try:
+        with self._mem._verified_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 self._mem._verify_integrity_on_conn(conn, project_id=proj)
@@ -3401,8 +3395,6 @@ class ContradictionEngine:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        finally:
-            conn.close()
 
         out: list[dict[str, Any]] = []
         for det_json, res_json in rows:
