@@ -96,7 +96,7 @@ jobs:
           python-version: "3.12"
       - name: Install focused test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
-      - name: Run World Intelligence recovery, trust, W5-S3-C/D, W5-S4-A/B & W5-S5-A/B tests on Windows
+      - name: Run World Intelligence recovery, trust, W5-S3-C/D, W5-S4-A/B & W5-S5-A/B/C tests on Windows
         shell: pwsh
         env:
           UPKB_SQL_CORE_ROOT: .
@@ -110,7 +110,8 @@ jobs:
             "test_w5_s4a_independent_critic.py",
             "test_w5_s4b_verification_gate.py",
             "test_w5_s5a_knowledge_proposal.py",
-            "test_w5_s5b_publication_bridge.py"
+            "test_w5_s5b_publication_bridge.py",
+            "test_w5_s5c_promotion_gate.py"
           )
           foreach ($suite in $suites) {
             Write-Host "=== Running Windows test suite: $suite ==="
