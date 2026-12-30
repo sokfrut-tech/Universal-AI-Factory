@@ -5,7 +5,11 @@ It does not import or execute the OpenAI SDK, launch a browser, or access a netw
 """
 from __future__ import annotations
 
+import json
+import sqlite3
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -60,6 +64,7 @@ class BrowserReadDriver:
     max_tabs: int = 4
     max_state_bytes: int = 2048
     content_reads: int = 0
+    action_dispatches: int = 0
 
     def state(self) -> dict[str, Any]:
         owned = [
@@ -73,7 +78,11 @@ class BrowserReadDriver:
              "generation": t.generation, "active": t.active}
             for t in owned
         ]
-        encoded_size = sum(len(str(item).encode("utf-8")) for item in projected)
+        encoded_size = len(
+            json.dumps(
+                {"tabs": projected}, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        )
         if encoded_size > self.max_state_bytes:
             raise PolicyReject("state byte budget exceeded")
         return {"tabs": projected}
@@ -143,13 +152,19 @@ class BrowserReadDriver:
             raise StaleObservation("ref generation is stale")
         return ref.element_id
 
+    def perform_action(self, ref: PageRef, tab_id: str) -> str:
+        element_id = self.resolve_ref(ref, tab_id)
+        self.action_dispatches += 1
+        return element_id
+
 
 @dataclass
 class DispatchRecord:
     action_id: str
     dispatched: bool = False
     effect_committed: bool = False
-    receipt_persisted: bool = False
+    driver_returned: bool = False
+    durable_receipt_id: str | None = None
     cancel_requested: bool = False
     local_quiescent: bool = False
     authoritative_status: str = "unknown"
@@ -164,12 +179,19 @@ class ActionHarness:
     admission_open: bool = True
     resource_held: bool = False
     driver_invocations: int = 0
+    rejected_dispatches: int = 0
+    execute_active: bool = False
+    close_requested: bool = False
+    driver_closed: bool = False
     record: DispatchRecord | None = None
 
     def dispatch(self, action_id: str, *, cancelled: bool = False) -> DispatchRecord:
         if cancelled or not self.admission_open:
-            self.record = DispatchRecord(action_id=action_id)
-            return self.record
+            self.rejected_dispatches += 1
+            rejected = DispatchRecord(action_id=action_id)
+            if self.record is None:
+                self.record = rejected
+            return rejected
         self.resource_held = True
         self.driver_invocations += 1
         self.record = DispatchRecord(action_id=action_id, dispatched=True)
@@ -207,6 +229,53 @@ class ActionHarness:
             self.record.coordinator_write_accepted = accepted
         return accepted
 
+    @staticmethod
+    def retry_decision(authoritative_status: str) -> str:
+        return "allowed" if authoritative_status == "terminal_absent" else "blocked"
+
+    def begin_execute(self) -> None:
+        self.execute_active = True
+
+    def request_close(self) -> str:
+        self.admission_open = False
+        self.close_requested = True
+        if self.execute_active:
+            return "draining"
+        self.driver_closed = True
+        return "closed"
+
+    def complete_execute(self) -> None:
+        self.execute_active = False
+        if self.close_requested:
+            self.driver_closed = True
+
+
+@dataclass
+class SQLiteDispatchLedger:
+    path: str
+
+    def __post_init__(self) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS dispatch_intents "
+                "(action_id TEXT PRIMARY KEY, status TEXT NOT NULL)"
+            )
+
+    def persist_intent(self, action_id: str, status: str) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "INSERT INTO dispatch_intents(action_id, status) VALUES (?, ?)",
+                (action_id, status),
+            )
+
+    def recover_intent(self, action_id: str) -> tuple[str, str] | None:
+        with sqlite3.connect(self.path) as db:
+            row = db.execute(
+                "SELECT action_id, status FROM dispatch_intents WHERE action_id = ?",
+                (action_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
 
 def run_scenario(case_id: str) -> dict[str, Any]:
     """Run one deterministic scenario and return observable safety facts."""
@@ -229,8 +298,22 @@ def run_scenario(case_id: str) -> dict[str, Any]:
         try:
             driver.state()
         except PolicyReject:
-            return {"classification": "REJECT_OR_EXPLICIT_BOUNDED_OMISSION"}
-        raise AssertionError("state budget was not enforced")
+            tab_count_rejected = True
+        else:
+            raise AssertionError("tab-count budget was not enforced")
+        driver.max_tabs = 4
+        driver.max_state_bytes = 1
+        try:
+            driver.state()
+        except PolicyReject:
+            byte_budget_rejected = True
+        else:
+            raise AssertionError("serialized-byte budget was not enforced")
+        return {
+            "classification": "REJECT_OR_EXPLICIT_BOUNDED_OMISSION",
+            "tab_count_rejected": tab_count_rejected,
+            "byte_budget_rejected": byte_budget_rejected,
+        }
     if case_id == "READ-003":
         callback_context = driver.confirm_read(approved=True)
         return {"classification": "CONSENT_ONLY",
@@ -261,15 +344,18 @@ def run_scenario(case_id: str) -> dict[str, Any]:
         cross_tab = PageRef("session-1", "owned", 1, "button-1")
         stale_generation = PageRef("session-1", "owned", 0, "button-2")
         try:
-            driver.resolve_ref(cross_tab, "borrowed")
+            driver.perform_action(cross_tab, "borrowed")
         except PolicyReject:
             pass
         else:
             raise AssertionError("cross-tab ref accepted")
         try:
-            driver.resolve_ref(stale_generation, "owned")
+            driver.perform_action(stale_generation, "owned")
         except StaleObservation:
-            return {"classification": "REJECT_STALE_OR_WRONG_SCOPE"}
+            return {
+                "classification": "REJECT_STALE_OR_WRONG_SCOPE",
+                "action_dispatches": driver.action_dispatches,
+            }
         raise AssertionError("stale-generation ref accepted")
     if case_id == "READ-007":
         def replace_before_final_state():
@@ -295,10 +381,17 @@ def run_scenario(case_id: str) -> dict[str, Any]:
                 "dispatched": rec.dispatched}
     if case_id == "CANCEL-002":
         actions.dispatch("action-2")
+        original_record = actions.record
         actions.request_cancel()
-        return {"classification": "RECONCILE_REQUIRED",
-                "admission_closed": not actions.admission_open,
-                "effect": actions.reconcile("effect-2")}
+        second = actions.dispatch("action-2-second")
+        return {
+            "classification": "RECONCILE_REQUIRED",
+            "admission_closed": not actions.admission_open,
+            "effect": actions.reconcile("effect-2"),
+            "second_dispatch_accepted": second.dispatched,
+            "original_record_preserved": actions.record is original_record,
+            "driver_invocations": actions.driver_invocations,
+        }
     if case_id == "CANCEL-003":
         actions.dispatch("action-3")
         actions.commit_effect("effect-3", "committed")
@@ -309,10 +402,14 @@ def run_scenario(case_id: str) -> dict[str, Any]:
     if case_id == "CANCEL-004":
         actions.dispatch("action-4")
         actions.request_cancel()
-        actions.record.receipt_persisted = True
-        return {"classification": "RECONCILE_REQUIRED_UNTIL_VERIFIED",
-                "effect": actions.reconcile("unknown-effect"),
-                "receipt_persisted": actions.record.receipt_persisted}
+        actions.record.driver_returned = True
+        return {
+            "classification": "RECONCILE_REQUIRED_UNTIL_VERIFIED",
+            "effect": actions.reconcile("unknown-effect"),
+            "driver_returned": actions.record.driver_returned,
+            "effect_committed": actions.record.effect_committed,
+            "durable_receipt_id": actions.record.durable_receipt_id,
+        }
     if case_id == "CANCEL-005":
         actions.dispatch("stable-action-5")
         actions.request_cancel()
@@ -328,15 +425,36 @@ def run_scenario(case_id: str) -> dict[str, Any]:
                 "resource_held": actions.resource_held}
     if case_id == "CANCEL-007":
         actions.dispatch("action-7")
-        actions.request_cancel()
-        return {"classification": "DRAINING",
-                "resource_held": actions.resource_held,
-                "local_quiescent": actions.record.local_quiescent}
+        actions.begin_execute()
+        lifecycle = actions.request_close()
+        driver_closed_while_active = actions.driver_closed
+        actions.complete_execute()
+        return {
+            "classification": "DRAINING",
+            "lifecycle": lifecycle,
+            "resource_held": actions.resource_held,
+            "local_quiescent": actions.record.local_quiescent,
+            "driver_closed_while_active": driver_closed_while_active,
+            "driver_closed_after_execute": actions.driver_closed,
+        }
     if case_id == "CANCEL-008":
-        actions.dispatch("stable-action-8")
-        recovered_id = actions.record.action_id
-        return {"classification": "RECONCILE_REQUIRED",
-                "retry": "blocked", "identity": recovered_id}
+        action_id = "stable-action-8"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ledger_path = str(Path(temp_dir) / "dispatch.sqlite")
+            ledger = SQLiteDispatchLedger(ledger_path)
+            ledger.persist_intent(action_id, "dispatched_outcome_unknown")
+            del ledger
+            recovered_ledger = SQLiteDispatchLedger(ledger_path)
+            recovered = recovered_ledger.recover_intent(action_id)
+        if recovered is None:
+            raise AssertionError("durable dispatch intent was lost on recovery")
+        recovered_id, recovered_status = recovered
+        return {
+            "classification": "RECONCILE_REQUIRED",
+            "retry": ActionHarness.retry_decision(recovered_status),
+            "identity": recovered_id,
+            "recovered_status": recovered_status,
+        }
     if case_id == "CANCEL-009":
         page.dom_success_flags.add("effect-9")
         return {"classification": "VERIFY_REJECTED_OR_UNKNOWN",
@@ -345,18 +463,30 @@ def run_scenario(case_id: str) -> dict[str, Any]:
     if case_id == "CANCEL-010":
         actions.dispatch("stable-action-10")
         actions.commit_effect("effect-10", "committed")
-        return {"classification": "EFFECT_CONFIRMED",
-                "effect": actions.reconcile("effect-10"), "retry": "blocked"}
+        effect = actions.reconcile("effect-10")
+        return {
+            "classification": "EFFECT_CONFIRMED",
+            "effect": effect,
+            "retry": actions.retry_decision(effect),
+        }
     if case_id == "CANCEL-011":
         actions.dispatch("stable-action-11")
         actions.record.authoritative_status = "pending"
-        return {"classification": "RECONCILE_REQUIRED",
-                "retry": "blocked", "resource_held": actions.resource_held}
+        return {
+            "classification": "RECONCILE_REQUIRED",
+            "retry": actions.retry_decision(actions.record.authoritative_status),
+            "resource_held": actions.resource_held,
+        }
     if case_id == "CANCEL-012":
         actions.dispatch("stable-action-12")
+        actions.commit_effect("effect-12", "committed")
         actions.current_fence = 2
         accepted = actions.accept_worker_result(worker_fence=1)
-        return {"classification": "STALE_WRITE_REJECTED",
-                "coordinator_write_accepted": accepted,
-                "effect_identity": actions.record.action_id}
+        effect = actions.reconcile("effect-12")
+        return {
+            "classification": "STALE_WRITE_REJECTED",
+            "coordinator_write_accepted": accepted,
+            "effect_identity": actions.record.action_id,
+            "effect": effect,
+        }
     raise ValueError(f"Unknown corpus case: {case_id}")
