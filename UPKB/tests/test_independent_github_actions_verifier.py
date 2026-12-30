@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -19,6 +20,7 @@ sys.path.insert(0, str(TOOLS))
 
 from emit_junit_logs import build_log_markers  # noqa: E402
 from verify_github_actions_evidence import (  # noqa: E402
+    GitHubReadOnlyAPI,
     IndependentVerificationError,
     USER_AGENT,
     _SafeJobLogRedirectHandler,
@@ -48,8 +50,9 @@ class FakeAPI:
             },
             900: {
                 "id": 900, "name": "Trusted GitHub Actions Evidence Collector",
+                "path": ".github/workflows/trusted-evidence-collector.yml",
                 "event": "workflow_run", "status": "in_progress", "conclusion": None,
-                "repository": {"full_name": REPO},
+                "head_branch": "main", "repository": {"full_name": REPO},
             },
         }
         self.jobs = {
@@ -65,6 +68,9 @@ class FakeAPI:
             ],
         }
         self.logs = {}
+
+    def get_repository(self):
+        return {"full_name": REPO, "default_branch": "main"}
 
     def get_run(self, run_id):
         return dict(self.runs[run_id])
@@ -125,6 +131,57 @@ def evidence_report() -> dict:
             "scope": "read-only run/job/artifact metadata; semantic JUnit summaries are rechecked from bounded source job logs",
         },
     }
+
+
+class GitHubReadOnlyAPITests(unittest.TestCase):
+    def test_get_repository_uses_exact_metadata_endpoint(self):
+        expected_url = f"https://api.github.com/repos/{REPO}"
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        response.geturl.return_value = expected_url
+        response.read.return_value = json.dumps({
+            "full_name": REPO,
+            "default_branch": "main",
+        }).encode("utf-8")
+
+        with patch(
+            "verify_github_actions_evidence.urllib.request.urlopen",
+            return_value=response,
+        ) as urlopen:
+            api = GitHubReadOnlyAPI(REPO, "test-read-only-token")
+            metadata = api.get_repository()
+
+        self.assertEqual(metadata, {"full_name": REPO, "default_branch": "main"})
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, expected_url)
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 20)
+
+    def test_repository_metadata_request_does_not_escape_configured_repository(self):
+        api = GitHubReadOnlyAPI(REPO, "test-read-only-token")
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "outside the configured repository"
+        ):
+            api.get_json("/repos/attacker/other-repository")
+
+    def test_get_repository_rejects_non_object_json(self):
+        expected_url = f"https://api.github.com/repos/{REPO}"
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        response.geturl.return_value = expected_url
+        response.read.return_value = b"[]"
+
+        with patch(
+            "verify_github_actions_evidence.urllib.request.urlopen",
+            return_value=response,
+        ):
+            api = GitHubReadOnlyAPI(REPO, "test-read-only-token")
+            with self.assertRaisesRegex(
+                IndependentVerificationError, "response must be an object"
+            ):
+                api.get_repository()
 
 
 class JobLogRedirectSecurityTests(unittest.TestCase):
@@ -425,6 +482,36 @@ class IndependentVerifierTests(unittest.TestCase):
                 "upkb-contract-tests.xml",
             },
         )
+
+
+    def test_rejects_observer_workflow_path_mismatch(self):
+        self.api.runs[900]["path"] = ".github/workflows/untrusted.yml"
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "reviewed trusted workflow path"
+        ):
+            self.verify()
+
+    def test_rejects_observer_run_not_from_default_branch(self):
+        self.api.runs[900]["head_branch"] = "attacker-branch"
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "authoritative default branch"
+        ):
+            self.verify()
+
+    def test_rejects_unavailable_authoritative_default_branch(self):
+        self.api.get_repository = lambda: {"full_name": REPO}
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "default branch is unavailable"
+        ):
+            self.verify()
+
+    def test_rejects_completed_unsuccessful_observer_run(self):
+        self.api.runs[900]["status"] = "completed"
+        self.api.runs[900]["conclusion"] = "failure"
+        with self.assertRaisesRegex(
+            IndependentVerificationError, "completed unsuccessfully"
+        ):
+            self.verify()
 
     def test_rejects_source_workflow_path_or_required_job_mismatch(self):
         self.api.runs[123]["path"] = ".github/workflows/attacker.yml"

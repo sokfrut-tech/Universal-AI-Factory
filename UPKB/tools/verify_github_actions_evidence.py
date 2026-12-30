@@ -105,7 +105,8 @@ class GitHubReadOnlyAPI:
         }
 
     def get_json(self, path: str) -> dict[str, Any]:
-        if not path.startswith("/repos/" + self.repository + "/"):
+        repository_path = f"/repos/{self.repository}"
+        if path != repository_path and not path.startswith(repository_path + "/"):
             raise IndependentVerificationError("API path is outside the configured repository")
         request = urllib.request.Request(
             API_ROOT + path, headers=self.headers, method="GET"
@@ -130,6 +131,10 @@ class GitHubReadOnlyAPI:
         if not isinstance(value, dict):
             raise IndependentVerificationError("GitHub API response must be an object")
         return value
+
+    def get_repository(self) -> dict[str, Any]:
+        """Fetch metadata for the configured repository only."""
+        return self.get_json(f"/repos/{self.repository}")
 
     def get_run(self, run_id: int) -> dict[str, Any]:
         return self.get_json(f"/repos/{self.repository}/actions/runs/{run_id}")
@@ -573,6 +578,18 @@ def verify_collected_evidence(
         raise IndependentVerificationError("observer API returned a different run ID")
     if _object(observer_run.get("repository"), "observer repository").get("full_name") != repository:
         raise IndependentVerificationError("observer run belongs to a different repository")
+    repository_metadata = _object(api.get_repository(), "repository metadata")
+    default_branch = repository_metadata.get("default_branch")
+    if not isinstance(default_branch, str) or not default_branch:
+        raise IndependentVerificationError("repository default branch is unavailable")
+    if observer_run.get("path") != ".github/workflows/trusted-evidence-collector.yml":
+        raise IndependentVerificationError("observer run did not use the reviewed trusted workflow path")
+    if observer_run.get("head_branch") != default_branch:
+        raise IndependentVerificationError("observer run did not execute from the authoritative default branch")
+    if observer_run.get("status") not in {"in_progress", "completed"}:
+        raise IndependentVerificationError("observer workflow run is not active or completed")
+    if observer_run.get("status") == "completed" and observer_run.get("conclusion") != "success":
+        raise IndependentVerificationError("observer workflow run completed unsuccessfully")
     if observer_run.get("event") != "workflow_run":
         raise IndependentVerificationError("observer workflow was not triggered by workflow_run")
     observer_jobs = api.get_jobs(observer_run_id)
