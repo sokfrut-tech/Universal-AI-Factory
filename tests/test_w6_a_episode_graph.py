@@ -1298,6 +1298,7 @@ class TestW6AConformance(unittest.TestCase):
             )
             graph = HypothesisGraphEngine(
                 store=store,
+                w6_trust_bundle=env["w6_tb"],
                 allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
                 clock=lambda: env["ts"]["now_iso"],
             )
@@ -1618,6 +1619,228 @@ class TestW6AConformance(unittest.TestCase):
             self.assertEqual(weights, [0.0, 0.0, 0.0, 0.0, 0.0, 0.75])
             self.assertTrue(store.verify_integrity(project_id="UNIVERSAL_AI_FACTORY").ok)
 
+            # 9. P1-02 Adversarial Tamper & Full Hash-Chain Rewrite Tests (Graph MUST NOT trust unverified SQLite state!):
+            from scientific_center.w6_episode_graph import GENESIS_EVENT_HASH, _compute_event_hash
+
+            store_path = tmp / "w6_05.db"
+
+            # 9a. Direct SQLite tamper on w6_episodes (trying to promote OPEN -> VERIFIED_POSITIVE) -> add_edge MUST fail closed!
+            orig_open_row = None
+            conn = sqlite3.connect(str(store_path))
+            try:
+                orig_open_row = conn.execute(
+                    "SELECT state, epistemic_class, outcome_status, episode_json, provenance_json FROM w6_episodes WHERE episode_id = 'EP-W605-OPEN'"
+                ).fetchone()
+                conn.execute(
+                    "UPDATE w6_episodes SET state = 'OUTCOME_RECORDED', epistemic_class = 'verified_execution_evidence', outcome_status = 'VERIFIED_POSITIVE' WHERE episode_id = 'EP-W605-OPEN'"
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            with self.assertRaisesRegex(PermissionError, "w6_store_integrity_tamper_detected"):
+                graph.add_edge(
+                    edge_id="EDGE-TAMPER-DIRECT-EP",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    from_node_id="EV-NODE-1",
+                    to_node_id="HYP-C",
+                    edge_kind="SUPPORTS",
+                    supporting_episode_id="EP-W605-OPEN",
+                    weight_claim=0.8,
+                )
+            conn = sqlite3.connect(str(store_path))
+            try:
+                conn.execute(
+                    "UPDATE w6_episodes SET state = ?, epistemic_class = ?, outcome_status = ?, episode_json = ?, provenance_json = ? WHERE episode_id = 'EP-W605-OPEN'",
+                    orig_open_row,
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # 9b. Direct SQLite tamper on provenance_json (mutating execution_id to try to spoof a new independence group) -> add_edge MUST fail closed!
+            conn = sqlite3.connect(str(store_path))
+            try:
+                orig_prov_raw = str(
+                    conn.execute(
+                        "SELECT provenance_json FROM w6_episodes WHERE episode_id = 'EP-W605-VER1'"
+                    ).fetchone()[0]
+                )
+                tampered_prov_obj = {**json.loads(orig_prov_raw), "execution_id": "EXEC-FORGED-BYPASS-999"}
+                conn.execute(
+                    "UPDATE w6_episodes SET provenance_json = ? WHERE episode_id = 'EP-W605-VER1'",
+                    (json.dumps(tampered_prov_obj, sort_keys=True, separators=(",", ":")),),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            with self.assertRaisesRegex(PermissionError, "w6_store_integrity_tamper_detected"):
+                graph.add_edge(
+                    edge_id="EDGE-TAMPER-DIRECT-PROV",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    from_node_id="EV-NODE-1",
+                    to_node_id="HYP-C",
+                    edge_kind="SUPPORTS",
+                    supporting_episode_id="EP-W605-VER1",
+                    weight_claim=0.8,
+                )
+            conn = sqlite3.connect(str(store_path))
+            try:
+                conn.execute(
+                    "UPDATE w6_episodes SET provenance_json = ? WHERE episode_id = 'EP-W605-VER1'",
+                    (orig_prov_raw,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # Helper to simulate an attacker with full local SQLite write access rewriting the ENTIRE unkeyed hash-chain cleanly!
+            def _rewrite_entire_hash_chain(db_p: Path, mutator_fn: Any) -> None:
+                c = sqlite3.connect(str(db_p))
+                try:
+                    c.execute("DROP TRIGGER IF EXISTS w6_episode_events_no_update")
+                    mutator_fn(c)
+                    rows = c.execute(
+                        "SELECT sequence_no, event_id, project_id, episode_id, transition_id, idempotency_key, actor_id, actor_role, occurred_at, payload_json FROM w6_episode_events ORDER BY sequence_no ASC"
+                    ).fetchall()
+                    prev = GENESIS_EVENT_HASH
+                    for r in rows:
+                        seq, ev_id, prj, ep_i, tr_i, idem, aid, arole, occ, pjson = r
+                        ev_h = _compute_event_hash(
+                            event_id=ev_id,
+                            project_id=prj,
+                            episode_id=ep_i,
+                            transition_id=tr_i,
+                            idempotency_key=idem,
+                            actor_id=aid,
+                            actor_role=arole,
+                            occurred_at=occ,
+                            payload_json=pjson,
+                            previous_hash=prev,
+                        )
+                        c.execute(
+                            "UPDATE w6_episode_events SET previous_hash = ?, event_hash = ? WHERE sequence_no = ?",
+                            (prev, ev_h, seq),
+                        )
+                        prev = ev_h
+                    c.execute(
+                        "CREATE TRIGGER w6_episode_events_no_update BEFORE UPDATE ON w6_episode_events BEGIN SELECT RAISE(ABORT, 'w6_episode_events is append-only'); END;"
+                    )
+                    c.commit()
+                finally:
+                    c.close()
+
+            # 9c. Full hash-chain rewrite attack #1: Mutate provenance_json (execution_id) inside BOTH w6_episodes AND w6_episode_events,
+            #     recomputing the entire hash-chain cleanly so unkeyed verify_integrity() passes -> add_edge MUST STILL FAIL CLOSED
+            #     via signed CognitiveEpisode.outcome_provenance_digest + Ed25519 provenance signature!
+            rewrite_db_1 = tmp / "w6_05_rewrite_prov.db"
+            store_path_bytes = store_path.read_bytes()
+            # Ensure WAL flushed before copying clean DB snapshot
+            chk_conn = sqlite3.connect(str(store_path))
+            try:
+                chk_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                chk_conn.close()
+            rewrite_db_1.write_bytes(store_path.read_bytes())
+
+            def _mutate_prov_in_chain(c: sqlite3.Connection) -> None:
+                row = c.execute(
+                    "SELECT sequence_no, payload_json FROM w6_episode_events WHERE episode_id = 'EP-W605-VER1' AND transition_id = 'E04_EXPERIMENT_TO_OUTCOME_RECORDED'"
+                ).fetchone()
+                seq_no, pjson = row
+                pl = json.loads(pjson)
+                pl["outcome_provenance"]["execution_id"] = "EXEC-REWRITTEN-CHAIN-SPOOF"
+                new_pjson = json.dumps(pl, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                new_prov_json = json.dumps(pl["outcome_provenance"], sort_keys=True, separators=(",", ":"), allow_nan=False)
+                c.execute("UPDATE w6_episode_events SET payload_json = ? WHERE sequence_no = ?", (new_pjson, seq_no))
+                c.execute("UPDATE w6_episodes SET provenance_json = ? WHERE episode_id = 'EP-W605-VER1'", (new_prov_json,))
+
+            _rewrite_entire_hash_chain(rewrite_db_1, _mutate_prov_in_chain)
+            rw_store_1 = W6ExperienceStore(rewrite_db_1)
+            # Confirm unkeyed hash-chain itself is internally consistent (proving attack bypassed hash-chain!)
+            self.assertTrue(rw_store_1.verify_integrity(project_id="UNIVERSAL_AI_FACTORY").ok)
+            rw_graph_1 = HypothesisGraphEngine(
+                store=rw_store_1,
+                w6_trust_bundle=env["w6_tb"],
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                clock=lambda: env["ts"]["now_iso"],
+            )
+            with self.assertRaisesRegex(PermissionError, "w6_outcome_provenance_digest_mismatch"):
+                rw_graph_1.add_edge(
+                    edge_id="EDGE-RW-PROV-SPOOF",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    from_node_id="EV-NODE-1",
+                    to_node_id="HYP-C",
+                    edge_kind="SUPPORTS",
+                    supporting_episode_id="EP-W605-VER1",
+                    weight_claim=0.8,
+                )
+
+            # 9d. Full hash-chain rewrite attack #2: Forge a brand-new episode state (OPEN -> CLOSED_REFUTED / VERIFIED_POSITIVE)
+            #     with recomputed episode_digest & rewritten hash-chain (without author's Ed25519 private key!) ->
+            #     BOTH SUPPORTS and REFUTES MUST FAIL CLOSED on Ed25519 verification!
+            rewrite_db_2 = tmp / "w6_05_rewrite_ep.db"
+            rewrite_db_2.write_bytes(store_path.read_bytes())
+
+            def _mutate_open_ep_in_chain(c: sqlite3.Connection) -> None:
+                row = c.execute(
+                    "SELECT sequence_no, payload_json FROM w6_episode_events WHERE episode_id = 'EP-W605-OPEN' AND transition_id = 'E00_OPEN_EPISODE' ORDER BY sequence_no DESC LIMIT 1"
+                ).fetchone()
+                seq_no, pjson = row
+                pl = json.loads(pjson)
+                forged_ep = dict(pl["episode"])
+                forged_ep["state"] = "OUTCOME_RECORDED"
+                forged_ep["epistemic_class"] = "verified_execution_evidence"
+                forged_ep["outcome_status"] = "VERIFIED_POSITIVE"
+                forged_ep["execution_receipt_digest"] = "a" * 64
+                forged_ep["verification_attestation_digest"] = "b" * 64
+                forged_core = {k: v for k, v in forged_ep.items() if k != "episode_digest"}
+                forged_ep["episode_digest"] = jcs_sha256(forged_core)
+                pl["episode"] = forged_ep
+                pl["last_nonterminal_state"] = "OUTCOME_RECORDED"
+                new_pjson = json.dumps(pl, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                new_ep_json = json.dumps(forged_ep, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                c.execute("UPDATE w6_episode_events SET payload_json = ? WHERE sequence_no = ?", (new_pjson, seq_no))
+                c.execute(
+                    """
+                    UPDATE w6_episodes
+                    SET state = 'OUTCOME_RECORDED', epistemic_class = 'verified_execution_evidence',
+                        outcome_status = 'VERIFIED_POSITIVE', last_nonterminal_state = 'OUTCOME_RECORDED',
+                        episode_digest = ?, episode_json = ?
+                    WHERE episode_id = 'EP-W605-OPEN'
+                    """,
+                    (forged_ep["episode_digest"], new_ep_json),
+                )
+
+            _rewrite_entire_hash_chain(rewrite_db_2, _mutate_open_ep_in_chain)
+            rw_store_2 = W6ExperienceStore(rewrite_db_2)
+            self.assertTrue(rw_store_2.verify_integrity(project_id="UNIVERSAL_AI_FACTORY").ok)
+            rw_graph_2 = HypothesisGraphEngine(
+                store=rw_store_2,
+                w6_trust_bundle=env["w6_tb"],
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                clock=lambda: env["ts"]["now_iso"],
+            )
+            with self.assertRaisesRegex(PermissionError, "w6_invalid_role_signature"):
+                rw_graph_2.add_edge(
+                    edge_id="EDGE-RW-FORGED-SUP",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    from_node_id="EV-NODE-1",
+                    to_node_id="HYP-C",
+                    edge_kind="SUPPORTS",
+                    supporting_episode_id="EP-W605-OPEN",
+                    weight_claim=0.8,
+                )
+            with self.assertRaisesRegex(PermissionError, "w6_invalid_role_signature"):
+                rw_graph_2.add_edge(
+                    edge_id="EDGE-RW-FORGED-REF",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    from_node_id="EV-NODE-1",
+                    to_node_id="HYP-C",
+                    edge_kind="REFUTES",
+                    supporting_episode_id="EP-W605-OPEN",
+                    weight_claim=0.8,
+                )
+
     # ------------------------------------------------------------------
     # W6-06: Crash Recovery, Full 6-Table SQLite Tamper Detection (P2-01), Concurrent FSM Atomicity (P2-02) & Checkpoint Export
     # ------------------------------------------------------------------
@@ -1629,7 +1852,10 @@ class TestW6AConformance(unittest.TestCase):
             store = W6ExperienceStore(store_path)
             mgr = _make_episode_manager(store=store, env=env)
             graph = HypothesisGraphEngine(
-                store=store, allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}), clock=lambda: env["ts"]["now_iso"]
+                store=store,
+                w6_trust_bundle=env["w6_tb"],
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                clock=lambda: env["ts"]["now_iso"],
             )
             pred = sign_preregistered_prediction(
                 prediction_id="PRED-W606-1",
@@ -1664,6 +1890,16 @@ class TestW6AConformance(unittest.TestCase):
             mgr.record_context_retrieved(project_id="UNIVERSAL_AI_FACTORY", episode_id="EP-W606-REC", retrieval_digest=_sha(b"ret"))
             mgr.preregister_prediction(project_id="UNIVERSAL_AI_FACTORY", episode_id="EP-W606-REC", prediction=pred)
             graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-W606", statement="Node under integrity audit")
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-W606-B", statement="Target node under integrity audit")
+            graph.add_edge(
+                edge_id="EDGE-W606-AUDIT",
+                project_id="UNIVERSAL_AI_FACTORY",
+                from_node_id="HYP-W606",
+                to_node_id="HYP-W606-B",
+                edge_kind="SUPERSEDES",
+                supporting_episode_id="EP-W606-REC",
+                weight_claim=1.0,
+            )
 
             # Simulate crash -> INTERRUPTED_RECOVERY_PENDING, export hash-chained checkpoint, reopen & recover!
             interrupted = mgr.mark_interrupted(project_id="UNIVERSAL_AI_FACTORY", episode_id="EP-W606-REC")
@@ -1727,7 +1963,8 @@ class TestW6AConformance(unittest.TestCase):
             self.assertTrue(integ.ok)
             self.assertGreaterEqual(integ.episodes_verified, 2)
             self.assertEqual(integ.predictions_verified, 1)
-            self.assertEqual(integ.nodes_verified, 1)
+            self.assertEqual(integ.nodes_verified, 2)
+            self.assertEqual(integ.edges_verified, 1)
             self.assertEqual(integ.checkpoints_verified, 1)
 
             # P2-01 Tamper 1: Direct SQLite tamper on w6_episodes MUST be detected!
@@ -1787,7 +2024,35 @@ class TestW6AConformance(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, "w6_store_integrity_tamper_detected"):
                 reopened_store.verify_integrity(project_id="UNIVERSAL_AI_FACTORY")
 
-            # P2-01 Tamper 5: Drop event trigger & tamper w6_episode_events MUST be detected!
+            # Restore checkpoints trigger & value, then P2-01 Tamper 5: Direct SQLite tamper on w6_hypothesis_edges MUST be detected!
+            conn = sqlite3.connect(str(store_path))
+            try:
+                conn.execute(
+                    "UPDATE w6_checkpoints SET chain_tip_hash = ? WHERE checkpoint_id = 'CP-W606-1'",
+                    (cp_doc["evidence"][1].split(":", 1)[1],),
+                )
+                conn.execute(
+                    "CREATE TRIGGER w6_checkpoints_no_update BEFORE UPDATE ON w6_checkpoints BEGIN SELECT RAISE(ABORT, 'w6_checkpoints is append-only'); END;"
+                )
+                conn.execute("DROP TRIGGER w6_hypothesis_edges_no_update")
+                conn.execute("UPDATE w6_hypothesis_edges SET weight_claim = 0.0 WHERE edge_id = 'EDGE-W606-AUDIT'")
+                conn.commit()
+            finally:
+                conn.close()
+            with self.assertRaisesRegex(PermissionError, "w6_store_integrity_tamper_detected"):
+                reopened_store.verify_integrity(project_id="UNIVERSAL_AI_FACTORY")
+            # Restore edges trigger & value before final w6_episode_events tamper test
+            conn = sqlite3.connect(str(store_path))
+            try:
+                conn.execute("UPDATE w6_hypothesis_edges SET weight_claim = 1.0 WHERE edge_id = 'EDGE-W606-AUDIT'")
+                conn.execute(
+                    "CREATE TRIGGER w6_hypothesis_edges_no_update BEFORE UPDATE ON w6_hypothesis_edges BEGIN SELECT RAISE(ABORT, 'w6_hypothesis_edges is append-only'); END;"
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # P2-01 Tamper 6: Drop event trigger & tamper w6_episode_events MUST be detected!
             conn = sqlite3.connect(str(store_path))
             try:
                 conn.execute("DROP TRIGGER w6_episode_events_no_update")

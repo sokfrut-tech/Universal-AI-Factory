@@ -305,6 +305,7 @@ from .w6_episode_graph import (
     DAG_ACYCLIC_EDGE_KINDS,
     DOMAIN_W6_COGNITIVE_EPISODE_V1,
     DOMAIN_W6_EPISODE_EVENT_V1,
+    DOMAIN_W6_OUTCOME_PROVENANCE_V1,
     DOMAIN_W6_PREREGISTERED_PREDICTION_V1,
     DOMAIN_W6_TRUST_BUNDLE_V1,
     EPISTEMIC_ABSTENTION_CATEGORIES,
@@ -329,6 +330,8 @@ from .w6_episode_graph import (
     extract_preregistered_prediction_digest_from_spec,
     sign_preregistered_prediction,
     validate_w6_contract,
+    verify_cognitive_episode,
+    verify_outcome_provenance,
     verify_preregistered_prediction,
     verify_preregistration_before_execution,
 )
@@ -618,6 +621,7 @@ __all__ = [
     "DAG_ACYCLIC_EDGE_KINDS",
     "DOMAIN_W6_COGNITIVE_EPISODE_V1",
     "DOMAIN_W6_EPISODE_EVENT_V1",
+    "DOMAIN_W6_OUTCOME_PROVENANCE_V1",
     "DOMAIN_W6_PREREGISTERED_PREDICTION_V1",
     "DOMAIN_W6_TRUST_BUNDLE_V1",
     "EPISTEMIC_ABSTENTION_CATEGORIES",
@@ -642,6 +646,8 @@ __all__ = [
     "extract_preregistered_prediction_digest_from_spec",
     "sign_preregistered_prediction",
     "validate_w6_contract",
+    "verify_cognitive_episode",
+    "verify_outcome_provenance",
     "verify_preregistered_prediction",
     "verify_preregistration_before_execution",
 ]

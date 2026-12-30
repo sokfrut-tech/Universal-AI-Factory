@@ -109,6 +109,7 @@ _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if _IS_WINDOWS else N
 DOMAIN_W6_TRUST_BUNDLE_V1 = b"factory.w6.trust-bundle.v1"
 DOMAIN_W6_PREREGISTERED_PREDICTION_V1 = b"factory.w6.preregistered-prediction.v1"
 DOMAIN_W6_COGNITIVE_EPISODE_V1 = b"factory.w6.cognitive-episode.v1"
+DOMAIN_W6_OUTCOME_PROVENANCE_V1 = b"factory.w6.outcome-provenance.v1"
 DOMAIN_W6_EPISODE_EVENT_V1 = b"factory.w6.episode-event.v1"
 
 GENESIS_EVENT_HASH = "0" * 64
@@ -1802,6 +1803,98 @@ class W6RecoveryResult:
     trust_tier: str = "ci_same_host_supervisor"
 
 
+def verify_cognitive_episode(
+    episode: Mapping[str, Any],
+    *,
+    trust_bundle: W6TrustBundle,
+    now_iso: str,
+) -> dict[str, Any]:
+    """Verify Draft 2020-12 schema, canonical `episode_digest`, and pinned Ed25519 signature of `CognitiveEpisode v1`."""
+    doc = validate_w6_contract(episode, schema_key="factory.w6.cognitive-episode")
+    signed_core = {k: v for k, v in doc.items() if k != "episode_digest"}
+    expected_digest = jcs_sha256(signed_core)
+    if doc["episode_digest"] != expected_digest:
+        raise PermissionError("w6_episode_digest_mismatch: CognitiveEpisode digest does not match content")
+    unsigned_ep = {
+        k: v
+        for k, v in doc.items()
+        if k not in ("episode_author_id", "episode_author_key_id", "signature_algorithm", "signature", "episode_digest")
+    }
+    trust_bundle.verify_role_signature(
+        domain=DOMAIN_W6_COGNITIVE_EPISODE_V1,
+        payload=unsigned_ep,
+        role="episode_author",
+        agent_id=str(doc["episode_author_id"]),
+        key_id=str(doc["episode_author_key_id"]),
+        signature_hex=str(doc["signature"]),
+        now_iso=now_iso,
+    )
+    return doc
+
+
+def verify_outcome_provenance(
+    provenance: Mapping[str, Any],
+    *,
+    episode: Mapping[str, Any],
+    trust_bundle: W6TrustBundle,
+    now_iso: str,
+) -> dict[str, Any]:
+    """Verify Ed25519 signature, digest commitment inside signed `CognitiveEpisode v1`, and exact field bindings."""
+    if not isinstance(provenance, Mapping):
+        raise PermissionError("w6_outcome_provenance_invalid: provenance must be a JSON object")
+    prov = _unfreeze_for_json(provenance)
+    expected_prov_digest = episode.get("outcome_provenance_digest")
+    if not isinstance(expected_prov_digest, str) or not _SHA256_LOWER_RE.fullmatch(expected_prov_digest):
+        raise PermissionError("w6_outcome_provenance_unbound: signed CognitiveEpisode lacks outcome_provenance_digest")
+    if jcs_sha256(prov) != expected_prov_digest:
+        raise PermissionError(
+            "w6_outcome_provenance_digest_mismatch: provenance_json does not match signed CognitiveEpisode.outcome_provenance_digest"
+        )
+    if (
+        prov.get("contract") != "factory.w6.outcome-provenance"
+        or prov.get("contract_version") != 1
+        or prov.get("signature_algorithm") != "Ed25519"
+    ):
+        raise PermissionError("w6_outcome_provenance_invalid_contract")
+
+    author_id = validate_canonical_agent_id(prov.get("author_id"), "outcome_provenance.author_id", forbid_placeholders=True)
+    author_kid = _validate_lower_hex(prov.get("author_key_id"), _SHA256_LOWER_RE, "outcome_provenance.author_key_id")
+    sig_hex = _validate_lower_hex(prov.get("signature"), _ED25519_SIG_LOWER_RE, "outcome_provenance.signature")
+    if author_id != str(episode.get("episode_author_id")) or author_kid != str(episode.get("episode_author_key_id")):
+        raise PermissionError("w6_outcome_provenance_author_mismatch: provenance author/key != episode author/key")
+
+    unsigned_prov = {k: v for k, v in prov.items() if k != "signature"}
+    trust_bundle.verify_role_signature(
+        domain=DOMAIN_W6_OUTCOME_PROVENANCE_V1,
+        payload=unsigned_prov,
+        role="episode_author",
+        agent_id=author_id,
+        key_id=author_kid,
+        signature_hex=sig_hex,
+        now_iso=now_iso,
+    )
+
+    # Cross-check every cryptographically bound episode/W5 identifier against the Ed25519-signed CognitiveEpisode
+    if (
+        prov.get("episode_id") != episode.get("episode_id")
+        or prov.get("project_id") != episode.get("project_id")
+        or prov.get("experiment_spec_digest") != episode.get("experiment_spec_digest")
+        or prov.get("execution_receipt_digest") != episode.get("execution_receipt_digest")
+        or prov.get("decision_envelope_digest") != episode.get("verification_decision_digest")
+        or prov.get("attestation_jcs_sha256") != episode.get("verification_attestation_digest")
+    ):
+        raise PermissionError(
+            "w6_outcome_provenance_episode_binding_mismatch: provenance fields diverge from signed CognitiveEpisode"
+        )
+    _validate_nonempty_trimmed(prov.get("execution_id"), "outcome_provenance.execution_id")
+    _validate_lower_hex(prov.get("output_digest"), _SHA256_LOWER_RE, "outcome_provenance.output_digest")
+    _validate_lower_hex(prov.get("execution_receipt_digest"), _SHA256_LOWER_RE, "outcome_provenance.execution_receipt_digest")
+    fps = prov.get("source_origin_fingerprints")
+    if not isinstance(fps, list) or not all(isinstance(x, str) and x.strip() for x in fps):
+        raise PermissionError("w6_outcome_provenance_invalid: source_origin_fingerprints must be list of strings")
+    return prov
+
+
 class CognitiveEpisodeManager:
     """Manages signed `CognitiveEpisode v1` FSM transitions, pre-registration, and crash recovery.
 
@@ -1995,9 +2088,17 @@ class CognitiveEpisodeManager:
             raise PermissionError(
                 f"w6_project_isolation_violation: episode {episode_id!r} belongs to project {row[0]!r}, not {project_id!r}"
             )
+        now_iso = self._now()
+        ep_obj = verify_cognitive_episode(json.loads(str(row[1])), trust_bundle=self._w6_tb, now_iso=now_iso)
         prov_raw = str(row[3]) if row[3] is not None else None
         prov_obj = json.loads(prov_raw) if prov_raw is not None else None
-        return json.loads(str(row[1])), str(row[2]), prov_obj, prov_raw
+        if ep_obj.get("outcome_provenance_digest") is not None:
+            if prov_obj is None:
+                raise PermissionError("w6_outcome_provenance_missing: episode commits outcome_provenance_digest but provenance_json is NULL")
+            prov_obj = verify_outcome_provenance(prov_obj, episode=ep_obj, trust_bundle=self._w6_tb, now_iso=now_iso)
+        elif prov_obj is not None:
+            raise PermissionError("w6_outcome_provenance_unexpected: provenance_json present without signed outcome_provenance_digest")
+        return ep_obj, str(row[2]), prov_obj, prov_raw
 
     def _prepare_next_unsigned(self, current: dict[str, Any], **updates: Any) -> dict[str, Any]:
         unsigned = {
@@ -2073,6 +2174,7 @@ class CognitiveEpisodeManager:
                 "critic_report_digest": None,
                 "verification_decision_digest": None,
                 "verification_attestation_digest": None,
+                "outcome_provenance_digest": None,
                 "outcome_status": "PENDING",
                 "failure_category": None,
                 "error_code": None,
@@ -2400,7 +2502,12 @@ class CognitiveEpisodeManager:
                     and grp["origin_fingerprint"].strip()
                 }
             )
-            outcome_provenance = {
+            unsigned_provenance = {
+                "contract": "factory.w6.outcome-provenance",
+                "contract_version": 1,
+                "episode_id": cur["episode_id"],
+                "project_id": proj,
+                "experiment_spec_digest": spec_dig,
                 "execution_id": str(rec_plain["execution_id"]),
                 "experiment_id": str(spec_plain["experiment_id"]),
                 "output_digest": str(rec_plain["output_digest"]),
@@ -2414,7 +2521,17 @@ class CognitiveEpisodeManager:
                 "s4_epistemic_outcome": verified_s4.epistemic_outcome,
                 "s4_critic_recommendation": verified_s4.critic_recommendation,
                 "source_origin_fingerprints": origin_fps,
+                "author_id": self._author_id,
+                "author_key_id": self._author_kid,
+                "signature_algorithm": "Ed25519",
+                "signed_at": now_iso,
             }
+            self._w6_tb.resolve_active_pubkey(
+                role="episode_author", agent_id=self._author_id, key_id=self._author_kid, now_iso=now_iso
+            )
+            prov_sig = _w6_sign_obj(DOMAIN_W6_OUTCOME_PROVENANCE_V1, unsigned_provenance, self._author_priv)
+            outcome_provenance = {**unsigned_provenance, "signature": prov_sig}
+            outcome_provenance_digest = jcs_sha256(outcome_provenance)
 
             ep = self._sign_episode_doc(
                 self._prepare_next_unsigned(
@@ -2428,6 +2545,7 @@ class CognitiveEpisodeManager:
                     critic_report_digest=crit_dig,
                     verification_decision_digest=dec_dig,
                     verification_attestation_digest=att_dig,
+                    outcome_provenance_digest=outcome_provenance_digest,
                     updated_at=now_iso,
                 ),
                 now_iso=now_iso,
@@ -2898,13 +3016,17 @@ class HypothesisGraphEngine:
         self,
         *,
         store: W6ExperienceStore,
+        w6_trust_bundle: W6TrustBundle,
         allowed_projects: frozenset[str],
         actor_id: str = "W6-GRAPH-ENGINE-1",
         clock: Callable[[], str] | None = None,
     ) -> None:
         if not allowed_projects:
             raise ValueError("allowed_projects must be non-empty")
+        if not isinstance(w6_trust_bundle, W6TrustBundle):
+            raise TypeError("w6_trust_bundle must be a W6TrustBundle")
         self._store = store
+        self._w6_tb = w6_trust_bundle
         self._allowed_projects = frozenset(allowed_projects)
         self._actor_id = validate_canonical_agent_id(actor_id, "actor_id", forbid_placeholders=True)
         self._clock = clock or _utc_now_iso
@@ -3088,11 +3210,32 @@ class HypothesisGraphEngine:
             raise ValueError("weight_claim must be within [0.0, 1.0]")
 
         def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
-            # 1. Read authoritative supporting episode & verified provenance INSIDE BEGIN IMMEDIATE
+            # 0. Verify full Store hash-chain, triggers, and all 5 materialized tables INSIDE BEGIN IMMEDIATE!
+            self._store._verify_integrity_on_conn(conn, project_id=proj)
+
+            now_iso = self._clock()
+            _parse_iso_utc(now_iso, "clock_now")
+
+            # 1. Read supporting episode & cryptographically verify Ed25519 signature + episode_digest against pinned W6TrustBundle!
             ep_rec = self._store._get_episode_row_on_conn(conn, project_id=proj, episode_id=ep_id)
             if ep_rec is None:
                 raise KeyError(f"w6_supporting_episode_not_found: {ep_id!r}")
-            ep, _, prov = ep_rec
+            raw_ep, _, raw_prov = ep_rec
+            ep = verify_cognitive_episode(raw_ep, trust_bundle=self._w6_tb, now_iso=now_iso)
+
+            # 1b. Verify Ed25519-signed outcome_provenance & exact commitment to CognitiveEpisode.outcome_provenance_digest!
+            prov: dict[str, Any] | None = None
+            if ep.get("outcome_provenance_digest") is not None:
+                if raw_prov is None:
+                    raise PermissionError(
+                        f"w6_outcome_provenance_missing: episode {ep_id!r} commits outcome_provenance_digest but provenance_json is NULL"
+                    )
+                prov = verify_outcome_provenance(raw_prov, episode=ep, trust_bundle=self._w6_tb, now_iso=now_iso)
+            elif raw_prov is not None:
+                raise PermissionError(
+                    f"w6_outcome_provenance_unexpected: episode {ep_id!r} has unauthenticated provenance_json without signed digest"
+                )
+
             ep_state = str(ep["state"])
             ep_class = str(ep["epistemic_class"])
             ep_outcome = str(ep["outcome_status"])
@@ -3248,8 +3391,6 @@ class HypothesisGraphEngine:
             ).fetchone()
             effective_weight = 0.0 if dup_row is not None else round(float(w), 6)
 
-            now_iso = self._clock()
-            _parse_iso_utc(now_iso, "clock_now")
             edge_core = {
                 "contract": "factory.w6.hypothesis-graph-edge",
                 "contract_version": 1,
@@ -3356,6 +3497,7 @@ __all__ = [
     "DAG_ACYCLIC_EDGE_KINDS",
     "DOMAIN_W6_COGNITIVE_EPISODE_V1",
     "DOMAIN_W6_EPISODE_EVENT_V1",
+    "DOMAIN_W6_OUTCOME_PROVENANCE_V1",
     "DOMAIN_W6_PREREGISTERED_PREDICTION_V1",
     "DOMAIN_W6_TRUST_BUNDLE_V1",
     "EPISTEMIC_ABSTENTION_CATEGORIES",
@@ -3380,6 +3522,8 @@ __all__ = [
     "extract_preregistered_prediction_digest_from_spec",
     "sign_preregistered_prediction",
     "validate_w6_contract",
+    "verify_cognitive_episode",
+    "verify_outcome_provenance",
     "verify_preregistered_prediction",
     "verify_preregistration_before_execution",
 ]

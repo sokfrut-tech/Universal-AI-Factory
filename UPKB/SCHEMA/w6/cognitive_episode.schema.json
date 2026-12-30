@@ -24,6 +24,7 @@
     "critic_report_digest",
     "verification_decision_digest",
     "verification_attestation_digest",
+    "outcome_provenance_digest",
     "outcome_status",
     "failure_category",
     "error_code",
@@ -116,6 +117,7 @@
     "critic_report_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "verification_decision_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "verification_attestation_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "outcome_provenance_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "outcome_status": {
       "enum": [
         "PENDING",
