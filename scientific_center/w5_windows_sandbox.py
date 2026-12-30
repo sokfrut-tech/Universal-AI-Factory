@@ -64,6 +64,12 @@ from .w5_execution_auth import (
     compute_canonical_dataset_manifest,
     jcs_sha256,
 )
+from .w5_handler_v2 import (
+    CHRONOLOGICAL_HOLDOUT_EVAL_V2_WORKER_SOURCE,
+    HANDLER_V2_TOOL_ID,
+    PINNED_HANDLER_V2_SOURCE_SHA256,
+    verify_handler_v2_source_pin,
+)
 from .world_intelligence import validate_sha256_hex
 
 IS_WINDOWS = sys.platform == "win32"
@@ -71,6 +77,7 @@ IS_WINDOWS = sys.platform == "win32"
 _PRODUCTION_ALLOWLISTED_HANDLERS: Mapping[str, str] = MappingProxyType(
     {
         "scientific_center.chronological_holdout_eval": "chronological_holdout_eval",
+        HANDLER_V2_TOOL_ID: "chronological_holdout_eval_v2",
     }
 )
 
@@ -557,7 +564,7 @@ def _run_conformance_probe(probe_id: str, input_dir: Path, output_dir: Path, par
         return 0
 
     return 2
-
+''' + "\n" + CHRONOLOGICAL_HOLDOUT_EVAL_V2_WORKER_SOURCE + "\n" + r'''
 
 def main() -> int:
     inv_path = Path(sys.argv[1])
@@ -570,6 +577,15 @@ def main() -> int:
     if mode == "production_tool":
         if cfg["handler_key"] == "chronological_holdout_eval":
             return _run_chronological_holdout_eval(input_dir, output_dir, cfg["params"], int(cfg["seed"]))
+        if cfg["handler_key"] == "chronological_holdout_eval_v2":
+            return _run_chronological_holdout_eval_v2(
+                input_dir,
+                output_dir,
+                cfg["params"],
+                int(cfg["seed"]),
+                worker_entrypoint_sha256=str(cfg["worker_entrypoint_sha256"]),
+                handler_source_sha256=str(cfg["handler_source_sha256"]),
+            )
         return 2
     if mode == "conformance_probe":
         return _run_conformance_probe(cfg["probe_id"], input_dir, output_dir, cfg["params"])
@@ -580,7 +596,32 @@ if __name__ == "__main__":
     raise SystemExit(main())
 '''
 
-_STATIC_WINDOWS_WORKER_SHA256 = hashlib.sha256(_STATIC_WINDOWS_WORKER_ENTRYPOINT.encode("utf-8")).hexdigest()
+# Independent literal SHA-256 pin of the full Windows worker_entrypoint.py UTF-8 bytes (distinct from handler source pin).
+PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256: str = "eba37fea820398427e16620edde19f007a4b68519116676376cbbeaf0e9106e1"
+_STATIC_WINDOWS_WORKER_SHA256: str = PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256
+
+
+def _verify_windows_worker_entrypoint_bytes(
+    worker_bytes: bytes | None = None,
+    *,
+    expected_entrypoint_pin: str | None = None,
+) -> str:
+    """Verify exact Windows worker_entrypoint.py bytes against independent literal pin and embedded v2 source pin."""
+    verify_handler_v2_source_pin()
+    actual_bytes = _STATIC_WINDOWS_WORKER_ENTRYPOINT.encode("utf-8") if worker_bytes is None else worker_bytes
+    pin = PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256 if expected_entrypoint_pin is None else expected_entrypoint_pin
+    actual_sha = hashlib.sha256(actual_bytes).hexdigest()
+    if actual_sha != pin:
+        raise RuntimeError(
+            f"pinned_worker_entrypoint_integrity_failure: windows entrypoint sha256 {actual_sha} != pinned {pin}"
+        )
+    if CHRONOLOGICAL_HOLDOUT_EVAL_V2_WORKER_SOURCE.encode("utf-8") not in actual_bytes:
+        raise RuntimeError("pinned_worker_entrypoint_integrity_failure: handler_v2 source missing from windows entrypoint")
+    return actual_sha
+
+
+# Enforce independent literal SHA-256 verification at module import time (B3).
+_verify_windows_worker_entrypoint_bytes()
 
 
 # ---------------------------------------------------------------------------
@@ -1361,13 +1402,14 @@ class WindowsSandboxBackend:
             output_dir.mkdir(parents=True, exist_ok=False)
             worker_path = runtime_dir / "worker_entrypoint.py"
             worker_bytes = _STATIC_WINDOWS_WORKER_ENTRYPOINT.encode("utf-8")
-            if hashlib.sha256(worker_bytes).hexdigest() != _STATIC_WINDOWS_WORKER_SHA256:
-                raise RuntimeError("pinned_windows_worker_integrity_failure")
+            _verify_windows_worker_entrypoint_bytes(worker_bytes)
             worker_path.write_bytes(worker_bytes)
 
             inv_payload = dict(invocation_cfg)
             inv_payload["input_dir"] = str(staged_input_dir)
             inv_payload["output_dir"] = str(output_dir)
+            inv_payload["worker_entrypoint_sha256"] = PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256
+            inv_payload["handler_source_sha256"] = PINNED_HANDLER_V2_SOURCE_SHA256
             inv_path = runtime_dir / "invocation.json"
             inv_path.write_text(json.dumps(inv_payload, sort_keys=True), encoding="utf-8")
 
