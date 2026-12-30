@@ -551,12 +551,15 @@ def _create_and_index_episode(
         telemetry_envelope=w5["telemetry"],
         verification_decision_envelope=w5["gate_res"].decision_envelope,
         verification_attestation=w5["gate_res"].verification_attestation,
+        evidence_bundle=w5["evidence_bundle"],
+        critic_report=w5["critic_res"].critic_report,
+        critic_review_envelope=w5["critic_res"].critic_review_envelope,
+        raw_provenance_receipt=w5["raw_provenance_receipt"],
         metrics_output_bytes=w5["metrics_bytes"],
         window_start=window_start,
         window_end=window_end,
         handler_v2_input_artifacts=w5["input_artifacts"],
         handler_v2_output_artifacts=w5["output_artifacts"],
-        raw_provenance_receipt=w5["raw_provenance_receipt"],
         expected_input_digest=w5["expected_input_digest"],
     )
     return ep, w5, ix
@@ -577,6 +580,7 @@ def _make_memory_index(
         allowed_projects=allowed_projects,
         synthesizer_id="W6-SYNTH-1",
         synthesizer_private_key_seed_hex=env["w6_keys"]["experience_synthesizer"]["priv"],
+        verification_gate_policy=env["gate_policy"],
         clock=lambda: env["ts"]["now_iso"],
     )
 
@@ -721,6 +725,10 @@ class TestW6BConformance(unittest.TestCase):
                     telemetry_envelope=w5_2["telemetry"],
                     verification_decision_envelope=w5_2["gate_res"].decision_envelope,
                     verification_attestation=w5_2["gate_res"].verification_attestation,
+                    evidence_bundle=w5_2["evidence_bundle"],
+                    critic_report=w5_2["critic_res"].critic_report,
+                    critic_review_envelope=w5_2["critic_res"].critic_review_envelope,
+                    raw_provenance_receipt=w5_2["raw_provenance_receipt"],
                     metrics_output_bytes=b'{"tampered":true}',
                 )
 
@@ -728,6 +736,139 @@ class TestW6BConformance(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, "w6_memory_missing_w5_artifacts"):
                 mem_idx.index_episode(
                     project_id="UNIVERSAL_AI_FACTORY", episode_id="EP-W607-BADM", target_hypothesis_id="HYP-W607"
+                )
+
+            # 3d. P1-1: Full semantic W5 VerificationAttestation v1 & VerificationDecisionEnvelope v1 enforcement!
+            #     Even when re-signed with the REAL pinned W5-VERIFIER-1 private key AND matching episode digests,
+            #     mismatched subject_digest, evidence_digest, provenance_receipt_sha256, external_pin_verified=False,
+            #     key_revoked=True, expired verified_at / checked_at, and tampered decision metadata MUST ALL FAIL CLOSED!
+            from scientific_center.w5_verification_gate import (
+                DOMAIN_VERIFICATION_ATTESTATION_V1,
+                DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1,
+            )
+            from scientific_center.w6_experience_memory import (
+                _sign_obj as _w6b_sign_obj,
+                _verify_w5_decision_and_attestation_full,
+            )
+
+            ver_priv = env["w5_keys"]["verifier"]["priv"]
+            ep_ok_base = json.loads(json.dumps(ix["episode"]))
+            prov_ok_base = json.loads(json.dumps(ix["outcome_provenance"]))
+            att_ok_base = json.loads(json.dumps(ix["w5_artifacts"]["verification_attestation"]))
+            dec_ok_base = json.loads(json.dumps(ix["w5_artifacts"]["verification_decision_envelope"]))
+
+            def _resign_att_and_dec(
+                att_mut: dict[str, Any], dec_mut: dict[str, Any]
+            ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+                att_u = {k: v for k, v in att_mut.items() if k != "signature"}
+                att_s = {**att_u, "signature": _w6b_sign_obj(DOMAIN_VERIFICATION_ATTESTATION_V1, att_u, ver_priv)}
+                att_dig = jcs_sha256(att_s)
+                dec_u = {k: v for k, v in dec_mut.items() if k != "signature"}
+                dec_u["attestation_jcs_sha256"] = att_dig
+                dec_s = {**dec_u, "signature": _w6b_sign_obj(DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1, dec_u, ver_priv)}
+                dec_dig = jcs_sha256(dec_s)
+                ep_c = {**ep_ok_base, "verification_attestation_digest": att_dig, "verification_decision_digest": dec_dig}
+                pr_c = {**prov_ok_base, "attestation_jcs_sha256": att_dig, "decision_envelope_digest": dec_dig}
+                return att_s, dec_s, ep_c, pr_c
+
+            def _run_full_sem(att_s: dict[str, Any], dec_s: dict[str, Any], ep_c: dict[str, Any], pr_c: dict[str, Any], ref_iso: str | None = None) -> None:
+                _verify_w5_decision_and_attestation_full(
+                    decision_envelope=dec_s,
+                    verification_attestation=att_s,
+                    execution_receipt=ix["w5_artifacts"]["execution_receipt"],
+                    telemetry_envelope=ix["w5_artifacts"]["telemetry_envelope"],
+                    evidence_bundle=ix["w5_artifacts"]["evidence_bundle"],
+                    critic_report=ix["w5_artifacts"]["critic_report"],
+                    critic_review_envelope=ix["w5_artifacts"]["critic_review_envelope"],
+                    raw_provenance_receipt=ix["w5_artifacts"]["raw_provenance_receipt"],
+                    episode=ep_c,
+                    outcome_provenance=pr_c,
+                    s5_trust_bundle=env["s5_tb"],
+                    gate_policy=env["gate_policy"],
+                    expected_verdict="VERIFIED",
+                    reference_time_iso=ref_iso or env["ts"]["now_iso"],
+                    live_now_iso=ref_iso or env["ts"]["now_iso"],
+                )
+
+            # 3d-i. Validly signed attestation with wrong subject_digest -> REJECTED
+            a1, d1, e1, p1 = _resign_att_and_dec({**att_ok_base, "subject_digest": "f" * 64}, dict(dec_ok_base))
+            with self.assertRaisesRegex(PermissionError, "subject_digest mismatch"):
+                _run_full_sem(a1, d1, e1, p1)
+
+            # 3d-ii. Validly signed attestation with wrong evidence_digest -> REJECTED
+            a2, d2, e2, p2 = _resign_att_and_dec({**att_ok_base, "evidence_digest": "e" * 64}, dict(dec_ok_base))
+            with self.assertRaisesRegex(PermissionError, "evidence_digest mismatch"):
+                _run_full_sem(a2, d2, e2, p2)
+
+            # 3d-iii. Validly signed attestation with wrong provenance_receipt_sha256 -> REJECTED
+            a3, d3, e3, p3 = _resign_att_and_dec({**att_ok_base, "provenance_receipt_sha256": "d" * 64}, dict(dec_ok_base))
+            with self.assertRaisesRegex(PermissionError, "provenance_receipt_sha256"):
+                _run_full_sem(a3, d3, e3, p3)
+
+            # 3d-iv. Validly signed attestation with external_pin_verified=False -> REJECTED
+            bad_rev_pin = {**att_ok_base["revocation_check"], "external_pin_verified": False}
+            a4, d4, e4, p4 = _resign_att_and_dec({**att_ok_base, "revocation_check": bad_rev_pin}, dict(dec_ok_base))
+            with self.assertRaises(PermissionError):
+                _run_full_sem(a4, d4, e4, p4)
+
+            # 3d-v. Validly signed attestation with key_revoked=True -> REJECTED
+            bad_rev_key = {**att_ok_base["revocation_check"], "key_revoked": True}
+            a5, d5, e5, p5 = _resign_att_and_dec({**att_ok_base, "revocation_check": bad_rev_key}, dict(dec_ok_base))
+            with self.assertRaises(PermissionError):
+                _run_full_sem(a5, d5, e5, p5)
+
+            # 3d-vi. Validly signed attestation with expired verified_at & checked_at (past max_attestation_age_s=86400s) -> REJECTED
+            expired_ref = (
+                datetime.fromisoformat(env["ts"]["now_iso"].replace("Z", "+00:00")) + timedelta(hours=25)
+            ).isoformat().replace("+00:00", "Z")
+            with self.assertRaisesRegex(PermissionError, "attestation_expired"):
+                _run_full_sem(att_ok_base, dec_ok_base, ep_ok_base, prov_ok_base, ref_iso=expired_ref)
+
+            stale_chk_ts = (
+                datetime.fromisoformat(env["ts"]["verify_ts"].replace("Z", "+00:00")) - timedelta(hours=25)
+            ).isoformat().replace("+00:00", "Z")
+            bad_rev_stale = {**att_ok_base["revocation_check"], "checked_at": stale_chk_ts}
+            a6, d6, e6, p6 = _resign_att_and_dec({**att_ok_base, "revocation_check": bad_rev_stale}, dict(dec_ok_base))
+            with self.assertRaisesRegex(PermissionError, "revocation_check_expired"):
+                _run_full_sem(a6, d6, e6, p6)
+
+            # 3d-vii. Validly signed decision envelope with tampered trust_bundle_epoch, state_committed=True, or bad gate_policy_digest -> REJECTED
+            a7, d7, e7, p7 = _resign_att_and_dec(dict(att_ok_base), {**dec_ok_base, "trust_bundle_epoch": 999})
+            with self.assertRaisesRegex(PermissionError, "trust_bundle_metadata_mismatch"):
+                _run_full_sem(a7, d7, e7, p7)
+            a8, d8, e8, p8 = _resign_att_and_dec(dict(att_ok_base), {**dec_ok_base, "state_committed": True})
+            with self.assertRaisesRegex(PermissionError, "state_committed_must_be_false"):
+                _run_full_sem(a8, d8, e8, p8)
+            a9, d9, e9, p9 = _resign_att_and_dec(dict(att_ok_base), {**dec_ok_base, "gate_policy_digest": "0" * 64})
+            with self.assertRaisesRegex(PermissionError, "gate_policy_digest_mismatch"):
+                _run_full_sem(a9, d9, e9, p9)
+
+            # 3d-viii. Live ingest expiry test via EvidenceMemoryIndex.index_episode() with clock shifted +3h -> REJECTED!
+            late_idx = EvidenceMemoryIndex(
+                memory_store=mem_store,
+                experience_store=exp_store,
+                w6_trust_bundle=env["w6_tb"],
+                s5_trust_bundle=env["s5_tb"],
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                synthesizer_id="W6-SYNTH-1",
+                synthesizer_private_key_seed_hex=env["w6_keys"]["experience_synthesizer"]["priv"],
+                verification_gate_policy=env["gate_policy"],
+                clock=lambda: expired_ref,
+            )
+            with self.assertRaises(PermissionError):
+                late_idx.index_episode(
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    episode_id="EP-W607-BADM",
+                    target_hypothesis_id="HYP-W607",
+                    execution_receipt=w5_2["receipt"],
+                    telemetry_envelope=w5_2["telemetry"],
+                    verification_decision_envelope=w5_2["gate_res"].decision_envelope,
+                    verification_attestation=w5_2["gate_res"].verification_attestation,
+                    evidence_bundle=w5_2["evidence_bundle"],
+                    critic_report=w5_2["critic_res"].critic_report,
+                    critic_review_envelope=w5_2["critic_res"].critic_review_envelope,
+                    raw_provenance_receipt=w5_2["raw_provenance_receipt"],
+                    metrics_output_bytes=w5_2["metrics_bytes"],
                 )
 
             # 4. FULL UNKEYED HASH-CHAIN REWRITE ATTACK on W6MemoryStore:
@@ -1582,6 +1723,206 @@ class TestW6BConformance(unittest.TestCase):
             self.assertEqual(proc_child.returncode, 0, f"CAS child failed: {out_c}\n{err_c}")
             # Regardless of OS process scheduling order, final status MUST be SUPERSEDED!
             self.assertEqual(_node_status("HYP-RACE"), "SUPERSEDED")
+
+            # 5c. P1-2 REGRESSION TEST #1:
+            #     `ACTIVE snapshot -> concurrent VERIFIED -> MARK delivery -> resolve -> VERIFIED must remain VERIFIED!`
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-MK-CAS", statement="MARK CAS rebase node", status="ACTIVE")
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-MKCAS-1", execution_id="EXEC-MKCAS-1", target_hypothesis_id="HYP-MK-CAS",
+                seed=81, holdout_f1=0.95, neg_ctrl_f1=0.40,
+            )
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-MKCAS-2", execution_id="EXEC-MKCAS-2", target_hypothesis_id="HYP-MK-CAS",
+                seed=82, holdout_f1=0.69, neg_ctrl_f1=0.40,
+            )
+            # Enqueue MARK with snapshot == ACTIVE (sync_graph=False simulates window before MARK delivery)
+            mk_cas_cid = contra.detect_and_record(
+                project_id="UNIVERSAL_AI_FACTORY",
+                episode_a_id="EP-MKCAS-1",
+                episode_b_id="EP-MKCAS-2",
+                sync_graph=False,
+            )[0]["contradiction_id"]
+            self.assertEqual(_node_status("HYP-MK-CAS"), "ACTIVE")
+            # Concurrent writer promotes HYP-MK-CAS from ACTIVE -> VERIFIED BEFORE MARK delivers!
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-MK-CAS", statement="MARK CAS rebase node", status="VERIFIED")
+            self.assertEqual(_node_status("HYP-MK-CAS"), "VERIFIED")
+            # MARK delivery MUST detect CAS mismatch (expected ACTIVE != observed VERIFIED), append-only skip stale
+            # command, rebase to pre_contested_status='VERIFIED', and transition VERIFIED -> CONTESTED!
+            mk_rep = contra.reconcile_pending_graph_sync(project_id="UNIVERSAL_AI_FACTORY")
+            self.assertEqual(mk_rep.skipped_superseded_count, 1)
+            self.assertEqual(mk_rep.delivered_count, 1)
+            self.assertEqual(mk_rep.remaining_pending_count, 0)
+            self.assertEqual(_node_status("HYP-MK-CAS"), "CONTESTED")
+            # Now resolve the contradiction -> MUST restore to VERIFIED (NEVER clobber back to stale ACTIVE)!
+            _, w5_mk_disc, _ = _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-MKCAS-DISC", execution_id="EXEC-MKCAS-DISC", target_hypothesis_id="HYP-MK-CAS",
+                seed=83, holdout_f1=0.92, neg_ctrl_f1=0.40,
+            )
+            contra.resolve_contradiction(
+                project_id="UNIVERSAL_AI_FACTORY",
+                contradiction_id=mk_cas_cid,
+                resolution_status="RESOLVED_BY_DISCRIMINATING_EXPERIMENT",
+                resolving_episode_id="EP-MKCAS-DISC",
+                resolution_rationale="Resolve after MARK CAS rebase -> VERIFIED must remain VERIFIED.",
+                experiment_spec=w5_mk_disc["spec"],
+                execution_authorization=w5_mk_disc["auth"],
+                telemetry_envelope=w5_mk_disc["telemetry"],
+                execution_receipt=w5_mk_disc["receipt"],
+                raw_provenance_receipt=w5_mk_disc["raw_provenance_receipt"],
+                expected_input_digest=w5_mk_disc["expected_input_digest"],
+                input_artifacts=w5_mk_disc["input_artifacts"],
+                output_artifacts=w5_mk_disc["output_artifacts"],
+            )
+            self.assertEqual(_node_status("HYP-MK-CAS"), "VERIFIED")
+
+            # 5d. P1-2 REGRESSION TEST #2:
+            #     Historical `pre_contested_status` from a COMPLETED cycle MUST NEVER be reused in a later cycle!
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-CYCLE", statement="Multi-cycle node", status="ACTIVE")
+            # Cycle 1: ACTIVE -> CONTESTED -> ACTIVE (completed!)
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-1A", execution_id="EXEC-CYC-1A", target_hypothesis_id="HYP-CYCLE",
+                seed=91, holdout_f1=0.94, neg_ctrl_f1=0.40,
+            )
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-1B", execution_id="EXEC-CYC-1B", target_hypothesis_id="HYP-CYCLE",
+                seed=92, holdout_f1=0.69, neg_ctrl_f1=0.40,
+            )
+            cyc1_cid = contra.detect_and_record(
+                project_id="UNIVERSAL_AI_FACTORY", episode_a_id="EP-CYC-1A", episode_b_id="EP-CYC-1B"
+            )[0]["contradiction_id"]
+            self.assertEqual(_node_status("HYP-CYCLE"), "CONTESTED")
+            _, w5_cyc1_d, _ = _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-1D", execution_id="EXEC-CYC-1D", target_hypothesis_id="HYP-CYCLE",
+                seed=93, holdout_f1=0.91, neg_ctrl_f1=0.40,
+            )
+            contra.resolve_contradiction(
+                project_id="UNIVERSAL_AI_FACTORY",
+                contradiction_id=cyc1_cid,
+                resolution_status="RESOLVED_BY_DISCRIMINATING_EXPERIMENT",
+                resolving_episode_id="EP-CYC-1D",
+                resolution_rationale="Complete Cycle 1 (ACTIVE -> CONTESTED -> ACTIVE).",
+                experiment_spec=w5_cyc1_d["spec"],
+                execution_authorization=w5_cyc1_d["auth"],
+                telemetry_envelope=w5_cyc1_d["telemetry"],
+                execution_receipt=w5_cyc1_d["receipt"],
+                raw_provenance_receipt=w5_cyc1_d["raw_provenance_receipt"],
+                expected_input_digest=w5_cyc1_d["expected_input_digest"],
+                input_artifacts=w5_cyc1_d["input_artifacts"],
+                output_artifacts=w5_cyc1_d["output_artifacts"],
+            )
+            self.assertEqual(_node_status("HYP-CYCLE"), "ACTIVE")
+
+            # Cycle 2A: Node externally set to CONTESTED after Cycle 1 completed -> new HIGH contradiction MUST NOT
+            # reuse Cycle 1's historical 'ACTIVE'; resolving it MUST leave node CONTESTED (no stale restore to ACTIVE)!
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-CYCLE", statement="Multi-cycle node", status="CONTESTED")
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-2A", execution_id="EXEC-CYC-2A", target_hypothesis_id="HYP-CYCLE",
+                seed=94, holdout_f1=0.95, neg_ctrl_f1=0.40,
+            )
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-2B", execution_id="EXEC-CYC-2B", target_hypothesis_id="HYP-CYCLE",
+                seed=95, holdout_f1=0.68, neg_ctrl_f1=0.40,
+            )
+            cyc2_cid = contra.detect_and_record(
+                project_id="UNIVERSAL_AI_FACTORY", episode_a_id="EP-CYC-2A", episode_b_id="EP-CYC-2B"
+            )[0]["contradiction_id"]
+            _, w5_cyc2_d, _ = _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-2D", execution_id="EXEC-CYC-2D", target_hypothesis_id="HYP-CYCLE",
+                seed=96, holdout_f1=0.92, neg_ctrl_f1=0.40,
+            )
+            contra.resolve_contradiction(
+                project_id="UNIVERSAL_AI_FACTORY",
+                contradiction_id=cyc2_cid,
+                resolution_status="RESOLVED_BY_DISCRIMINATING_EXPERIMENT",
+                resolving_episode_id="EP-CYC-2D",
+                resolution_rationale="Resolve Cycle 2A without reusing Cycle 1 historical ACTIVE.",
+                experiment_spec=w5_cyc2_d["spec"],
+                execution_authorization=w5_cyc2_d["auth"],
+                telemetry_envelope=w5_cyc2_d["telemetry"],
+                execution_receipt=w5_cyc2_d["receipt"],
+                raw_provenance_receipt=w5_cyc2_d["raw_provenance_receipt"],
+                expected_input_digest=w5_cyc2_d["expected_input_digest"],
+                input_artifacts=w5_cyc2_d["input_artifacts"],
+                output_artifacts=w5_cyc2_d["output_artifacts"],
+            )
+            self.assertEqual(_node_status("HYP-CYCLE"), "CONTESTED")
+
+            # Cycle 3: Node promoted to VERIFIED -> two overlapping HIGH contradictions -> MUST inherit Cycle 3's
+            # VERIFIED (NOT Cycle 1's ACTIVE!) and restore VERIFIED when both resolve!
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-CYCLE", statement="Multi-cycle node", status="VERIFIED")
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-3A", execution_id="EXEC-CYC-3A", target_hypothesis_id="HYP-CYCLE",
+                seed=97, holdout_f1=0.95, neg_ctrl_f1=0.40,
+            )
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-3B", execution_id="EXEC-CYC-3B", target_hypothesis_id="HYP-CYCLE",
+                seed=98, holdout_f1=0.67, neg_ctrl_f1=0.40,
+            )
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-3C", execution_id="EXEC-CYC-3C", target_hypothesis_id="HYP-CYCLE",
+                seed=99, holdout_f1=0.66, neg_ctrl_f1=0.40,
+            )
+            cyc3a_cid = contra.detect_and_record(
+                project_id="UNIVERSAL_AI_FACTORY", episode_a_id="EP-CYC-3A", episode_b_id="EP-CYC-3B"
+            )[0]["contradiction_id"]
+            cyc3b_cid = contra.detect_and_record(
+                project_id="UNIVERSAL_AI_FACTORY", episode_a_id="EP-CYC-3A", episode_b_id="EP-CYC-3C"
+            )[0]["contradiction_id"]
+            self.assertEqual(_node_status("HYP-CYCLE"), "CONTESTED")
+            _, w5_cyc3_d1, _ = _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-3D1", execution_id="EXEC-CYC-3D1", target_hypothesis_id="HYP-CYCLE",
+                seed=100, holdout_f1=0.93, neg_ctrl_f1=0.40,
+            )
+            contra.resolve_contradiction(
+                project_id="UNIVERSAL_AI_FACTORY",
+                contradiction_id=cyc3a_cid,
+                resolution_status="RESOLVED_BY_DISCRIMINATING_EXPERIMENT",
+                resolving_episode_id="EP-CYC-3D1",
+                resolution_rationale="Resolve first of two Cycle 3 HIGH contradictions.",
+                experiment_spec=w5_cyc3_d1["spec"],
+                execution_authorization=w5_cyc3_d1["auth"],
+                telemetry_envelope=w5_cyc3_d1["telemetry"],
+                execution_receipt=w5_cyc3_d1["receipt"],
+                raw_provenance_receipt=w5_cyc3_d1["raw_provenance_receipt"],
+                expected_input_digest=w5_cyc3_d1["expected_input_digest"],
+                input_artifacts=w5_cyc3_d1["input_artifacts"],
+                output_artifacts=w5_cyc3_d1["output_artifacts"],
+            )
+            self.assertEqual(_node_status("HYP-CYCLE"), "CONTESTED")
+            _, w5_cyc3_d2, _ = _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CYC-3D2", execution_id="EXEC-CYC-3D2", target_hypothesis_id="HYP-CYCLE",
+                seed=101, holdout_f1=0.94, neg_ctrl_f1=0.40,
+            )
+            contra.resolve_contradiction(
+                project_id="UNIVERSAL_AI_FACTORY",
+                contradiction_id=cyc3b_cid,
+                resolution_status="RESOLVED_BY_DISCRIMINATING_EXPERIMENT",
+                resolving_episode_id="EP-CYC-3D2",
+                resolution_rationale="Resolve last Cycle 3 HIGH contradiction -> must restore VERIFIED.",
+                experiment_spec=w5_cyc3_d2["spec"],
+                execution_authorization=w5_cyc3_d2["auth"],
+                telemetry_envelope=w5_cyc3_d2["telemetry"],
+                execution_receipt=w5_cyc3_d2["receipt"],
+                raw_provenance_receipt=w5_cyc3_d2["raw_provenance_receipt"],
+                expected_input_digest=w5_cyc3_d2["expected_input_digest"],
+                input_artifacts=w5_cyc3_d2["input_artifacts"],
+                output_artifacts=w5_cyc3_d2["output_artifacts"],
+            )
+            self.assertEqual(_node_status("HYP-CYCLE"), "VERIFIED")
 
             # Both stores MUST pass full verify_integrity() after all CAS operations!
             self.assertTrue(exp_store.verify_integrity(project_id="UNIVERSAL_AI_FACTORY").ok)

@@ -69,21 +69,26 @@ from .ed25519_pure import public_key_from_seed as _ed25519_public_key_from_seed
 from .w5_execution_auth import (
     AUTH_DOMAIN_TAG,
     TELEMETRY_DOMAIN_TAG,
+    _canonical_json_legacy,
     _domain_signing_bytes,
     _ed25519_sign_payload,
     _ed25519_verify_payload,
     _load_w5_contract_validator,
     _parse_iso_utc,
+    _validate_exact_keys,
     _validate_finite_num,
     _validate_lower_hex,
     _validate_nonempty_trimmed,
     jcs_sha256,
+    parse_strict_json,
     verify_execution_receipt_dag,
 )
 from .w5_handler_v2 import verify_handler_v2_evidence_diagnostics
 from .w5_independent_critic import (
+    DOMAIN_CRITIC_REVIEW_ENVELOPE_V1,
     _ED25519_SIG_LOWER_RE,
     _SHA256_LOWER_RE,
+    _VALID_TRUST_TIERS,
     _unfreeze_for_json,
     _utc_now_iso,
     derive_key_id,
@@ -93,13 +98,23 @@ from .w5_knowledge_proposal import W5S5TrustBundle
 from .w5_verification_gate import (
     DOMAIN_VERIFICATION_ATTESTATION_V1,
     DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1,
+    VerificationGatePolicy,
+    _DECISION_ENVELOPE_KEYS,
+    _RECOMMENDATION_TO_EPISTEMIC,
+    _VALID_DECISION_KINDS,
+    _VALID_DECISION_VERDICTS,
+    _VALID_EPISTEMIC_OUTCOMES,
+    _VALID_PROPOSED_TRANSITIONS,
     _capture_file_identity,
     _linux_snapshot_regular_fds,
     _posix_create_or_verify_regular_file,
+    _verify_attestation_at,
     _verify_parent_chain_no_symlinks,
     _verify_sqlite_sidecars_no_symlinks,
     _win_create_or_verify_regular_file,
     _win_open_non_delete_share_handle,
+    compute_verification_evidence_digest,
+    compute_verification_subject_digest,
 )
 from .w6_episode_graph import (
     GENESIS_EVENT_HASH,
@@ -749,25 +764,26 @@ class W6MemoryStore:
                     str(res_rec["contradiction_digest"]),
                     res_json,
                 )
-            if "outbox_event" in payload and isinstance(payload["outbox_event"], dict):
-                ob = payload["outbox_event"]
-                oeid = str(ob["outbox_event_id"])
-                if oeid in replayed_outbox:
-                    raise PermissionError(
-                        f"w6_memory_integrity_tamper_detected: duplicate outbox event {oeid!r}"
+            for ob_key in ("outbox_event", "rebased_outbox_event"):
+                if ob_key in payload and isinstance(payload[ob_key], dict):
+                    ob = payload[ob_key]
+                    oeid = str(ob["outbox_event_id"])
+                    if oeid in replayed_outbox:
+                        raise PermissionError(
+                            f"w6_memory_integrity_tamper_detected: duplicate outbox event {oeid!r}"
+                        )
+                    replayed_outbox[oeid] = (
+                        str(ob["command_id"]),
+                        str(ob["event_kind"]),
+                        str(ob["command_type"]),
+                        str(ob["project_id"]),
+                        str(ob["target_node_id"]),
+                        str(ob["contradiction_id"]),
+                        str(ob["pre_contested_status"]),
+                        str(ob["target_status"]),
+                        str(ob["note"]),
+                        str(ob["occurred_at"]),
                     )
-                replayed_outbox[oeid] = (
-                    str(ob["command_id"]),
-                    str(ob["event_kind"]),
-                    str(ob["command_type"]),
-                    str(ob["project_id"]),
-                    str(ob["target_node_id"]),
-                    str(ob["contradiction_id"]),
-                    str(ob["pre_contested_status"]),
-                    str(ob["target_status"]),
-                    str(ob["note"]),
-                    str(ob["occurred_at"]),
-                )
 
         # 1. Compare w6_indexed_episodes
         mat_ix = conn.execute(
@@ -981,55 +997,316 @@ def _verify_w5_telemetry_and_metrics_binding(
     return metrics_obj
 
 
-def _verify_w5_decision_and_attestation_signatures(
+def _verify_w5_decision_and_attestation_full(
     *,
     decision_envelope: Mapping[str, Any],
     verification_attestation: Mapping[str, Any],
+    execution_receipt: Mapping[str, Any],
+    telemetry_envelope: Mapping[str, Any],
+    evidence_bundle: Mapping[str, Any],
+    critic_report: Mapping[str, Any],
+    critic_review_envelope: Mapping[str, Any],
+    raw_provenance_receipt: str,
+    episode: Mapping[str, Any],
+    outcome_provenance: Mapping[str, Any],
     s5_trust_bundle: W5S5TrustBundle,
-    expected_decision_digest: str,
-    expected_attestation_digest: str,
-    expected_project_id: str,
-    expected_execution_id: str,
+    gate_policy: VerificationGatePolicy,
     expected_verdict: str,
+    reference_time_iso: str,
+    live_now_iso: str,
 ) -> None:
-    """Independently verify stored W5 `VerificationDecisionEnvelope v1` & `VerificationAttestation v1` Ed25519 signatures."""
+    """Full semantic + cryptographic verification of W5 `VerificationDecisionEnvelope v1` & `VerificationAttestation v1`.
+
+    Delegates frozen attestation verification directly to frozen W5 `_verify_attestation_at()` after independently
+    verifying:
+      - canonical `raw_provenance_receipt` UTF-8 SHA-256 + Ed25519 signature by pinned `provenance_issuer` + payload link;
+      - W5 schema-valid `EvidenceBundle v1` & `CriticReport v1` + Ed25519-signed `CriticReviewEnvelope v1`;
+      - full `VerificationDecisionEnvelope v1` exact keys, `state_committed=False`, `trust_tier`/`external_anti_rollback`,
+        `gate_policy_digest`, `trust_bundle_version`/`epoch`/`revocation_snapshot_seq`, `evidence_mode`, outcome semantics,
+        `identity_disjointness_proof`, and Ed25519 signature;
+      - recomputed `subject_digest` (`compute_verification_subject_digest`) and `evidence_digest`
+        (`compute_verification_evidence_digest`), matched against `VerificationAttestation v1` and signed `outcome_provenance`;
+      - `provenance_receipt_sha256`, `revocation_check.external_pin_verified == True`, `key_revoked == False`,
+        and freshness/causal bounds on `verified_at`, `revocation_check.checked_at`, and `decided_at`.
+    """
     s4_tb = s5_trust_bundle.s4_trust_bundle
+    s3_tb = s4_tb.s3_trust_bundle
+    w5_val = _load_w5_contract_validator()
+
     dec_plain = _unfreeze_for_json(decision_envelope)
     att_plain = _unfreeze_for_json(verification_attestation)
+    rec_plain = _unfreeze_for_json(execution_receipt)
+    tel_plain = _unfreeze_for_json(telemetry_envelope)
+    eb_plain = _unfreeze_for_json(evidence_bundle)
+    cr_plain = _unfreeze_for_json(critic_report)
+    cre_plain = _unfreeze_for_json(critic_review_envelope)
 
-    if jcs_sha256(dec_plain) != expected_decision_digest:
+    expected_project_id = str(episode["project_id"])
+    expected_execution_id = str(outcome_provenance["execution_id"])
+    expected_experiment_id = str(outcome_provenance["experiment_id"])
+    expected_output_digest = str(outcome_provenance["output_digest"])
+    expected_decision_digest = str(episode["verification_decision_digest"])
+    expected_attestation_digest = str(episode["verification_attestation_digest"])
+    expected_critic_report_digest = episode.get("critic_report_digest")
+    if not isinstance(expected_critic_report_digest, str) or not _SHA256_LOWER_RE.fullmatch(expected_critic_report_digest):
+        raise PermissionError("w6_memory_missing_critic_report_digest")
+
+    ref_dt = _parse_iso_utc(reference_time_iso, "reference_time_iso")
+    live_now_dt = _parse_iso_utc(live_now_iso, "live_now_iso")
+
+    # 1. Exact digest binding to signed CognitiveEpisode & outcome_provenance
+    if jcs_sha256(dec_plain) != expected_decision_digest or str(outcome_provenance.get("decision_envelope_digest")) != expected_decision_digest:
         raise PermissionError("w6_memory_decision_envelope_digest_mismatch")
-    if jcs_sha256(att_plain) != expected_attestation_digest:
+    if jcs_sha256(att_plain) != expected_attestation_digest or str(outcome_provenance.get("attestation_jcs_sha256")) != expected_attestation_digest:
         raise PermissionError("w6_memory_attestation_digest_mismatch")
 
+    # 2. Verify EvidenceBundle v1 & CriticReport v1 against frozen W5 schemas + episode digests
+    try:
+        bundle_digest = w5_val.require_valid_w5_contract(eb_plain)
+        critic_report_digest = w5_val.require_valid_w5_contract(cr_plain)
+    except Exception as exc:
+        raise PermissionError(f"w6_memory_invalid_w5_evidence_or_critic_schema: {exc}") from exc
+    if eb_plain.get("contract") != "factory.w5.evidence-bundle" or cr_plain.get("contract") != "factory.w5.critic-report":
+        raise PermissionError("w6_memory_wrong_w5_evidence_or_critic_contract")
+    if critic_report_digest != expected_critic_report_digest:
+        raise PermissionError("w6_memory_critic_report_digest_mismatch")
+    if str(eb_plain.get("project_id")) != expected_project_id or str(cr_plain.get("project_id")) != expected_project_id:
+        raise PermissionError("w6_memory_evidence_or_critic_project_mismatch")
+
+    # 3. Verify CriticReviewEnvelope v1 Ed25519 signature & bindings against pinned non-revoked Critic key
+    if not isinstance(cre_plain, Mapping) or cre_plain.get("contract") != "factory.w5.critic-review-envelope" or cre_plain.get("contract_version") != 1:
+        raise PermissionError("w6_memory_invalid_critic_review_envelope_contract")
+    if cre_plain.get("signature_algorithm") != "Ed25519":
+        raise PermissionError("w6_memory_invalid_critic_review_envelope_sig_alg")
     if (
-        str(dec_plain.get("project_id")) != expected_project_id
-        or str(att_plain.get("project_id")) != expected_project_id
-        or str(dec_plain.get("execution_id")) != expected_execution_id
-        or str(dec_plain.get("verdict")) != expected_verdict
-        or str(att_plain.get("verdict")) != expected_verdict
-        or str(dec_plain.get("attestation_id")) != str(att_plain.get("attestation_id"))
-        or str(dec_plain.get("attestation_jcs_sha256")) != expected_attestation_digest
+        str(cre_plain.get("project_id")) != expected_project_id
+        or str(cre_plain.get("execution_id")) != expected_execution_id
+        or str(cre_plain.get("critic_report_id")) != str(cr_plain.get("critic_report_id"))
+        or str(cre_plain.get("critic_report_jcs_sha256")) != critic_report_digest
+    ):
+        raise PermissionError("w6_memory_critic_review_envelope_binding_mismatch")
+    critic_id = validate_canonical_agent_id(cre_plain.get("reviewer_identity"), "critic_review_envelope.reviewer_identity", forbid_placeholders=True)
+    critic_kid = _validate_lower_hex(cre_plain.get("critic_key_id"), _SHA256_LOWER_RE, "critic_review_envelope.critic_key_id")
+    critic_sig = _validate_lower_hex(cre_plain.get("signature"), _ED25519_SIG_LOWER_RE, "critic_review_envelope.signature")
+    critic_pub = s4_tb.resolve_critic_pubkey(critic_id=critic_id, key_id=critic_kid)
+    if not _verify_obj(DOMAIN_CRITIC_REVIEW_ENVELOPE_V1, {k: v for k, v in cre_plain.items() if k != "signature"}, critic_sig, critic_pub):
+        raise PermissionError("w6_memory_invalid_critic_review_envelope_signature")
+    critic_review_envelope_digest = jcs_sha256(cre_plain)
+
+    # 4. Independently verify canonical `raw_provenance_receipt` (SHA-256 + Ed25519 signature + payload binding!)
+    if not isinstance(raw_provenance_receipt, str) or not raw_provenance_receipt:
+        raise PermissionError("w6_memory_missing_raw_provenance_receipt")
+    prov_bytes = raw_provenance_receipt.encode("utf-8")
+    actual_prov_sha = hashlib.sha256(prov_bytes).hexdigest()
+    expected_prov_sha = _validate_lower_hex(
+        rec_plain.get("evidence_provenance_receipt_sha256"),
+        _SHA256_LOWER_RE,
+        "execution_receipt.evidence_provenance_receipt_sha256",
+    )
+    if actual_prov_sha != expected_prov_sha:
+        raise PermissionError("w6_memory_provenance_receipt_sha256_mismatch")
+    prov_doc = parse_strict_json(prov_bytes)
+    if (
+        not isinstance(prov_doc, dict)
+        or prov_doc.get("contract") != "factory.evidence-provenance-receipt"
+        or prov_doc.get("contract_version") != 2
+    ):
+        raise PermissionError("w6_memory_invalid_provenance_receipt_contract")
+    if prov_bytes != _canonical_json_legacy(prov_doc).encode("utf-8"):
+        raise PermissionError("w6_memory_non_canonical_provenance_receipt")
+    if prov_doc.get("signature_algorithm") != "Ed25519":
+        raise PermissionError("w6_memory_invalid_provenance_receipt_sig_alg")
+    prov_sig = _validate_lower_hex(prov_doc.get("signature_hex"), _ED25519_SIG_LOWER_RE, "provenance.signature_hex")
+    prov_issuer = validate_canonical_agent_id(prov_doc.get("issuer_agent_id"), "provenance.issuer_agent_id", forbid_placeholders=True)
+    prov_pub = s3_tb.resolve_provenance_issuer_pubkey(agent_id=prov_issuer)
+    prov_unsigned = {k: v for k, v in prov_doc.items() if k not in {"signature_algorithm", "signature_hex"}}
+    if not _ed25519_verify_payload(prov_pub, _canonical_json_legacy(prov_unsigned).encode("utf-8"), prov_sig):
+        raise PermissionError("w6_memory_invalid_provenance_receipt_signature")
+    prov_payload = prov_doc.get("evidence_payload")
+    if not isinstance(prov_payload, Mapping):
+        raise PermissionError("w6_memory_provenance_receipt_missing_payload")
+    if prov_doc.get("evidence_payload_sha256") != hashlib.sha256(_canonical_json_legacy(prov_payload).encode("utf-8")).hexdigest():
+        raise PermissionError("w6_memory_provenance_payload_sha256_mismatch")
+    if (
+        str(prov_payload.get("project_id")) != expected_project_id
+        or str(prov_payload.get("execution_id")) != expected_execution_id
+        or str(prov_payload.get("experiment_id")) != expected_experiment_id
+        or str(prov_payload.get("input_digest")) != str(rec_plain.get("input_digest"))
+        or str(prov_payload.get("output_digest")) != expected_output_digest
+        or str(prov_payload.get("execution_telemetry_envelope_sha256")) != str(episode["execution_telemetry_digest"])
+    ):
+        raise PermissionError("w6_memory_provenance_receipt_payload_binding_mismatch")
+
+    # 5. Full `VerificationDecisionEnvelope v1` contract, trust-bundle metadata & semantic validation
+    try:
+        _validate_exact_keys(dec_plain, _DECISION_ENVELOPE_KEYS, "decision_envelope")
+    except ValueError as exc:
+        raise PermissionError(f"w6_memory_invalid_decision_envelope_keys: {exc}") from exc
+    if (
+        dec_plain["contract"] != "factory.w5.verification-decision-envelope"
+        or dec_plain["contract_version"] != 1
+    ):
+        raise PermissionError("w6_memory_invalid_decision_envelope_contract")
+    if dec_plain["state_committed"] is not False:
+        raise PermissionError("w6_memory_decision_envelope_state_committed_must_be_false")
+    if dec_plain["signature_algorithm"] != "Ed25519":
+        raise PermissionError("w6_memory_invalid_decision_envelope_sig_alg")
+    if dec_plain["trust_tier"] not in _VALID_TRUST_TIERS or not isinstance(dec_plain["external_anti_rollback"], bool):
+        raise PermissionError("w6_memory_invalid_decision_envelope_trust_tier")
+    if dec_plain["trust_tier"] == "isolated_privileged_service" or dec_plain["external_anti_rollback"] is True:
+        raise PermissionError("w6_memory_decision_envelope_production_anti_rollback_unavailable")
+    if dec_plain["gate_policy_digest"] != gate_policy.digest:
+        raise PermissionError("w6_memory_decision_envelope_gate_policy_digest_mismatch")
+    if (
+        dec_plain["trust_bundle_version"] != s4_tb.trust_bundle_version
+        or dec_plain["trust_bundle_epoch"] != s4_tb.trust_bundle_epoch
+        or dec_plain["revocation_snapshot_seq"] != s4_tb.revocation_snapshot_seq
+    ):
+        raise PermissionError("w6_memory_decision_envelope_trust_bundle_metadata_mismatch")
+    if dec_plain["evidence_mode"] != gate_policy.evidence_mode:
+        raise PermissionError("w6_memory_decision_envelope_evidence_mode_mismatch")
+    if gate_policy.evidence_mode == "v1":
+        if dec_plain["task_evidence_v2_checked"] is not False or dec_plain["task_evidence_v2_context_digest"] is not None:
+            raise PermissionError("w6_memory_decision_envelope_v1_evidence_mode_violation")
+    else:
+        if dec_plain["task_evidence_v2_checked"] is not True or not isinstance(dec_plain["task_evidence_v2_context_digest"], str) or not _SHA256_LOWER_RE.fullmatch(dec_plain["task_evidence_v2_context_digest"]):
+            raise PermissionError("w6_memory_decision_envelope_v2_evidence_mode_violation")
+
+    dec_kind = str(dec_plain["decision_kind"])
+    dec_verdict = str(dec_plain["verdict"])
+    dec_epistemic = str(dec_plain["epistemic_outcome"])
+    dec_trans = str(dec_plain["proposed_transition"])
+    dec_rec = dec_plain["critic_recommendation"]
+    dec_reasons = dec_plain["rejection_reasons"]
+    if dec_kind not in _VALID_DECISION_KINDS or dec_verdict not in _VALID_DECISION_VERDICTS:
+        raise PermissionError("w6_memory_invalid_decision_kind_or_verdict")
+    if dec_epistemic not in _VALID_EPISTEMIC_OUTCOMES or dec_trans not in _VALID_PROPOSED_TRANSITIONS:
+        raise PermissionError("w6_memory_invalid_decision_epistemic_or_transition")
+    if not isinstance(dec_reasons, list) or not all(isinstance(r, str) and r.strip() for r in dec_reasons):
+        raise PermissionError("w6_memory_invalid_decision_rejection_reasons")
+    if not isinstance(dec_plain["identity_disjointness_proof"], Mapping) or not dec_plain["identity_disjointness_proof"]:
+        raise PermissionError("w6_memory_decision_envelope_missing_identity_disjointness_proof")
+
+    if (
+        str(dec_plain["project_id"]) != expected_project_id
+        or str(dec_plain["hypothesis_id"]) != str(eb_plain["hypothesis_id"])
+        or str(dec_plain["experiment_id"]) != expected_experiment_id
+        or str(dec_plain["execution_id"]) != expected_execution_id
+        or str(dec_plain["critic_report_id"]) != str(cr_plain["critic_report_id"])
+        or dec_rec != str(cr_plain["recommendation"])
+        or dec_kind != str(outcome_provenance["s4_decision_kind"])
+        or dec_verdict != expected_verdict
+        or dec_verdict != str(outcome_provenance["s4_verdict"])
+        or dec_epistemic != str(outcome_provenance["s4_epistemic_outcome"])
+        or dec_rec != str(outcome_provenance["s4_critic_recommendation"])
+        or str(dec_plain["attestation_id"]) != str(outcome_provenance["attestation_id"])
+        or str(dec_plain["attestation_id"]) != str(att_plain.get("attestation_id"))
+        or str(dec_plain["attestation_jcs_sha256"]) != expected_attestation_digest
     ):
         raise PermissionError("w6_memory_decision_attestation_binding_mismatch")
 
-    ver_id = validate_canonical_agent_id(dec_plain.get("verifier_agent_id"), "verifier_agent_id", forbid_placeholders=True)
-    ver_kid = _validate_lower_hex(dec_plain.get("verifier_key_id"), _SHA256_LOWER_RE, "verifier_key_id")
-    if str(att_plain.get("verifier_agent_id")) != ver_id or str(att_plain.get("verifier_key_id")) != ver_kid:
-        raise PermissionError("w6_memory_verifier_identity_mismatch")
+    if expected_verdict == "VERIFIED":
+        if (
+            dec_kind != "VERIFIED_PROPOSAL"
+            or dec_epistemic != "VERIFIED"
+            or dec_trans != "T08_CRITIC_REVIEWED_TO_VERIFIED"
+            or dec_rec != "APPROVE_FOR_VERIFICATION"
+            or bool(dec_reasons)
+        ):
+            raise PermissionError("w6_memory_invalid_verified_proposal_decision_semantics")
+    elif expected_verdict == "REJECTED":
+        if (
+            dec_kind != "NON_VERIFICATION_AUDIT"
+            or dec_rec not in {"REJECT", "CHALLENGE", "ABSTAIN"}
+            or dec_epistemic != _RECOMMENDATION_TO_EPISTEMIC.get(str(dec_rec))
+            or dec_trans != "NONE_ORCHESTRATOR_T09_VIA_CRITIC_REPORT"
+            or not dec_reasons
+        ):
+            raise PermissionError("w6_memory_invalid_non_verification_audit_decision_semantics")
+    else:
+        raise PermissionError(f"w6_memory_unsupported_expected_verdict: {expected_verdict!r}")
 
+    ver_id = validate_canonical_agent_id(dec_plain["verifier_agent_id"], "verifier_agent_id", forbid_placeholders=True)
+    ver_kid = _validate_lower_hex(dec_plain["verifier_key_id"], _SHA256_LOWER_RE, "verifier_key_id")
     ver_pub = s4_tb.resolve_verifier_pubkey(
         verifier_agent_id=ver_id,
         key_id=ver_kid,
-        attestation_id=str(att_plain["attestation_id"]),
+        attestation_id=str(dec_plain["attestation_id"]),
     )
-    dec_sig = _validate_lower_hex(dec_plain.get("signature"), _ED25519_SIG_LOWER_RE, "decision_envelope.signature")
-    att_sig = _validate_lower_hex(att_plain.get("signature"), _ED25519_SIG_LOWER_RE, "attestation.signature")
-
+    dec_sig = _validate_lower_hex(dec_plain["signature"], _ED25519_SIG_LOWER_RE, "decision_envelope.signature")
     if not _verify_obj(DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1, {k: v for k, v in dec_plain.items() if k != "signature"}, dec_sig, ver_pub):
         raise PermissionError("w6_memory_invalid_w5_decision_envelope_signature")
-    if not _verify_obj(DOMAIN_VERIFICATION_ATTESTATION_V1, {k: v for k, v in att_plain.items() if k != "signature"}, att_sig, ver_pub):
-        raise PermissionError("w6_memory_invalid_w5_attestation_signature")
+
+    decided_dt = _parse_iso_utc(str(dec_plain["decided_at"]), "decision_envelope.decided_at")
+    if (decided_dt - live_now_dt).total_seconds() > gate_policy.max_future_skew_s:
+        raise PermissionError("w6_memory_decision_envelope_future_timestamp")
+    if (decided_dt - ref_dt).total_seconds() > gate_policy.max_future_skew_s:
+        raise PermissionError("w6_memory_decision_envelope_postdates_reference_time")
+
+    # 6. Independently recompute frozen W5 `subject_digest` & `evidence_digest`, then delegate to frozen `_verify_attestation_at()`!
+    if (
+        str(rec_plain.get("experiment_id")) != expected_experiment_id
+        or str(tel_plain.get("experiment_id")) != expected_experiment_id
+        or str(tel_plain.get("experiment_spec_digest")) != str(episode["experiment_spec_digest"])
+        or str(outcome_provenance.get("experiment_spec_digest")) != str(episode["experiment_spec_digest"])
+        or str(rec_plain.get("input_digest")) != str(tel_plain.get("input_digest"))
+    ):
+        raise PermissionError("w6_memory_subject_or_evidence_anchor_mismatch")
+
+    expected_subject_digest = compute_verification_subject_digest(
+        project_id=expected_project_id,
+        research_task_id=str(dec_plain["research_task_id"]),
+        hypothesis_id=str(dec_plain["hypothesis_id"]),
+        experiment_id=expected_experiment_id,
+        execution_id=expected_execution_id,
+        experiment_spec_digest=str(episode["experiment_spec_digest"]),
+        protocol_digest=str(tel_plain["protocol_digest"]),
+        execution_receipt_digest=str(episode["execution_receipt_digest"]),
+        critic_report_id=str(cr_plain["critic_report_id"]),
+        critic_report_jcs_sha256=critic_report_digest,
+    )
+    expected_evidence_digest = compute_verification_evidence_digest(
+        evidence_bundle_digest=bundle_digest,
+        evidence_bundle_provenance_digest=str(eb_plain["provenance_digest"]),
+        input_digest=str(rec_plain["input_digest"]),
+        output_digest=expected_output_digest,
+        provenance_receipt_sha256=actual_prov_sha,
+        telemetry_envelope_digest=str(episode["execution_telemetry_digest"]),
+        critic_review_envelope_digest=critic_review_envelope_digest,
+        evidence_mode=str(dec_plain["evidence_mode"]),
+        task_evidence_v2_context_digest=dec_plain["task_evidence_v2_context_digest"],
+    )
+    if expected_evidence_digest != str(outcome_provenance.get("attestation_evidence_digest")):
+        raise PermissionError("w6_memory_recomputed_evidence_digest_mismatch_with_provenance")
+
+    att_ver_id, att_ver_kid, att_jcs_sha = _verify_attestation_at(
+        verification_attestation=att_plain,
+        trust_bundle=s4_tb,
+        policy=gate_policy,
+        expected_project_id=expected_project_id,
+        expected_subject_digest=expected_subject_digest,
+        expected_evidence_digest=expected_evidence_digest,
+        expected_provenance_receipt_sha256=actual_prov_sha,
+        expected_reviewed_at=str(cr_plain["reviewed_at"]),
+        trusted_clock_dt=ref_dt,
+    )
+    # Unconditionally require exact `provenance_receipt_sha256` binding even on REJECTED scientific outcomes
+    if att_plain.get("provenance_receipt_sha256") != actual_prov_sha:
+        raise PermissionError("w6_memory_attestation_provenance_receipt_sha256_mismatch")
+    if att_ver_id != ver_id or att_ver_kid != ver_kid or att_jcs_sha != expected_attestation_digest:
+        raise PermissionError("w6_memory_verifier_identity_or_attestation_digest_mismatch")
+    if str(att_plain["verdict"]) != expected_verdict:
+        raise PermissionError("w6_memory_attestation_verdict_mismatch")
+
+    # Causal ordering & live-clock future-skew guard on verified_at & revocation_check.checked_at
+    att_verified_dt = _parse_iso_utc(str(att_plain["verified_at"]), "attestation.verified_at")
+    att_checked_dt = _parse_iso_utc(str(att_plain["revocation_check"]["checked_at"]), "attestation.revocation_check.checked_at")
+    if (att_verified_dt - decided_dt).total_seconds() > gate_policy.max_cross_domain_clock_skew_s:
+        raise PermissionError("w6_memory_causal_timestamp_violation: decided_at precedes attestation.verified_at")
+    if (att_verified_dt - live_now_dt).total_seconds() > gate_policy.max_future_skew_s:
+        raise PermissionError("w6_memory_attestation_future_timestamp_vs_live_clock")
+    if (att_checked_dt - live_now_dt).total_seconds() > gate_policy.max_future_skew_s:
+        raise PermissionError("w6_memory_revocation_check_future_timestamp_vs_live_clock")
 
 
 def _extract_required_diagnostics(metrics_obj: Mapping[str, Any]) -> dict[str, Any]:
@@ -1124,16 +1401,20 @@ class EvidenceMemoryIndex:
         allowed_projects: frozenset[str],
         synthesizer_id: str,
         synthesizer_private_key_seed_hex: str,
+        verification_gate_policy: VerificationGatePolicy | None = None,
         clock: Callable[[], str] | None = None,
     ) -> None:
         if not allowed_projects:
             raise ValueError("allowed_projects must be non-empty")
         if s5_trust_bundle.bundle_digest != w6_trust_bundle.s5_trust_bundle_digest:
             raise PermissionError("w6_memory_s5_trust_bundle_digest_mismatch")
+        if verification_gate_policy is not None and not isinstance(verification_gate_policy, VerificationGatePolicy):
+            raise TypeError("verification_gate_policy must be a VerificationGatePolicy instance")
         self._mem = memory_store
         self._exp = experience_store
         self._w6_tb = w6_trust_bundle
         self._s5_tb = s5_trust_bundle
+        self._gate_policy = verification_gate_policy or VerificationGatePolicy()
         self._allowed_projects = frozenset(allowed_projects)
         self._synth_id = validate_canonical_agent_id(synthesizer_id, "synthesizer_id", forbid_placeholders=True)
         self._synth_priv = synthesizer_private_key_seed_hex
@@ -1200,6 +1481,10 @@ class EvidenceMemoryIndex:
         telemetry_envelope: Mapping[str, Any] | None = None,
         verification_decision_envelope: Mapping[str, Any] | None = None,
         verification_attestation: Mapping[str, Any] | None = None,
+        evidence_bundle: Mapping[str, Any] | None = None,
+        critic_report: Mapping[str, Any] | None = None,
+        critic_review_envelope: Mapping[str, Any] | None = None,
+        raw_provenance_receipt: str | None = None,
         metrics_output_bytes: bytes | None = None,
         window_start: str | None = None,
         window_end: str | None = None,
@@ -1209,7 +1494,6 @@ class EvidenceMemoryIndex:
         handler_v2_tool_parameters: Mapping[str, Any] | None = None,
         handler_v2_input_artifacts: Mapping[str, bytes] | None = None,
         handler_v2_output_artifacts: Mapping[str, bytes] | None = None,
-        raw_provenance_receipt: str | None = None,
         expected_input_digest: str | None = None,
         expected_attestor_id: str = "W5-ATTESTOR-1",
     ) -> dict[str, Any]:
@@ -1256,11 +1540,16 @@ class EvidenceMemoryIndex:
                 or telemetry_envelope is None
                 or verification_decision_envelope is None
                 or verification_attestation is None
+                or evidence_bundle is None
+                or critic_report is None
+                or critic_review_envelope is None
+                or raw_provenance_receipt is None
                 or metrics_output_bytes is None
             ):
                 raise PermissionError(
                     "w6_memory_missing_w5_artifacts: scientific episodes require ExecutionReceipt, TelemetryEnvelope v2, "
-                    "VerificationDecisionEnvelope, VerificationAttestation, and experiment_metrics_output.json bytes"
+                    "VerificationDecisionEnvelope, VerificationAttestation, EvidenceBundle, CriticReport, "
+                    "CriticReviewEnvelope, raw_provenance_receipt, and experiment_metrics_output.json bytes"
                 )
             if not isinstance(metrics_output_bytes, bytes):
                 raise TypeError("metrics_output_bytes must be bytes")
@@ -1278,22 +1567,28 @@ class EvidenceMemoryIndex:
                 expected_execution_id=str(prov["execution_id"]),
                 expected_output_digest=str(prov["output_digest"]),
             )
-            # 2. Independently verify W5 VerificationDecisionEnvelope v1 & VerificationAttestation v1 Ed25519 signatures
-            _verify_w5_decision_and_attestation_signatures(
+            # 2. Full semantic + cryptographic verification of W5 DecisionEnvelope v1 & VerificationAttestation v1
+            #    via frozen W5 `_verify_attestation_at()` + recomputed subject_digest & evidence_digest + provenance receipt!
+            _verify_w5_decision_and_attestation_full(
                 decision_envelope=verification_decision_envelope,
                 verification_attestation=verification_attestation,
+                execution_receipt=execution_receipt,
+                telemetry_envelope=telemetry_envelope,
+                evidence_bundle=evidence_bundle,
+                critic_report=critic_report,
+                critic_review_envelope=critic_review_envelope,
+                raw_provenance_receipt=raw_provenance_receipt,
+                episode=ep,
+                outcome_provenance=prov,
                 s5_trust_bundle=self._s5_tb,
-                expected_decision_digest=str(ep["verification_decision_digest"]),
-                expected_attestation_digest=str(ep["verification_attestation_digest"]),
-                expected_project_id=proj,
-                expected_execution_id=str(prov["execution_id"]),
+                gate_policy=self._gate_policy,
                 expected_verdict=expected_verdict,
+                reference_time_iso=now_iso,
+                live_now_iso=now_iso,
             )
 
-            # 3. Optional full S3 Receipt DAG check when raw_provenance_receipt provided
-            if raw_provenance_receipt is not None:
-                if expected_input_digest is None:
-                    raise PermissionError("w6_memory_missing_expected_input_digest_for_dag")
+            # 3. Optional full S3 Receipt DAG check when expected_input_digest provided
+            if expected_input_digest is not None:
                 verify_execution_receipt_dag(
                     execution_receipt=execution_receipt,
                     raw_provenance_receipt=raw_provenance_receipt,
@@ -1353,6 +1648,10 @@ class EvidenceMemoryIndex:
                 "telemetry_envelope": _unfreeze_for_json(telemetry_envelope),
                 "verification_decision_envelope": _unfreeze_for_json(verification_decision_envelope),
                 "verification_attestation": _unfreeze_for_json(verification_attestation),
+                "evidence_bundle": _unfreeze_for_json(evidence_bundle),
+                "critic_report": _unfreeze_for_json(critic_report),
+                "critic_review_envelope": _unfreeze_for_json(critic_review_envelope),
+                "raw_provenance_receipt": raw_provenance_receipt,
                 "metrics_output_utf8": metrics_output_bytes.decode("utf-8"),
                 "expected_verdict": expected_verdict,
                 "handler_v2_verified": handler_v2_verified,
@@ -1499,6 +1798,20 @@ class EvidenceMemoryIndex:
             w5a = rec.get("w5_artifacts")
             if not isinstance(w5a, Mapping) or prov is None:
                 raise PermissionError("w6_memory_missing_w5_artifacts_on_read")
+            required_w5_keys = (
+                "telemetry_envelope",
+                "execution_receipt",
+                "verification_decision_envelope",
+                "verification_attestation",
+                "evidence_bundle",
+                "critic_report",
+                "critic_review_envelope",
+                "raw_provenance_receipt",
+                "metrics_output_utf8",
+                "expected_verdict",
+            )
+            if any(k not in w5a or w5a[k] is None for k in required_w5_keys):
+                raise PermissionError("w6_memory_incomplete_w5_artifacts_on_read")
             metrics_bytes = str(w5a["metrics_output_utf8"]).encode("utf-8")
             metrics_obj = _verify_w5_telemetry_and_metrics_binding(
                 telemetry_envelope=w5a["telemetry_envelope"],
@@ -1511,15 +1824,27 @@ class EvidenceMemoryIndex:
                 expected_execution_id=str(prov["execution_id"]),
                 expected_output_digest=str(prov["output_digest"]),
             )
-            _verify_w5_decision_and_attestation_signatures(
+            indexed_at_str = str(rec["indexed_at"])
+            indexed_dt = _parse_iso_utc(indexed_at_str, "indexed_record.indexed_at")
+            live_dt = _parse_iso_utc(now_iso, "read_now_iso")
+            if (indexed_dt - live_dt).total_seconds() > self._gate_policy.max_future_skew_s:
+                raise PermissionError("w6_memory_indexed_at_future_timestamp")
+            _verify_w5_decision_and_attestation_full(
                 decision_envelope=w5a["verification_decision_envelope"],
                 verification_attestation=w5a["verification_attestation"],
+                execution_receipt=w5a["execution_receipt"],
+                telemetry_envelope=w5a["telemetry_envelope"],
+                evidence_bundle=w5a["evidence_bundle"],
+                critic_report=w5a["critic_report"],
+                critic_review_envelope=w5a["critic_review_envelope"],
+                raw_provenance_receipt=str(w5a["raw_provenance_receipt"]),
+                episode=ep,
+                outcome_provenance=prov,
                 s5_trust_bundle=self._s5_tb,
-                expected_decision_digest=str(ep["verification_decision_digest"]),
-                expected_attestation_digest=str(ep["verification_attestation_digest"]),
-                expected_project_id=project_id,
-                expected_execution_id=str(prov["execution_id"]),
+                gate_policy=self._gate_policy,
                 expected_verdict=str(w5a["expected_verdict"]),
+                reference_time_iso=indexed_at_str,
+                live_now_iso=now_iso,
             )
             re_diag = _extract_required_diagnostics(metrics_obj)
             stored_diag = rec.get("diagnostics") or {}
@@ -1968,6 +2293,68 @@ class ContradictionEngine:
             finally:
                 conn.close()
 
+    @staticmethod
+    def _find_current_cycle_pre_contested_status(
+        conn: sqlite3.Connection, *, project_id: str, target_node_id: str
+    ) -> str | None:
+        """Return the authoritative `pre_contested_status` strictly for the CURRENT active contested cycle.
+
+        A contested cycle begins strictly AFTER the latest `RESTORE_HYPOTHESIS_STATUS` outbox event for
+        `(project_id, target_node_id)`. Historical `MARK_HYPOTHESIS_CONTESTED` events from any prior completed
+        cycle, or stale `SKIPPED_SUPERSEDED_STATE` commands, are NEVER reused.
+        """
+        boundary_row = conn.execute(
+            """
+            SELECT COALESCE(MAX(rowid), 0)
+            FROM w6_graph_sync_outbox_log
+            WHERE project_id = ? AND target_node_id = ? AND command_type = 'RESTORE_HYPOTHESIS_STATUS'
+            """,
+            (project_id, target_node_id),
+        ).fetchone()
+        last_restore_rowid = int(boundary_row[0]) if boundary_row is not None else 0
+
+        # Priority 1: A DELIVERED MARK_HYPOTHESIS_CONTESTED in the CURRENT cycle that actually performed
+        # an atomic `X -> CONTESTED` transition (using the rebased status if CAS rebase occurred!).
+        delivered_row = conn.execute(
+            """
+            SELECT pre_contested_status
+            FROM w6_graph_sync_outbox_log
+            WHERE project_id = ? AND target_node_id = ?
+              AND rowid > ?
+              AND command_type = 'MARK_HYPOTHESIS_CONTESTED'
+              AND event_kind = 'DELIVERED'
+              AND note LIKE 'Atomic CAS % -> CONTESTED%'
+              AND pre_contested_status NOT IN ('CONTESTED', 'SUPERSEDED', 'REFUTED')
+            ORDER BY rowid DESC LIMIT 1
+            """,
+            (project_id, target_node_id, last_restore_rowid),
+        ).fetchone()
+        if delivered_row is not None:
+            return str(delivered_row[0])
+
+        # Priority 2: If no MARK was delivered yet in THIS current cycle (e.g. delayed delivery / sync_graph=False),
+        # consult ONLY a non-skipped ENQUEUED MARK strictly within THIS current cycle (`rowid > last_restore_rowid`).
+        pending_row = conn.execute(
+            """
+            SELECT enq.pre_contested_status
+            FROM w6_graph_sync_outbox_log AS enq
+            WHERE enq.project_id = ? AND enq.target_node_id = ?
+              AND enq.rowid > ?
+              AND enq.command_type = 'MARK_HYPOTHESIS_CONTESTED'
+              AND enq.event_kind = 'ENQUEUED'
+              AND enq.pre_contested_status NOT IN ('CONTESTED', 'SUPERSEDED', 'REFUTED')
+              AND NOT EXISTS (
+                  SELECT 1 FROM w6_graph_sync_outbox_log AS sk
+                  WHERE sk.command_id = enq.command_id AND sk.event_kind = 'SKIPPED_SUPERSEDED_STATE'
+              )
+            ORDER BY enq.rowid DESC LIMIT 1
+            """,
+            (project_id, target_node_id, last_restore_rowid),
+        ).fetchone()
+        if pending_row is not None:
+            return str(pending_row[0])
+        return None
+
     def _deliver_single_outbox_command_atomic_cas(
         self,
         *,
@@ -1978,14 +2365,16 @@ class ContradictionEngine:
         contradiction_id: str,
         pre_contested_status: str,
         target_status: str,
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         """Deliver a single outbox command to `W6ExperienceStore` via TRUE atomic CAS inside `run_atomic_event_tx()`.
 
         Zero edits to `w6_episode_graph.py`! Runs `_verify_integrity_on_conn()`, checks target node existence,
-        evaluates atomic CAS condition, and appends a hash-chained `GRAPH_UPDATE_NODE_STATUS` event strictly
-        inside ONE `BEGIN IMMEDIATE` transaction on `W6ExperienceStore`.
+        evaluates strict atomic CAS against BOTH `MARK_HYPOTHESIS_CONTESTED` (must match expected
+        `pre_contested_status` or fail-closed with `CAS_MISMATCH_REBASE` so newer statuses like `VERIFIED` are
+        never lost!) AND `RESTORE_HYPOTHESIS_STATUS` (must still be `CONTESTED`), and appends a hash-chained
+        `GRAPH_UPDATE_NODE_STATUS` event strictly inside ONE `BEGIN IMMEDIATE` transaction on `W6ExperienceStore`.
         """
-        def _prepare_graph_cas(conn: sqlite3.Connection) -> _AtomicEventPlan | tuple[None, tuple[str, str]]:
+        def _prepare_graph_cas(conn: sqlite3.Connection) -> _AtomicEventPlan | tuple[None, tuple[str, str, str]]:
             self._exp._verify_integrity_on_conn(conn, project_id=project_id)
             row = conn.execute(
                 "SELECT statement, status, created_at, updated_at FROM w6_hypothesis_nodes WHERE project_id = ? AND node_id = ?",
@@ -1999,19 +2388,39 @@ class ContradictionEngine:
 
             if command_type == "MARK_HYPOTHESIS_CONTESTED":
                 if cur_status in ("SUPERSEDED", "REFUTED"):
-                    return None, ("SKIPPED_SUPERSEDED_STATE", f"Preserved terminal/superseded status {cur_status}")
+                    return None, (
+                        "SKIPPED_SUPERSEDED_STATE",
+                        cur_status,
+                        f"Preserved terminal/superseded status {cur_status}",
+                    )
                 if cur_status == "CONTESTED":
-                    return None, ("DELIVERED", "Node already CONTESTED (idempotent)")
+                    return None, (
+                        "DELIVERED",
+                        "CONTESTED",
+                        "Node already CONTESTED (idempotent; did not transition)",
+                    )
+                # STRICT ATOMIC COMPARE-AND-SET ON MARK: never blindly overwrite a changed status (e.g. ACTIVE -> VERIFIED)!
+                if cur_status != pre_contested_status:
+                    return None, (
+                        "CAS_MISMATCH_REBASE",
+                        cur_status,
+                        f"Atomic CAS mismatch on MARK: expected {pre_contested_status!r}, observed {cur_status!r}; rebase required",
+                    )
                 new_status = "CONTESTED"
             elif command_type == "RESTORE_HYPOTHESIS_STATUS":
-                # TRUE ATOMIC COMPARE-AND-SET: restore ONLY if current status is STILL 'CONTESTED'!
+                # STRICT ATOMIC COMPARE-AND-SET ON RESTORE: restore ONLY if current status is STILL 'CONTESTED'!
                 if cur_status != "CONTESTED":
                     return None, (
                         "SKIPPED_SUPERSEDED_STATE",
+                        cur_status,
                         f"Atomic CAS skipped restore to {target_status}: current node status is {cur_status!r} != 'CONTESTED'",
                     )
                 if target_status in ("SUPERSEDED", "REFUTED", "CONTESTED"):
-                    return None, ("SKIPPED_SUPERSEDED_STATE", f"Non-restorable prior status {target_status!r}")
+                    return None, (
+                        "SKIPPED_SUPERSEDED_STATE",
+                        cur_status,
+                        f"Non-restorable prior status {target_status!r}",
+                    )
                 new_status = target_status
             else:
                 raise ValueError(f"unsupported outbox command_type: {command_type!r}")
@@ -2051,15 +2460,25 @@ class ContradictionEngine:
                 occurred_at=now_iso,
                 payload={"node": node_rec},
                 apply_fn=_apply_status,
-                result=("DELIVERED", f"Atomic CAS {cur_status} -> {new_status} for {contradiction_id}"),
+                result=("DELIVERED", cur_status, f"Atomic CAS {cur_status} -> {new_status} for {contradiction_id}"),
             )
 
         _, _, outcome = self._exp.run_atomic_event_tx(_prepare_graph_cas)
         return outcome
 
-    def reconcile_pending_graph_sync(self, *, project_id: str) -> W6GraphSyncDeliveryReport:
-        """Idempotently deliver all `PENDING` outbox commands from `W6MemoryStore` to `W6ExperienceStore` via atomic CAS."""
+    def reconcile_pending_graph_sync(
+        self, *, project_id: str, max_cas_rounds: int = 16
+    ) -> W6GraphSyncDeliveryReport:
+        """Idempotently deliver all `PENDING` outbox commands from `W6MemoryStore` to `W6ExperienceStore` via atomic CAS.
+
+        If a `MARK_HYPOTHESIS_CONTESTED` command encounters an atomic CAS mismatch (e.g. a concurrent writer
+        transitioned the node from `ACTIVE` to `VERIFIED`), the stale command is append-only closed as
+        `SKIPPED_SUPERSEDED_STATE` and (if the contradiction is still unresolved) atomically rebased to a new
+        `ENQUEUED` command capturing the observed status (`VERIFIED`) in the same `W6MemoryStore` transaction.
+        """
         proj = self._check_project(project_id)
+        if not isinstance(max_cas_rounds, int) or isinstance(max_cas_rounds, bool) or max_cas_rounds < 1:
+            raise ValueError("max_cas_rounds must be a positive int")
 
         def _fetch_pending() -> list[dict[str, str]]:
             conn = self._mem._connect_verified()
@@ -2078,7 +2497,7 @@ class ContradictionEngine:
                               WHERE done.command_id = enq.command_id
                                 AND done.event_kind IN ('DELIVERED', 'SKIPPED_SUPERSEDED_STATE')
                           )
-                        ORDER BY enq.occurred_at ASC, enq.outbox_event_id ASC
+                        ORDER BY enq.rowid ASC
                         """,
                         (proj,),
                     ).fetchall()
@@ -2100,92 +2519,158 @@ class ContradictionEngine:
             finally:
                 conn.close()
 
-        pending = _fetch_pending()
         delivered_cnt = 0
         skipped_cnt = 0
 
-        for cmd in pending:
-            ev_kind, note = self._deliver_single_outbox_command_atomic_cas(
-                project_id=proj,
-                command_id=cmd["command_id"],
-                command_type=cmd["command_type"],
-                target_node_id=cmd["target_node_id"],
-                contradiction_id=cmd["contradiction_id"],
-                pre_contested_status=cmd["pre_contested_status"],
-                target_status=cmd["target_status"],
-            )
+        for _round in range(max_cas_rounds):
+            pending = _fetch_pending()
+            if not pending:
+                break
 
-            def _record_delivery(conn: sqlite3.Connection, _cmd: dict[str, str] = cmd, _ek: str = ev_kind, _note: str = note) -> _AtomicMemoryPlan | tuple[None, None]:
-                self._mem._verify_integrity_on_conn(conn, project_id=proj)
-                already = conn.execute(
-                    "SELECT 1 FROM w6_graph_sync_outbox_log WHERE command_id = ? AND event_kind IN ('DELIVERED', 'SKIPPED_SUPERSEDED_STATE')",
-                    (_cmd["command_id"],),
-                ).fetchone()
-                if already is not None:
-                    return None, None
-                now_iso = self._now()
-                cmd_id_str = _cmd["command_id"]
-                oeid = f"OBX-{hashlib.sha256(f'{cmd_id_str}|{_ek}'.encode('utf-8')).hexdigest()[:16].upper()}"
-                ob_rec = {
-                    "outbox_event_id": oeid,
-                    "command_id": _cmd["command_id"],
-                    "event_kind": _ek,
-                    "command_type": _cmd["command_type"],
-                    "project_id": proj,
-                    "target_node_id": _cmd["target_node_id"],
-                    "contradiction_id": _cmd["contradiction_id"],
-                    "pre_contested_status": _cmd["pre_contested_status"],
-                    "target_status": _cmd["target_status"],
-                    "note": _note,
-                    "occurred_at": now_iso,
-                }
-                idem = hashlib.sha256(f"{proj}|OUTBOX_DONE|{_cmd['command_id']}|{_ek}".encode("utf-8")).hexdigest()
-                ev_id = f"WMEV-{idem[:16].upper()}"
-
-                def _ins_ob(c: sqlite3.Connection) -> None:
-                    c.execute(
-                        """
-                        INSERT INTO w6_graph_sync_outbox_log (
-                            outbox_event_id, command_id, event_kind, command_type, project_id,
-                            target_node_id, contradiction_id, pre_contested_status, target_status, note, occurred_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            ob_rec["outbox_event_id"],
-                            ob_rec["command_id"],
-                            ob_rec["event_kind"],
-                            ob_rec["command_type"],
-                            ob_rec["project_id"],
-                            ob_rec["target_node_id"],
-                            ob_rec["contradiction_id"],
-                            ob_rec["pre_contested_status"],
-                            ob_rec["target_status"],
-                            ob_rec["note"],
-                            ob_rec["occurred_at"],
-                        ),
-                    )
-
-                return _AtomicMemoryPlan(
-                    event_id=ev_id,
+            for cmd in pending:
+                delivery_status, observed_status, note = self._deliver_single_outbox_command_atomic_cas(
                     project_id=proj,
-                    entity_id=_cmd["contradiction_id"],
-                    transition_id=f"OUTBOX_{_ek}",
-                    idempotency_key=idem,
-                    actor_id=self._actor_id,
-                    actor_role="contradiction_engine",
-                    occurred_at=now_iso,
-                    payload={"outbox_event": ob_rec},
-                    apply_fn=_ins_ob,
-                    result=_ek,
+                    command_id=cmd["command_id"],
+                    command_type=cmd["command_type"],
+                    target_node_id=cmd["target_node_id"],
+                    contradiction_id=cmd["contradiction_id"],
+                    pre_contested_status=cmd["pre_contested_status"],
+                    target_status=cmd["target_status"],
                 )
 
-            _, _, recorded_kind = self._mem.run_atomic_memory_tx(_record_delivery)
-            if recorded_kind == "DELIVERED":
-                delivered_cnt += 1
-            elif recorded_kind == "SKIPPED_SUPERSEDED_STATE":
-                skipped_cnt += 1
+                def _record_delivery(
+                    conn: sqlite3.Connection,
+                    _cmd: dict[str, str] = cmd,
+                    _dstat: str = delivery_status,
+                    _obs: str = observed_status,
+                    _note: str = note,
+                ) -> _AtomicMemoryPlan | tuple[None, None]:
+                    self._mem._verify_integrity_on_conn(conn, project_id=proj)
+                    already = conn.execute(
+                        "SELECT 1 FROM w6_graph_sync_outbox_log WHERE command_id = ? AND event_kind IN ('DELIVERED', 'SKIPPED_SUPERSEDED_STATE')",
+                        (_cmd["command_id"],),
+                    ).fetchone()
+                    if already is not None:
+                        return None, None
+                    now_iso = self._now()
+                    cmd_id_str = _cmd["command_id"]
+                    recorded_event_kind = "SKIPPED_SUPERSEDED_STATE" if _dstat == "CAS_MISMATCH_REBASE" else _dstat
+                    recorded_pre = (
+                        "CONTESTED"
+                        if _cmd["command_type"] == "MARK_HYPOTHESIS_CONTESTED"
+                        and recorded_event_kind == "DELIVERED"
+                        and _obs == "CONTESTED"
+                        else _cmd["pre_contested_status"]
+                    )
+                    oeid = f"OBX-{hashlib.sha256(f'{cmd_id_str}|{recorded_event_kind}'.encode('utf-8')).hexdigest()[:16].upper()}"
+                    ob_rec = {
+                        "outbox_event_id": oeid,
+                        "command_id": _cmd["command_id"],
+                        "event_kind": recorded_event_kind,
+                        "command_type": _cmd["command_type"],
+                        "project_id": proj,
+                        "target_node_id": _cmd["target_node_id"],
+                        "contradiction_id": _cmd["contradiction_id"],
+                        "pre_contested_status": recorded_pre,
+                        "target_status": _cmd["target_status"],
+                        "note": _note,
+                        "occurred_at": now_iso,
+                    }
+
+                    rebased_ob_rec: dict[str, Any] | None = None
+                    if _dstat == "CAS_MISMATCH_REBASE" and _cmd["command_type"] == "MARK_HYPOTHESIS_CONTESTED":
+                        # Only rebase if this contradiction is STILL unresolved and observed status is contestable
+                        is_resolved = conn.execute(
+                            "SELECT 1 FROM w6_contradiction_resolutions WHERE contradiction_id = ?",
+                            (_cmd["contradiction_id"],),
+                        ).fetchone()
+                        if is_resolved is None and _obs not in ("SUPERSEDED", "REFUTED", "CONTESTED"):
+                            attempt_cnt = int(
+                                conn.execute(
+                                    """
+                                    SELECT COUNT(1) FROM w6_graph_sync_outbox_log
+                                    WHERE project_id = ? AND contradiction_id = ?
+                                      AND command_type = 'MARK_HYPOTHESIS_CONTESTED' AND event_kind = 'ENQUEUED'
+                                    """,
+                                    (proj, _cmd["contradiction_id"]),
+                                ).fetchone()[0]
+                            )
+                            cid_str = _cmd["contradiction_id"]
+                            rebase_cmd_id = f"CMD-CONTEST-{hashlib.sha256(f'{proj}|{cid_str}|MARK|REBASE|{attempt_cnt}|{_obs}'.encode('utf-8')).hexdigest()[:16].upper()}"
+                            rebase_oeid = f"OBX-{hashlib.sha256(f'{rebase_cmd_id}|ENQUEUED'.encode('utf-8')).hexdigest()[:16].upper()}"
+                            rebased_ob_rec = {
+                                "outbox_event_id": rebase_oeid,
+                                "command_id": rebase_cmd_id,
+                                "event_kind": "ENQUEUED",
+                                "command_type": "MARK_HYPOTHESIS_CONTESTED",
+                                "project_id": proj,
+                                "target_node_id": _cmd["target_node_id"],
+                                "contradiction_id": _cmd["contradiction_id"],
+                                "pre_contested_status": _obs,
+                                "target_status": "CONTESTED",
+                                "note": f"Rebased MARK_HYPOTHESIS_CONTESTED attempt={attempt_cnt} from {_cmd['pre_contested_status']} to {_obs}",
+                                "occurred_at": now_iso,
+                            }
+
+                    payload: dict[str, Any] = {"outbox_event": ob_rec}
+                    if rebased_ob_rec is not None:
+                        payload["rebased_outbox_event"] = rebased_ob_rec
+                    idem = hashlib.sha256(
+                        f"{proj}|OUTBOX_DONE|{_cmd['command_id']}|{recorded_event_kind}|{rebased_ob_rec['command_id'] if rebased_ob_rec else ''}".encode("utf-8")
+                    ).hexdigest()
+                    ev_id = f"WMEV-{idem[:16].upper()}"
+
+                    def _ins_ob(c: sqlite3.Connection) -> None:
+                        for rec_item in (ob_rec, rebased_ob_rec):
+                            if rec_item is None:
+                                continue
+                            c.execute(
+                                """
+                                INSERT INTO w6_graph_sync_outbox_log (
+                                    outbox_event_id, command_id, event_kind, command_type, project_id,
+                                    target_node_id, contradiction_id, pre_contested_status, target_status, note, occurred_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    rec_item["outbox_event_id"],
+                                    rec_item["command_id"],
+                                    rec_item["event_kind"],
+                                    rec_item["command_type"],
+                                    rec_item["project_id"],
+                                    rec_item["target_node_id"],
+                                    rec_item["contradiction_id"],
+                                    rec_item["pre_contested_status"],
+                                    rec_item["target_status"],
+                                    rec_item["note"],
+                                    rec_item["occurred_at"],
+                                ),
+                            )
+
+                    return _AtomicMemoryPlan(
+                        event_id=ev_id,
+                        project_id=proj,
+                        entity_id=_cmd["contradiction_id"],
+                        transition_id=f"OUTBOX_{recorded_event_kind}",
+                        idempotency_key=idem,
+                        actor_id=self._actor_id,
+                        actor_role="contradiction_engine",
+                        occurred_at=now_iso,
+                        payload=payload,
+                        apply_fn=_ins_ob,
+                        result=recorded_event_kind,
+                    )
+
+                _, _, recorded_kind = self._mem.run_atomic_memory_tx(_record_delivery)
+                if recorded_kind == "DELIVERED":
+                    delivered_cnt += 1
+                elif recorded_kind == "SKIPPED_SUPERSEDED_STATE":
+                    skipped_cnt += 1
 
         remaining = len(_fetch_pending())
+        if remaining > 0:
+            raise PermissionError(
+                f"w6_graph_sync_cas_retry_exhausted: {remaining} pending outbox command(s) remained after {max_cas_rounds} rounds"
+            )
         return W6GraphSyncDeliveryReport(
             project_id=proj,
             delivered_count=delivered_cnt,
@@ -2417,18 +2902,30 @@ class ContradictionEngine:
 
                 ob_rec: dict[str, Any] | None = None
                 if _sev == "HIGH":
-                    # Reuse recorded pre_contested_status if node is already contested by an earlier active HIGH contradiction
-                    prior_ob = conn.execute(
-                        """
-                        SELECT pre_contested_status FROM w6_graph_sync_outbox_log
-                        WHERE project_id = ? AND target_node_id = ? AND command_type = 'MARK_HYPOTHESIS_CONTESTED'
-                          AND event_kind = 'ENQUEUED'
-                        ORDER BY occurred_at DESC LIMIT 1
-                        """,
-                        (proj, target_hyp),
-                    ).fetchone()
-                    if node_status_snapshot == "CONTESTED" and prior_ob is not None:
-                        pre_status = str(prior_ob[0])
+                    # Strictly scope pre_contested_status to the CURRENT active unresolved contested cycle!
+                    # NEVER reuse a historical pre_contested_status from a completed prior cycle.
+                    if node_status_snapshot == "CONTESTED":
+                        active_unresolved_high = int(
+                            conn.execute(
+                                """
+                                SELECT COUNT(1)
+                                FROM w6_contradiction_detections AS d
+                                LEFT JOIN w6_contradiction_resolutions AS r
+                                  ON r.contradiction_id = d.contradiction_id
+                                WHERE d.project_id = ? AND d.target_hypothesis_id = ?
+                                  AND d.severity = 'HIGH' AND r.contradiction_id IS NULL
+                                """,
+                                (proj, target_hyp),
+                            ).fetchone()[0]
+                        )
+                        active_pre = (
+                            self._find_current_cycle_pre_contested_status(
+                                conn, project_id=proj, target_node_id=target_hyp
+                            )
+                            if active_unresolved_high > 0
+                            else None
+                        )
+                        pre_status = active_pre if active_pre is not None else "CONTESTED"
                     else:
                         pre_status = str(node_status_snapshot or "ACTIVE")
 
@@ -2785,17 +3282,12 @@ class ContradictionEngine:
                     (proj, target_hyp, cid),
                 ).fetchone()[0]
                 if int(other_high) == 0:
-                    # Find saved pre_contested_status recorded for THIS contested cycle
-                    pre_row = conn.execute(
-                        """
-                        SELECT pre_contested_status FROM w6_graph_sync_outbox_log
-                        WHERE project_id = ? AND contradiction_id = ? AND command_type = 'MARK_HYPOTHESIS_CONTESTED'
-                          AND event_kind = 'ENQUEUED'
-                        ORDER BY occurred_at DESC, outbox_event_id DESC LIMIT 1
-                        """,
-                        (proj, cid),
-                    ).fetchone()
-                    restore_to = str(pre_row[0]) if pre_row is not None else "ACTIVE"
+                    # Find authoritative pre_contested_status STRICTLY for THIS current contested cycle
+                    # (preferring the actual DELIVERED atomic CAS transition, never stale skipped/historical rows!).
+                    cycle_pre = self._find_current_cycle_pre_contested_status(
+                        conn, project_id=proj, target_node_id=target_hyp
+                    )
+                    restore_to = cycle_pre if cycle_pre is not None else "CONTESTED"
                     cmd_id = f"CMD-RESTORE-{hashlib.sha256(f'{proj}|{cid}|RESTORE|{restore_to}'.encode('utf-8')).hexdigest()[:16].upper()}"
                     oeid = f"OBX-{hashlib.sha256(f'{cmd_id}|ENQUEUED'.encode('utf-8')).hexdigest()[:16].upper()}"
                     ob_rec = {
@@ -2808,7 +3300,11 @@ class ContradictionEngine:
                         "contradiction_id": cid,
                         "pre_contested_status": restore_to,
                         "target_status": restore_to,
-                        "note": f"Last HIGH contradiction {cid} resolved -> atomic CAS restore CONTESTED -> {restore_to}",
+                        "note": (
+                            f"Last HIGH contradiction {cid} resolved -> atomic CAS restore CONTESTED -> {restore_to}"
+                            if restore_to != "CONTESTED"
+                            else f"Last HIGH contradiction {cid} resolved -> no restorable current-cycle prior status (cycle boundary marker)"
+                        ),
                         "occurred_at": res_now,
                     }
 
