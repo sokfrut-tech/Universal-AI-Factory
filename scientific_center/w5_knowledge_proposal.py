@@ -1324,7 +1324,7 @@ class ProposalPolicy:
 # 4. Isolated Non-Authoritative W5S5PublicationStagingStore (S5-06, S5-08..10)
 # ---------------------------------------------------------------------------
 
-_W5_S5_STAGING_SCHEMA_VERSION = "w5-s5-publication-staging-v1"
+_W5_S5_STAGING_SCHEMA_VERSION = "w5-s5-publication-staging-v2"
 
 _EXPECTED_STAGING_TABLE_DDL: Mapping[str, str] = MappingProxyType(
     {
@@ -1371,7 +1371,7 @@ _EXPECTED_STAGING_TABLE_DDL: Mapping[str, str] = MappingProxyType(
             "seq INTEGER PRIMARY KEY AUTOINCREMENT, "
             "authorization_id TEXT NOT NULL UNIQUE, "
             "nonce TEXT NOT NULL UNIQUE, "
-            "t11_idempotency_key TEXT NOT NULL UNIQUE, "
+            "t11_idempotency_key TEXT NOT NULL, "
             "proposal_id TEXT NOT NULL, "
             "project_id TEXT NOT NULL, "
             "canonical_publish_digest TEXT NOT NULL, "
@@ -2072,6 +2072,377 @@ class W5S5PublicationStagingStore:
                 cnt = int(conn.execute("SELECT COUNT(*) FROM w5_s5_proposals").fetchone()[0])
                 conn.execute("COMMIT;")
                 return cnt
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+
+    def reserve_publication_inflight(
+        self,
+        *,
+        authorization_id: str,
+        nonce: str,
+        t11_idempotency_key: str,
+        proposal_id: str,
+        project_id: str,
+        canonical_publish_digest: str,
+        reserved_at: str,
+        bundle_epoch: int,
+        revocation_seq: int,
+    ) -> tuple[str, Mapping[str, Any] | None]:
+        """Phase 1 (BEGIN IMMEDIATE): reserve single-use T11 grant or return idempotently replayed receipt.
+
+        Returns:
+        - `("RESERVED", None)` when a fresh `IN_FLIGHT_COMMITTING` reservation was atomically created.
+        - `("REPLAYED_PUBLISHED", stored_receipt)` when `t11_idempotency_key` is already `PUBLISHED` with
+          an identical `canonical_publish_digest` (under a fresh non-replayed `authorization_id`/`nonce`).
+        Raises `PermissionError` fail-closed on:
+        - reused `authorization_id` or `nonce` (`authorization_replay_detected`),
+        - conflicting `canonical_publish_digest` (`publication_idempotency_conflict`),
+        - concurrent `IN_FLIGHT_COMMITTING` reservation (`publication_already_in_flight`),
+        - unknown or non-`PROPOSAL_READY` proposal, or watermark rollback.
+        """
+        auth_id = _validate_nonempty_trimmed(authorization_id, "authorization_id")
+        clean_nonce = _validate_nonempty_trimmed(nonce, "nonce")
+        idem_key = _validate_lower_hex(t11_idempotency_key, _SHA256_LOWER_RE, "t11_idempotency_key")
+        pid = _validate_nonempty_trimmed(proposal_id, "proposal_id")
+        proj = _validate_nonempty_trimmed(project_id, "project_id")
+        pub_dig = _validate_lower_hex(canonical_publish_digest, _SHA256_LOWER_RE, "canonical_publish_digest")
+        _parse_iso_utc(reserved_at, "reserved_at")
+        ep = _validate_positive_int(bundle_epoch, "bundle_epoch")
+        seq = _validate_positive_int(revocation_seq, "revocation_seq")
+
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                _verify_existing_staging_schema_strict(conn)
+
+                # Monotonic watermark guard
+                wm = conn.execute(
+                    "SELECT highest_bundle_epoch, highest_revocation_seq "
+                    "FROM w5_s5_trust_watermarks WHERE singleton_id = 1"
+                ).fetchone()
+                if wm is None:
+                    raise PermissionError("staging_watermark_missing")
+                cur_ep, cur_seq = int(wm[0]), int(wm[1])
+                if ep < cur_ep:
+                    raise PermissionError(f"trust_bundle_epoch_rollback: {ep} < persisted {cur_ep}")
+                if seq < cur_seq:
+                    raise PermissionError(f"revocation_snapshot_rollback: {seq} < persisted {cur_seq}")
+
+                # 1. Strict single-use authorization_id & nonce anti-replay check
+                replay_row = conn.execute(
+                    "SELECT authorization_id, nonce, status FROM w5_s5_publication_reservations "
+                    "WHERE authorization_id = ? OR nonce = ? LIMIT 1",
+                    (auth_id, clean_nonce),
+                ).fetchone()
+                if replay_row is not None:
+                    raise PermissionError(
+                        f"authorization_replay_detected: authorization_id/nonce already used "
+                        f"(existing auth={replay_row[0]!r}, status={replay_row[2]!r})"
+                    )
+
+                # 2. Check existing committed or in-flight T11 reservations for this t11_idempotency_key
+                existing_idem = conn.execute(
+                    "SELECT scope, target_id, canonical_digest FROM w5_s5_idempotency_keys WHERE idempotency_key = ?",
+                    (idem_key,),
+                ).fetchone()
+                if existing_idem is not None:
+                    scope, target_id, stored_dig = str(existing_idem[0]), str(existing_idem[1]), str(existing_idem[2])
+                    if scope != "T11_PUBLICATION" or target_id != pid or stored_dig != pub_dig:
+                        raise PermissionError(
+                            f"publication_idempotency_conflict: t11_idempotency_key {idem_key!r} already committed "
+                            f"with different digest/target"
+                        )
+                    rec_row = conn.execute(
+                        "SELECT receipt_json FROM w5_s5_publication_receipts WHERE t11_idempotency_key = ?",
+                        (idem_key,),
+                    ).fetchone()
+                    if rec_row is None:
+                        raise PermissionError("staging_corrupted: T11 idempotency key without receipt")
+                    conn.execute("COMMIT;")
+                    return "REPLAYED_PUBLISHED", _deep_freeze(parse_strict_json(str(rec_row[0])))
+
+                inflight_row = conn.execute(
+                    "SELECT authorization_id, status, canonical_publish_digest FROM w5_s5_publication_reservations "
+                    "WHERE (t11_idempotency_key = ? OR proposal_id = ?) AND status = 'IN_FLIGHT_COMMITTING' LIMIT 1",
+                    (idem_key, pid),
+                ).fetchone()
+                if inflight_row is not None:
+                    raise PermissionError(
+                        f"publication_already_in_flight: proposal {pid!r} already reserved by auth {inflight_row[0]!r}"
+                    )
+
+                # 3. Verify proposal exists in staging and is PROPOSAL_READY for this project
+                p_row = conn.execute(
+                    "SELECT project_id, lifecycle_status FROM w5_s5_proposals WHERE proposal_id = ?",
+                    (pid,),
+                ).fetchone()
+                if p_row is None:
+                    raise PermissionError(f"proposal_not_in_staging: {pid!r}")
+                if str(p_row[0]) != proj:
+                    raise PermissionError(
+                        f"cross_project_publication_rejected: proposal project {p_row[0]!r} != {proj!r}"
+                    )
+                if str(p_row[1]) != "PROPOSAL_READY":
+                    raise PermissionError(
+                        f"proposal_not_ready: {pid!r} is in staging status {p_row[1]!r}"
+                    )
+
+                # 4. Insert IN_FLIGHT_COMMITTING reservation & advance watermarks
+                conn.execute(
+                    "INSERT INTO w5_s5_publication_reservations ("
+                    "authorization_id, nonce, t11_idempotency_key, proposal_id, project_id, "
+                    "canonical_publish_digest, status, reserved_at, finalized_at, final_reason"
+                    ") VALUES (?, ?, ?, ?, ?, ?, 'IN_FLIGHT_COMMITTING', ?, NULL, NULL)",
+                    (auth_id, clean_nonce, idem_key, pid, proj, pub_dig, reserved_at.strip()),
+                )
+                if ep > cur_ep or seq > cur_seq:
+                    conn.execute(
+                        "UPDATE w5_s5_trust_watermarks "
+                        "SET highest_bundle_epoch = ?, highest_revocation_seq = ?, updated_at = ? "
+                        "WHERE singleton_id = 1",
+                        (max(cur_ep, ep), max(cur_seq, seq), reserved_at.strip()),
+                    )
+                conn.execute("COMMIT;")
+                return "RESERVED", None
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+
+    def finalize_publication_published(
+        self,
+        *,
+        authorization_id: str,
+        t11_idempotency_key: str,
+        proposal_id: str,
+        project_id: str,
+        canonical_publish_digest: str,
+        receipt: Mapping[str, Any],
+        finalized_at: str,
+        reason: str = "authoritative_upkb_committed",
+    ) -> Mapping[str, Any]:
+        """Phase 3 (BEGIN IMMEDIATE): transition IN_FLIGHT_COMMITTING -> PUBLISHED and store signed receipt."""
+        auth_id = _validate_nonempty_trimmed(authorization_id, "authorization_id")
+        idem_key = _validate_lower_hex(t11_idempotency_key, _SHA256_LOWER_RE, "t11_idempotency_key")
+        pid = _validate_nonempty_trimmed(proposal_id, "proposal_id")
+        proj = _validate_nonempty_trimmed(project_id, "project_id")
+        pub_dig = _validate_lower_hex(canonical_publish_digest, _SHA256_LOWER_RE, "canonical_publish_digest")
+        _parse_iso_utc(finalized_at, "finalized_at")
+        clean_reason = _validate_nonempty_trimmed(reason, "reason")
+        rec_plain = _unfreeze_for_json(receipt)
+        rec_id = _validate_nonempty_trimmed(rec_plain["receipt_id"], "receipt.receipt_id")
+        rec_dig = jcs_sha256(rec_plain)
+        rec_json = json.dumps(rec_plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                _verify_existing_staging_schema_strict(conn)
+                res_row = conn.execute(
+                    "SELECT status, t11_idempotency_key, proposal_id, project_id, canonical_publish_digest "
+                    "FROM w5_s5_publication_reservations WHERE authorization_id = ?",
+                    (auth_id,),
+                ).fetchone()
+                if res_row is None:
+                    raise PermissionError(f"unknown_publication_reservation: {auth_id!r}")
+                st, r_idem, r_pid, r_proj, r_dig = (
+                    str(res_row[0]),
+                    str(res_row[1]),
+                    str(res_row[2]),
+                    str(res_row[3]),
+                    str(res_row[4]),
+                )
+                if r_idem != idem_key or r_pid != pid or r_proj != proj or r_dig != pub_dig:
+                    raise PermissionError("publication_reservation_binding_mismatch")
+                if st == "PUBLISHED":
+                    existing = conn.execute(
+                        "SELECT receipt_json FROM w5_s5_publication_receipts WHERE authorization_id = ?",
+                        (auth_id,),
+                    ).fetchone()
+                    conn.execute("COMMIT;")
+                    if existing is None:
+                        raise PermissionError("staging_corrupted: PUBLISHED reservation missing receipt")
+                    return _deep_freeze(parse_strict_json(str(existing[0])))
+                if st != "IN_FLIGHT_COMMITTING":
+                    raise PermissionError(f"cannot_finalize_publication: reservation is {st!r}")
+
+                conn.execute(
+                    "UPDATE w5_s5_publication_reservations "
+                    "SET status = 'PUBLISHED', finalized_at = ?, final_reason = ? "
+                    "WHERE authorization_id = ?",
+                    (finalized_at.strip(), clean_reason, auth_id),
+                )
+                conn.execute(
+                    "INSERT INTO w5_s5_publication_receipts ("
+                    "receipt_id, t11_idempotency_key, proposal_id, authorization_id, project_id, "
+                    "receipt_digest, receipt_json, recorded_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (rec_id, idem_key, pid, auth_id, proj, rec_dig, rec_json, finalized_at.strip()),
+                )
+                conn.execute(
+                    "INSERT INTO w5_s5_idempotency_keys "
+                    "(idempotency_key, scope, target_id, canonical_digest, recorded_at) "
+                    "VALUES (?, 'T11_PUBLICATION', ?, ?, ?)",
+                    (idem_key, pid, pub_dig, finalized_at.strip()),
+                )
+                conn.execute("COMMIT;")
+                return _deep_freeze(rec_plain)
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+
+    def finalize_publication_aborted(
+        self,
+        *,
+        authorization_id: str,
+        finalized_at: str,
+        reason: str,
+    ) -> None:
+        """Transition an `IN_FLIGHT_COMMITTING` reservation to `BURNED_ABORTED` (burning the single-use grant)."""
+        auth_id = _validate_nonempty_trimmed(authorization_id, "authorization_id")
+        _parse_iso_utc(finalized_at, "finalized_at")
+        clean_reason = _validate_nonempty_trimmed(reason, "reason")
+
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                _verify_existing_staging_schema_strict(conn)
+                row = conn.execute(
+                    "SELECT status FROM w5_s5_publication_reservations WHERE authorization_id = ?",
+                    (auth_id,),
+                ).fetchone()
+                if row is None:
+                    raise PermissionError(f"unknown_publication_reservation: {auth_id!r}")
+                if str(row[0]) == "BURNED_ABORTED":
+                    conn.execute("COMMIT;")
+                    return
+                if str(row[0]) != "IN_FLIGHT_COMMITTING":
+                    raise PermissionError(f"cannot_abort_reservation: reservation is {row[0]!r}")
+                conn.execute(
+                    "UPDATE w5_s5_publication_reservations "
+                    "SET status = 'BURNED_ABORTED', finalized_at = ?, final_reason = ? "
+                    "WHERE authorization_id = ?",
+                    (finalized_at.strip(), clean_reason, auth_id),
+                )
+                conn.execute("COMMIT;")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+
+    def list_inflight_publications(self) -> tuple[Mapping[str, Any], ...]:
+        """Return all `IN_FLIGHT_COMMITTING` reservations for deterministic crash recovery."""
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                _verify_existing_staging_schema_strict(conn)
+                rows = conn.execute(
+                    "SELECT authorization_id, nonce, t11_idempotency_key, proposal_id, project_id, "
+                    "canonical_publish_digest, status, reserved_at "
+                    "FROM w5_s5_publication_reservations WHERE status = 'IN_FLIGHT_COMMITTING' ORDER BY seq ASC"
+                ).fetchall()
+                conn.execute("COMMIT;")
+                return tuple(
+                    _deep_freeze(
+                        {
+                            "authorization_id": str(r[0]),
+                            "nonce": str(r[1]),
+                            "t11_idempotency_key": str(r[2]),
+                            "proposal_id": str(r[3]),
+                            "project_id": str(r[4]),
+                            "canonical_publish_digest": str(r[5]),
+                            "status": str(r[6]),
+                            "reserved_at": str(r[7]),
+                        }
+                    )
+                    for r in rows
+                )
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+
+    def get_publication_reservation(self, authorization_id: str) -> Mapping[str, Any] | None:
+        auth_id = _validate_nonempty_trimmed(authorization_id, "authorization_id")
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                _verify_existing_staging_schema_strict(conn)
+                r = conn.execute(
+                    "SELECT authorization_id, nonce, t11_idempotency_key, proposal_id, project_id, "
+                    "canonical_publish_digest, status, reserved_at, finalized_at, final_reason "
+                    "FROM w5_s5_publication_reservations WHERE authorization_id = ?",
+                    (auth_id,),
+                ).fetchone()
+                conn.execute("COMMIT;")
+                if r is None:
+                    return None
+                return _deep_freeze(
+                    {
+                        "authorization_id": str(r[0]),
+                        "nonce": str(r[1]),
+                        "t11_idempotency_key": str(r[2]),
+                        "proposal_id": str(r[3]),
+                        "project_id": str(r[4]),
+                        "canonical_publish_digest": str(r[5]),
+                        "status": str(r[6]),
+                        "reserved_at": str(r[7]),
+                        "finalized_at": r[8],
+                        "final_reason": r[9],
+                    }
+                )
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+
+    def get_publication_receipt(self, t11_idempotency_key: str) -> Mapping[str, Any] | None:
+        idem_key = _validate_lower_hex(t11_idempotency_key, _SHA256_LOWER_RE, "t11_idempotency_key")
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                _verify_existing_staging_schema_strict(conn)
+                r = conn.execute(
+                    "SELECT receipt_json FROM w5_s5_publication_receipts WHERE t11_idempotency_key = ?",
+                    (idem_key,),
+                ).fetchone()
+                conn.execute("COMMIT;")
+                if r is None:
+                    return None
+                return _deep_freeze(parse_strict_json(str(r[0])))
             except Exception:
                 try:
                     conn.execute("ROLLBACK;")
