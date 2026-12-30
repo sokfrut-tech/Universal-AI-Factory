@@ -73,6 +73,7 @@ from .w5_execution_auth import (
 )
 from .w5_independent_critic import (
     _ED25519_SIG_LOWER_RE,
+    _GIT_SHA40_LOWER_RE,
     _SHA256_LOWER_RE,
     _deep_freeze,
     _freeze_root_key_map,
@@ -85,6 +86,9 @@ from .w5_independent_critic import (
 )
 from .w5_knowledge_proposal import W5S5TrustBundle
 from .w5_verification_gate import (
+    VerificationDecisionVerifier,
+    VerificationGatePolicy,
+    VerifiedVerificationDecisionResult,
     _capture_file_identity,
     _linux_snapshot_regular_fds,
     _posix_create_or_verify_regular_file,
@@ -976,6 +980,10 @@ _W6_EXPECTED_TRIGGERS: frozenset[str] = frozenset(
         "w6_episode_events_no_delete",
         "w6_hypothesis_edges_no_update",
         "w6_hypothesis_edges_no_delete",
+        "w6_predictions_no_update",
+        "w6_predictions_no_delete",
+        "w6_checkpoints_no_update",
+        "w6_checkpoints_no_delete",
     }
 )
 
@@ -988,6 +996,7 @@ CREATE TABLE IF NOT EXISTS w6_episodes (
     outcome_status TEXT NOT NULL,
     failure_category TEXT,
     last_nonterminal_state TEXT NOT NULL,
+    provenance_json TEXT,
     episode_digest TEXT NOT NULL,
     episode_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -1078,7 +1087,44 @@ CREATE TRIGGER IF NOT EXISTS w6_hypothesis_edges_no_delete
 BEFORE DELETE ON w6_hypothesis_edges BEGIN
     SELECT RAISE(ABORT, 'w6_hypothesis_edges cannot be deleted');
 END;
+
+CREATE TRIGGER IF NOT EXISTS w6_predictions_no_update
+BEFORE UPDATE ON w6_predictions BEGIN
+    SELECT RAISE(ABORT, 'w6_predictions is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS w6_predictions_no_delete
+BEFORE DELETE ON w6_predictions BEGIN
+    SELECT RAISE(ABORT, 'w6_predictions cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS w6_checkpoints_no_update
+BEFORE UPDATE ON w6_checkpoints BEGIN
+    SELECT RAISE(ABORT, 'w6_checkpoints is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS w6_checkpoints_no_delete
+BEFORE DELETE ON w6_checkpoints BEGIN
+    SELECT RAISE(ABORT, 'w6_checkpoints cannot be deleted');
+END;
 """
+
+
+@dataclass(frozen=True)
+class _AtomicEventPlan:
+    """Internal transactional write plan computed strictly inside a BEGIN IMMEDIATE lock."""
+
+    event_id: str
+    project_id: str
+    episode_id: str
+    transition_id: str
+    idempotency_key: str
+    actor_id: str
+    actor_role: str
+    occurred_at: str
+    payload: Mapping[str, Any]
+    apply_fn: Callable[[sqlite3.Connection], Any]
+    result: Any
 
 
 @dataclass(frozen=True)
@@ -1091,6 +1137,9 @@ class W6IntegrityReport:
     episodes_verified: int
     edges_verified: int
     chain_tip_hash: str
+    predictions_verified: int = 0
+    nodes_verified: int = 0
+    checkpoints_verified: int = 0
     full_store_rollback_protected: bool = False
     external_anti_rollback: bool = False
     trust_tier: str = "ci_same_host_supervisor"
@@ -1247,6 +1296,95 @@ class W6ExperienceStore:
         finally:
             conn.close()
 
+    def run_atomic_event_tx(
+        self,
+        prepare_fn: Callable[[sqlite3.Connection], _AtomicEventPlan | tuple[None, Any]],
+    ) -> tuple[bool, str | None, Any]:
+        """Execute read-validate-write atomically inside a single `BEGIN IMMEDIATE` transaction.
+
+        `prepare_fn(conn)` runs strictly inside `BEGIN IMMEDIATE` so all reads, invariant checks
+        (FSM state, DAG acyclicity, anti-echo-chamber, node immutability), event hashing, and
+        materialized updates execute as a single race-free atomic unit.
+
+        If `prepare_fn(conn)` returns `(None, result)`, commits cleanly without appending an event
+        (used for read-only/already-recovered no-op paths). Otherwise appends the hash-chained
+        event, runs `plan.apply_fn(conn)`, and commits atomically.
+        """
+        conn = self._connect_verified()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                planned = prepare_fn(conn)
+                if isinstance(planned, tuple) and len(planned) == 2 and planned[0] is None:
+                    conn.execute("COMMIT")
+                    return False, None, planned[1]
+                if not isinstance(planned, _AtomicEventPlan):
+                    raise TypeError("prepare_fn must return _AtomicEventPlan or (None, result)")
+
+                payload_json = json.dumps(
+                    _unfreeze_for_json(planned.payload),
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+                existing = conn.execute(
+                    "SELECT payload_json, event_hash FROM w6_episode_events WHERE idempotency_key = ?",
+                    (planned.idempotency_key,),
+                ).fetchone()
+                if existing is not None:
+                    if existing[0] != payload_json:
+                        raise PermissionError(
+                            f"w6_idempotency_conflict: key {planned.idempotency_key!r} reused with conflicting payload"
+                        )
+                    conn.execute("ROLLBACK")
+                    return True, str(existing[1]), planned.result
+
+                last_row = conn.execute(
+                    "SELECT event_hash FROM w6_episode_events ORDER BY sequence_no DESC LIMIT 1"
+                ).fetchone()
+                prev_hash = str(last_row[0]) if last_row is not None else GENESIS_EVENT_HASH
+                ev_hash = _compute_event_hash(
+                    event_id=planned.event_id,
+                    project_id=planned.project_id,
+                    episode_id=planned.episode_id,
+                    transition_id=planned.transition_id,
+                    idempotency_key=planned.idempotency_key,
+                    actor_id=planned.actor_id,
+                    actor_role=planned.actor_role,
+                    occurred_at=planned.occurred_at,
+                    payload_json=payload_json,
+                    previous_hash=prev_hash,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO w6_episode_events (
+                        event_id, project_id, episode_id, transition_id, idempotency_key,
+                        actor_id, actor_role, occurred_at, payload_json, previous_hash, event_hash
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        planned.event_id,
+                        planned.project_id,
+                        planned.episode_id,
+                        planned.transition_id,
+                        planned.idempotency_key,
+                        planned.actor_id,
+                        planned.actor_role,
+                        planned.occurred_at,
+                        payload_json,
+                        prev_hash,
+                        ev_hash,
+                    ),
+                )
+                apply_res = planned.apply_fn(conn)
+                conn.execute("COMMIT")
+                return False, ev_hash, (planned.result if apply_res is None else apply_res)
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+
     def append_event_and_apply(
         self,
         *,
@@ -1261,87 +1399,46 @@ class W6ExperienceStore:
         payload: Mapping[str, Any],
         apply_fn: Callable[[sqlite3.Connection], Any],
     ) -> tuple[bool, str, Any]:
-        """Atomically append hash-chained event and apply materialized state update inside BEGIN IMMEDIATE.
+        """Atomically append hash-chained event and apply materialized state update inside BEGIN IMMEDIATE."""
+        was_replay, ev_hash, res = self.run_atomic_event_tx(
+            lambda _conn: _AtomicEventPlan(
+                event_id=event_id,
+                project_id=project_id,
+                episode_id=episode_id,
+                transition_id=transition_id,
+                idempotency_key=idempotency_key,
+                actor_id=actor_id,
+                actor_role=actor_role,
+                occurred_at=occurred_at,
+                payload=payload,
+                apply_fn=apply_fn,
+                result=None,
+            )
+        )
+        assert ev_hash is not None
+        return was_replay, ev_hash, res
 
-        Returns `(was_replay, event_hash, apply_result)`.
-        """
-        payload_json = json.dumps(_unfreeze_for_json(payload), sort_keys=True, separators=(",", ":"), allow_nan=False)
-        conn = self._connect_verified()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                existing = conn.execute(
-                    "SELECT payload_json, event_hash FROM w6_episode_events WHERE idempotency_key = ?",
-                    (idempotency_key,),
-                ).fetchone()
-                if existing is not None:
-                    if existing[0] != payload_json:
-                        raise PermissionError(
-                            f"w6_idempotency_conflict: key {idempotency_key!r} reused with conflicting payload"
-                        )
-                    conn.execute("ROLLBACK")
-                    return True, str(existing[1]), None
-
-                last_row = conn.execute(
-                    "SELECT event_hash FROM w6_episode_events ORDER BY sequence_no DESC LIMIT 1"
-                ).fetchone()
-                prev_hash = str(last_row[0]) if last_row is not None else GENESIS_EVENT_HASH
-                ev_hash = _compute_event_hash(
-                    event_id=event_id,
-                    project_id=project_id,
-                    episode_id=episode_id,
-                    transition_id=transition_id,
-                    idempotency_key=idempotency_key,
-                    actor_id=actor_id,
-                    actor_role=actor_role,
-                    occurred_at=occurred_at,
-                    payload_json=payload_json,
-                    previous_hash=prev_hash,
-                )
-                conn.execute(
-                    """
-                    INSERT INTO w6_episode_events (
-                        event_id, project_id, episode_id, transition_id, idempotency_key,
-                        actor_id, actor_role, occurred_at, payload_json, previous_hash, event_hash
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        event_id,
-                        project_id,
-                        episode_id,
-                        transition_id,
-                        idempotency_key,
-                        actor_id,
-                        actor_role,
-                        occurred_at,
-                        payload_json,
-                        prev_hash,
-                        ev_hash,
-                    ),
-                )
-                res = apply_fn(conn)
-                conn.execute("COMMIT")
-                return False, ev_hash, res
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-        finally:
-            conn.close()
+    def _get_episode_row_on_conn(
+        self, conn: sqlite3.Connection, *, project_id: str, episode_id: str
+    ) -> tuple[dict[str, Any], str, dict[str, Any] | None] | None:
+        row = conn.execute(
+            "SELECT project_id, episode_json, last_nonterminal_state, provenance_json FROM w6_episodes WHERE episode_id = ?",
+            (episode_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        if str(row[0]) != project_id:
+            raise PermissionError(
+                f"w6_project_isolation_violation: episode {episode_id!r} belongs to project {row[0]!r}, not {project_id!r}"
+            )
+        prov = json.loads(str(row[3])) if row[3] is not None else None
+        return json.loads(str(row[1])), str(row[2]), prov
 
     def get_episode(self, *, project_id: str, episode_id: str) -> dict[str, Any] | None:
         conn = self._connect_verified()
         try:
-            row = conn.execute(
-                "SELECT project_id, episode_json FROM w6_episodes WHERE episode_id = ?",
-                (episode_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            if str(row[0]) != project_id:
-                raise PermissionError(
-                    f"w6_project_isolation_violation: episode {episode_id!r} belongs to project {row[0]!r}, not {project_id!r}"
-                )
-            return json.loads(str(row[1]))
+            rec = self._get_episode_row_on_conn(conn, project_id=project_id, episode_id=episode_id)
+            return rec[0] if rec is not None else None
         finally:
             conn.close()
 
@@ -1377,142 +1474,311 @@ class W6ExperienceStore:
         finally:
             conn.close()
 
-    def verify_integrity(self, *, project_id: str | None = None) -> W6IntegrityReport:
-        """Verify full hash-chain AND replay all events against materialized episodes & edges.
+    def _verify_integrity_on_conn(
+        self, conn: sqlite3.Connection, *, project_id: str | None = None
+    ) -> W6IntegrityReport:
+        """Verify full hash-chain, all 8 append-only triggers, and ALL 5 materialized tables against event replay."""
+        triggers = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall()
+        }
+        if not _W6_EXPECTED_TRIGGERS.issubset(triggers):
+            raise PermissionError(
+                f"w6_store_integrity_tamper_detected: append-only triggers dropped: "
+                f"{sorted(_W6_EXPECTED_TRIGGERS - triggers)!r}"
+            )
 
-        Detects direct SQLite tampering even when triggers are dropped.
+        ev_rows = conn.execute(
+            """
+            SELECT sequence_no, event_id, project_id, episode_id, transition_id, idempotency_key,
+                   actor_id, actor_role, occurred_at, payload_json, previous_hash, event_hash
+            FROM w6_episode_events
+            ORDER BY sequence_no ASC
+            """
+        ).fetchall()
+
+        expected_prev = GENESIS_EVENT_HASH
+        replayed_episodes: dict[str, tuple[str, str, str, str, str | None, str, str | None, str, str, str]] = {}
+        replayed_predictions: dict[str, tuple[str, str, str, str, str, str]] = {}
+        replayed_nodes: dict[tuple[str, str], tuple[str, str, str, str]] = {}
+        replayed_edges: dict[str, tuple[str, str, str, str, str, str, str, str, float, str, str, str]] = {}
+        replayed_checkpoints: dict[str, tuple[str, str, str, str, str, str]] = {}
+
+        for r in ev_rows:
+            seq, eid, proj, ep_id, tr_id, idem, aid, arole, occ, pjson, prev_h, ev_h = r
+            if prev_h != expected_prev:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: hash-chain break at seq={seq} ({prev_h} != {expected_prev})"
+                )
+            recomputed = _compute_event_hash(
+                event_id=eid,
+                project_id=proj,
+                episode_id=ep_id,
+                transition_id=tr_id,
+                idempotency_key=idem,
+                actor_id=aid,
+                actor_role=arole,
+                occurred_at=occ,
+                payload_json=pjson,
+                previous_hash=prev_h,
+            )
+            if recomputed != ev_h:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: event_hash mismatch at seq={seq}"
+                )
+            expected_prev = ev_h
+
+            payload = json.loads(pjson)
+            if "episode" in payload and isinstance(payload["episode"], dict):
+                ep = payload["episode"]
+                ep_canon_json = json.dumps(ep, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                prev_ep_rec = replayed_episodes.get(str(ep["episode_id"]))
+                last_nt = str(payload.get("last_nonterminal_state") or ep["state"])
+                if "outcome_provenance" in payload and payload["outcome_provenance"] is not None:
+                    prov_json: str | None = json.dumps(
+                        payload["outcome_provenance"], sort_keys=True, separators=(",", ":"), allow_nan=False
+                    )
+                else:
+                    prov_json = prev_ep_rec[6] if prev_ep_rec is not None else None
+                replayed_episodes[str(ep["episode_id"])] = (
+                    str(ep["project_id"]),
+                    str(ep["state"]),
+                    str(ep["epistemic_class"]),
+                    str(ep["outcome_status"]),
+                    ep["failure_category"],
+                    last_nt,
+                    prov_json,
+                    str(ep["episode_digest"]),
+                    ep_canon_json,
+                    str(ep["updated_at"]),
+                )
+            if "prediction" in payload and isinstance(payload["prediction"], dict):
+                pr = payload["prediction"]
+                pr_canon_json = json.dumps(pr, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                replayed_predictions[str(pr["signed_prediction_digest"])] = (
+                    str(pr["prediction_id"]),
+                    str(pr["episode_id"]),
+                    str(pr["project_id"]),
+                    str(pr["prediction_kind"]),
+                    str(pr["committed_at"]),
+                    pr_canon_json,
+                )
+            if "node" in payload and isinstance(payload["node"], dict):
+                nd = payload["node"]
+                key_nd = (str(nd["project_id"]), str(nd["node_id"]))
+                prev_nd = replayed_nodes.get(key_nd)
+                created_at_nd = prev_nd[2] if prev_nd is not None else str(nd["created_at"])
+                if prev_nd is not None and prev_nd[0] != str(nd["statement"]):
+                    raise PermissionError(
+                        f"w6_store_integrity_tamper_detected: node {key_nd!r} statement mutated in event history"
+                    )
+                replayed_nodes[key_nd] = (
+                    str(nd["statement"]),
+                    str(nd["status"]),
+                    created_at_nd,
+                    str(nd["updated_at"]),
+                )
+            if "edge" in payload and isinstance(payload["edge"], dict):
+                ed = payload["edge"]
+                ed_canon_json = json.dumps(ed, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                replayed_edges[str(ed["edge_id"])] = (
+                    str(ed["project_id"]),
+                    str(ed["from_node_id"]),
+                    str(ed["to_node_id"]),
+                    str(ed["edge_kind"]),
+                    str(ed["supporting_episode_id"]),
+                    str(ed["supporting_episode_state"]),
+                    str(ed["evidence_digest"]),
+                    str(ed["independence_group_id"]),
+                    float(ed["weight_claim"]),
+                    str(ed["edge_digest"]),
+                    ed_canon_json,
+                    str(ed["created_at"]),
+                )
+            if "checkpoint" in payload and isinstance(payload["checkpoint"], dict):
+                cp = payload["checkpoint"]
+                cp_dig = str(payload["checkpoint_digest"])
+                cp_tip = str(payload["chain_tip_hash"])
+                if cp_tip != prev_h:
+                    raise PermissionError(
+                        f"w6_store_integrity_tamper_detected: checkpoint {cp_dig!r} chain_tip_hash mismatch"
+                    )
+                cp_canon_json = json.dumps(cp, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                replayed_checkpoints[cp_dig] = (
+                    str(cp["checkpoint_id"]),
+                    str(cp["project_id"]),
+                    str(ep_id),
+                    cp_tip,
+                    cp_canon_json,
+                    str(cp["updated_at"]),
+                )
+
+        # 1. Compare materialized w6_episodes against replayed event history
+        mat_eps = conn.execute(
+            """
+            SELECT episode_id, project_id, state, epistemic_class, outcome_status,
+                   failure_category, last_nonterminal_state, provenance_json,
+                   episode_digest, episode_json, updated_at
+            FROM w6_episodes
+            """
+        ).fetchall()
+        if len(mat_eps) != len(replayed_episodes):
+            raise PermissionError(
+                f"w6_store_integrity_tamper_detected: w6_episodes count {len(mat_eps)} != replayed {len(replayed_episodes)}"
+            )
+        for row in mat_eps:
+            ep_id = str(row[0])
+            exp_tup = replayed_episodes.get(ep_id)
+            obs_tup = (
+                str(row[1]),
+                str(row[2]),
+                str(row[3]),
+                str(row[4]),
+                row[5],
+                str(row[6]),
+                row[7],
+                str(row[8]),
+                str(row[9]),
+                str(row[10]),
+            )
+            if exp_tup != obs_tup:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: materialized episode {ep_id!r} diverges from event replay"
+                )
+
+        # 2. Compare materialized w6_predictions against replayed event history
+        mat_preds = conn.execute(
+            """
+            SELECT signed_prediction_digest, prediction_id, episode_id, project_id,
+                   prediction_kind, committed_at, prediction_json
+            FROM w6_predictions
+            """
+        ).fetchall()
+        if len(mat_preds) != len(replayed_predictions):
+            raise PermissionError(
+                f"w6_store_integrity_tamper_detected: w6_predictions count {len(mat_preds)} != replayed {len(replayed_predictions)}"
+            )
+        for row in mat_preds:
+            pdig = str(row[0])
+            exp_pr = replayed_predictions.get(pdig)
+            obs_pr = (str(row[1]), str(row[2]), str(row[3]), str(row[4]), str(row[5]), str(row[6]))
+            if exp_pr != obs_pr:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: materialized prediction {pdig!r} diverges from event replay"
+                )
+
+        # 3. Compare materialized w6_hypothesis_nodes against replayed event history
+        mat_nodes = conn.execute(
+            "SELECT project_id, node_id, statement, status, created_at, updated_at FROM w6_hypothesis_nodes"
+        ).fetchall()
+        if len(mat_nodes) != len(replayed_nodes):
+            raise PermissionError(
+                f"w6_store_integrity_tamper_detected: w6_hypothesis_nodes count {len(mat_nodes)} != replayed {len(replayed_nodes)}"
+            )
+        for row in mat_nodes:
+            key_nd = (str(row[0]), str(row[1]))
+            exp_nd = replayed_nodes.get(key_nd)
+            obs_nd = (str(row[2]), str(row[3]), str(row[4]), str(row[5]))
+            if exp_nd != obs_nd:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: materialized node {key_nd!r} diverges from event replay"
+                )
+
+        # 4. Compare materialized w6_hypothesis_edges against replayed event history
+        mat_edges = conn.execute(
+            """
+            SELECT edge_id, project_id, from_node_id, to_node_id, edge_kind,
+                   supporting_episode_id, supporting_episode_state, evidence_digest,
+                   independence_group_id, weight_claim, edge_digest, edge_json, created_at
+            FROM w6_hypothesis_edges
+            """
+        ).fetchall()
+        if len(mat_edges) != len(replayed_edges):
+            raise PermissionError(
+                f"w6_store_integrity_tamper_detected: w6_hypothesis_edges count {len(mat_edges)} != replayed {len(replayed_edges)}"
+            )
+        for row in mat_edges:
+            edge_id = str(row[0])
+            exp_et = replayed_edges.get(edge_id)
+            obs_et = (
+                str(row[1]),
+                str(row[2]),
+                str(row[3]),
+                str(row[4]),
+                str(row[5]),
+                str(row[6]),
+                str(row[7]),
+                str(row[8]),
+                float(row[9]),
+                str(row[10]),
+                str(row[11]),
+                str(row[12]),
+            )
+            if exp_et != obs_et:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: materialized edge {edge_id!r} diverges from event replay"
+                )
+
+        # 5. Compare materialized w6_checkpoints against replayed event history
+        mat_cps = conn.execute(
+            """
+            SELECT checkpoint_digest, checkpoint_id, project_id, episode_id,
+                   chain_tip_hash, checkpoint_json, updated_at
+            FROM w6_checkpoints
+            """
+        ).fetchall()
+        if len(mat_cps) != len(replayed_checkpoints):
+            raise PermissionError(
+                f"w6_store_integrity_tamper_detected: w6_checkpoints count {len(mat_cps)} != replayed {len(replayed_checkpoints)}"
+            )
+        for row in mat_cps:
+            cp_dig = str(row[0])
+            exp_cp = replayed_checkpoints.get(cp_dig)
+            obs_cp = (str(row[1]), str(row[2]), str(row[3]), str(row[4]), str(row[5]), str(row[6]))
+            if exp_cp != obs_cp:
+                raise PermissionError(
+                    f"w6_store_integrity_tamper_detected: materialized checkpoint {cp_dig!r} diverges from event replay"
+                )
+
+        if project_id is not None:
+            proj_ev_cnt = sum(1 for r in ev_rows if str(r[2]) == project_id)
+            proj_ep_cnt = sum(1 for v in replayed_episodes.values() if v[0] == project_id)
+            proj_pr_cnt = sum(1 for v in replayed_predictions.values() if v[2] == project_id)
+            proj_nd_cnt = sum(1 for k in replayed_nodes if k[0] == project_id)
+            proj_ed_cnt = sum(1 for v in replayed_edges.values() if v[0] == project_id)
+            proj_cp_cnt = sum(1 for v in replayed_checkpoints.values() if v[1] == project_id)
+        else:
+            proj_ev_cnt = len(ev_rows)
+            proj_ep_cnt = len(replayed_episodes)
+            proj_pr_cnt = len(replayed_predictions)
+            proj_nd_cnt = len(replayed_nodes)
+            proj_ed_cnt = len(replayed_edges)
+            proj_cp_cnt = len(replayed_checkpoints)
+
+        return W6IntegrityReport(
+            ok=True,
+            project_id=project_id,
+            events_verified=proj_ev_cnt,
+            episodes_verified=proj_ep_cnt,
+            edges_verified=proj_ed_cnt,
+            chain_tip_hash=expected_prev,
+            predictions_verified=proj_pr_cnt,
+            nodes_verified=proj_nd_cnt,
+            checkpoints_verified=proj_cp_cnt,
+            full_store_rollback_protected=False,
+            external_anti_rollback=False,
+            trust_tier="ci_same_host_supervisor",
+        )
+
+    def verify_integrity(self, *, project_id: str | None = None) -> W6IntegrityReport:
+        """Verify full hash-chain AND replay all events against ALL 5 materialized tables.
+
+        Detects direct SQLite tampering on episodes, predictions, nodes, edges, or checkpoints even when triggers are dropped.
         Honestly declares `full_store_rollback_protected=False` and `external_anti_rollback=False`.
         """
         conn = self._connect_verified()
         try:
-            # Verify append-only triggers still exist
-            triggers = {
-                r[0]
-                for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall()
-            }
-            if not _W6_EXPECTED_TRIGGERS.issubset(triggers):
-                raise PermissionError(
-                    f"w6_store_integrity_tamper_detected: append-only triggers dropped: "
-                    f"{sorted(_W6_EXPECTED_TRIGGERS - triggers)!r}"
-                )
-
-            ev_rows = conn.execute(
-                """
-                SELECT sequence_no, event_id, project_id, episode_id, transition_id, idempotency_key,
-                       actor_id, actor_role, occurred_at, payload_json, previous_hash, event_hash
-                FROM w6_episode_events
-                ORDER BY sequence_no ASC
-                """
-            ).fetchall()
-
-            expected_prev = GENESIS_EVENT_HASH
-            replayed_episodes: dict[str, tuple[str, str, str, str, str | None, str, str]] = {}
-            replayed_edges: dict[str, tuple[str, str, str]] = {}
-
-            for r in ev_rows:
-                seq, eid, proj, ep_id, tr_id, idem, aid, arole, occ, pjson, prev_h, ev_h = r
-                if prev_h != expected_prev:
-                    raise PermissionError(
-                        f"w6_store_integrity_tamper_detected: hash-chain break at seq={seq} ({prev_h} != {expected_prev})"
-                    )
-                recomputed = _compute_event_hash(
-                    event_id=eid,
-                    project_id=proj,
-                    episode_id=ep_id,
-                    transition_id=tr_id,
-                    idempotency_key=idem,
-                    actor_id=aid,
-                    actor_role=arole,
-                    occurred_at=occ,
-                    payload_json=pjson,
-                    previous_hash=prev_h,
-                )
-                if recomputed != ev_h:
-                    raise PermissionError(
-                        f"w6_store_integrity_tamper_detected: event_hash mismatch at seq={seq}"
-                    )
-                expected_prev = ev_h
-
-                payload = json.loads(pjson)
-                if "episode" in payload and isinstance(payload["episode"], dict):
-                    ep = payload["episode"]
-                    ep_canon_json = json.dumps(ep, sort_keys=True, separators=(",", ":"), allow_nan=False)
-                    replayed_episodes[ep["episode_id"]] = (
-                        str(ep["project_id"]),
-                        str(ep["state"]),
-                        str(ep["epistemic_class"]),
-                        str(ep["outcome_status"]),
-                        ep["failure_category"],
-                        str(ep["episode_digest"]),
-                        ep_canon_json,
-                    )
-                if "edge" in payload and isinstance(payload["edge"], dict):
-                    ed = payload["edge"]
-                    ed_canon_json = json.dumps(ed, sort_keys=True, separators=(",", ":"), allow_nan=False)
-                    replayed_edges[ed["edge_id"]] = (
-                        str(ed["project_id"]),
-                        str(ed["edge_digest"]),
-                        ed_canon_json,
-                    )
-
-            # Compare materialized w6_episodes against replayed event history
-            mat_eps = conn.execute(
-                """
-                SELECT episode_id, project_id, state, epistemic_class, outcome_status,
-                       failure_category, episode_digest, episode_json
-                FROM w6_episodes
-                """
-            ).fetchall()
-            if len(mat_eps) != len(replayed_episodes):
-                raise PermissionError(
-                    f"w6_store_integrity_tamper_detected: w6_episodes count {len(mat_eps)} != replayed {len(replayed_episodes)}"
-                )
-            for row in mat_eps:
-                ep_id = str(row[0])
-                exp_tup = replayed_episodes.get(ep_id)
-                obs_tup = (str(row[1]), str(row[2]), str(row[3]), str(row[4]), row[5], str(row[6]), str(row[7]))
-                if exp_tup != obs_tup:
-                    raise PermissionError(
-                        f"w6_store_integrity_tamper_detected: materialized episode {ep_id!r} diverges from event replay"
-                    )
-
-            # Compare materialized w6_hypothesis_edges against replayed event history
-            mat_edges = conn.execute(
-                "SELECT edge_id, project_id, edge_digest, edge_json FROM w6_hypothesis_edges"
-            ).fetchall()
-            if len(mat_edges) != len(replayed_edges):
-                raise PermissionError(
-                    f"w6_store_integrity_tamper_detected: w6_hypothesis_edges count {len(mat_edges)} != replayed {len(replayed_edges)}"
-                )
-            for row in mat_edges:
-                edge_id = str(row[0])
-                exp_et = replayed_edges.get(edge_id)
-                obs_et = (str(row[1]), str(row[2]), str(row[3]))
-                if exp_et != obs_et:
-                    raise PermissionError(
-                        f"w6_store_integrity_tamper_detected: materialized edge {edge_id!r} diverges from event replay"
-                    )
-
-            if project_id is not None:
-                proj_ev_cnt = sum(1 for r in ev_rows if str(r[2]) == project_id)
-                proj_ep_cnt = sum(1 for v in replayed_episodes.values() if v[0] == project_id)
-                proj_ed_cnt = sum(1 for v in replayed_edges.values() if v[0] == project_id)
-            else:
-                proj_ev_cnt = len(ev_rows)
-                proj_ep_cnt = len(replayed_episodes)
-                proj_ed_cnt = len(replayed_edges)
-
-            return W6IntegrityReport(
-                ok=True,
-                project_id=project_id,
-                events_verified=proj_ev_cnt,
-                episodes_verified=proj_ep_cnt,
-                edges_verified=proj_ed_cnt,
-                chain_tip_hash=expected_prev,
-                full_store_rollback_protected=False,
-                external_anti_rollback=False,
-                trust_tier="ci_same_host_supervisor",
-            )
+            return self._verify_integrity_on_conn(conn, project_id=project_id)
         finally:
             conn.close()
 
@@ -1537,7 +1803,12 @@ class W6RecoveryResult:
 
 
 class CognitiveEpisodeManager:
-    """Manages signed `CognitiveEpisode v1` FSM transitions, pre-registration, and crash recovery."""
+    """Manages signed `CognitiveEpisode v1` FSM transitions, pre-registration, and crash recovery.
+
+    Uses frozen W5 `VerificationDecisionVerifier` for full cryptographic verification of
+    `VerificationDecisionEnvelope v1` + `VerificationAttestation v1` + S3 Receipt DAG + CriticReview,
+    and executes every FSM read-validate-write inside a single atomic `BEGIN IMMEDIATE` transaction.
+    """
 
     def __init__(
         self,
@@ -1545,18 +1816,42 @@ class CognitiveEpisodeManager:
         store: W6ExperienceStore,
         w6_trust_bundle: W6TrustBundle,
         s5_trust_bundle: W5S5TrustBundle,
+        pinned_s4_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
+        verification_gate_policy: VerificationGatePolicy,
+        expected_critic_policy_digest: str,
+        expected_critic_code_revision: str,
+        expected_evaluator_config_digest: str,
         allowed_projects: frozenset[str],
         episode_author_id: str,
         episode_author_private_key_seed_hex: str,
         clock: Callable[[], str] | None = None,
+        min_bundle_epoch: int = 1,
+        min_revocation_seq: int = 1,
+        require_production_crypto: bool = False,
     ) -> None:
         if not allowed_projects:
             raise ValueError("allowed_projects must be non-empty")
         if s5_trust_bundle.bundle_digest != w6_trust_bundle.s5_trust_bundle_digest:
             raise PermissionError("w6_manager_s5_trust_bundle_digest_mismatch")
+        if not isinstance(verification_gate_policy, VerificationGatePolicy):
+            raise TypeError("verification_gate_policy must be a VerificationGatePolicy")
         self._store = store
         self._w6_tb = w6_trust_bundle
         self._s5_tb = s5_trust_bundle
+        self._pinned_s4_roots = _freeze_root_key_map(pinned_s4_trust_root_pubkeys, "pinned_s4_trust_root_pubkeys")
+        self._gate_policy = verification_gate_policy
+        self._expected_critic_policy_digest = _validate_lower_hex(
+            expected_critic_policy_digest, _SHA256_LOWER_RE, "expected_critic_policy_digest"
+        )
+        self._expected_critic_code_revision = _validate_lower_hex(
+            expected_critic_code_revision, _GIT_SHA40_LOWER_RE, "expected_critic_code_revision"
+        )
+        self._expected_evaluator_config_digest = _validate_lower_hex(
+            expected_evaluator_config_digest, _SHA256_LOWER_RE, "expected_evaluator_config_digest"
+        )
+        self._min_bundle_epoch = _validate_positive_int(min_bundle_epoch, "min_bundle_epoch")
+        self._min_revocation_seq = _validate_positive_int(min_revocation_seq, "min_revocation_seq")
+        self._require_production_crypto = bool(require_production_crypto)
         self._allowed_projects = frozenset(allowed_projects)
         self._author_id = validate_canonical_agent_id(episode_author_id, "episode_author_id", forbid_placeholders=True)
         self._author_priv = episode_author_private_key_seed_hex
@@ -1575,29 +1870,19 @@ class CognitiveEpisodeManager:
             raise PermissionError(f"w6_project_isolation_violation: project {proj!r} not in allowed_projects")
         return proj
 
-    def _verify_w5_decision_envelope(self, decision_envelope: Mapping[str, Any]) -> dict[str, Any]:
-        """Verify Ed25519 signature of W5-S4 VerificationDecisionEnvelope v1 against pinned S4 verifier keys."""
-        from .w5_verification_gate import DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1
-
-        dec_plain = _unfreeze_for_json(decision_envelope)
-        if (
-            dec_plain.get("contract") != "factory.w5.verification-decision-envelope"
-            or dec_plain.get("contract_version") != 1
-            or dec_plain.get("signature_algorithm") != "Ed25519"
-        ):
-            raise PermissionError("w6_invalid_w5_decision_envelope_contract")
-        ver_id = validate_canonical_agent_id(dec_plain.get("verifier_agent_id"), "verifier_agent_id", forbid_placeholders=True)
-        ver_kid = _validate_lower_hex(dec_plain.get("verifier_key_id"), _SHA256_LOWER_RE, "verifier_key_id")
-        env_sig = _validate_lower_hex(dec_plain.get("signature"), _ED25519_SIG_LOWER_RE, "signature")
-        ver_pub = self._s5_tb.s4_trust_bundle.resolve_verifier_pubkey(
-            verifier_agent_id=ver_id,
-            key_id=ver_kid,
-            attestation_id=dec_plain.get("attestation_id"),
+    def _make_s4_verifier(self, *, now_iso: str) -> VerificationDecisionVerifier:
+        return VerificationDecisionVerifier(
+            trust_bundle=self._s5_tb.s4_trust_bundle,
+            pinned_trust_root_pubkeys=self._pinned_s4_roots,
+            policy=self._gate_policy,
+            expected_critic_policy_digest=self._expected_critic_policy_digest,
+            expected_critic_code_revision=self._expected_critic_code_revision,
+            expected_evaluator_config_digest=self._expected_evaluator_config_digest,
+            clock=lambda: now_iso,
+            min_bundle_epoch=self._min_bundle_epoch,
+            min_revocation_seq=self._min_revocation_seq,
+            require_production_crypto=self._require_production_crypto,
         )
-        unsigned_env = {k: v for k, v in dec_plain.items() if k != "signature"}
-        if not _w6_verify_obj(DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1, unsigned_env, env_sig, ver_pub):
-            raise PermissionError("w6_invalid_w5_decision_envelope_signature")
-        return dec_plain
 
     def _sign_episode_doc(self, unsigned_ep: dict[str, Any], *, now_iso: str) -> dict[str, Any]:
         self._w6_tb.resolve_active_pubkey(
@@ -1615,20 +1900,32 @@ class CognitiveEpisodeManager:
         full = {**signed_core, "episode_digest": ep_digest}
         return validate_w6_contract(full, schema_key="factory.w6.cognitive-episode")
 
-    def _commit_episode_state(
+    def _build_episode_plan(
         self,
         *,
         episode: dict[str, Any],
         transition_id: str,
         last_nonterminal_state: str,
         now_iso: str,
+        outcome_provenance: Mapping[str, Any] | None = None,
+        preserve_provenance_json: str | None = None,
         extra_payload: Mapping[str, Any] | None = None,
         extra_sql_fn: Callable[[sqlite3.Connection], None] | None = None,
-    ) -> dict[str, Any]:
+        result: Any = None,
+    ) -> _AtomicEventPlan:
         ep_id = episode["episode_id"]
         proj = episode["project_id"]
         ep_json = json.dumps(episode, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        ev_payload: dict[str, Any] = {"episode": episode}
+        ev_payload: dict[str, Any] = {
+            "episode": episode,
+            "last_nonterminal_state": last_nonterminal_state,
+        }
+        if outcome_provenance is not None:
+            prov_plain = _unfreeze_for_json(outcome_provenance)
+            ev_payload["outcome_provenance"] = prov_plain
+            prov_json: str | None = json.dumps(prov_plain, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        else:
+            prov_json = preserve_provenance_json
         if extra_payload:
             ev_payload.update(extra_payload)
         p_dig = jcs_sha256(ev_payload)
@@ -1640,14 +1937,16 @@ class CognitiveEpisodeManager:
                 """
                 INSERT INTO w6_episodes (
                     episode_id, project_id, state, epistemic_class, outcome_status,
-                    failure_category, last_nonterminal_state, episode_digest, episode_json, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    failure_category, last_nonterminal_state, provenance_json,
+                    episode_digest, episode_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(episode_id) DO UPDATE SET
                     state = excluded.state,
                     epistemic_class = excluded.epistemic_class,
                     outcome_status = excluded.outcome_status,
                     failure_category = excluded.failure_category,
                     last_nonterminal_state = excluded.last_nonterminal_state,
+                    provenance_json = excluded.provenance_json,
                     episode_digest = excluded.episode_digest,
                     episode_json = excluded.episode_json,
                     updated_at = excluded.updated_at
@@ -1660,6 +1959,7 @@ class CognitiveEpisodeManager:
                     episode["outcome_status"],
                     episode["failure_category"],
                     last_nonterminal_state,
+                    prov_json,
                     episode["episode_digest"],
                     ep_json,
                     now_iso,
@@ -1668,7 +1968,7 @@ class CognitiveEpisodeManager:
             if extra_sql_fn is not None:
                 extra_sql_fn(conn)
 
-        self._store.append_event_and_apply(
+        return _AtomicEventPlan(
             event_id=ev_id,
             project_id=proj,
             episode_id=ep_id,
@@ -1679,15 +1979,25 @@ class CognitiveEpisodeManager:
             occurred_at=now_iso,
             payload=ev_payload,
             apply_fn=_apply,
+            result=episode if result is None else result,
         )
-        return episode
 
-    def _require_episode(self, *, project_id: str, episode_id: str) -> dict[str, Any]:
-        proj = self._check_project(project_id)
-        ep = self._store.get_episode(project_id=proj, episode_id=episode_id)
-        if ep is None:
+    def _require_episode_in_tx(
+        self, conn: sqlite3.Connection, *, project_id: str, episode_id: str
+    ) -> tuple[dict[str, Any], str, dict[str, Any] | None, str | None]:
+        row = conn.execute(
+            "SELECT project_id, episode_json, last_nonterminal_state, provenance_json FROM w6_episodes WHERE episode_id = ?",
+            (episode_id,),
+        ).fetchone()
+        if row is None:
             raise KeyError(f"w6_episode_not_found: {episode_id!r}")
-        return ep
+        if str(row[0]) != project_id:
+            raise PermissionError(
+                f"w6_project_isolation_violation: episode {episode_id!r} belongs to project {row[0]!r}, not {project_id!r}"
+            )
+        prov_raw = str(row[3]) if row[3] is not None else None
+        prov_obj = json.loads(prov_raw) if prov_raw is not None else None
+        return json.loads(str(row[1])), str(row[2]), prov_obj, prov_raw
 
     def _prepare_next_unsigned(self, current: dict[str, Any], **updates: Any) -> dict[str, Any]:
         unsigned = {
@@ -1722,70 +2032,92 @@ class CognitiveEpisodeManager:
         doms = sorted(set(str(d) for d in domains))
         if not doms or not set(doms).issubset(VALID_W6_DOMAINS):
             raise ValueError(f"invalid context_profile.domains: {doms!r}")
-        now_iso = self._now()
 
-        unsigned = {
-            "contract": "factory.w6.cognitive-episode",
-            "contract_version": 1,
-            "episode_id": eid,
-            "project_id": proj,
-            "state": "OPEN",
-            "epistemic_class": "hypothesis",
-            "context_profile": {
-                "domains": doms,
-                "constraints": [str(c) for c in constraints],
-                "tool_id": _validate_nonempty_trimmed(tool_id, "tool_id"),
-                "tool_version": _validate_nonempty_trimmed(tool_version, "tool_version"),
-                "feature_schema_signature": _validate_lower_hex(
-                    feature_schema_signature, _SHA256_LOWER_RE, "feature_schema_signature"
-                ),
-            },
-            "research_task_digest": jcs_sha256(_unfreeze_for_json(research_task)),
-            "hypothesis_set_digest": jcs_sha256(_unfreeze_for_json(hypothesis_set)),
-            "retrieval_digest": None,
-            "experiment_spec_digest": None,
-            "signed_prediction_digest": None,
-            "execution_authorization_digest": None,
-            "execution_telemetry_digest": None,
-            "execution_receipt_digest": None,
-            "critic_report_digest": None,
-            "verification_decision_digest": None,
-            "verification_attestation_digest": None,
-            "outcome_status": "PENDING",
-            "failure_category": None,
-            "error_code": None,
-            "recovery_checkpoint_ref": _validate_optional_sha256(recovery_checkpoint_ref, "recovery_checkpoint_ref"),
-            "fra182_reentry_authorization_digest": _validate_optional_sha256(
-                fra182_reentry_authorization_digest, "fra182_reentry_authorization_digest"
-            ),
-            "fra182_witness_evidence_digest": _validate_optional_sha256(
-                fra182_witness_evidence_digest, "fra182_witness_evidence_digest"
-            ),
-            "common_identity_schema_version": _validate_optional_semver(
-                common_identity_schema_version, "common_identity_schema_version"
-            ),
-            "created_at": now_iso,
-            "updated_at": now_iso,
-        }
-        ep = self._sign_episode_doc(unsigned, now_iso=now_iso)
-        return self._commit_episode_state(
-            episode=ep, transition_id="E00_OPEN_EPISODE", last_nonterminal_state="OPEN", now_iso=now_iso
-        )
+        task_dig = jcs_sha256(_unfreeze_for_json(research_task))
+        hset_dig = jcs_sha256(_unfreeze_for_json(hypothesis_set))
+        tid_val = _validate_nonempty_trimmed(tool_id, "tool_id")
+        tver_val = _validate_nonempty_trimmed(tool_version, "tool_version")
+        fsig_val = _validate_lower_hex(feature_schema_signature, _SHA256_LOWER_RE, "feature_schema_signature")
+        rcp_ref = _validate_optional_sha256(recovery_checkpoint_ref, "recovery_checkpoint_ref")
+        reentry_dig = _validate_optional_sha256(fra182_reentry_authorization_digest, "fra182_reentry_authorization_digest")
+        witness_dig = _validate_optional_sha256(fra182_witness_evidence_digest, "fra182_witness_evidence_digest")
+        cis_ver = _validate_optional_semver(common_identity_schema_version, "common_identity_schema_version")
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            existing = conn.execute("SELECT 1 FROM w6_episodes WHERE episode_id = ?", (eid,)).fetchone()
+            if existing is not None:
+                raise PermissionError(f"w6_episode_already_exists: {eid!r}")
+            now_iso = self._now()
+            unsigned = {
+                "contract": "factory.w6.cognitive-episode",
+                "contract_version": 1,
+                "episode_id": eid,
+                "project_id": proj,
+                "state": "OPEN",
+                "epistemic_class": "hypothesis",
+                "context_profile": {
+                    "domains": doms,
+                    "constraints": [str(c) for c in constraints],
+                    "tool_id": tid_val,
+                    "tool_version": tver_val,
+                    "feature_schema_signature": fsig_val,
+                },
+                "research_task_digest": task_dig,
+                "hypothesis_set_digest": hset_dig,
+                "retrieval_digest": None,
+                "experiment_spec_digest": None,
+                "signed_prediction_digest": None,
+                "execution_authorization_digest": None,
+                "execution_telemetry_digest": None,
+                "execution_receipt_digest": None,
+                "critic_report_digest": None,
+                "verification_decision_digest": None,
+                "verification_attestation_digest": None,
+                "outcome_status": "PENDING",
+                "failure_category": None,
+                "error_code": None,
+                "recovery_checkpoint_ref": rcp_ref,
+                "fra182_reentry_authorization_digest": reentry_dig,
+                "fra182_witness_evidence_digest": witness_dig,
+                "common_identity_schema_version": cis_ver,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
+            ep = self._sign_episode_doc(unsigned, now_iso=now_iso)
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id="E00_OPEN_EPISODE",
+                last_nonterminal_state="OPEN",
+                now_iso=now_iso,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def record_context_retrieved(self, *, project_id: str, episode_id: str, retrieval_digest: str) -> dict[str, Any]:
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "CONTEXT_RETRIEVED"))
-        if tr_id is None:
-            raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> CONTEXT_RETRIEVED")
-        now_iso = self._now()
+        proj = self._check_project(project_id)
         rdig = _validate_lower_hex(retrieval_digest, _SHA256_LOWER_RE, "retrieval_digest")
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(cur, state="CONTEXT_RETRIEVED", retrieval_digest=rdig, updated_at=now_iso),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep, transition_id=tr_id, last_nonterminal_state="CONTEXT_RETRIEVED", now_iso=now_iso
-        )
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "CONTEXT_RETRIEVED"))
+            if tr_id is None:
+                raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> CONTEXT_RETRIEVED")
+            now_iso = self._now()
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(cur, state="CONTEXT_RETRIEVED", retrieval_digest=rdig, updated_at=now_iso),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state="CONTEXT_RETRIEVED",
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def preregister_prediction(
         self,
@@ -1795,55 +2127,65 @@ class CognitiveEpisodeManager:
         prediction: Mapping[str, Any],
     ) -> dict[str, Any]:
         """Commit an Ed25519-signed `PreRegisteredPrediction v1` strictly BEFORE `EXPERIMENT_BOUND`."""
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "PREDICTION_PREREGISTERED"))
-        if tr_id is None:
-            raise PermissionError(
-                f"w6_forbidden_episode_transition: {cur['state']} -> PREDICTION_PREREGISTERED (post-hoc prediction forbidden)"
-            )
-        now_iso = self._now()
-        verified_pred = verify_preregistered_prediction(prediction, trust_bundle=self._w6_tb, now_iso=now_iso)
-        if verified_pred["project_id"] != cur["project_id"] or verified_pred["episode_id"] != cur["episode_id"]:
-            raise PermissionError("w6_preregistration_episode_or_project_mismatch")
+        proj = self._check_project(project_id)
 
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="PREDICTION_PREREGISTERED",
-                signed_prediction_digest=verified_pred["signed_prediction_digest"],
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        pred_json = json.dumps(verified_pred, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "PREDICTION_PREREGISTERED"))
+            if tr_id is None:
+                raise PermissionError(
+                    f"w6_forbidden_episode_transition: {cur['state']} -> PREDICTION_PREREGISTERED (post-hoc prediction forbidden)"
+                )
+            now_iso = self._now()
+            verified_pred = verify_preregistered_prediction(prediction, trust_bundle=self._w6_tb, now_iso=now_iso)
+            if verified_pred["project_id"] != cur["project_id"] or verified_pred["episode_id"] != cur["episode_id"]:
+                raise PermissionError("w6_preregistration_episode_or_project_mismatch")
 
-        def _insert_pred(conn: sqlite3.Connection) -> None:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO w6_predictions (
-                    signed_prediction_digest, prediction_id, episode_id, project_id,
-                    prediction_kind, committed_at, prediction_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    verified_pred["signed_prediction_digest"],
-                    verified_pred["prediction_id"],
-                    verified_pred["episode_id"],
-                    verified_pred["project_id"],
-                    verified_pred["prediction_kind"],
-                    verified_pred["committed_at"],
-                    pred_json,
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="PREDICTION_PREREGISTERED",
+                    signed_prediction_digest=verified_pred["signed_prediction_digest"],
+                    updated_at=now_iso,
                 ),
+                now_iso=now_iso,
+            )
+            pred_json = json.dumps(verified_pred, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+            def _insert_pred(c: sqlite3.Connection) -> None:
+                c.execute(
+                    """
+                    INSERT INTO w6_predictions (
+                        signed_prediction_digest, prediction_id, episode_id, project_id,
+                        prediction_kind, committed_at, prediction_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        verified_pred["signed_prediction_digest"],
+                        verified_pred["prediction_id"],
+                        verified_pred["episode_id"],
+                        verified_pred["project_id"],
+                        verified_pred["prediction_kind"],
+                        verified_pred["committed_at"],
+                        pred_json,
+                    ),
+                )
+
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state="PREDICTION_PREREGISTERED",
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+                extra_payload={
+                    "signed_prediction_digest": verified_pred["signed_prediction_digest"],
+                    "prediction": verified_pred,
+                },
+                extra_sql_fn=_insert_pred,
             )
 
-        return self._commit_episode_state(
-            episode=ep,
-            transition_id=tr_id,
-            last_nonterminal_state="PREDICTION_PREREGISTERED",
-            now_iso=now_iso,
-            extra_payload={"signed_prediction_digest": verified_pred["signed_prediction_digest"]},
-            extra_sql_fn=_insert_pred,
-        )
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def bind_experiment(
         self,
@@ -1854,21 +2196,13 @@ class CognitiveEpisodeManager:
         execution_authorization: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Bind `ExperimentSpec` (verifying exact `signed_prediction_digest` token in `protocol.steps`) & optional auth."""
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "EXPERIMENT_BOUND"))
-        if tr_id is None:
-            raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> EXPERIMENT_BOUND")
-        if str(experiment_spec.get("project_id")) != cur["project_id"]:
-            raise PermissionError("w6_project_isolation_violation: ExperimentSpec project_id mismatch")
-
-        token_digest = extract_preregistered_prediction_digest_from_spec(experiment_spec)
-        if token_digest != cur["signed_prediction_digest"]:
-            raise PermissionError(
-                "w6_preregistration_binding_invalid: ExperimentSpec.protocol.steps token != episode signed_prediction_digest"
-            )
+        proj = self._check_project(project_id)
         from .w5_execution_auth import _load_w5_contract_validator
 
         spec_plain = _unfreeze_for_json(experiment_spec)
+        if str(spec_plain.get("project_id")) != proj:
+            raise PermissionError("w6_project_isolation_violation: ExperimentSpec project_id mismatch")
+        token_digest = extract_preregistered_prediction_digest_from_spec(spec_plain)
         spec_digest = _load_w5_contract_validator().require_valid_w5_contract(spec_plain)
         auth_digest: str | None = None
         if execution_authorization is not None:
@@ -1877,118 +2211,271 @@ class CognitiveEpisodeManager:
                 raise PermissionError("w6_preregistration_binding_invalid: authorization does not bind ExperimentSpec")
             auth_digest = jcs_sha256(auth_plain)
 
-        now_iso = self._now()
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="EXPERIMENT_BOUND",
-                experiment_spec_digest=spec_digest,
-                execution_authorization_digest=auth_digest,
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep, transition_id=tr_id, last_nonterminal_state="EXPERIMENT_BOUND", now_iso=now_iso
-        )
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "EXPERIMENT_BOUND"))
+            if tr_id is None:
+                raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> EXPERIMENT_BOUND")
+            if token_digest != cur["signed_prediction_digest"]:
+                raise PermissionError(
+                    "w6_preregistration_binding_invalid: ExperimentSpec.protocol.steps token != episode signed_prediction_digest"
+                )
+            now_iso = self._now()
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="EXPERIMENT_BOUND",
+                    experiment_spec_digest=spec_digest,
+                    execution_authorization_digest=auth_digest,
+                    updated_at=now_iso,
+                ),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state="EXPERIMENT_BOUND",
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def record_outcome(
         self,
         *,
         project_id: str,
         episode_id: str,
+        research_task: Mapping[str, Any],
+        hypothesis_set: Mapping[str, Any],
+        evidence_bundle: Mapping[str, Any],
         experiment_spec: Mapping[str, Any],
+        manifest: Mapping[str, Any],
         execution_authorization: Mapping[str, Any],
         telemetry_envelope: Mapping[str, Any],
         execution_receipt: Mapping[str, Any],
-        critic_report: Mapping[str, Any],
+        raw_provenance_receipt: str,
+        source_actor_provenance: Mapping[str, Any],
+        recording_provenance: Mapping[str, Any],
+        critic_report: Mapping[str, Any] | None,
+        critic_review_envelope: Mapping[str, Any] | None,
         verification_decision_envelope: Mapping[str, Any],
-        verification_attestation: Mapping[str, Any] | None = None,
+        verification_attestation: Mapping[str, Any] | None,
+        expected_input_digest: str,
+        expected_output_digest: str,
+        input_artifacts: Mapping[str, bytes] | None = None,
+        output_artifacts: Mapping[str, bytes] | None = None,
+        expected_prebound_critic_id: str | None = None,
+        extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
+        task_evidence_v2_context: Any = None,
     ) -> dict[str, Any]:
-        """Verify full cryptographic W6-I04 pre-registration & bind real W5-S3/S4 outcome digests."""
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "OUTCOME_RECORDED"))
-        if tr_id is None:
-            raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> OUTCOME_RECORDED")
+        """Independently verify full W6-I04 pre-registration AND full W5 `VerificationDecisionVerifier.verify()`.
 
-        now_iso = self._now()
-        stored_pred = self._store.get_prediction(
-            project_id=cur["project_id"], signed_prediction_digest=str(cur["signed_prediction_digest"])
-        )
-        if stored_pred is None:
-            raise PermissionError("w6_preregistration_binding_invalid: pre-registered prediction missing from store")
-
-        verify_preregistration_before_execution(
-            prediction=stored_pred,
-            experiment_spec=experiment_spec,
-            execution_authorization=execution_authorization,
-            telemetry_envelope=telemetry_envelope,
-            execution_receipt=execution_receipt,
-            w6_trust_bundle=self._w6_tb,
-            s5_trust_bundle=self._s5_tb,
-            now_iso=now_iso,
-        )
+        Promotes episode to `epistemic_class="verified_execution_evidence"` / `outcome_status="VERIFIED_POSITIVE"`
+        STRICTLY when frozen W5 `VerificationDecisionVerifier.verify()` confirms a cryptographically valid
+        `VERIFIED_PROPOSAL` with signed `VerificationAttestation v1 (verdict="VERIFIED")`, matching
+        `attestation_jcs_sha256`, matching `subject_digest`/`evidence_digest`, verified S3 Receipt DAG,
+        verified CriticReview, verified role disjointness, and exact episode/project/experiment/execution bindings.
+        """
+        proj = self._check_project(project_id)
         from .w5_execution_auth import _load_w5_contract_validator
 
-        spec_dig = _load_w5_contract_validator().require_valid_w5_contract(_unfreeze_for_json(experiment_spec))
-        if spec_dig != cur["experiment_spec_digest"]:
-            raise PermissionError("w6_preregistration_binding_invalid: ExperimentSpec digest mismatch with bound episode")
+        w5_val = _load_w5_contract_validator()
+        task_plain = _unfreeze_for_json(research_task)
+        hset_plain = _unfreeze_for_json(hypothesis_set)
+        bundle_plain = _unfreeze_for_json(evidence_bundle)
+        spec_plain = _unfreeze_for_json(experiment_spec)
+        auth_plain = _unfreeze_for_json(execution_authorization)
+        tel_plain = _unfreeze_for_json(telemetry_envelope)
+        rec_plain = _unfreeze_for_json(execution_receipt)
 
-        auth_dig = jcs_sha256(_unfreeze_for_json(execution_authorization))
-        tel_dig = jcs_sha256(_unfreeze_for_json(telemetry_envelope))
-        rec_dig = jcs_sha256(_unfreeze_for_json(execution_receipt))
-        crit_dig = jcs_sha256(_unfreeze_for_json(critic_report))
+        task_dig = jcs_sha256(task_plain)
+        hset_dig = jcs_sha256(hset_plain)
+        spec_dig = w5_val.require_valid_w5_contract(spec_plain)
+        auth_dig = jcs_sha256(auth_plain)
+        tel_dig = jcs_sha256(tel_plain)
+        rec_dig = w5_val.require_valid_w5_contract(rec_plain)
 
-        # Verify Ed25519 signature of W5-S4 VerificationDecisionEnvelope v1 against pinned S4 verifier keys!
-        dec_plain = self._verify_w5_decision_envelope(verification_decision_envelope)
-        dec_dig = jcs_sha256(dec_plain)
-        att_dig = jcs_sha256(_unfreeze_for_json(verification_attestation)) if verification_attestation is not None else None
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, _ = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "OUTCOME_RECORDED"))
+            if tr_id is None:
+                raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> OUTCOME_RECORDED")
 
-        verdict = str(dec_plain.get("verdict", ""))
-        ep_class = "verified_execution_evidence" if verdict == "VERIFIED" and att_dig is not None else "hypothesis"
-        out_status = "VERIFIED_POSITIVE" if verdict == "VERIFIED" and att_dig is not None else "PENDING"
+            # Enforce exact binding to the episode's pre-committed task, hypotheses, spec, and optional auth
+            if task_dig != cur["research_task_digest"] or hset_dig != cur["hypothesis_set_digest"]:
+                raise PermissionError("w6_outcome_binding_mismatch: research_task or hypothesis_set does not match episode")
+            if spec_dig != cur["experiment_spec_digest"]:
+                raise PermissionError("w6_preregistration_binding_invalid: ExperimentSpec digest mismatch with bound episode")
+            if cur["execution_authorization_digest"] is not None and auth_dig != cur["execution_authorization_digest"]:
+                raise PermissionError("w6_outcome_binding_mismatch: execution_authorization does not match bound episode")
 
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="OUTCOME_RECORDED",
-                epistemic_class=ep_class,
-                outcome_status=out_status,
-                execution_authorization_digest=auth_dig,
-                execution_telemetry_digest=tel_dig,
-                execution_receipt_digest=rec_dig,
-                critic_report_digest=crit_dig,
-                verification_decision_digest=dec_dig,
-                verification_attestation_digest=att_dig,
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep, transition_id=tr_id, last_nonterminal_state="OUTCOME_RECORDED", now_iso=now_iso
-        )
+            pred_row = conn.execute(
+                "SELECT project_id, prediction_json FROM w6_predictions WHERE signed_prediction_digest = ?",
+                (str(cur["signed_prediction_digest"]),),
+            ).fetchone()
+            if pred_row is None or str(pred_row[0]) != proj:
+                raise PermissionError("w6_preregistration_binding_invalid: pre-registered prediction missing from store")
+            stored_pred = json.loads(str(pred_row[1]))
+
+            now_iso = self._now()
+
+            # 1. Verify W6-I04 anti-backdating cryptographic pre-registration binding
+            verify_preregistration_before_execution(
+                prediction=stored_pred,
+                experiment_spec=spec_plain,
+                execution_authorization=auth_plain,
+                telemetry_envelope=tel_plain,
+                execution_receipt=rec_plain,
+                w6_trust_bundle=self._w6_tb,
+                s5_trust_bundle=self._s5_tb,
+                now_iso=now_iso,
+            )
+
+            # 2. Run REAL frozen W5 VerificationDecisionVerifier.verify() — zero custom weakened shortcuts!
+            s4_verifier = self._make_s4_verifier(now_iso=now_iso)
+            verified_s4: VerifiedVerificationDecisionResult = s4_verifier.verify(
+                decision_envelope=verification_decision_envelope,
+                verification_attestation=verification_attestation,
+                research_task=task_plain,
+                hypothesis_set=hset_plain,
+                evidence_bundle=bundle_plain,
+                experiment_spec=spec_plain,
+                manifest=manifest,
+                execution_receipt=rec_plain,
+                raw_provenance_receipt=raw_provenance_receipt,
+                telemetry_envelope=tel_plain,
+                source_actor_provenance=source_actor_provenance,
+                recording_provenance=recording_provenance,
+                critic_report=critic_report,
+                critic_review_envelope=critic_review_envelope,
+                expected_input_digest=expected_input_digest,
+                expected_output_digest=expected_output_digest,
+                input_artifacts=input_artifacts,
+                output_artifacts=output_artifacts,
+                expected_prebound_critic_id=expected_prebound_critic_id,
+                extra_upstream_participant_ids=extra_upstream_participant_ids,
+                task_evidence_v2_context=task_evidence_v2_context,
+            )
+
+            # 3. Verify exact scope binding of verified W5 decision to THIS episode's project/task/hypothesis/experiment/execution
+            if (
+                verified_s4.project_id != proj
+                or verified_s4.research_task_id != str(task_plain.get("task_id", ""))
+                or verified_s4.hypothesis_id != str(bundle_plain.get("hypothesis_id", ""))
+                or verified_s4.experiment_id != str(spec_plain.get("experiment_id", ""))
+                or verified_s4.execution_id != str(rec_plain.get("execution_id", ""))
+            ):
+                raise PermissionError(
+                    "w6_outcome_binding_mismatch: verified W5 decision scope does not match episode experiment/execution"
+                )
+
+            crit_dig = jcs_sha256(_unfreeze_for_json(critic_report)) if critic_report is not None else None
+            dec_dig = verified_s4.decision_envelope_digest
+            att_dig = verified_s4.attestation_jcs_sha256
+            att_ev_dig = (
+                str(verified_s4.verification_attestation["evidence_digest"])
+                if verified_s4.verification_attestation is not None
+                else None
+            )
+
+            is_verified_positive = (
+                verified_s4.decision_kind == "VERIFIED_PROPOSAL"
+                and verified_s4.verdict == "VERIFIED"
+                and verified_s4.epistemic_outcome == "VERIFIED"
+                and verified_s4.critic_recommendation == "APPROVE_FOR_VERIFICATION"
+                and verified_s4.verification_attestation is not None
+                and att_dig is not None
+            )
+            ep_class = "verified_execution_evidence" if is_verified_positive else "hypothesis"
+            out_status = "VERIFIED_POSITIVE" if is_verified_positive else "PENDING"
+
+            origin_fps = sorted(
+                {
+                    str(grp["origin_fingerprint"])
+                    for grp in bundle_plain.get("independence_groups", ())
+                    if isinstance(grp, Mapping)
+                    and isinstance(grp.get("origin_fingerprint"), str)
+                    and grp["origin_fingerprint"].strip()
+                }
+            )
+            outcome_provenance = {
+                "execution_id": str(rec_plain["execution_id"]),
+                "experiment_id": str(spec_plain["experiment_id"]),
+                "output_digest": str(rec_plain["output_digest"]),
+                "execution_receipt_digest": rec_dig,
+                "attestation_id": verified_s4.attestation_id,
+                "attestation_jcs_sha256": att_dig,
+                "attestation_evidence_digest": att_ev_dig,
+                "decision_envelope_digest": dec_dig,
+                "s4_decision_kind": verified_s4.decision_kind,
+                "s4_verdict": verified_s4.verdict,
+                "s4_epistemic_outcome": verified_s4.epistemic_outcome,
+                "s4_critic_recommendation": verified_s4.critic_recommendation,
+                "source_origin_fingerprints": origin_fps,
+            }
+
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="OUTCOME_RECORDED",
+                    epistemic_class=ep_class,
+                    outcome_status=out_status,
+                    execution_authorization_digest=auth_dig,
+                    execution_telemetry_digest=tel_dig,
+                    execution_receipt_digest=rec_dig,
+                    critic_report_digest=crit_dig,
+                    verification_decision_digest=dec_dig,
+                    verification_attestation_digest=att_dig,
+                    updated_at=now_iso,
+                ),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state="OUTCOME_RECORDED",
+                now_iso=now_iso,
+                outcome_provenance=outcome_provenance,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def advance_verified_state(self, *, project_id: str, episode_id: str, target_state: str) -> dict[str, Any]:
         """Advance positive episode through CONTRADICTIONS_CHECKED -> LESSON_CANDIDATE_REVIEWED -> CLOSED_ARCHIVED."""
         if target_state not in ("CONTRADICTIONS_CHECKED", "LESSON_CANDIDATE_REVIEWED", "CLOSED_ARCHIVED"):
             raise PermissionError(f"w6_forbidden_episode_transition: unsupported target {target_state!r}")
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], target_state))
-        if tr_id is None:
-            raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> {target_state}")
-        if target_state in ("LESSON_CANDIDATE_REVIEWED", "CLOSED_ARCHIVED") and cur["outcome_status"] != "VERIFIED_POSITIVE":
-            raise PermissionError(
-                f"w6_forbidden_episode_transition: {target_state} requires VERIFIED_POSITIVE outcome"
+        proj = self._check_project(project_id)
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], target_state))
+            if tr_id is None:
+                raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> {target_state}")
+            if target_state in ("LESSON_CANDIDATE_REVIEWED", "CLOSED_ARCHIVED") and (
+                cur["outcome_status"] != "VERIFIED_POSITIVE" or cur["epistemic_class"] != "verified_execution_evidence"
+            ):
+                raise PermissionError(
+                    f"w6_forbidden_episode_transition: {target_state} requires VERIFIED_POSITIVE verified_execution_evidence"
+                )
+            now_iso = self._now()
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(cur, state=target_state, updated_at=now_iso),
+                now_iso=now_iso,
             )
-        now_iso = self._now()
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(cur, state=target_state, updated_at=now_iso),
-            now_iso=now_iso,
-        )
-        last_nt = cur["state"] if target_state in TERMINAL_EPISODE_STATES else target_state
-        return self._commit_episode_state(
-            episode=ep, transition_id=tr_id, last_nonterminal_state=last_nt, now_iso=now_iso
-        )
+            last_nt = cur["state"] if target_state in TERMINAL_EPISODE_STATES else target_state
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state=last_nt,
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def record_scientific_refutation(
         self,
@@ -2001,28 +2488,49 @@ class CognitiveEpisodeManager:
         """Close episode as first-class scientific negative experience (`CLOSED_REFUTED`, E08)."""
         if failure_category not in SCIENTIFIC_REFUTATION_CATEGORIES:
             raise ValueError(f"invalid scientific failure_category: {failure_category!r}")
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "CLOSED_REFUTED"))
-        if tr_id is None:
-            raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> CLOSED_REFUTED")
-        if cur["execution_receipt_digest"] is None or cur["critic_report_digest"] is None:
-            raise PermissionError("w6_refutation_requires_verified_receipt_and_critic")
-        now_iso = self._now()
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="CLOSED_REFUTED",
-                epistemic_class="negative_experience",
-                outcome_status="SCIENTIFIC_REFUTED",
-                failure_category=failure_category,
-                error_code=error_code,
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep, transition_id=tr_id, last_nonterminal_state=cur["state"], now_iso=now_iso
-        )
+        proj = self._check_project(project_id)
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, prov_obj, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "CLOSED_REFUTED"))
+            if tr_id is None:
+                raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> CLOSED_REFUTED")
+            if (
+                cur["execution_receipt_digest"] is None
+                or cur["critic_report_digest"] is None
+                or cur["verification_attestation_digest"] is None
+                or prov_obj is None
+                or prov_obj.get("s4_decision_kind") != "NON_VERIFICATION_AUDIT"
+                or prov_obj.get("s4_verdict") != "REJECTED"
+                or cur["outcome_status"] == "VERIFIED_POSITIVE"
+            ):
+                raise PermissionError(
+                    "w6_refutation_requires_verified_non_verification_audit: CLOSED_REFUTED requires verified "
+                    "W5 NON_VERIFICATION_AUDIT (verdict='REJECTED') with signed VerificationAttestation v1"
+                )
+            now_iso = self._now()
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="CLOSED_REFUTED",
+                    epistemic_class="negative_experience",
+                    outcome_status="SCIENTIFIC_REFUTED",
+                    failure_category=failure_category,
+                    error_code=error_code,
+                    updated_at=now_iso,
+                ),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state=cur["state"],
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def record_epistemic_abstention(
         self,
@@ -2035,26 +2543,36 @@ class CognitiveEpisodeManager:
         """Close episode as honest epistemic abstention (`CLOSED_ABSTAINED`, E09)."""
         if failure_category not in EPISTEMIC_ABSTENTION_CATEGORIES:
             raise ValueError(f"invalid abstention failure_category: {failure_category!r}")
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "CLOSED_ABSTAINED"))
-        if tr_id is None:
-            raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> CLOSED_ABSTAINED")
-        now_iso = self._now()
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="CLOSED_ABSTAINED",
-                epistemic_class="negative_experience",
-                outcome_status="EPISTEMIC_ABSTAINED",
-                failure_category=failure_category,
-                error_code=error_code,
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep, transition_id=tr_id, last_nonterminal_state=cur["state"], now_iso=now_iso
-        )
+        proj = self._check_project(project_id)
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            tr_id = _ALLOWED_STANDARD_TRANSITIONS.get((cur["state"], "CLOSED_ABSTAINED"))
+            if tr_id is None:
+                raise PermissionError(f"w6_forbidden_episode_transition: {cur['state']} -> CLOSED_ABSTAINED")
+            now_iso = self._now()
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="CLOSED_ABSTAINED",
+                    epistemic_class="negative_experience",
+                    outcome_status="EPISTEMIC_ABSTAINED",
+                    failure_category=failure_category,
+                    error_code=error_code,
+                    updated_at=now_iso,
+                ),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=tr_id,
+                last_nonterminal_state=cur["state"],
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def record_operational_failure(
         self,
@@ -2067,161 +2585,201 @@ class CognitiveEpisodeManager:
         execution_receipt: Mapping[str, Any] | None = None,
         verification_decision_envelope: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Close episode as segregated operational failure (`CLOSED_OPERATIONAL_FAILURE`, E10).
-
-        Enforces stage-specific minimum signed provenance (W6-0 Section 6.1):
-          - OPEN -> PRE_CONTEXT_OPERATIONAL_ERROR (signed by episode_author)
-          - CONTEXT_RETRIEVED -> PRE_PREDICTION_OPERATIONAL_ERROR (requires retrieval_digest)
-          - PREDICTION_PREREGISTERED -> PRE_SPEC_OPERATIONAL_ERROR (requires signed_prediction_digest)
-          - EXPERIMENT_BOUND -> AUTH_PRECHECK_FAILURE OR sandbox error (requires ExecutionTelemetryEnvelope v2 execution_succeeded=False)
-          - OUTCOME_RECORDED -> VERIFIER_OPERATIONAL_REFUSAL (requires VerificationDecisionEnvelope v1 verdict='REFUSED')
-        """
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        src_state = cur["state"]
-        allowed_cats = _OPERATIONAL_ALLOWED_BY_SOURCE_STATE.get(src_state)
-        if allowed_cats is None or failure_category not in allowed_cats:
-            raise PermissionError(
-                f"w6_forbidden_episode_transition: operational failure {failure_category!r} not allowed from {src_state!r}"
-            )
+        """Close episode as segregated operational failure (`CLOSED_OPERATIONAL_FAILURE`, E10)."""
+        proj = self._check_project(project_id)
         err = _validate_nonempty_trimmed(error_code, "error_code")
 
-        tel_dig = cur["execution_telemetry_digest"]
-        rec_dig = cur["execution_receipt_digest"]
-        dec_dig = cur["verification_decision_digest"]
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, prov_obj, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            src_state = cur["state"]
+            allowed_cats = _OPERATIONAL_ALLOWED_BY_SOURCE_STATE.get(src_state)
+            if allowed_cats is None or failure_category not in allowed_cats:
+                raise PermissionError(
+                    f"w6_forbidden_episode_transition: operational failure {failure_category!r} not allowed from {src_state!r}"
+                )
 
-        if src_state == "CONTEXT_RETRIEVED" and cur["retrieval_digest"] is None:
-            raise PermissionError("w6_operational_failure_missing_retrieval_digest")
-        if src_state == "PREDICTION_PREREGISTERED" and cur["signed_prediction_digest"] is None:
-            raise PermissionError("w6_operational_failure_missing_signed_prediction_digest")
-        if src_state == "EXPERIMENT_BOUND":
-            if cur["experiment_spec_digest"] is None:
-                raise PermissionError("w6_operational_failure_missing_experiment_spec_digest")
-            if failure_category != "AUTH_PRECHECK_FAILURE":
-                if telemetry_envelope is None:
-                    raise PermissionError("w6_operational_failure_requires_telemetry_envelope_v2")
-                from .w5_execution_auth import TELEMETRY_DOMAIN_TAG
+            tel_dig = cur["execution_telemetry_digest"]
+            rec_dig = cur["execution_receipt_digest"]
+            dec_dig = cur["verification_decision_digest"]
+            now_iso = self._now()
 
-                tel_plain = _unfreeze_for_json(telemetry_envelope)
+            if src_state == "CONTEXT_RETRIEVED" and cur["retrieval_digest"] is None:
+                raise PermissionError("w6_operational_failure_missing_retrieval_digest")
+            if src_state == "PREDICTION_PREREGISTERED" and cur["signed_prediction_digest"] is None:
+                raise PermissionError("w6_operational_failure_missing_signed_prediction_digest")
+            if src_state == "EXPERIMENT_BOUND":
+                if cur["experiment_spec_digest"] is None:
+                    raise PermissionError("w6_operational_failure_missing_experiment_spec_digest")
+                if failure_category != "AUTH_PRECHECK_FAILURE":
+                    if telemetry_envelope is None:
+                        raise PermissionError("w6_operational_failure_requires_telemetry_envelope_v2")
+                    from .w5_execution_auth import TELEMETRY_DOMAIN_TAG
+
+                    tel_plain = _unfreeze_for_json(telemetry_envelope)
+                    if (
+                        tel_plain.get("contract") != "factory.w5.execution-telemetry-envelope"
+                        or tel_plain.get("contract_version") != 2
+                        or tel_plain.get("execution_succeeded") is not False
+                        or tel_plain.get("experiment_spec_digest") != cur["experiment_spec_digest"]
+                    ):
+                        raise PermissionError(
+                            "w6_operational_failure_invalid_telemetry: requires ExecutionTelemetryEnvelope v2 with execution_succeeded=False bound to experiment_spec_digest"
+                        )
+                    s3_tb = self._s5_tb.s4_trust_bundle.s3_trust_bundle
+                    att_id = str(tel_plain.get("attestor_id", ""))
+                    att_kid = str(tel_plain.get("key_id", ""))
+                    att_sig = str(tel_plain.get("signature", ""))
+                    att_pub = s3_tb.pinned_attestor_pubkeys.get(att_id, {}).get(att_kid)
+                    if (
+                        not att_pub
+                        or att_kid in s3_tb.revoked_key_ids
+                        or att_pub in s3_tb.revoked_pubkeys
+                    ):
+                        raise PermissionError("w6_operational_failure_invalid_telemetry_signature")
+                    tel_unsigned = {k: v for k, v in tel_plain.items() if k != "signature"}
+                    if not _w6_verify_obj(TELEMETRY_DOMAIN_TAG, tel_unsigned, att_sig, att_pub):
+                        raise PermissionError("w6_operational_failure_invalid_telemetry_signature")
+                    tel_dig = jcs_sha256(tel_plain)
+                    if execution_receipt is not None:
+                        rec_dig = jcs_sha256(_unfreeze_for_json(execution_receipt))
+            if src_state == "OUTCOME_RECORDED":
+                if verification_decision_envelope is None:
+                    raise PermissionError("w6_operational_failure_requires_refused_decision_envelope")
+                s4_verifier = self._make_s4_verifier(now_iso=now_iso)
+                verified_refusal = s4_verifier.verify(
+                    decision_envelope=verification_decision_envelope,
+                    verification_attestation=None,
+                    research_task={},
+                    hypothesis_set={},
+                    evidence_bundle={},
+                    experiment_spec={},
+                    manifest={},
+                    execution_receipt={},
+                    raw_provenance_receipt="",
+                    telemetry_envelope={},
+                    source_actor_provenance={},
+                    recording_provenance={},
+                    critic_report=None,
+                    critic_review_envelope=None,
+                    expected_input_digest="0" * 64,
+                    expected_output_digest="0" * 64,
+                )
                 if (
-                    tel_plain.get("contract") != "factory.w5.execution-telemetry-envelope"
-                    or tel_plain.get("contract_version") != 2
-                    or tel_plain.get("execution_succeeded") is not False
-                    or tel_plain.get("experiment_spec_digest") != cur["experiment_spec_digest"]
+                    verified_refusal.decision_kind != "OPERATIONAL_VERIFICATION_REFUSAL"
+                    or verified_refusal.verdict != "REFUSED"
                 ):
-                    raise PermissionError(
-                        "w6_operational_failure_invalid_telemetry: requires ExecutionTelemetryEnvelope v2 with execution_succeeded=False bound to experiment_spec_digest"
-                    )
-                s3_tb = self._s5_tb.s4_trust_bundle.s3_trust_bundle
-                att_id = str(tel_plain.get("attestor_id", ""))
-                att_kid = str(tel_plain.get("key_id", ""))
-                att_sig = str(tel_plain.get("signature", ""))
-                att_pub = s3_tb.pinned_attestor_pubkeys.get(att_id, {}).get(att_kid)
-                tel_unsigned = {k: v for k, v in tel_plain.items() if k != "signature"}
-                if not att_pub or not _w6_verify_obj(TELEMETRY_DOMAIN_TAG, tel_unsigned, att_sig, att_pub):
-                    raise PermissionError("w6_operational_failure_invalid_telemetry_signature")
-                tel_dig = jcs_sha256(tel_plain)
-                if execution_receipt is not None:
-                    rec_dig = jcs_sha256(_unfreeze_for_json(execution_receipt))
-        if src_state == "OUTCOME_RECORDED":
-            if verification_decision_envelope is None:
-                raise PermissionError("w6_operational_failure_requires_refused_decision_envelope")
-            dec_plain = self._verify_w5_decision_envelope(verification_decision_envelope)
-            if dec_plain.get("verdict") != "REFUSED":
-                raise PermissionError("w6_operational_failure_requires_verdict_REFUSED")
-            dec_dig = jcs_sha256(dec_plain)
+                    raise PermissionError("w6_operational_failure_requires_verdict_REFUSED")
+                if verified_refusal.project_id != proj:
+                    raise PermissionError("w6_operational_failure_refusal_project_mismatch")
+                if prov_obj is not None and (
+                    verified_refusal.execution_id != prov_obj.get("execution_id")
+                    or verified_refusal.experiment_id != prov_obj.get("experiment_id")
+                ):
+                    raise PermissionError("w6_operational_failure_refusal_scope_mismatch")
+                dec_dig = verified_refusal.decision_envelope_digest
 
-        now_iso = self._now()
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="CLOSED_OPERATIONAL_FAILURE",
-                epistemic_class="operational_failure_record",
-                outcome_status="OPERATIONAL_FAILURE",
-                failure_category=failure_category,
-                error_code=err,
-                execution_telemetry_digest=tel_dig,
-                execution_receipt_digest=rec_dig,
-                verification_decision_digest=dec_dig,
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep,
-            transition_id=f"E10_{src_state}_TO_CLOSED_OPERATIONAL_FAILURE",
-            last_nonterminal_state=src_state,
-            now_iso=now_iso,
-        )
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="CLOSED_OPERATIONAL_FAILURE",
+                    epistemic_class="operational_failure_record",
+                    outcome_status="OPERATIONAL_FAILURE",
+                    failure_category=failure_category,
+                    error_code=err,
+                    execution_telemetry_digest=tel_dig,
+                    execution_receipt_digest=rec_dig,
+                    verification_decision_digest=dec_dig,
+                    updated_at=now_iso,
+                ),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id=f"E10_{src_state}_TO_CLOSED_OPERATIONAL_FAILURE",
+                last_nonterminal_state=src_state,
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def mark_interrupted(self, *, project_id: str, episode_id: str, error_code: str = "PROCESS_INTERRUPTED") -> dict[str, Any]:
         """Transition any non-terminal episode to `INTERRUPTED_RECOVERY_PENDING` (E11)."""
-        cur = self._require_episode(project_id=project_id, episode_id=episode_id)
-        if cur["state"] in TERMINAL_EPISODE_STATES or cur["state"] == "INTERRUPTED_RECOVERY_PENDING":
-            raise PermissionError(f"w6_forbidden_episode_transition: cannot interrupt state {cur['state']!r}")
-        now_iso = self._now()
-        ep = self._sign_episode_doc(
-            self._prepare_next_unsigned(
-                cur,
-                state="INTERRUPTED_RECOVERY_PENDING",
-                error_code=_validate_nonempty_trimmed(error_code, "error_code"),
-                updated_at=now_iso,
-            ),
-            now_iso=now_iso,
-        )
-        return self._commit_episode_state(
-            episode=ep,
-            transition_id="E11_INTERRUPTED_RECOVERY_PENDING",
-            last_nonterminal_state=cur["state"],
-            now_iso=now_iso,
-        )
+        proj = self._check_project(project_id)
+        err = _validate_nonempty_trimmed(error_code, "error_code")
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            cur, _, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            if cur["state"] in TERMINAL_EPISODE_STATES or cur["state"] == "INTERRUPTED_RECOVERY_PENDING":
+                raise PermissionError(f"w6_forbidden_episode_transition: cannot interrupt state {cur['state']!r}")
+            now_iso = self._now()
+            ep = self._sign_episode_doc(
+                self._prepare_next_unsigned(
+                    cur,
+                    state="INTERRUPTED_RECOVERY_PENDING",
+                    error_code=err,
+                    updated_at=now_iso,
+                ),
+                now_iso=now_iso,
+            )
+            return self._build_episode_plan(
+                episode=ep,
+                transition_id="E11_INTERRUPTED_RECOVERY_PENDING",
+                last_nonterminal_state=cur["state"],
+                now_iso=now_iso,
+                preserve_provenance_json=prov_raw,
+            )
+
+        _, _, ep_out = self._store.run_atomic_event_tx(_prepare)
+        return ep_out
 
     def recover_episode(self, *, project_id: str, episode_id: str) -> W6RecoveryResult:
-        """Verify full local hash-chain + state replay and deterministically resume an interrupted episode (E12)."""
+        """Atomically verify full local hash-chain + state replay and deterministically resume an interrupted episode (E12)."""
         proj = self._check_project(project_id)
-        integ = self._store.verify_integrity(project_id=proj)
-        cur = self._require_episode(project_id=proj, episode_id=episode_id)
 
-        conn = self._store._connect_verified()
-        try:
-            row = conn.execute(
-                "SELECT last_nonterminal_state FROM w6_episodes WHERE episode_id = ?",
-                (episode_id,),
-            ).fetchone()
-            if row is None:
-                raise KeyError(f"w6_episode_not_found: {episode_id!r}")
-            resume_state = str(row[0])
-        finally:
-            conn.close()
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan | tuple[None, W6RecoveryResult]:
+            integ = self._store._verify_integrity_on_conn(conn, project_id=proj)
+            cur, resume_state, _, prov_raw = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
 
-        if cur["state"] == "INTERRUPTED_RECOVERY_PENDING":
+            if cur["state"] != "INTERRUPTED_RECOVERY_PENDING":
+                return (
+                    None,
+                    W6RecoveryResult(
+                        episode_id=episode_id,
+                        project_id=proj,
+                        recovered_to_state=cur["state"],
+                        chain_tip_hash=integ.chain_tip_hash,
+                        episode=cur,
+                        full_store_rollback_protected=False,
+                        external_anti_rollback=False,
+                    ),
+                )
+
             now_iso = self._now()
             resumed = self._sign_episode_doc(
                 self._prepare_next_unsigned(cur, state=resume_state, error_code=None, updated_at=now_iso),
                 now_iso=now_iso,
             )
-            self._commit_episode_state(
+            return self._build_episode_plan(
                 episode=resumed,
                 transition_id=f"E12_RECOVER_TO_{resume_state}",
                 last_nonterminal_state=resume_state,
                 now_iso=now_iso,
-            )
-            integ_after = self._store.verify_integrity(project_id=proj)
-            return W6RecoveryResult(
-                episode_id=episode_id,
-                project_id=proj,
-                recovered_to_state=resume_state,
-                chain_tip_hash=integ_after.chain_tip_hash,
-                episode=resumed,
-                full_store_rollback_protected=False,
-                external_anti_rollback=False,
+                preserve_provenance_json=prov_raw,
+                result=resumed,
             )
 
+        _, ev_hash, out = self._store.run_atomic_event_tx(_prepare)
+        if isinstance(out, W6RecoveryResult):
+            return out
+        integ_after = self._store.verify_integrity(project_id=proj)
         return W6RecoveryResult(
             episode_id=episode_id,
             project_id=proj,
-            recovered_to_state=cur["state"],
-            chain_tip_hash=integ.chain_tip_hash,
-            episode=cur,
+            recovered_to_state=str(out["state"]),
+            chain_tip_hash=ev_hash or integ_after.chain_tip_hash,
+            episode=out,
             full_store_rollback_protected=False,
             external_anti_rollback=False,
         )
@@ -2235,78 +2793,106 @@ class CognitiveEpisodeManager:
         last_commit: str | None = None,
         next_action: str = "Resume or review cognitive episode",
     ) -> tuple[dict[str, Any], str]:
-        """Export an `UPKB/SCHEMA/checkpoint.schema.json`-valid checkpoint bound to the episode hash-chain tip."""
+        """Atomically export a hash-chained `UPKB/SCHEMA/checkpoint.schema.json`-valid checkpoint."""
         proj = self._check_project(project_id)
-        integ = self._store.verify_integrity(project_id=proj)
-        cur = self._require_episode(project_id=proj, episode_id=episode_id)
-        now_iso = self._now()
+        cp_id = _validate_nonempty_trimmed(checkpoint_id, "checkpoint_id")
+        next_act = _validate_nonempty_trimmed(next_action, "next_action")
 
-        ev_list = [f"w6_episode_digest:{cur['episode_digest']}", f"w6_chain_tip:{integ.chain_tip_hash}"]
-        if cur["execution_receipt_digest"]:
-            ev_list.append(f"w5_execution_receipt_digest:{cur['execution_receipt_digest']}")
-        if cur["signed_prediction_digest"]:
-            ev_list.append(f"w6_signed_prediction_digest:{cur['signed_prediction_digest']}")
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            integ = self._store._verify_integrity_on_conn(conn, project_id=proj)
+            cur, _, _, _ = self._require_episode_in_tx(conn, project_id=proj, episode_id=episode_id)
+            now_iso = self._now()
 
-        ver_status = "VERIFIED" if cur["outcome_status"] == "VERIFIED_POSITIVE" else "REPORTED"
-        checkpoint_doc: dict[str, Any] = {
-            "checkpoint_id": _validate_nonempty_trimmed(checkpoint_id, "checkpoint_id"),
-            "project_id": proj,
-            "last_successful_step": f"w6_episode:{episode_id}:{cur['state']}",
-            "last_commit": last_commit,
-            "last_verified_build": None,
-            "last_test_result": cur["outcome_status"],
-            "known_problems": (
-                [f"failure_category={cur['failure_category']}"] if cur["failure_category"] else []
-            ),
-            "active_tasks": [] if cur["state"] in TERMINAL_EPISODE_STATES else [episode_id],
-            "blocked_tasks": [episode_id] if cur["state"] == "INTERRUPTED_RECOVERY_PENDING" else [],
-            "pending_tasks": [],
-            "next_action": _validate_nonempty_trimmed(next_action, "next_action"),
-            "required_files": [],
-            "required_access": [],
-            "environment_state": [
-                "trust_tier=ci_same_host_supervisor",
-                "full_store_rollback_protected=false",
-                "external_anti_rollback=false",
-            ],
-            "evidence": ev_list,
-            "verification_status": ver_status,
-            "updated_at": now_iso,
-            "updated_by": self._author_id,
-        }
-        validated_cp = validate_w6_contract(checkpoint_doc, schema_key="upkb.checkpoint")
-        cp_digest = jcs_sha256(validated_cp)
-        cp_json = json.dumps(validated_cp, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            ev_list = [f"w6_episode_digest:{cur['episode_digest']}", f"w6_chain_tip:{integ.chain_tip_hash}"]
+            if cur["execution_receipt_digest"]:
+                ev_list.append(f"w5_execution_receipt_digest:{cur['execution_receipt_digest']}")
+            if cur["signed_prediction_digest"]:
+                ev_list.append(f"w6_signed_prediction_digest:{cur['signed_prediction_digest']}")
 
-        conn = self._store._connect_verified()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute(
+            ver_status = "VERIFIED" if cur["outcome_status"] == "VERIFIED_POSITIVE" else "REPORTED"
+            checkpoint_doc: dict[str, Any] = {
+                "checkpoint_id": cp_id,
+                "project_id": proj,
+                "last_successful_step": f"w6_episode:{episode_id}:{cur['state']}",
+                "last_commit": last_commit,
+                "last_verified_build": None,
+                "last_test_result": cur["outcome_status"],
+                "known_problems": (
+                    [f"failure_category={cur['failure_category']}"] if cur["failure_category"] else []
+                ),
+                "active_tasks": [] if cur["state"] in TERMINAL_EPISODE_STATES else [episode_id],
+                "blocked_tasks": [episode_id] if cur["state"] == "INTERRUPTED_RECOVERY_PENDING" else [],
+                "pending_tasks": [],
+                "next_action": next_act,
+                "required_files": [],
+                "required_access": [],
+                "environment_state": [
+                    "trust_tier=ci_same_host_supervisor",
+                    "full_store_rollback_protected=false",
+                    "external_anti_rollback=false",
+                ],
+                "evidence": ev_list,
+                "verification_status": ver_status,
+                "updated_at": now_iso,
+                "updated_by": self._author_id,
+            }
+            validated_cp = validate_w6_contract(checkpoint_doc, schema_key="upkb.checkpoint")
+            cp_digest = jcs_sha256(validated_cp)
+            cp_json = json.dumps(validated_cp, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            payload = {
+                "checkpoint": validated_cp,
+                "checkpoint_digest": cp_digest,
+                "chain_tip_hash": integ.chain_tip_hash,
+            }
+            idem_key = hashlib.sha256(f"{proj}|CP|{cp_id}|{cp_digest}".encode("utf-8")).hexdigest()
+            ev_id = f"WEV-{idem_key[:16].upper()}"
+
+            def _insert_cp(c: sqlite3.Connection) -> None:
+                c.execute(
                     """
-                    INSERT OR IGNORE INTO w6_checkpoints (
+                    INSERT INTO w6_checkpoints (
                         checkpoint_digest, checkpoint_id, project_id, episode_id,
                         chain_tip_hash, checkpoint_json, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (cp_digest, validated_cp["checkpoint_id"], proj, episode_id, integ.chain_tip_hash, cp_json, now_iso),
                 )
-                conn.execute("COMMIT")
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-        finally:
-            conn.close()
-        return validated_cp, cp_digest
+
+            return _AtomicEventPlan(
+                event_id=ev_id,
+                project_id=proj,
+                episode_id=episode_id,
+                transition_id="EXPORT_EPISODE_CHECKPOINT",
+                idempotency_key=idem_key,
+                actor_id=self._author_id,
+                actor_role="episode_author",
+                occurred_at=now_iso,
+                payload=payload,
+                apply_fn=_insert_cp,
+                result=(validated_cp, cp_digest),
+            )
+
+        _, _, out = self._store.run_atomic_event_tx(_prepare)
+        return out
 
 
 # ---------------------------------------------------------------------------
 # 5. HypothesisGraphEngine — Project-Isolated DAG & Anti-Echo-Chamber (W6-05)
 # ---------------------------------------------------------------------------
 
+_SUPPORTS_ALLOWED_EPISODE_STATES: frozenset[str] = frozenset(
+    {
+        "OUTCOME_RECORDED",
+        "CONTRADICTIONS_CHECKED",
+        "LESSON_CANDIDATE_REVIEWED",
+        "CLOSED_ARCHIVED",
+    }
+)
+
 
 class HypothesisGraphEngine:
-    """Project-scoped directed typed Hypothesis Graph enforcing DAG acyclicity & anti-echo-chamber rules."""
+    """Project-scoped directed typed Hypothesis Graph enforcing epistemic gating, provenance-derived
+    independence (`W6-I03`), immutable node statements, and single-transaction atomic DAG acyclicity."""
 
     def __init__(
         self,
@@ -2330,34 +2916,96 @@ class HypothesisGraphEngine:
         return proj
 
     def register_node(self, *, project_id: str, node_id: str, statement: str, status: str = "ACTIVE") -> dict[str, Any]:
+        """Register a project-scoped hypothesis/evidence node via the append-only hash-chain.
+
+        Node statements are immutable once registered: revising a hypothesis requires creating a new
+        node and linking it with a `SUPERSEDES` edge. Explicit status changes are hash-chained.
+        """
         proj = self._check_project(project_id)
         nid = _validate_node_id(node_id, "node_id")
         stmt = _validate_nonempty_trimmed(statement, "statement")
         if status not in ("ACTIVE", "CONTESTED", "SUPERSEDED", "REFUTED", "VERIFIED"):
             raise ValueError(f"invalid hypothesis node status: {status!r}")
-        now_iso = self._clock()
-        conn = self._store._connect_verified()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute(
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan | tuple[None, dict[str, Any]]:
+            existing = conn.execute(
+                "SELECT statement, status, created_at, updated_at FROM w6_hypothesis_nodes WHERE project_id = ? AND node_id = ?",
+                (proj, nid),
+            ).fetchone()
+            if existing is not None:
+                ex_stmt, ex_status, ex_created, ex_updated = (
+                    str(existing[0]),
+                    str(existing[1]),
+                    str(existing[2]),
+                    str(existing[3]),
+                )
+                if ex_stmt != stmt:
+                    raise PermissionError(
+                        f"w6_hypothesis_node_statement_immutable: node {nid!r} statement cannot be silently overwritten; create a new node and SUPERSEDES edge"
+                    )
+                if ex_status == status:
+                    return (
+                        None,
+                        {
+                            "project_id": proj,
+                            "node_id": nid,
+                            "statement": ex_stmt,
+                            "status": ex_status,
+                            "created_at": ex_created,
+                            "updated_at": ex_updated,
+                        },
+                    )
+                created_at = ex_created
+                tr_id = "GRAPH_UPDATE_NODE_STATUS"
+            else:
+                created_at = None
+                tr_id = "GRAPH_REGISTER_NODE"
+
+            now_iso = self._clock()
+            _parse_iso_utc(now_iso, "clock_now")
+            eff_created = created_at or now_iso
+            node_rec = {
+                "project_id": proj,
+                "node_id": nid,
+                "statement": stmt,
+                "status": status,
+                "created_at": eff_created,
+                "updated_at": now_iso,
+            }
+            payload = {"node": node_rec}
+            idem_key = hashlib.sha256(
+                f"{proj}|NODE|{nid}|{tr_id}|{jcs_sha256(node_rec)}".encode("utf-8")
+            ).hexdigest()
+            ev_id = f"WEV-{idem_key[:16].upper()}"
+
+            def _apply_node(c: sqlite3.Connection) -> None:
+                c.execute(
                     """
                     INSERT INTO w6_hypothesis_nodes (project_id, node_id, statement, status, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(project_id, node_id) DO UPDATE SET
-                        statement = excluded.statement,
                         status = excluded.status,
                         updated_at = excluded.updated_at
                     """,
-                    (proj, nid, stmt, status, now_iso, now_iso),
+                    (proj, nid, stmt, status, eff_created, now_iso),
                 )
-                conn.execute("COMMIT")
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-        finally:
-            conn.close()
-        return {"project_id": proj, "node_id": nid, "statement": stmt, "status": status, "updated_at": now_iso}
+
+            return _AtomicEventPlan(
+                event_id=ev_id,
+                project_id=proj,
+                episode_id=f"NODE:{nid}",
+                transition_id=tr_id,
+                idempotency_key=idem_key,
+                actor_id=self._actor_id,
+                actor_role="hypothesis_graph_engine",
+                occurred_at=now_iso,
+                payload=payload,
+                apply_fn=_apply_node,
+                result=node_rec,
+            )
+
+        _, _, node_out = self._store.run_atomic_event_tx(_prepare)
+        return node_out
 
     def _would_create_dag_cycle(
         self, *, conn: sqlite3.Connection, project_id: str, edge_kind: str, from_node: str, to_node: str
@@ -2369,7 +3017,6 @@ class HypothesisGraphEngine:
         adj: dict[str, list[str]] = {}
         for src, dst in rows:
             adj.setdefault(str(src), []).append(str(dst))
-        # Adding edge from_node -> to_node creates a cycle iff from_node is reachable from to_node
         visited: set[str] = set()
         stack = [to_node]
         while stack:
@@ -2382,6 +3029,19 @@ class HypothesisGraphEngine:
             stack.extend(adj.get(cur, ()))
         return False
 
+    @staticmethod
+    def derive_execution_independence_group(execution_id: str, output_digest: str) -> str:
+        """Compute canonical W6-I03 independence group ID from verified ExecutionReceipt (execution_id + output_digest)."""
+        eid = _validate_nonempty_trimmed(execution_id, "execution_id")
+        odig = _validate_lower_hex(output_digest, _SHA256_LOWER_RE, "output_digest")
+        return "EXEC:" + jcs_sha256({"execution_id": eid, "output_digest": odig})
+
+    @staticmethod
+    def derive_source_independence_group(origin_fingerprint: str) -> str:
+        """Compute canonical W6-I03 independence group ID from verified SourceCandidate origin_fingerprint."""
+        fp = _validate_nonempty_trimmed(origin_fingerprint, "origin_fingerprint")
+        return f"SRC:{fp}"
+
     def add_edge(
         self,
         *,
@@ -2391,11 +3051,17 @@ class HypothesisGraphEngine:
         to_node_id: str,
         edge_kind: str,
         supporting_episode_id: str,
-        evidence_digest: str,
-        independence_group_id: str,
         weight_claim: float,
+        evidence_digest: str | None = None,
+        independence_group_id: str | None = None,
+        provenance_basis: str = "execution_receipt",
+        source_origin_fingerprint: str | None = None,
     ) -> dict[str, Any]:
-        """Add a provenance-bound edge enforcing DAG acyclicity, anti-echo-chamber, and operational-failure ban."""
+        """Atomically add a provenance-bound edge enforcing epistemic gating, W6-I03 independence, & DAG acyclicity.
+
+        All checks (episode state & verified provenance, node membership, DAG acyclicity, anti-echo-chamber
+        duplicate detection, and hash-chained write) execute inside a SINGLE `BEGIN IMMEDIATE` transaction.
+        """
         proj = self._check_project(project_id)
         eid = _validate_w6_id(edge_id, "edge_id")
         fnid = _validate_node_id(from_node_id, "from_node_id")
@@ -2404,26 +3070,155 @@ class HypothesisGraphEngine:
             raise ValueError("w6_hypothesis_graph_self_loop_forbidden")
         if edge_kind not in VALID_EDGE_KINDS:
             raise ValueError(f"invalid edge_kind: {edge_kind!r}")
+        if provenance_basis not in ("execution_receipt", "source_origin"):
+            raise ValueError(f"invalid provenance_basis: {provenance_basis!r}")
         ep_id = _validate_w6_id(supporting_episode_id, "supporting_episode_id")
-        ev_dig = _validate_lower_hex(evidence_digest, _SHA256_LOWER_RE, "evidence_digest")
-        ig_id = _validate_nonempty_trimmed(independence_group_id, "independence_group_id")
+        supplied_ev_dig = (
+            _validate_lower_hex(evidence_digest, _SHA256_LOWER_RE, "evidence_digest")
+            if evidence_digest is not None
+            else None
+        )
+        supplied_ig_id = (
+            _validate_nonempty_trimmed(independence_group_id, "independence_group_id")
+            if independence_group_id is not None
+            else None
+        )
         w = _validate_finite_num(weight_claim, "weight_claim", allow_zero=True)
         if w < 0.0 or w > 1.0:
             raise ValueError("weight_claim must be within [0.0, 1.0]")
 
-        # Verify supporting episode exists in THIS exact project & inspect its real state
-        ep = self._store.get_episode(project_id=proj, episode_id=ep_id)
-        if ep is None:
-            raise KeyError(f"w6_supporting_episode_not_found: {ep_id!r}")
-        ep_state = str(ep["state"])
-        if edge_kind in ("SUPPORTS", "REFUTES") and ep_state == "CLOSED_OPERATIONAL_FAILURE":
-            raise PermissionError(
-                f"w6_operational_failure_cannot_refute_or_support: episode {ep_id!r} ended in CLOSED_OPERATIONAL_FAILURE"
-            )
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            # 1. Read authoritative supporting episode & verified provenance INSIDE BEGIN IMMEDIATE
+            ep_rec = self._store._get_episode_row_on_conn(conn, project_id=proj, episode_id=ep_id)
+            if ep_rec is None:
+                raise KeyError(f"w6_supporting_episode_not_found: {ep_id!r}")
+            ep, _, prov = ep_rec
+            ep_state = str(ep["state"])
+            ep_class = str(ep["epistemic_class"])
+            ep_outcome = str(ep["outcome_status"])
 
-        # Verify both nodes belong to THIS project and enforce DAG acyclicity + anti-echo-chamber
-        conn = self._store._connect_verified()
-        try:
+            # 2. Enforce strict epistemic gating (P1-02): operational failures & unverified episodes CANNOT support/refute!
+            if ep_state == "CLOSED_OPERATIONAL_FAILURE" and edge_kind in ("SUPPORTS", "REFUTES", "INCONCLUSIVE_ON"):
+                raise PermissionError(
+                    f"w6_operational_failure_cannot_refute_or_support: episode {ep_id!r} ended in CLOSED_OPERATIONAL_FAILURE"
+                )
+
+            if edge_kind == "SUPPORTS":
+                if (
+                    ep_state not in _SUPPORTS_ALLOWED_EPISODE_STATES
+                    or ep_class != "verified_execution_evidence"
+                    or ep_outcome != "VERIFIED_POSITIVE"
+                    or ep.get("verification_attestation_digest") is None
+                    or ep.get("execution_receipt_digest") is None
+                    or prov is None
+                    or prov.get("s4_decision_kind") != "VERIFIED_PROPOSAL"
+                    or prov.get("s4_verdict") != "VERIFIED"
+                ):
+                    raise PermissionError(
+                        f"w6_unverified_episode_cannot_support: SUPPORTS requires verified_execution_evidence "
+                        f"with VERIFIED_POSITIVE outcome and signed W5 VerificationAttestation v1; "
+                        f"episode {ep_id!r} has state={ep_state!r}, epistemic_class={ep_class!r}, outcome_status={ep_outcome!r}"
+                    )
+            elif edge_kind == "REFUTES":
+                if (
+                    ep_state != "CLOSED_REFUTED"
+                    or ep_class != "negative_experience"
+                    or ep_outcome != "SCIENTIFIC_REFUTED"
+                    or ep.get("verification_attestation_digest") is None
+                    or ep.get("execution_receipt_digest") is None
+                    or ep.get("critic_report_digest") is None
+                    or prov is None
+                    or prov.get("s4_decision_kind") != "NON_VERIFICATION_AUDIT"
+                    or prov.get("s4_verdict") != "REJECTED"
+                ):
+                    raise PermissionError(
+                        f"w6_unverified_episode_cannot_refute: REFUTES requires CLOSED_REFUTED scientific refutation "
+                        f"with verified W5 NON_VERIFICATION_AUDIT; "
+                        f"episode {ep_id!r} has state={ep_state!r}, epistemic_class={ep_class!r}, outcome_status={ep_outcome!r}"
+                    )
+            elif edge_kind == "INCONCLUSIVE_ON":
+                if ep_state in ("OPEN", "CONTEXT_RETRIEVED", "PREDICTION_PREREGISTERED", "EXPERIMENT_BOUND"):
+                    raise PermissionError(
+                        f"w6_inconclusive_edge_requires_evaluated_or_abstained_episode: state={ep_state!r}"
+                    )
+
+            # 3. Derive and bind canonical evidence_digest & W6-I03 independence_group_id from verified provenance!
+            if edge_kind in ("SUPPORTS", "REFUTES"):
+                assert prov is not None
+                allowed_ev_digests = {
+                    d
+                    for d in (
+                        prov.get("execution_receipt_digest"),
+                        prov.get("attestation_jcs_sha256"),
+                        prov.get("attestation_evidence_digest"),
+                    )
+                    if isinstance(d, str) and _SHA256_LOWER_RE.fullmatch(d)
+                }
+                if supplied_ev_dig is not None:
+                    if supplied_ev_dig not in allowed_ev_digests:
+                        raise PermissionError(
+                            f"w6_graph_evidence_not_bound_to_episode: supplied evidence_digest {supplied_ev_dig!r} "
+                            f"is not cryptographically bound to episode {ep_id!r}"
+                        )
+                    ev_dig = supplied_ev_dig
+                else:
+                    ev_dig = str(prov["attestation_jcs_sha256"])
+
+                if provenance_basis == "execution_receipt":
+                    canonical_ig = self.derive_execution_independence_group(
+                        str(prov["execution_id"]), str(prov["output_digest"])
+                    )
+                else:
+                    if not isinstance(source_origin_fingerprint, str) or not source_origin_fingerprint.strip():
+                        raise PermissionError("w6_graph_unverified_source_origin_fingerprint: missing origin_fingerprint")
+                    verified_fps = set(prov.get("source_origin_fingerprints") or ())
+                    if source_origin_fingerprint.strip() not in verified_fps:
+                        raise PermissionError(
+                            f"w6_graph_unverified_source_origin_fingerprint: {source_origin_fingerprint!r} not in episode verified EvidenceBundle"
+                        )
+                    canonical_ig = self.derive_source_independence_group(source_origin_fingerprint.strip())
+
+                if supplied_ig_id is not None and supplied_ig_id != canonical_ig:
+                    raise PermissionError(
+                        f"w6_graph_unverified_independence_group: supplied {supplied_ig_id!r} != provenance-derived {canonical_ig!r}"
+                    )
+                ig_id = canonical_ig
+            else:
+                # Structural / relationship edges still bind strictly to actual episode digests & provenance
+                allowed_struct_digests = {
+                    d
+                    for d in (
+                        ep.get("episode_digest"),
+                        ep.get("research_task_digest"),
+                        ep.get("hypothesis_set_digest"),
+                        ep.get("experiment_spec_digest"),
+                        ep.get("execution_receipt_digest"),
+                        ep.get("verification_attestation_digest"),
+                    )
+                    if isinstance(d, str) and _SHA256_LOWER_RE.fullmatch(d)
+                }
+                if supplied_ev_dig is not None:
+                    if supplied_ev_dig not in allowed_struct_digests:
+                        raise PermissionError(
+                            f"w6_graph_evidence_not_bound_to_episode: structural evidence_digest {supplied_ev_dig!r} not bound to {ep_id!r}"
+                        )
+                    ev_dig = supplied_ev_dig
+                else:
+                    ev_dig = str(ep["episode_digest"])
+
+                if prov is not None and prov.get("execution_id") and prov.get("output_digest"):
+                    canonical_ig = self.derive_execution_independence_group(
+                        str(prov["execution_id"]), str(prov["output_digest"])
+                    )
+                else:
+                    canonical_ig = f"EP:{ep_id}"
+                if supplied_ig_id is not None and supplied_ig_id != canonical_ig:
+                    raise PermissionError(
+                        f"w6_graph_unverified_independence_group: supplied {supplied_ig_id!r} != provenance-derived {canonical_ig!r}"
+                    )
+                ig_id = canonical_ig
+
+            # 4. Verify both nodes exist in THIS project INSIDE BEGIN IMMEDIATE
             for nid in (fnid, tnid):
                 exists = conn.execute(
                     "SELECT 1 FROM w6_hypothesis_nodes WHERE project_id = ? AND node_id = ?",
@@ -2434,14 +3229,14 @@ class HypothesisGraphEngine:
                         f"w6_project_isolation_violation: node {nid!r} not registered in project {proj!r}"
                     )
 
+            # 5. Enforce DAG acyclicity INSIDE BEGIN IMMEDIATE (eliminates P2-02 race window!)
             if edge_kind in DAG_ACYCLIC_EDGE_KINDS:
                 if self._would_create_dag_cycle(
                     conn=conn, project_id=proj, edge_kind=edge_kind, from_node=fnid, to_node=tnid
                 ):
                     raise ValueError(f"w6_hypothesis_graph_cycle_forbidden: {edge_kind} {fnid} -> {tnid}")
 
-            # W6-I03 Anti-Echo-Chamber: repeated independence_group or evidence_digest for same (to_node, edge_kind)
-            # MUST carry 0.0 incremental weight!
+            # 6. Enforce W6-I03 Anti-Echo-Chamber INSIDE BEGIN IMMEDIATE (eliminates P2-02 race window!)
             dup_row = conn.execute(
                 """
                 SELECT edge_id FROM w6_hypothesis_edges
@@ -2452,72 +3247,74 @@ class HypothesisGraphEngine:
                 (proj, tnid, edge_kind, ig_id, ev_dig),
             ).fetchone()
             effective_weight = 0.0 if dup_row is not None else round(float(w), 6)
-        finally:
-            conn.close()
 
-        now_iso = self._clock()
-        edge_core = {
-            "contract": "factory.w6.hypothesis-graph-edge",
-            "contract_version": 1,
-            "edge_id": eid,
-            "project_id": proj,
-            "from_node_id": fnid,
-            "to_node_id": tnid,
-            "edge_kind": edge_kind,
-            "supporting_episode_id": ep_id,
-            "supporting_episode_state": ep_state,
-            "evidence_digest": ev_dig,
-            "independence_group_id": ig_id,
-            "weight_claim": effective_weight,
-            "created_at": now_iso,
-        }
-        edge_doc = validate_w6_contract(
-            {**edge_core, "edge_digest": jcs_sha256(edge_core)},
-            schema_key="factory.w6.hypothesis-graph-edge",
-        )
-        edge_json = json.dumps(edge_doc, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        idem_key = hashlib.sha256(f"{proj}|EDGE|{eid}|{edge_doc['edge_digest']}".encode("utf-8")).hexdigest()
-        ev_id = f"WEV-{idem_key[:16].upper()}"
+            now_iso = self._clock()
+            _parse_iso_utc(now_iso, "clock_now")
+            edge_core = {
+                "contract": "factory.w6.hypothesis-graph-edge",
+                "contract_version": 1,
+                "edge_id": eid,
+                "project_id": proj,
+                "from_node_id": fnid,
+                "to_node_id": tnid,
+                "edge_kind": edge_kind,
+                "supporting_episode_id": ep_id,
+                "supporting_episode_state": ep_state,
+                "evidence_digest": ev_dig,
+                "independence_group_id": ig_id,
+                "weight_claim": effective_weight,
+                "created_at": now_iso,
+            }
+            edge_doc = validate_w6_contract(
+                {**edge_core, "edge_digest": jcs_sha256(edge_core)},
+                schema_key="factory.w6.hypothesis-graph-edge",
+            )
+            edge_json = json.dumps(edge_doc, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            idem_key = hashlib.sha256(f"{proj}|EDGE|{eid}|{edge_doc['edge_digest']}".encode("utf-8")).hexdigest()
+            ev_id = f"WEV-{idem_key[:16].upper()}"
 
-        def _insert_edge(c: sqlite3.Connection) -> None:
-            c.execute(
-                """
-                INSERT INTO w6_hypothesis_edges (
-                    edge_id, project_id, from_node_id, to_node_id, edge_kind,
-                    supporting_episode_id, supporting_episode_state, evidence_digest,
-                    independence_group_id, weight_claim, edge_digest, edge_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    eid,
-                    proj,
-                    fnid,
-                    tnid,
-                    edge_kind,
-                    ep_id,
-                    ep_state,
-                    ev_dig,
-                    ig_id,
-                    effective_weight,
-                    edge_doc["edge_digest"],
-                    edge_json,
-                    now_iso,
-                ),
+            def _insert_edge(c: sqlite3.Connection) -> None:
+                c.execute(
+                    """
+                    INSERT INTO w6_hypothesis_edges (
+                        edge_id, project_id, from_node_id, to_node_id, edge_kind,
+                        supporting_episode_id, supporting_episode_state, evidence_digest,
+                        independence_group_id, weight_claim, edge_digest, edge_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        eid,
+                        proj,
+                        fnid,
+                        tnid,
+                        edge_kind,
+                        ep_id,
+                        ep_state,
+                        ev_dig,
+                        ig_id,
+                        effective_weight,
+                        edge_doc["edge_digest"],
+                        edge_json,
+                        now_iso,
+                    ),
+                )
+
+            return _AtomicEventPlan(
+                event_id=ev_id,
+                project_id=proj,
+                episode_id=ep_id,
+                transition_id=f"GRAPH_ADD_EDGE_{edge_kind}",
+                idempotency_key=idem_key,
+                actor_id=self._actor_id,
+                actor_role="hypothesis_graph_engine",
+                occurred_at=now_iso,
+                payload={"edge": edge_doc},
+                apply_fn=_insert_edge,
+                result=edge_doc,
             )
 
-        self._store.append_event_and_apply(
-            event_id=ev_id,
-            project_id=proj,
-            episode_id=ep_id,
-            transition_id=f"GRAPH_ADD_EDGE_{edge_kind}",
-            idempotency_key=idem_key,
-            actor_id=self._actor_id,
-            actor_role="hypothesis_graph_engine",
-            occurred_at=now_iso,
-            payload={"edge": edge_doc},
-            apply_fn=_insert_edge,
-        )
-        return edge_doc
+        _, _, edge_out = self._store.run_atomic_event_tx(_prepare)
+        return edge_out
 
     def compute_hypothesis_support_summary(self, *, project_id: str, node_id: str) -> dict[str, Any]:
         """Compute deterministic anti-echo-chamber support/refutation weight summary by unique independence group."""

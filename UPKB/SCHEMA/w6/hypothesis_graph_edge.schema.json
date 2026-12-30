@@ -65,14 +65,34 @@
     {
       "if": {
         "properties": {
-          "edge_kind": { "enum": ["SUPPORTS", "REFUTES"] }
+          "edge_kind": { "const": "SUPPORTS" }
         },
         "required": ["edge_kind"]
       },
       "then": {
         "properties": {
           "supporting_episode_state": {
-            "not": { "const": "CLOSED_OPERATIONAL_FAILURE" }
+            "enum": [
+              "OUTCOME_RECORDED",
+              "CONTRADICTIONS_CHECKED",
+              "LESSON_CANDIDATE_REVIEWED",
+              "CLOSED_ARCHIVED"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "edge_kind": { "const": "REFUTES" }
+        },
+        "required": ["edge_kind"]
+      },
+      "then": {
+        "properties": {
+          "supporting_episode_state": {
+            "const": "CLOSED_REFUTED"
           }
         }
       }
