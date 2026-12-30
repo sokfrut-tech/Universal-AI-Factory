@@ -2388,6 +2388,44 @@ class ContradictionEngine:
                 )
             stmt, cur_status, created_at, _ = str(row[0]), str(row[1]), str(row[2]), str(row[3])
 
+            if command_type not in ("MARK_HYPOTHESIS_CONTESTED", "RESTORE_HYPOTHESIS_STATUS"):
+                raise ValueError(f"unsupported outbox command_type: {command_type!r}")
+
+            expected_prior = pre_contested_status if command_type == "MARK_HYPOTHESIS_CONTESTED" else "CONTESTED"
+            # Timestamp-independent deterministic CAS idempotency key bound strictly to this exact command & transition
+            idem_key = hashlib.sha256(
+                f"{project_id}|CAS|{command_id}|{command_type}|{target_node_id}|{expected_prior}->{target_status}".encode("utf-8")
+            ).hexdigest()
+
+            # Two-store crash recovery check: distinguish an ALREADY-COMMITTED graph CAS event for THIS EXACT
+            # command_id (crash after W6ExperienceStore commit, before W6MemoryStore DELIVERED write) from an
+            # unrelated/external CONTESTED or changed state!
+            prior_applied = conn.execute(
+                """
+                SELECT event_id, payload_json FROM w6_episode_events
+                WHERE project_id = ? AND idempotency_key = ? AND transition_id = 'GRAPH_UPDATE_NODE_STATUS'
+                """,
+                (project_id, idem_key),
+            ).fetchone()
+            if prior_applied is not None:
+                ev_id_prev = str(prior_applied[0])
+                pl_prev = json.loads(str(prior_applied[1]))
+                cm = pl_prev.get("cas_meta") if isinstance(pl_prev, dict) else None
+                if (
+                    not isinstance(cm, dict)
+                    or str(cm.get("command_id")) != command_id
+                    or str(cm.get("command_type")) != command_type
+                    or str(cm.get("target_node_id")) != target_node_id
+                    or str(cm.get("prior_status")) != expected_prior
+                    or str(cm.get("new_status")) != target_status
+                ):
+                    raise PermissionError("w6_graph_cas_idempotency_metadata_mismatch")
+                return None, (
+                    "DELIVERED",
+                    str(cm["prior_status"]),
+                    f"Atomic CAS {cm['prior_status']} -> {cm['new_status']} for {contradiction_id} (recovered idempotent event {ev_id_prev})",
+                )
+
             if command_type == "MARK_HYPOTHESIS_CONTESTED":
                 if cur_status in ("SUPERSEDED", "REFUTED"):
                     return None, (
@@ -2409,7 +2447,7 @@ class ContradictionEngine:
                         f"Atomic CAS mismatch on MARK: expected {pre_contested_status!r}, observed {cur_status!r}; rebase required",
                     )
                 new_status = "CONTESTED"
-            elif command_type == "RESTORE_HYPOTHESIS_STATUS":
+            else:
                 # STRICT ATOMIC COMPARE-AND-SET ON RESTORE: restore ONLY if current status is STILL 'CONTESTED'!
                 if cur_status != "CONTESTED":
                     return None, (
@@ -2424,8 +2462,6 @@ class ContradictionEngine:
                         f"Non-restorable prior status {target_status!r}",
                     )
                 new_status = target_status
-            else:
-                raise ValueError(f"unsupported outbox command_type: {command_type!r}")
 
             now_iso = self._now()
             node_rec = {
@@ -2436,9 +2472,6 @@ class ContradictionEngine:
                 "created_at": created_at,
                 "updated_at": now_iso,
             }
-            idem_key = hashlib.sha256(
-                f"{project_id}|CAS|{command_id}|{target_node_id}|{cur_status}->{new_status}|{jcs_sha256(node_rec)}".encode("utf-8")
-            ).hexdigest()
             ev_id = f"WEV-{idem_key[:16].upper()}"
 
             def _apply_status(c: sqlite3.Connection) -> None:
@@ -2460,7 +2493,17 @@ class ContradictionEngine:
                 actor_id=self._actor_id,
                 actor_role="contradiction_engine",
                 occurred_at=now_iso,
-                payload={"node": node_rec},
+                payload={
+                    "node": node_rec,
+                    "cas_meta": {
+                        "command_id": command_id,
+                        "command_type": command_type,
+                        "contradiction_id": contradiction_id,
+                        "target_node_id": target_node_id,
+                        "prior_status": cur_status,
+                        "new_status": new_status,
+                    },
+                },
                 apply_fn=_apply_status,
                 result=("DELIVERED", cur_status, f"Atomic CAS {cur_status} -> {new_status} for {contradiction_id}"),
             )

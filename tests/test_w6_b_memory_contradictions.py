@@ -1924,6 +1924,133 @@ class TestW6BConformance(unittest.TestCase):
             )
             self.assertEqual(_node_status("HYP-CYCLE"), "VERIFIED")
 
+            # 5e. Round-2 P1 REGRESSION TEST: Crash AFTER successful W6ExperienceStore CAS (`VERIFIED -> CONTESTED`)
+            #     and BEFORE W6MemoryStore writes `DELIVERED`! On restart, reconciliation MUST identify the already-committed
+            #     graph CAS event by deterministic idempotency_key, preserve `pre_contested_status == 'VERIFIED'`
+            #     (NOT overwrite with 'CONTESTED'), and restore to `VERIFIED` once the last contradiction resolves!
+            graph.register_node(project_id="UNIVERSAL_AI_FACTORY", node_id="HYP-CRASH2", statement="Post-CAS crash node", status="VERIFIED")
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CR2-1", execution_id="EXEC-CR2-1", target_hypothesis_id="HYP-CRASH2",
+                seed=111, holdout_f1=0.95, neg_ctrl_f1=0.40,
+            )
+            _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CR2-2", execution_id="EXEC-CR2-2", target_hypothesis_id="HYP-CRASH2",
+                seed=112, holdout_f1=0.68, neg_ctrl_f1=0.40,
+            )
+            cr2_cid = contra.detect_and_record(
+                project_id="UNIVERSAL_AI_FACTORY", episode_a_id="EP-CR2-1", episode_b_id="EP-CR2-2", sync_graph=False
+            )[0]["contradiction_id"]
+            self.assertEqual(_node_status("HYP-CRASH2"), "VERIFIED")
+
+            # Read the enqueued MARK command from W6MemoryStore and commit ONLY W6ExperienceStore CAS (simulating crash
+            # immediately after ExperienceStore COMMIT and before MemoryStore writes DELIVERED!)
+            c_cr2 = sqlite3.connect(str(mem_path))
+            try:
+                mark_cmd_row = c_cr2.execute(
+                    """
+                    SELECT command_id, command_type, target_node_id, contradiction_id, pre_contested_status, target_status
+                    FROM w6_graph_sync_outbox_log
+                    WHERE project_id = 'UNIVERSAL_AI_FACTORY' AND contradiction_id = ? AND event_kind = 'ENQUEUED'
+                    """,
+                    (cr2_cid,),
+                ).fetchone()
+            finally:
+                c_cr2.close()
+            self.assertIsNotNone(mark_cmd_row)
+            st_mid, obs_mid, _ = contra._deliver_single_outbox_command_atomic_cas(
+                project_id="UNIVERSAL_AI_FACTORY",
+                command_id=str(mark_cmd_row[0]),
+                command_type=str(mark_cmd_row[1]),
+                target_node_id=str(mark_cmd_row[2]),
+                contradiction_id=str(mark_cmd_row[3]),
+                pre_contested_status=str(mark_cmd_row[4]),
+                target_status=str(mark_cmd_row[5]),
+            )
+            self.assertEqual(st_mid, "DELIVERED")
+            self.assertEqual(obs_mid, "VERIFIED")
+            self.assertEqual(_node_status("HYP-CRASH2"), "CONTESTED")
+
+            # Restarted ContradictionEngine reconciles pending MARK -> MUST recover exact pre_contested_status='VERIFIED'!
+            restarted_contra_2 = ContradictionEngine(
+                memory_index=mem_idx, allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}), clock=lambda: env["ts"]["now_iso"]
+            )
+            rec_mid = restarted_contra_2.reconcile_pending_graph_sync(project_id="UNIVERSAL_AI_FACTORY")
+            self.assertEqual(rec_mid.delivered_count, 1)
+            self.assertEqual(rec_mid.skipped_superseded_count, 0)
+            self.assertEqual(rec_mid.remaining_pending_count, 0)
+            c_cr2_chk = sqlite3.connect(str(mem_path))
+            try:
+                deliv_row = c_cr2_chk.execute(
+                    """
+                    SELECT pre_contested_status, note FROM w6_graph_sync_outbox_log
+                    WHERE command_id = ? AND event_kind = 'DELIVERED'
+                    """,
+                    (str(mark_cmd_row[0]),),
+                ).fetchone()
+            finally:
+                c_cr2_chk.close()
+            self.assertIsNotNone(deliv_row)
+            self.assertEqual(str(deliv_row[0]), "VERIFIED")
+            self.assertIn("recovered idempotent event", str(deliv_row[1]))
+
+            # Resolve contradiction (and also verify post-graph-CAS crash recovery on RESTORE_HYPOTHESIS_STATUS!)
+            _, w5_cr2_d, _ = _create_and_index_episode(
+                mgr=mgr, mem_index=mem_idx, env=env, work_dir=tmp,
+                episode_id="EP-CR2-DISC", execution_id="EXEC-CR2-DISC", target_hypothesis_id="HYP-CRASH2",
+                seed=113, holdout_f1=0.92, neg_ctrl_f1=0.40,
+            )
+            restarted_contra_2.resolve_contradiction(
+                project_id="UNIVERSAL_AI_FACTORY",
+                contradiction_id=cr2_cid,
+                resolution_status="RESOLVED_BY_DISCRIMINATING_EXPERIMENT",
+                resolving_episode_id="EP-CR2-DISC",
+                resolution_rationale="Resolve after post-graph-CAS crash -> must restore VERIFIED.",
+                experiment_spec=w5_cr2_d["spec"],
+                execution_authorization=w5_cr2_d["auth"],
+                telemetry_envelope=w5_cr2_d["telemetry"],
+                execution_receipt=w5_cr2_d["receipt"],
+                raw_provenance_receipt=w5_cr2_d["raw_provenance_receipt"],
+                expected_input_digest=w5_cr2_d["expected_input_digest"],
+                input_artifacts=w5_cr2_d["input_artifacts"],
+                output_artifacts=w5_cr2_d["output_artifacts"],
+                sync_graph=False,
+            )
+            # Simulate crash AFTER ExperienceStore RESTORE (CONTESTED -> VERIFIED) and BEFORE MemoryStore DELIVERED!
+            c_cr2_r = sqlite3.connect(str(mem_path))
+            try:
+                res_cmd_row = c_cr2_r.execute(
+                    """
+                    SELECT command_id, command_type, target_node_id, contradiction_id, pre_contested_status, target_status
+                    FROM w6_graph_sync_outbox_log
+                    WHERE project_id = 'UNIVERSAL_AI_FACTORY' AND contradiction_id = ?
+                      AND command_type = 'RESTORE_HYPOTHESIS_STATUS' AND event_kind = 'ENQUEUED'
+                    """,
+                    (cr2_cid,),
+                ).fetchone()
+            finally:
+                c_cr2_r.close()
+            self.assertIsNotNone(res_cmd_row)
+            self.assertEqual(str(res_cmd_row[5]), "VERIFIED")
+            st_rmid, _, _ = restarted_contra_2._deliver_single_outbox_command_atomic_cas(
+                project_id="UNIVERSAL_AI_FACTORY",
+                command_id=str(res_cmd_row[0]),
+                command_type=str(res_cmd_row[1]),
+                target_node_id=str(res_cmd_row[2]),
+                contradiction_id=str(res_cmd_row[3]),
+                pre_contested_status=str(res_cmd_row[4]),
+                target_status=str(res_cmd_row[5]),
+            )
+            self.assertEqual(st_rmid, "DELIVERED")
+            self.assertEqual(_node_status("HYP-CRASH2"), "VERIFIED")
+            # Restarted engine reconciles pending RESTORE -> records DELIVERED (recovered idempotent event), stays VERIFIED!
+            rec_rmid = restarted_contra_2.reconcile_pending_graph_sync(project_id="UNIVERSAL_AI_FACTORY")
+            self.assertEqual(rec_rmid.delivered_count, 1)
+            self.assertEqual(rec_rmid.skipped_superseded_count, 0)
+            self.assertEqual(rec_rmid.remaining_pending_count, 0)
+            self.assertEqual(_node_status("HYP-CRASH2"), "VERIFIED")
+
             # Both stores MUST pass full verify_integrity() after all CAS operations!
             self.assertTrue(exp_store.verify_integrity(project_id="UNIVERSAL_AI_FACTORY").ok)
             mem_integ = mem_store.verify_integrity(project_id="UNIVERSAL_AI_FACTORY")
