@@ -52,6 +52,7 @@ for _p in (str(TOOLS_DIR), str(TESTS_DIR), str(ROOT)):
         sys.path.insert(0, _p)
 
 from scientific_center import (  # noqa: E402
+    ALL_10_S5A_CRITERIA,
     DOMAIN_KNOWLEDGE_PROPOSAL_ENVELOPE_V1,
     DOMAIN_S5_TRUST_BUNDLE_V1,
     UPKB_DDL_MANIFEST_V0006_JCS_SHA256,
@@ -64,13 +65,16 @@ from scientific_center import (  # noqa: E402
     W5S5PublicationStagingStore,
     W5S5TrustBundle,
     WorldKnowledgeStore,
+    build_default_s5a_criterion_specs,
     canonicalize_sqlite_ddl_v1,
     compute_w5_t10_idempotency_key,
     compute_w5_t11_idempotency_key,
     derive_key_id,
+    execute_w5_s5a_conformance_matrix,
     generate_ed25519_keypair,
     jcs_sha256,
     sign_w5_s5_trust_bundle,
+    verify_git_worktree_clean,
     verify_knowledge_proposal,
 )
 from scientific_center.w5_execution_auth import (  # noqa: E402
@@ -258,10 +262,10 @@ def _default_candidate(*, version: int = 1, supersedes_assertion_id: str | None 
 def _make_engine(
     fx: dict[str, Any],
     *,
+    staging_store: W5S5PublicationStagingStore,
     policy: ProposalPolicy | None = None,
     trust_bundle: W5S5TrustBundle | None = None,
     clock: Any = None,
-    staging_store: W5S5PublicationStagingStore | None = None,
     min_bundle_epoch: int = 1,
     min_revocation_seq: int = 1,
     proposal_author_id: str = "W5-PROPOSAL-AUTHOR-1",
@@ -277,10 +281,10 @@ def _make_engine(
         expected_critic_policy_digest=fx["critic"].policy.digest(),
         expected_critic_code_revision=fx["critic"].critic_code_revision,
         expected_evaluator_config_digest=fx["critic"].evaluator_config_digest,
+        staging_store=staging_store,
         clock=clock or (lambda: FIXED_PROPOSAL_TS),
         min_bundle_epoch=min_bundle_epoch,
         min_revocation_seq=min_revocation_seq,
-        staging_store=staging_store,
     )
 
 
@@ -560,8 +564,15 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
             revoked_publication_auth_ids=("PAUTH-REVOKED-1",),
             revoked_promotion_ids=("PROMO-REVOKED-1",),
         )
-        with self.assertRaisesRegex(PermissionError, "revoked_proposal_id"):
-            _create_proposal_from_fx(_make_engine(fx, trust_bundle=rev_ids_tb), fx, proposal_id="KP-REVOKED-1")
+        with tempfile.TemporaryDirectory() as td:
+            rev_store = W5S5PublicationStagingStore(Path(td) / "staging_rev_id.db")
+            with self.assertRaisesRegex(PermissionError, "revoked_proposal_id"):
+                _create_proposal_from_fx(
+                    _make_engine(fx, trust_bundle=rev_ids_tb, staging_store=rev_store),
+                    fx,
+                    proposal_id="KP-REVOKED-1",
+                )
+            self.assertEqual(rev_store.count_proposals(), 0)
         with self.assertRaisesRegex(PermissionError, "revoked_publication_auth_id"):
             rev_ids_tb.resolve_publication_authorizer_pubkey(
                 publication_authorizer_id="W5-PUB-AUTHORIZER-1",
@@ -621,24 +632,28 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
 
         fx = _build_verified_s4_fixture()
 
-        # 3. Attempting to pass reference_time raises TypeError
-        eng = _make_engine(fx)
-        with self.assertRaises(TypeError):
-            _create_proposal_from_fx(eng, fx, reference_time=FIXED_PROPOSAL_TS)
+        with tempfile.TemporaryDirectory() as td:
+            store = W5S5PublicationStagingStore(Path(td) / "staging_clock.db")
 
-        # 4. Clock outage aborts with RuntimeError("trusted_clock_unavailable")
-        def _broken_clock() -> str:
-            raise OSError("NTP/RTC offline")
+            # 3. Attempting to pass reference_time raises TypeError
+            eng = _make_engine(fx, staging_store=store)
+            with self.assertRaises(TypeError):
+                _create_proposal_from_fx(eng, fx, reference_time=FIXED_PROPOSAL_TS)
 
-        eng_broken = _make_engine(fx, clock=_broken_clock)
-        with self.assertRaisesRegex(RuntimeError, "trusted_clock_unavailable"):
-            _create_proposal_from_fx(eng_broken, fx)
+            # 4. Clock outage aborts with RuntimeError("trusted_clock_unavailable")
+            def _broken_clock() -> str:
+                raise OSError("NTP/RTC offline")
 
-        # 5. Clock regression (t2 < t1) aborts with PermissionError("clock_regression")
-        ticks = iter(["2026-12-25T10:28:00Z", "2026-12-25T10:27:50Z"])
-        eng_reg = _make_engine(fx, clock=lambda: next(ticks))
-        with self.assertRaisesRegex(PermissionError, "clock_regression"):
-            _create_proposal_from_fx(eng_reg, fx)
+            eng_broken = _make_engine(fx, staging_store=store, clock=_broken_clock)
+            with self.assertRaisesRegex(RuntimeError, "trusted_clock_unavailable"):
+                _create_proposal_from_fx(eng_broken, fx)
+
+            # 5. Clock regression (t2 < t1) aborts with PermissionError("clock_regression")
+            ticks = iter(["2026-12-25T10:28:00Z", "2026-12-25T10:27:50Z"])
+            eng_reg = _make_engine(fx, staging_store=store, clock=lambda: next(ticks))
+            with self.assertRaisesRegex(PermissionError, "clock_regression"):
+                _create_proposal_from_fx(eng_reg, fx)
+            self.assertEqual(store.count_proposals(), 0)
 
     def test_s5_05_valid_verified_s4_emits_t10_proposal_in_staging_only(self) -> None:
         """S5-05: Valid S4 VERIFIED_PROPOSAL emits schema-valid T10 proposal in staging; ZERO writes to UPKB."""
@@ -648,6 +663,28 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             upkb_db = Path(td) / "authoritative_upkb.db"
             upkb_before = _create_migrated_upkb_db(upkb_db)
+
+            # P2: staging_store is strictly mandatory (staging_store=None rejected on Engine & Verifier!)
+            with self.assertRaises(TypeError):
+                KnowledgeProposalEngine(
+                    proposal_author_id="W5-PROPOSAL-AUTHOR-1",
+                    proposal_author_private_key_seed_hex=fx["keys"]["proposal_author"]["priv"],
+                    trust_bundle=fx["s5_tb"],
+                    pinned_trust_root_pubkeys=fx["pinned_roots"],
+                    policy=policy,
+                    verification_gate_policy=fx["gate_policy"],
+                    expected_critic_policy_digest=fx["critic"].policy.digest(),
+                    expected_critic_code_revision=fx["critic"].critic_code_revision,
+                    expected_evaluator_config_digest=fx["critic"].evaluator_config_digest,
+                    staging_store=None,  # type: ignore[arg-type]
+                )
+            with self.assertRaises(TypeError):
+                ProposalEnvelopeVerifier(
+                    trust_bundle=fx["s5_tb"],
+                    pinned_trust_root_pubkeys=fx["pinned_roots"],
+                    policy=policy,
+                    staging_store=None,  # type: ignore[arg-type]
+                )
 
             staging = W5S5PublicationStagingStore(Path(td) / "w5_s5_staging.db")
             eng = _make_engine(fx, policy=policy, staging_store=staging)
@@ -676,7 +713,7 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
             )
             self.assertEqual(len(expected_t11_idem), 64)
 
-            # Independent verification via ProposalEnvelopeVerifier
+            # Independent verification via ProposalEnvelopeVerifier (staging membership & PROPOSAL_READY mandatory by default!)
             verifier = ProposalEnvelopeVerifier(
                 trust_bundle=fx["s5_tb"],
                 pinned_trust_root_pubkeys=fx["pinned_roots"],
@@ -689,13 +726,27 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
                 proposal_envelope=res.proposal_envelope,
                 evidence_bundle=fx["bundle"]["evidence_bundle"],
                 verification_attestation=fx["gate_res"].verification_attestation,
-                require_staging_active=True,
             )
             self.assertEqual(verified.proposal_id, res.proposal_id)
             self.assertEqual(verified.target_status, "observed")
             self.assertEqual(verified.target_category, "fact")
             self.assertFalse(verified.state_committed)
             self.assertFalse(verified.authoritative_upkb_written)
+
+            # P2: Validly signed proposal NOT registered in staging fails closed on verify()!
+            other_staging = W5S5PublicationStagingStore(Path(td) / "other_empty_staging.db")
+            verifier_other = ProposalEnvelopeVerifier(
+                trust_bundle=fx["s5_tb"],
+                pinned_trust_root_pubkeys=fx["pinned_roots"],
+                policy=policy,
+                clock=lambda: FIXED_PROPOSAL_VERIFY_TS,
+                staging_store=other_staging,
+            )
+            with self.assertRaisesRegex(PermissionError, "proposal_not_in_staging"):
+                verifier_other.verify(
+                    knowledge_write_proposal=res.knowledge_write_proposal,
+                    proposal_envelope=res.proposal_envelope,
+                )
 
             # Single-field tamper on proposal fails verification closed
             tampered_prop = copy.deepcopy(prop_plain)
@@ -797,52 +848,57 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
         """S5-08: Proposal immutability & v1->v2 versioning + W5-C15 epistemic non-escalation + source_lineage."""
         # 1. W5-C15: inferred hypothesis CANNOT escalate to target_status='observed' / target_category='fact'
         fx_inf = _build_verified_s4_fixture(claimed_epistemic_status="inferred")
-        with self.assertRaisesRegex(PermissionError, "epistemic_escalation_forbidden"):
-            _create_proposal_from_fx(
-                _make_engine(fx_inf),
+        with tempfile.TemporaryDirectory() as td_inf:
+            store_inf = W5S5PublicationStagingStore(Path(td_inf) / "staging_inf.db")
+            with self.assertRaisesRegex(PermissionError, "epistemic_escalation_forbidden"):
+                _create_proposal_from_fx(
+                    _make_engine(fx_inf, staging_store=store_inf),
+                    fx_inf,
+                    target_status="observed",
+                    target_category="fact",
+                )
+            # Lying in source_epistemic_basis when verified output artifact says 'inferred' fails closed!
+            with self.assertRaisesRegex(PermissionError, "epistemic_basis_mismatch"):
+                _create_proposal_from_fx(
+                    _make_engine(fx_inf, staging_store=store_inf),
+                    fx_inf,
+                    target_status="observed",
+                    target_category="fact",
+                    source_epistemic_basis="observed",
+                )
+            # Valid non-escalated hypothesis ('inferred' -> 'hypothesis') succeeds
+            hyp_res = _create_proposal_from_fx(
+                _make_engine(fx_inf, staging_store=store_inf),
                 fx_inf,
-                target_status="observed",
-                target_category="fact",
+                target_status="inferred",
+                target_category="hypothesis",
             )
-        # Lying in source_epistemic_basis when verified output artifact says 'inferred' fails closed!
-        with self.assertRaisesRegex(PermissionError, "epistemic_basis_mismatch"):
-            _create_proposal_from_fx(
-                _make_engine(fx_inf),
-                fx_inf,
-                target_status="observed",
-                target_category="fact",
-                source_epistemic_basis="observed",
-            )
-        # Valid non-escalated hypothesis ('inferred' -> 'hypothesis') succeeds
-        hyp_res = _create_proposal_from_fx(
-            _make_engine(fx_inf),
-            fx_inf,
-            target_status="inferred",
-            target_category="hypothesis",
-        )
-        self.assertEqual(hyp_res.knowledge_write_proposal["target_category"], "hypothesis")
+            self.assertEqual(hyp_res.knowledge_write_proposal["target_category"], "hypothesis")
 
         # 2. Invalid target_status -> target_category mapping, fabricated source_lineage, raw SQL operation_kind
         fx = _build_verified_s4_fixture(claimed_epistemic_status="observed")
-        with self.assertRaisesRegex(PermissionError, "epistemic_category_mismatch"):
-            _create_proposal_from_fx(
-                _make_engine(fx),
-                fx,
-                target_status="inferred",
-                target_category="fact",
-            )
-        with self.assertRaisesRegex(PermissionError, "source_lineage_mismatch"):
-            _create_proposal_from_fx(
-                _make_engine(fx),
-                fx,
-                source_lineage=["SRC-FABRICATED-999"],
-            )
-        with self.assertRaisesRegex(PermissionError, "unallowlisted_operation_kind"):
-            _create_proposal_from_fx(
-                _make_engine(fx),
-                fx,
-                operation_kind="DROP TABLE world_assertions; --",
-            )
+        with tempfile.TemporaryDirectory() as td_neg:
+            store_neg = W5S5PublicationStagingStore(Path(td_neg) / "staging_neg.db")
+            with self.assertRaisesRegex(PermissionError, "epistemic_category_mismatch"):
+                _create_proposal_from_fx(
+                    _make_engine(fx, staging_store=store_neg),
+                    fx,
+                    target_status="inferred",
+                    target_category="fact",
+                )
+            with self.assertRaisesRegex(PermissionError, "source_lineage_mismatch"):
+                _create_proposal_from_fx(
+                    _make_engine(fx, staging_store=store_neg),
+                    fx,
+                    source_lineage=["SRC-FABRICATED-999"],
+                )
+            with self.assertRaisesRegex(PermissionError, "unallowlisted_operation_kind"):
+                _create_proposal_from_fx(
+                    _make_engine(fx, staging_store=store_neg),
+                    fx,
+                    operation_kind="DROP TABLE world_assertions; --",
+                )
+            self.assertEqual(store_neg.count_proposals(), 0)
 
         # 3. Immutable versioning v1 -> v2 with supersedes_proposal_id + SQLite trigger enforcement
         with tempfile.TemporaryDirectory() as td:
@@ -888,7 +944,7 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
             finally:
                 conn.close()
 
-            # Verifier with require_staging_active=True rejects superseded v1 and accepts active v2
+            # Verifier by default enforces active PROPOSAL_READY staging membership (rejects superseded v1, accepts v2)
             verifier = ProposalEnvelopeVerifier(
                 trust_bundle=fx["s5_tb"],
                 pinned_trust_root_pubkeys=fx["pinned_roots"],
@@ -900,12 +956,10 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
                 verifier.verify(
                     knowledge_write_proposal=v1.knowledge_write_proposal,
                     proposal_envelope=v1.proposal_envelope,
-                    require_staging_active=True,
                 )
             v2_verified = verifier.verify(
                 knowledge_write_proposal=v2.knowledge_write_proposal,
                 proposal_envelope=v2.proposal_envelope,
-                require_staging_active=True,
             )
             self.assertEqual(v2_verified.proposal_id, v2.proposal_id)
 
@@ -993,7 +1047,6 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
                 verifier_active.verify(
                     knowledge_write_proposal=first.knowledge_write_proposal,
                     proposal_envelope=first.proposal_envelope,
-                    require_staging_active=True,
                 )
 
             # 6. Live multiprocess OS race: 4 concurrent subprocesses racing to record the same T10 proposal
@@ -1141,6 +1194,39 @@ class TestW5S5AKnowledgeProposalConformance(unittest.TestCase):
                 with mock.patch.object(w5_kp_mod.sqlite3, "connect", side_effect=_aba_swap_connect):
                     with self.assertRaisesRegex(PermissionError, "toctou_opened_fd_identity_mismatch"):
                         store.count_proposals()
+
+
+class TestW5S5ALiveIsolatedConformanceMatrix(unittest.TestCase):
+    """Section 9.2 live isolated execution of S5-01..S5-10 from committed Git HEAD via git archive + python -B."""
+
+    def test_s5_01_to_s5_10_live_isolated_git_head_conformance_matrix(self) -> None:
+        """Execute all 10 canonical S5-01..S5-10 criteria in 10 unique isolated Git HEAD python -B subprocesses (P1)."""
+        head_sha = verify_git_worktree_clean(ROOT)
+
+        # Negative check: redirecting or duplicating a criterion node fails closed
+        specs = build_default_s5a_criterion_specs()
+        tampered = [dict(s) for s in specs]
+        tampered[0]["evidence_artifact"] = tampered[1]["evidence_artifact"]
+        with self.assertRaisesRegex(ValueError, "non_canonical_conformance_matrix"):
+            execute_w5_s5a_conformance_matrix(repo_root=ROOT, criterion_specs=tampered)
+
+        report = execute_w5_s5a_conformance_matrix(repo_root=ROOT, git_revision=head_sha)
+        self.assertEqual(report["contract"], "factory.w5.s5a-conformance-report")
+        self.assertEqual(report["contract_version"], 1)
+        self.assertEqual(report["git_revision"], head_sha)
+        self.assertEqual(report["total_criteria"], 10)
+        self.assertEqual(report["unique_test_nodes"], 10)
+        self.assertEqual(report["passed_criteria"], 10, report["records"])
+        self.assertEqual(report["failed_criteria"], 0)
+        self.assertTrue(report["evidence_verified"])
+        self.assertTrue(report["live_execution_verified"])
+        self.assertTrue(report["all_passed"])
+        self.assertFalse(report["external_anti_rollback"])
+        self.assertEqual({r["criterion_id"] for r in report["records"]}, ALL_10_S5A_CRITERIA)
+        self.assertEqual(len({r["evidence_artifact"] for r in report["records"]}), 10)
+        for rec in report["records"]:
+            self.assertTrue(rec["passed"], f"{rec['criterion_id']} failed: {rec['observed_outcome']}")
+            self.assertIn("PASS (ran=1, failures=0, errors=0, skipped=0", rec["observed_outcome"])
 
 
 def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str) -> unittest.TestSuite:

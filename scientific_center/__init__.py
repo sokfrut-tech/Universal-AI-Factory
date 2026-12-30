@@ -134,6 +134,7 @@ from .w5_verification_gate import (
     verify_verification_decision,
 )
 from .w5_knowledge_proposal import (
+    ALL_10_S5A_CRITERIA,
     DOMAIN_KNOWLEDGE_PROPOSAL_ENVELOPE_V1,
     DOMAIN_S5_TRUST_BUNDLE_V1,
     EPISTEMIC_STATUS_TO_CATEGORY,
@@ -148,11 +149,14 @@ from .w5_knowledge_proposal import (
     ProposalEnvelopeVerifier,
     ProposalPolicy,
     VerifiedKnowledgeProposalResult,
+    W5S5AConformanceRecord,
     W5S5PublicationStagingStore,
     W5S5TrustBundle,
+    build_default_s5a_criterion_specs,
     canonicalize_sqlite_ddl_v1,
     compute_w5_t10_idempotency_key,
     compute_w5_t11_idempotency_key,
+    execute_w5_s5a_conformance_matrix,
     sign_w5_s5_trust_bundle,
     verify_knowledge_proposal,
 )
@@ -229,6 +233,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional jsonschema in minimal
     run_scientific_center_mvp = None  # type: ignore[assignment]
 
 __all__ = [
+    "ALL_10_S5A_CRITERIA",
     "ALL_28_S4_CRITERIA",
     "ASSERTION_STATUSES",
     "AUTH_DOMAIN_TAG",
@@ -364,8 +369,10 @@ __all__ = [
     "ProposalEnvelopeVerifier",
     "ProposalPolicy",
     "VerifiedKnowledgeProposalResult",
+    "W5S5AConformanceRecord",
     "W5S5PublicationStagingStore",
     "W5S5TrustBundle",
+    "build_default_s5a_criterion_specs",
     "build_w5_s4_conformance_report",
     "canonical_w1_dataset_sha256",
     "canonicalize_sqlite_ddl_v1",
@@ -382,6 +389,7 @@ __all__ = [
     "derive_key_id",
     "execute_conformance_evidence_matrix",
     "execute_w5_s4_conformance_matrix",
+    "execute_w5_s5a_conformance_matrix",
     "generate_ed25519_keypair",
     "is_os_pid_alive",
     "jcs_canonical_utf8",

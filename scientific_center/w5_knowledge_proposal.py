@@ -45,6 +45,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import sys
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
@@ -61,6 +62,13 @@ from .w5_execution_auth import (
     _validate_nonempty_trimmed,
     jcs_sha256,
     parse_strict_json,
+)
+from .w5_execution_supervisor import (
+    _GIT_SHA40_RE,
+    _export_git_head_tar_bytes,
+    _run_unittest_node_live,
+    verify_evidence_artifact,
+    verify_git_worktree_clean,
 )
 from .w5_independent_critic import (
     W5S4TrustBundle,
@@ -2347,10 +2355,10 @@ class KnowledgeProposalEngine:
         expected_critic_policy_digest: str,
         expected_critic_code_revision: str,
         expected_evaluator_config_digest: str,
+        staging_store: W5S5PublicationStagingStore,
         clock: Callable[[], str] = _utc_now_iso,
         min_bundle_epoch: int = 1,
         min_revocation_seq: int = 1,
-        staging_store: W5S5PublicationStagingStore | None = None,
         require_production_crypto: bool = False,
     ) -> None:
         self._proposal_author_id = validate_canonical_agent_id(
@@ -2370,8 +2378,10 @@ class KnowledgeProposalEngine:
             raise TypeError("verification_gate_policy must be a VerificationGatePolicy")
         if not callable(clock):
             raise TypeError("clock must be callable")
-        if staging_store is not None and not isinstance(staging_store, W5S5PublicationStagingStore):
-            raise TypeError("staging_store must be a W5S5PublicationStagingStore or None")
+        if not isinstance(staging_store, W5S5PublicationStagingStore):
+            raise TypeError(
+                "staging_store is mandatory for T10 KnowledgeProposalEngine and must be a W5S5PublicationStagingStore"
+            )
 
         self._trust_bundle = trust_bundle
         self._pinned_roots = _freeze_root_key_map(pinned_trust_root_pubkeys, "pinned_trust_root_pubkeys")
@@ -2426,12 +2436,9 @@ class KnowledgeProposalEngine:
 
     def _assert_local_trust(self, *, proposal_id: str | None = None) -> tuple[str, datetime]:
         now_ts, now_dt = self._read_trusted_clock()
-        min_ep = self._min_bundle_epoch
-        min_seq = self._min_revocation_seq
-        if self._staging_store is not None:
-            st_ep, st_seq = self._staging_store.get_trust_watermarks()
-            min_ep = max(min_ep, st_ep)
-            min_seq = max(min_seq, st_seq)
+        st_ep, st_seq = self._staging_store.get_trust_watermarks()
+        min_ep = max(self._min_bundle_epoch, st_ep)
+        min_seq = max(self._min_revocation_seq, st_seq)
 
         self._trust_bundle.assert_fresh_and_authenticated(
             reference_time=now_ts,
@@ -2809,48 +2816,30 @@ class KnowledgeProposalEngine:
         signed_envelope = dict(unsigned_envelope)
         signed_envelope["signature"] = sig
 
-        replayed = False
-        if self._staging_store is not None:
-            stored_prop, stored_env, replayed = self._staging_store.record_proposal(
-                proposal=proposal_doc,
-                envelope=signed_envelope,
-                recorded_at=sign_ts,
-                bundle_epoch=self._trust_bundle.trust_bundle_epoch,
-                revocation_seq=self._trust_bundle.revocation_snapshot_seq,
-            )
-            env_digest = jcs_sha256(_unfreeze_for_json(stored_env))
-            return KnowledgeProposalResult(
-                proposal_id=str(stored_env["proposal_id"]),
-                proposal_version=int(stored_env["proposal_version"]),
-                supersedes_proposal_id=stored_env["supersedes_proposal_id"],
-                idempotency_key=str(stored_env["idempotency_key"]),
-                operation_kind=str(stored_env["operation_kind"]),
-                proposal_jcs_sha256=str(stored_env["proposal_jcs_sha256"]),
-                proposal_canonical_sha256=str(stored_env["proposal_canonical_sha256"]),
-                envelope_digest=env_digest,
-                knowledge_write_proposal=stored_prop,
-                proposal_envelope=stored_env,
-                proposed_transition="T10_VERIFIED_TO_PROPOSAL_READY",
-                state_committed=False,
-                authoritative_upkb_written=False,
-                replayed=replayed,
-            )
-
+        # Mandatory isolated staging persistence (P2: zero unpersisted T10 proposals)
+        stored_prop, stored_env, replayed = self._staging_store.record_proposal(
+            proposal=proposal_doc,
+            envelope=signed_envelope,
+            recorded_at=sign_ts,
+            bundle_epoch=self._trust_bundle.trust_bundle_epoch,
+            revocation_seq=self._trust_bundle.revocation_snapshot_seq,
+        )
+        env_digest = jcs_sha256(_unfreeze_for_json(stored_env))
         return KnowledgeProposalResult(
-            proposal_id=clean_pid,
-            proposal_version=prop_ver,
-            supersedes_proposal_id=clean_supersedes_pid,
-            idempotency_key=t10_idem_key,
-            operation_kind=operation_kind,
-            proposal_jcs_sha256=proposal_jcs_sha,
-            proposal_canonical_sha256=proposal_canonical_sha,
-            envelope_digest=jcs_sha256(signed_envelope),
-            knowledge_write_proposal=_deep_freeze(proposal_doc),
-            proposal_envelope=_deep_freeze(signed_envelope),
+            proposal_id=str(stored_env["proposal_id"]),
+            proposal_version=int(stored_env["proposal_version"]),
+            supersedes_proposal_id=stored_env["supersedes_proposal_id"],
+            idempotency_key=str(stored_env["idempotency_key"]),
+            operation_kind=str(stored_env["operation_kind"]),
+            proposal_jcs_sha256=str(stored_env["proposal_jcs_sha256"]),
+            proposal_canonical_sha256=str(stored_env["proposal_canonical_sha256"]),
+            envelope_digest=env_digest,
+            knowledge_write_proposal=stored_prop,
+            proposal_envelope=stored_env,
             proposed_transition="T10_VERIFIED_TO_PROPOSAL_READY",
             state_committed=False,
             authoritative_upkb_written=False,
-            replayed=False,
+            replayed=replayed,
         )
 
 
@@ -2872,10 +2861,10 @@ class ProposalEnvelopeVerifier:
         trust_bundle: W5S5TrustBundle,
         pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
         policy: ProposalPolicy,
+        staging_store: W5S5PublicationStagingStore,
         clock: Callable[[], str] = _utc_now_iso,
         min_bundle_epoch: int = 1,
         min_revocation_seq: int = 1,
-        staging_store: W5S5PublicationStagingStore | None = None,
         require_production_crypto: bool = False,
     ) -> None:
         if not isinstance(trust_bundle, W5S5TrustBundle):
@@ -2884,8 +2873,10 @@ class ProposalEnvelopeVerifier:
             raise TypeError("policy must be a ProposalPolicy")
         if not callable(clock):
             raise TypeError("clock must be callable")
-        if staging_store is not None and not isinstance(staging_store, W5S5PublicationStagingStore):
-            raise TypeError("staging_store must be a W5S5PublicationStagingStore or None")
+        if not isinstance(staging_store, W5S5PublicationStagingStore):
+            raise TypeError(
+                "staging_store is mandatory for ProposalEnvelopeVerifier and must be a W5S5PublicationStagingStore"
+            )
         self._trust_bundle = trust_bundle
         self._pinned_roots = _freeze_root_key_map(pinned_trust_root_pubkeys, "pinned_trust_root_pubkeys")
         self._policy = policy
@@ -2922,16 +2913,18 @@ class ProposalEnvelopeVerifier:
         proposal_envelope: Mapping[str, Any],
         evidence_bundle: Mapping[str, Any] | None = None,
         verification_attestation: Mapping[str, Any] | None = None,
-        require_staging_active: bool = False,
+        allow_closed_audit_only: bool = False,
     ) -> VerifiedKnowledgeProposalResult:
-        """Independently verify `KnowledgeWriteProposal v1` + `KnowledgeProposalEnvelope v1` (no caller time/skew!)."""
+        """Independently verify `KnowledgeWriteProposal v1` + `KnowledgeProposalEnvelope v1` (no caller time/skew!).
+
+        Mandatory staging enforcement (P2): the proposal MUST exist in `self._staging_store` with matching
+        `envelope_digest`, and MUST be active (`PROPOSAL_READY`) unless `allow_closed_audit_only=True` is
+        explicitly requested for read-only historical inspection.
+        """
         now_ts, now_dt = self._read_trusted_clock()
-        min_ep = self._min_bundle_epoch
-        min_seq = self._min_revocation_seq
-        if self._staging_store is not None:
-            st_ep, st_seq = self._staging_store.get_trust_watermarks()
-            min_ep = max(min_ep, st_ep)
-            min_seq = max(min_seq, st_seq)
+        st_ep, st_seq = self._staging_store.get_trust_watermarks()
+        min_ep = max(self._min_bundle_epoch, st_ep)
+        min_seq = max(self._min_revocation_seq, st_seq)
 
         self._trust_bundle.assert_fresh_and_authenticated(
             reference_time=now_ts,
@@ -3107,19 +3100,18 @@ class ProposalEnvelopeVerifier:
             if str(att_plain.get("verifier_agent_id", "")).strip().lower() == author_id.lower():
                 raise PermissionError("proposal_author_role_collision: proposal_author cannot equal verifier_agent_id")
 
-        # 8. Optional staging lifecycle check (reject superseded/expired/revoked proposals)
-        if require_staging_active:
-            if self._staging_store is None:
-                raise PermissionError("staging_store_required: require_staging_active=True without staging_store")
-            stored = self._staging_store.get_proposal(proposal_id)
-            if stored is None:
-                raise PermissionError(f"proposal_not_in_staging: {proposal_id!r}")
-            if stored["lifecycle_status"] != "PROPOSAL_READY":
-                raise PermissionError(
-                    f"proposal_not_ready: {proposal_id!r} is in staging status {stored['lifecycle_status']!r}"
-                )
-            if stored["envelope_digest"] != jcs_sha256(env):
-                raise PermissionError("staging_envelope_digest_mismatch")
+        # 8. Mandatory staging membership, digest & active lifecycle verification (P2)
+        if not isinstance(allow_closed_audit_only, bool):
+            raise TypeError("allow_closed_audit_only must be a bool")
+        stored = self._staging_store.get_proposal(proposal_id)
+        if stored is None:
+            raise PermissionError(f"proposal_not_in_staging: {proposal_id!r} is not registered in staging store")
+        if stored["envelope_digest"] != jcs_sha256(env):
+            raise PermissionError("staging_envelope_digest_mismatch")
+        if not allow_closed_audit_only and stored["lifecycle_status"] != "PROPOSAL_READY":
+            raise PermissionError(
+                f"proposal_not_ready: {proposal_id!r} is in staging status {stored['lifecycle_status']!r}"
+            )
 
         return VerifiedKnowledgeProposalResult(
             proposal_id=proposal_id,
@@ -3158,23 +3150,23 @@ def verify_knowledge_proposal(
     trust_bundle: W5S5TrustBundle,
     pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
     policy: ProposalPolicy,
+    staging_store: W5S5PublicationStagingStore,
     evidence_bundle: Mapping[str, Any] | None = None,
     verification_attestation: Mapping[str, Any] | None = None,
     min_bundle_epoch: int = 1,
     min_revocation_seq: int = 1,
-    staging_store: W5S5PublicationStagingStore | None = None,
-    require_staging_active: bool = False,
+    allow_closed_audit_only: bool = False,
     require_production_crypto: bool = False,
 ) -> VerifiedKnowledgeProposalResult:
-    """One-shot independent verification helper using the live internal UTC clock (zero caller time override)."""
+    """One-shot independent verification helper using the live internal UTC clock & mandatory staging store."""
     verifier = ProposalEnvelopeVerifier(
         trust_bundle=trust_bundle,
         pinned_trust_root_pubkeys=pinned_trust_root_pubkeys,
         policy=policy,
+        staging_store=staging_store,
         clock=_utc_now_iso,
         min_bundle_epoch=min_bundle_epoch,
         min_revocation_seq=min_revocation_seq,
-        staging_store=staging_store,
         require_production_crypto=require_production_crypto,
     )
     return verifier.verify(
@@ -3182,5 +3174,212 @@ def verify_knowledge_proposal(
         proposal_envelope=proposal_envelope,
         evidence_bundle=evidence_bundle,
         verification_attestation=verification_attestation,
-        require_staging_active=require_staging_active,
+        allow_closed_audit_only=allow_closed_audit_only,
     )
+
+
+# ---------------------------------------------------------------------------
+# 8. Live Isolated Section 9.2 Conformance Matrix Harness (S5-01..S5-10)
+# ---------------------------------------------------------------------------
+
+ALL_10_S5A_CRITERIA: frozenset[str] = frozenset(f"S5-{i:02d}" for i in range(1, 11))
+
+
+@dataclass(frozen=True)
+class W5S5AConformanceRecord:
+    criterion_id: str
+    attack_scenario: str
+    expected_invariant: str
+    observed_outcome: str
+    evidence_artifact: str
+    evidence_sha256: str
+    platform: str
+    passed: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "criterion_id": self.criterion_id,
+            "attack_scenario": self.attack_scenario,
+            "expected_invariant": self.expected_invariant,
+            "observed_outcome": self.observed_outcome,
+            "evidence_artifact": self.evidence_artifact,
+            "evidence_sha256": self.evidence_sha256,
+            "platform": self.platform,
+            "passed": self.passed,
+        }
+
+
+def build_default_s5a_criterion_specs(platform_name: str | None = None) -> tuple[dict[str, str], ...]:
+    """Return the canonical 1-to-1 Section 9.2 mapping for W5-S5-A criteria `S5-01`–`S5-10` (10 unique nodes)."""
+    _ = platform_name
+    base = "tests/test_w5_s5a_knowledge_proposal.py::TestW5S5AKnowledgeProposalConformance."
+    return (
+        {
+            "criterion_id": "S5-01",
+            "attack_scenario": "Valid root-signed W5S5TrustBundle (all 7 S5 role maps incl. candidate_author), ProposalPolicy & deep-freeze",
+            "expected_invariant": "S5-SEC-06,S5-SEC-12",
+            "evidence_artifact": f"{base}test_s5_01_valid_root_signed_s5_trust_bundle_and_deep_freeze",
+        },
+        {
+            "criterion_id": "S5-02",
+            "attack_scenario": "Cross-role agent ID or Ed25519 pubkey reuse across all 13 roles (incl. candidate_author, case aliases, non-ASCII)",
+            "expected_invariant": "S5-SEC-04,S5-SEC-05",
+            "evidence_artifact": f"{base}test_s5_02_cross_role_agent_id_and_pubkey_disjointness",
+        },
+        {
+            "criterion_id": "S5-03",
+            "attack_scenario": "Forged W5S5TrustBundle, revoked keys/proposal/auth/promotion IDs, and epoch/revocation rollback",
+            "expected_invariant": "S5-SEC-06,S5-SEC-10",
+            "evidence_artifact": f"{base}test_s5_03_forged_revoked_and_rollback_s5_trust_bundle",
+        },
+        {
+            "criterion_id": "S5-04",
+            "attack_scenario": "Caller-supplied time/skew override attempt, clock regression, clock outage & PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE",
+            "expected_invariant": "S5-SEC-10",
+            "evidence_artifact": f"{base}test_s5_04_exclusive_trusted_clock_and_production_anti_rollback_guard",
+        },
+        {
+            "criterion_id": "S5-05",
+            "attack_scenario": "Valid S4 VERIFIED_PROPOSAL emits T10 KnowledgeWriteProposal v1 (proposal_only=true) in mandatory staging ONLY",
+            "expected_invariant": "S5-SEC-01,S5-SEC-12",
+            "evidence_artifact": f"{base}test_s5_05_valid_verified_s4_emits_t10_proposal_in_staging_only",
+        },
+        {
+            "criterion_id": "S5-06",
+            "attack_scenario": "Authoritative UPKB (0001-0006), WorldKnowledgeStore & W5S4ReviewLedgerStore DBs rejected with 0 bytes modified",
+            "expected_invariant": "S5-SEC-01",
+            "evidence_artifact": f"{base}test_s5_06_staging_store_rejects_authoritative_upkb_and_world_db_zero_bytes",
+        },
+        {
+            "criterion_id": "S5-07",
+            "attack_scenario": "Reject T10 proposal emission from REJECT, CHALLENGE, ABSTAIN (OOD), REFUSED, or missing Critic/Verifier",
+            "expected_invariant": "S5-SEC-01,S5-SEC-06",
+            "evidence_artifact": f"{base}test_s5_07_rejects_non_verified_s4_outcomes_for_t10",
+        },
+        {
+            "criterion_id": "S5-08",
+            "attack_scenario": "Immutable proposal versioning v1->v2, W5-C15 inferred->fact anti-escalation, source_lineage & raw SQL rejection",
+            "expected_invariant": "S5-SEC-08,S5-SEC-12",
+            "evidence_artifact": f"{base}test_s5_08_proposal_immutability_versioning_epistemic_and_lineage_guards",
+        },
+        {
+            "criterion_id": "S5-09",
+            "attack_scenario": "T10 idempotent replay vs. digest/ID conflict, expired/revoked/unstaged rejection & 4-process OS race",
+            "expected_invariant": "S5-SEC-07,S5-SEC-10",
+            "evidence_artifact": f"{base}test_s5_09_t10_idempotent_replay_conflict_expiry_and_revocation",
+        },
+        {
+            "criterion_id": "S5-10",
+            "attack_scenario": "Staging store OS symlink/NTFS junction, -wal sidecar, A->B->A TOCTOU & pre-seeded no-op trigger defense",
+            "expected_invariant": "S5-SEC-01,S5-SEC-10",
+            "evidence_artifact": f"{base}test_s5_10_staging_store_os_symlink_junction_toctou_and_tampered_trigger_defense",
+        },
+    )
+
+
+def execute_w5_s5a_conformance_matrix(
+    *,
+    repo_root: Path | str,
+    generated_at: str | None = None,
+    git_revision: str | None = None,
+    platform: str | None = None,
+    criterion_specs: tuple[Mapping[str, str], ...] | list[Mapping[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Execute Section 9.2 `S5-01`–`S5-10` criteria live from committed Git `HEAD` blobs in 10 isolated `python -B` subprocesses.
+
+    Uses `git -c core.autocrlf=false archive <HEAD>` per node with pre/post `.py`/`.pyc` mutation snapshots,
+    enforcing 1-to-1 bijection (`unique_test_nodes == 10`) and honest `external_anti_rollback == False`.
+    """
+    root = Path(repo_root).resolve()
+    plat = (platform or ("windows" if sys.platform == "win32" else sys.platform)).strip()
+    ts = generated_at.strip() if isinstance(generated_at, str) and generated_at.strip() else _utc_now_iso()
+    _parse_iso_utc(ts, "generated_at")
+
+    actual_head = verify_git_worktree_clean(root)
+    if git_revision is not None:
+        if not isinstance(git_revision, str) or not _GIT_SHA40_RE.fullmatch(git_revision.strip()):
+            raise ValueError(f"git_revision must be a 40-char lowercase hex SHA, got {git_revision!r}")
+        if git_revision.strip() != actual_head:
+            raise ValueError(
+                f"git_revision_mismatch: supplied git_revision {git_revision.strip()!r} != actual HEAD {actual_head!r}"
+            )
+    rev = actual_head
+
+    canonical_specs = build_default_s5a_criterion_specs(plat)
+    canonical_map = {s["criterion_id"]: s["evidence_artifact"] for s in canonical_specs}
+
+    if criterion_specs is not None:
+        supplied_map: dict[str, str] = {}
+        for s in criterion_specs:
+            cid = str(s.get("criterion_id", ""))
+            art = str(s.get("evidence_artifact", ""))
+            if cid in supplied_map:
+                raise ValueError(f"duplicate criterion_id in criterion_specs: {cid!r}")
+            supplied_map[cid] = art
+        if set(supplied_map.keys()) != ALL_10_S5A_CRITERIA:
+            missing = sorted(ALL_10_S5A_CRITERIA - set(supplied_map.keys()))
+            extra = sorted(set(supplied_map.keys()) - ALL_10_S5A_CRITERIA)
+            raise ValueError(f"non_canonical_conformance_matrix: missing={missing!r}, extra={extra!r}")
+        for cid, expected_art in canonical_map.items():
+            if supplied_map[cid] != expected_art:
+                raise ValueError(
+                    f"non_canonical_conformance_matrix: criterion {cid!r} redirected to {supplied_map[cid]!r}, "
+                    f"expected canonical {expected_art!r}"
+                )
+        specs: tuple[Mapping[str, str], ...] | list[Mapping[str, str]] = criterion_specs
+    else:
+        specs = canonical_specs
+
+    head_tar_bytes = _export_git_head_tar_bytes(root, rev)
+    node_cache: dict[str, tuple[bool, str, str]] = {}
+    records: list[W5S5AConformanceRecord] = []
+    for spec in specs:
+        art = str(spec["evidence_artifact"])
+        if art not in node_cache:
+            file_sha = verify_evidence_artifact(art, repo_root=root, verify_git_blob=True)
+            ok, outcome = _run_unittest_node_live(
+                art,
+                repo_root=root,
+                head_sha=rev,
+                git_archive_tar_bytes=head_tar_bytes,
+            )
+            node_cache[art] = (ok, outcome, file_sha)
+        ok, outcome, file_sha = node_cache[art]
+        records.append(
+            W5S5AConformanceRecord(
+                criterion_id=str(spec["criterion_id"]),
+                attack_scenario=str(spec["attack_scenario"]),
+                expected_invariant=str(spec["expected_invariant"]),
+                observed_outcome=outcome,
+                evidence_artifact=art,
+                evidence_sha256=file_sha,
+                platform=plat,
+                passed=ok,
+            )
+        )
+
+    post_head = verify_git_worktree_clean(root)
+    if post_head != rev:
+        raise ValueError(f"git_head_changed_during_execution: started at {rev}, finished at {post_head}")
+
+    serialized = sorted((r.to_dict() for r in records), key=lambda r: r["criterion_id"])
+    passed_count = sum(1 for r in serialized if r["passed"])
+    body: dict[str, Any] = {
+        "contract": "factory.w5.s5a-conformance-report",
+        "contract_version": 1,
+        "generated_at": ts,
+        "git_revision": rev,
+        "platform": plat,
+        "total_criteria": len(serialized),
+        "unique_test_nodes": len(node_cache),
+        "passed_criteria": passed_count,
+        "failed_criteria": len(serialized) - passed_count,
+        "evidence_verified": True,
+        "live_execution_verified": True,
+        "all_passed": passed_count == 10 and len(serialized) == 10 and len(node_cache) == 10,
+        "external_anti_rollback": False,
+        "records": serialized,
+    }
+    report = dict(body)
+    report["report_digest"] = jcs_sha256(body)
+    return report
