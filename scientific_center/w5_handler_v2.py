@@ -1122,8 +1122,6 @@ def verify_handler_v2_evidence_diagnostics(
     telemetry_envelope: Mapping[str, Any],
     input_artifacts: Mapping[str, bytes],
     output_artifacts: Mapping[str, bytes],
-    expected_linux_entrypoint_sha256: str | None = None,
-    expected_windows_entrypoint_sha256: str | None = None,
 ) -> VerifiedHandlerV2DiagnosticsResult:
     """Independent read-only host post-verifier for W5-S3 Handler v2 (Section 6.3).
 
@@ -1132,17 +1130,26 @@ def verify_handler_v2_evidence_diagnostics(
       2. Full cryptographic linkage between actual input_artifacts/output_artifacts bytes,
          ExecutionReceipt v1 (`input_digest`, `output_digest`, `tool_identity`), and
          TelemetryEnvelope v1 (`input_digest`, `output_digest`, `execution_succeeded`).
-      3. Independent literal SHA-256 pins for BOTH `handler_source_sha256` and OS-specific
-         `worker_entrypoint_sha256` (distinct digests).
+      3. Unconditional independent literal SHA-256 pins for BOTH `handler_source_sha256`
+         and OS-specific `worker_entrypoint_sha256` (distinct hardcoded digests; zero
+         caller-supplied trust-anchor overrides).
       4. Separate-implementation recomputation of all CSV hashes, split, leakage, OOD,
          domains, baseline probabilities, F1/Brier, and negative controls.
     """
     from .w5_execution_auth import build_verified_artifact_bundle
     from .w5_independent_critic import validate_experiment_metrics_output
-    from .w5_linux_sandbox import PINNED_LINUX_WORKER_ENTRYPOINT_SHA256
-    from .w5_windows_sandbox import PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256
+    from .w5_linux_sandbox import (
+        PINNED_LINUX_WORKER_ENTRYPOINT_SHA256,
+        _verify_linux_worker_entrypoint_bytes,
+    )
+    from .w5_windows_sandbox import (
+        PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256,
+        _verify_windows_worker_entrypoint_bytes,
+    )
 
     verify_handler_v2_source_pin()
+    _verify_linux_worker_entrypoint_bytes()
+    _verify_windows_worker_entrypoint_bytes()
     profile = validate_handler_v2_experiment_spec(
         research_task=research_task,
         experiment_spec=experiment_spec,
@@ -1211,17 +1218,15 @@ def verify_handler_v2_evidence_diagnostics(
     if parsed_diag["experiment_metrics_output_sha256"] != actual_metrics_sha:
         raise PermissionError("hv2_verifier_metrics_output_sha256_mismatch")
 
-    # 3. Verify independent literal source & OS-specific entrypoint pins
+    # 3. Verify unconditional independent literal source & OS-specific entrypoint pins
     if parsed_diag["handler_source_sha256"] != PINNED_HANDLER_V2_SOURCE_SHA256:
         raise PermissionError("hv2_verifier_handler_source_pin_mismatch")
     env_manifest = execution_receipt.get("environment_manifest")
     exec_os = str(env_manifest.get("os", "")).lower() if isinstance(env_manifest, Mapping) else ""
-    lin_pin = expected_linux_entrypoint_sha256 or PINNED_LINUX_WORKER_ENTRYPOINT_SHA256
-    win_pin = expected_windows_entrypoint_sha256 or PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256
     if exec_os == "linux":
-        exp_ep_pin = lin_pin
+        exp_ep_pin = PINNED_LINUX_WORKER_ENTRYPOINT_SHA256
     elif exec_os == "windows":
-        exp_ep_pin = win_pin
+        exp_ep_pin = PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256
     else:
         raise PermissionError(f"hv2_verifier_unknown_execution_os: {exec_os!r}")
     if parsed_diag["worker_entrypoint_sha256"] != exp_ep_pin:

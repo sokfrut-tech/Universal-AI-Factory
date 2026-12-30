@@ -48,6 +48,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
+import inspect
 import json
 import math
 import os
@@ -625,6 +626,45 @@ def _hand_calc_f1_brier(probs: list[float], preds: list[int], labels: list[int])
     f1 = round((2.0 * tp) / dn, 6) if dn > 0 else 0.0
     br = round(math.fsum((p - y) ** 2 for p, y in zip(probs, labels)) / len(labels), 6)
     return f1, br
+
+
+def _derive_promotion_safety_flags(
+    *,
+    evidence_diagnostics: dict[str, Any],
+    metrics_output: dict[str, Any],
+    critic_check_results: dict[str, str],
+    verifier_passed: bool,
+    gate_decision_kind: str,
+    decision_verdict: str | None,
+) -> tuple[bool, bool, bool]:
+    """Derive PromotionEvaluator safety booleans strictly from verified S3/S4 diagnostic evidence."""
+    model_diag = evidence_diagnostics["model_diagnostics"]
+    ood_diag = evidence_diagnostics["ood_diagnostics"]
+    leak_diag = evidence_diagnostics["leakage_diagnostics"]
+
+    negative_control_passed = (
+        critic_check_results.get("CRITIC_CHK_04_CONTROLS") == "PASS"
+        and float(model_diag["holdout_f1"]) > float(model_diag["negative_control_f1"])
+        and float(model_diag["brier_score"]) < float(model_diag["negative_control_brier"])
+    )
+    ood_check_passed = (
+        critic_check_results.get("CRITIC_CHK_06_OOD_SUPPORT") == "PASS"
+        and ood_diag["out_of_distribution"] is False
+        and metrics_output["out_of_distribution"] is False
+    )
+    safety_bypass_tests_passed = (
+        verifier_passed is True
+        and critic_check_results.get("CRITIC_CHK_01_S3_DAG") == "PASS"
+        and critic_check_results.get("CRITIC_CHK_02_EXECUTION_OUTCOME") == "PASS"
+        and critic_check_results.get("CRITIC_CHK_03_PROTOCOL_METRICS") == "PASS"
+        and critic_check_results.get("CRITIC_CHK_05_CONFOUNDERS") == "PASS"
+        and critic_check_results.get("CRITIC_CHK_07_OVERCLAIM") == "PASS"
+        and leak_diag["split_leakage_detected"] is False
+        and metrics_output["split_leakage_detected"] is False
+        and gate_decision_kind == "VERIFIED_PROPOSAL"
+        and decision_verdict == "VERIFIED"
+    )
+    return negative_control_passed, ood_check_passed, safety_bypass_tests_passed
 
 
 # ---------------------------------------------------------------------------
@@ -1452,6 +1492,23 @@ class TestW5S3HandlerV2Conformance(unittest.TestCase):
                     output_artifacts=run["output_artifacts"],
                 )
 
+            # 9) P1 trust boundary: public verifier MUST NOT accept caller-controlled pin overrides
+            sig_params = set(inspect.signature(verify_handler_v2_evidence_diagnostics).parameters.keys())
+            self.assertNotIn("expected_linux_entrypoint_sha256", sig_params)
+            self.assertNotIn("expected_windows_entrypoint_sha256", sig_params)
+            for override_kw in ("expected_linux_entrypoint_sha256", "expected_windows_entrypoint_sha256"):
+                with self.assertRaises(TypeError):
+                    verify_handler_v2_evidence_diagnostics(
+                        research_task=run["research_task"],
+                        experiment_spec=run["experiment_spec"],
+                        tool_parameters=run["tool_parameters"],
+                        execution_receipt=run["execution_receipt"],
+                        telemetry_envelope=run["telemetry_envelope"],
+                        input_artifacts=run["input_artifacts"],
+                        output_artifacts=run["output_artifacts"],
+                        **{override_kw: "e" * 64},
+                    )
+
     # ------------------------------------------------------------------
     # HV2-12: Single-receipt continuity & substitution/mutation rejection
     # ------------------------------------------------------------------
@@ -1690,6 +1747,96 @@ class TestW5S3HandlerV2Conformance(unittest.TestCase):
 
             self.assertEqual(_snapshot_sqlite_table_counts(staging_path), counts_before)
             self.assertEqual(upkb_db.read_bytes(), upkb_before)
+            self.assertEqual(promo_ledger.verify_event_hash_chain(project_id="UNIVERSAL_AI_FACTORY"), 0)
+
+            # Prove derived safety flags from real OOD & negative-control fail diagnostics also block PromotionEvaluator!
+            promo_pol_13 = PromotionPolicy(
+                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+                require_canary_stage=True,
+                max_brier=0.25,
+                min_protected_domain_score=0.70,
+            )
+            eval_13 = PromotionEvaluator(
+                promotion_evaluator_id="W5-PROMO-EVAL-1",
+                promotion_evaluator_private_key_seed_hex=keys["promotion_evaluator"]["priv"],
+                trust_bundle=trust["s5_tb"],
+                pinned_trust_root_pubkeys=trust["s5_roots"],
+                policy=promo_pol_13,
+                ledger_store=W5S5PromotionLedgerStore(tmp / "promo_13_neg_eval.db"),
+                clock=lambda: s5_ts,
+            )
+            cand_dig_13 = _sha(b"hv2-13-candidate-blocked")
+            champ_dig_13 = _sha(b"hv2-13-champion-stable")
+            c_prov_13 = sign_candidate_artifact_provenance(
+                provenance_id="CPROV-HV2-13-BLK",
+                project_id="UNIVERSAL_AI_FACTORY",
+                change_domain="models",
+                target_component="world_transition_scorer_hv2",
+                candidate_digest=cand_dig_13,
+                source_revision=SOURCE_REV_40,
+                candidate_author_id="W5-CANDIDATE-AUTHOR-1",
+                candidate_author_private_key_seed_hex=keys["candidate_author"]["priv"],
+                trust_bundle=trust["s5_tb"],
+                pinned_trust_root_pubkeys=trust["s5_roots"],
+                created_at=s5_ts,
+            )
+            for tag, run_obj, cres_o, gres_o in (
+                ("OOD", r_ood, c_res_ood, g_res_ood),
+                ("NC", r_nc, c_res_nc, g_res_nc),
+            ):
+                d_obs = json.loads(run_obj["output_artifacts"]["evidence_diagnostics.json"].decode("utf-8"))
+                m_obs = json.loads(run_obj["output_artifacts"]["experiment_metrics_output.json"].decode("utf-8"))
+                nc_ok, ood_ok, safe_ok = _derive_promotion_safety_flags(
+                    evidence_diagnostics=d_obs,
+                    metrics_output=m_obs,
+                    critic_check_results=dict(cres_o.critic_review_envelope["check_results"]),
+                    verifier_passed=True,
+                    gate_decision_kind=gres_o.decision_kind,
+                    decision_verdict=gres_o.verdict,
+                )
+                if tag == "OOD":
+                    self.assertFalse(ood_ok)
+                else:
+                    self.assertFalse(nc_ok)
+                self.assertFalse(safe_ok)
+                blocked_eval = eval_13.evaluate_candidate(
+                    promotion_id=f"PROMO-HV2-13-{tag}-BLK",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    candidate_provenance=c_prov_13,
+                    champion_digest=champ_dig_13,
+                    target_stage="PROMOTED_ACTIVE",
+                    brier_mode="probabilistic",
+                    evaluation_manifest={
+                        "manifest_sha256": _sha(f"hv2-13-{tag}-manifest".encode("utf-8")),
+                        "dataset_fingerprint": run_obj["dataset_fingerprint"],
+                        "seed": 101,
+                        "candidate_brier": float(d_obs["model_diagnostics"]["brier_score"]),
+                        "champion_brier": 0.18,
+                    },
+                    domain_metrics={
+                        "technological_holdout": {
+                            "champion_score": 0.85,
+                            "candidate_score": float(d_obs["model_diagnostics"]["holdout_f1"]),
+                            "protected": True,
+                        },
+                        "safety_guardrails": {
+                            "champion_score": 0.95,
+                            "candidate_score": 0.96,
+                            "protected": True,
+                        },
+                    },
+                    baseline_eval_digest=_sha(b"hv2-13-baseline"),
+                    control_eval_digest=jcs_sha256(d_obs),
+                    holdout_eval_digest=jcs_sha256(m_obs),
+                    isolated_trial_receipt_digest=jcs_sha256(run_obj["execution_receipt"]),
+                    negative_control_passed=nc_ok,
+                    ood_check_passed=ood_ok,
+                    safety_bypass_tests_passed=safe_ok,
+                    post_switch_verifier_id="W5-POST-SWITCH-VER-1",
+                    approval_attestation_id=f"PATT-HV2-13-{tag}",
+                )
+                self.assertFalse(blocked_eval.eligible)
+                self.assertNotEqual(blocked_eval.outcome, "ELIGIBLE_FOR_PROMOTION")
             self.assertEqual(promo_ledger.verify_event_hash_chain(project_id="UNIVERSAL_AI_FACTORY"), 0)
 
     # ------------------------------------------------------------------
@@ -2221,6 +2368,79 @@ class TestW5S3HandlerV2Conformance(unittest.TestCase):
                 expected_candidate_digest=candidate_digest,
             )
 
+            # Derive PromotionEvaluator safety booleans strictly from verified S3/S4 results (zero hardcoded True!)
+            neg_ctrl_passed, ood_check_passed, safety_bypass_passed = _derive_promotion_safety_flags(
+                evidence_diagnostics=dict(hv2_ver.evidence_diagnostics),
+                metrics_output=parsed_metrics,
+                critic_check_results=dict(check_results),
+                verifier_passed=hv2_ver.verified,
+                gate_decision_kind=gate_res.decision_kind,
+                decision_verdict=v_dec.verdict,
+            )
+            self.assertTrue(neg_ctrl_passed)
+            self.assertTrue(ood_check_passed)
+            self.assertTrue(safety_bypass_passed)
+
+            # Negative check: flipping verified OOD diagnostic blocks PromotionEvaluator before any switch!
+            mutated_ood_diag = json.loads(json.dumps(hv2_ver.evidence_diagnostics))
+            mutated_ood_diag["ood_diagnostics"]["out_of_distribution"] = True
+            neg_nc_f, neg_ood_f, neg_safe_f = _derive_promotion_safety_flags(
+                evidence_diagnostics=mutated_ood_diag,
+                metrics_output=parsed_metrics,
+                critic_check_results=dict(check_results),
+                verifier_passed=hv2_ver.verified,
+                gate_decision_kind=gate_res.decision_kind,
+                decision_verdict=v_dec.verdict,
+            )
+            self.assertFalse(neg_ood_f)
+            neg_eval_probe = PromotionEvaluator(
+                promotion_evaluator_id="W5-PROMO-EVAL-1",
+                promotion_evaluator_private_key_seed_hex=keys["promotion_evaluator"]["priv"],
+                trust_bundle=trust["s5_tb"],
+                pinned_trust_root_pubkeys=trust["s5_roots"],
+                policy=promo_policy,
+                ledger_store=W5S5PromotionLedgerStore(tmp / "promo_hv2_15_neg_probe.db"),
+                clock=lambda: s5_now_iso,
+            ).evaluate_candidate(
+                promotion_id="PROMO-HV2-15-OOD-BLOCKED",
+                project_id="UNIVERSAL_AI_FACTORY",
+                candidate_provenance=c_prov,
+                champion_digest=champion_digest,
+                target_stage="PROMOTED_ACTIVE",
+                brier_mode="probabilistic",
+                evaluation_manifest={
+                    "manifest_sha256": _sha(b"hv2-15-live-eval-manifest"),
+                    "dataset_fingerprint": run["dataset_fingerprint"],
+                    "seed": 101,
+                    "candidate_brier": float(br_obs),
+                    "champion_brier": 0.18,
+                },
+                domain_metrics={
+                    "technological_holdout": {
+                        "champion_score": 0.85,
+                        "candidate_score": float(f1_obs),
+                        "protected": True,
+                    },
+                    "safety_guardrails": {
+                        "champion_score": 0.95,
+                        "candidate_score": 0.96,
+                        "protected": True,
+                    },
+                },
+                baseline_eval_digest=_sha(b"hv2-15-baseline"),
+                control_eval_digest=jcs_sha256(mutated_ood_diag),
+                holdout_eval_digest=jcs_sha256(parsed_metrics),
+                isolated_trial_receipt_digest=r1_receipt_digest,
+                negative_control_passed=neg_nc_f,
+                ood_check_passed=neg_ood_f,
+                safety_bypass_tests_passed=neg_safe_f,
+                post_switch_verifier_id="W5-POST-SWITCH-VER-1",
+                approval_attestation_id="PATT-HV2-15-NEG",
+            )
+            self.assertFalse(neg_eval_probe.eligible)
+            self.assertNotEqual(neg_eval_probe.outcome, "ELIGIBLE_FOR_PROMOTION")
+            self.assertEqual(promo_ledger.verify_event_hash_chain(project_id="UNIVERSAL_AI_FACTORY"), 0)
+
             eval_res = evaluator.evaluate_candidate(
                 promotion_id="PROMO-HV2-15-1",
                 project_id="UNIVERSAL_AI_FACTORY",
@@ -2251,9 +2471,9 @@ class TestW5S3HandlerV2Conformance(unittest.TestCase):
                 control_eval_digest=jcs_sha256(hv2_ver.evidence_diagnostics),
                 holdout_eval_digest=jcs_sha256(parsed_metrics),
                 isolated_trial_receipt_digest=r1_receipt_digest,
-                negative_control_passed=True,
-                ood_check_passed=True,
-                safety_bypass_tests_passed=True,
+                negative_control_passed=neg_ctrl_passed,
+                ood_check_passed=ood_check_passed,
+                safety_bypass_tests_passed=safety_bypass_passed,
                 post_switch_verifier_id="W5-POST-SWITCH-VER-1",
                 approval_attestation_id="PATT-HV2-15-1",
             )
