@@ -105,7 +105,8 @@ class GitHubReadOnlyAPI:
         }
 
     def get_json(self, path: str) -> dict[str, Any]:
-        if not path.startswith("/repos/" + self.repository + "/"):
+        repository_path = f"/repos/{self.repository}"
+        if path != repository_path and not path.startswith(repository_path + "/"):
             raise IndependentVerificationError("API path is outside the configured repository")
         request = urllib.request.Request(
             API_ROOT + path, headers=self.headers, method="GET"
@@ -130,6 +131,10 @@ class GitHubReadOnlyAPI:
         if not isinstance(value, dict):
             raise IndependentVerificationError("GitHub API response must be an object")
         return value
+
+    def get_repository(self) -> dict[str, Any]:
+        """Fetch metadata for the configured repository only."""
+        return self.get_json(f"/repos/{self.repository}")
 
     def get_run(self, run_id: int) -> dict[str, Any]:
         return self.get_json(f"/repos/{self.repository}/actions/runs/{run_id}")
