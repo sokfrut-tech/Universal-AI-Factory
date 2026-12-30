@@ -1,0 +1,268 @@
+{
+  "corpus_id": "browsertoolset-file-effect-receipts",
+  "version": "0.1.0",
+  "status": "DESIGN_ONLY_NOT_EXECUTED",
+  "scope": "Host-side conformance requirements for validating the pinned OpenAI Python SDK v3.76.1 BrowserFileOutcome shape and preserving effect, cleanup, and subsequent business-action state as separate dimensions. This is not an SDK runtime test.",
+  "source": {
+    "repository": "openai/openai-python",
+    "tag": "v3.76.1",
+    "file": "src/openai/lib/browser.py",
+    "blob_sha": "6b7688938b7c5d94196f21511296ca21889955ab",
+    "validator": "_file_result",
+    "output_rule": "Only status=completed sets the BrowserToolset file tool output ok=true."
+  },
+  "valid_pairs": [
+    [
+      "completed",
+      "completed"
+    ],
+    [
+      "refused",
+      "none"
+    ],
+    [
+      "unknown",
+      "unknown"
+    ],
+    [
+      "interrupted",
+      "none"
+    ],
+    [
+      "interrupted",
+      "unknown"
+    ]
+  ],
+  "cleanup_values": [
+    "not_started",
+    "pending",
+    "completed"
+  ],
+  "cases": [
+    {
+      "id": "FILE-001",
+      "title": "Completed transfer receipt",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "not_started"
+      },
+      "expected": {
+        "valid": true,
+        "classification": "TRANSFER_COMPLETED",
+        "tool_ok": true,
+        "effect": "completed",
+        "cleanup": "not_started"
+      }
+    },
+    {
+      "id": "FILE-002",
+      "title": "Refused before file effect",
+      "input": {
+        "version": 1,
+        "status": "refused",
+        "effect": "none",
+        "cleanup": "not_started"
+      },
+      "expected": {
+        "valid": true,
+        "classification": "REFUSED_NO_EFFECT",
+        "tool_ok": false,
+        "effect": "none",
+        "cleanup": "not_started"
+      }
+    },
+    {
+      "id": "FILE-003",
+      "title": "Unknown transfer outcome",
+      "input": {
+        "version": 1,
+        "status": "unknown",
+        "effect": "unknown",
+        "cleanup": "pending"
+      },
+      "expected": {
+        "valid": true,
+        "classification": "RECONCILE_REQUIRED",
+        "tool_ok": false,
+        "effect": "unknown",
+        "cleanup": "pending"
+      }
+    },
+    {
+      "id": "FILE-004",
+      "title": "Interrupted with confirmed no effect",
+      "input": {
+        "version": 1,
+        "status": "interrupted",
+        "effect": "none",
+        "cleanup": "pending"
+      },
+      "expected": {
+        "valid": true,
+        "classification": "INTERRUPTED_NO_EFFECT",
+        "tool_ok": false,
+        "effect": "none",
+        "cleanup": "pending"
+      }
+    },
+    {
+      "id": "FILE-005",
+      "title": "Interrupted with uncertain effect",
+      "input": {
+        "version": 1,
+        "status": "interrupted",
+        "effect": "unknown",
+        "cleanup": "completed"
+      },
+      "expected": {
+        "valid": true,
+        "classification": "RECONCILE_REQUIRED",
+        "tool_ok": false,
+        "effect": "unknown",
+        "cleanup": "completed"
+      }
+    },
+    {
+      "id": "FILE-006",
+      "title": "Reject completed with unknown effect",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "unknown",
+        "cleanup": "completed"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-007",
+      "title": "Reject refused with completed effect",
+      "input": {
+        "version": 1,
+        "status": "refused",
+        "effect": "completed",
+        "cleanup": "completed"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-008",
+      "title": "Reject unknown status/effect pair",
+      "input": {
+        "version": 1,
+        "status": "cancelled",
+        "effect": "none",
+        "cleanup": "completed"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-009",
+      "title": "Reject an extra field",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "completed",
+        "path": "/tmp/file"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-010",
+      "title": "Reject a missing cleanup field",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "completed"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-011",
+      "title": "Reject boolean version",
+      "input": {
+        "version": true,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "completed"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-012",
+      "title": "Reject unsupported version",
+      "input": {
+        "version": 2,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "completed"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-013",
+      "title": "Reject invalid cleanup state",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "unknown"
+      },
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "FILE-014",
+      "title": "Cleanup pending does not negate completed transfer",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "pending"
+      },
+      "expected": {
+        "valid": true,
+        "classification": "TRANSFER_COMPLETED",
+        "tool_ok": true,
+        "effect": "completed",
+        "cleanup": "pending"
+      }
+    },
+    {
+      "id": "FILE-015",
+      "title": "Completed file transfer does not verify later business action",
+      "input": {
+        "version": 1,
+        "status": "completed",
+        "effect": "completed",
+        "cleanup": "completed"
+      },
+      "business_action_receipt": null,
+      "expected": {
+        "valid": true,
+        "classification": "TRANSFER_COMPLETED",
+        "tool_ok": true,
+        "effect": "completed",
+        "cleanup": "completed",
+        "business_action": "BUSINESS_ACTION_UNVERIFIED"
+      }
+    }
+  ]
+}

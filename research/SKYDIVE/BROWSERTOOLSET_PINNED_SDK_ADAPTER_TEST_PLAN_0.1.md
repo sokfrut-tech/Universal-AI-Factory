@@ -190,3 +190,83 @@ Official Playwright references:
 - `page.set_content()`: https://playwright.dev/python/docs/api/class-page
 
 This is documentation-based sandbox design, not an executed isolation proof. A later test must verify that the host egress rule is active and that the browser process cannot reach any non-loopback destination.
+
+
+## 7. Superseding currency and execution update — 2026-12-29
+
+This section supersedes the v3.74.1 package target in Sections 1 and 3 for any experiment started after this date. The earlier v3.74.1 audit remains historical evidence and is not the current install target.
+
+### Current pinned target
+
+- Distribution: `openai==3.76.1`; upstream tag: `v3.76.1`.
+- Official release page lists v3.76.1 as the latest published stable release at the time of this check (2026-12-29): https://github.com/openai/openai-python/releases
+- PyPI wheel: `openai-3.76.1-py3-none-any.whl`; SHA-256: `7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8`.
+- PyPI provenance identifies upstream commit `81c165b9793f72bc6d5f1d55ba318b2adde8a27f`.
+- `src/openai/lib/browser.py` blob: `6b7688938b7c5d94196f21511296ca21889955ab`.
+- `src/openai/lib/_tool_lifecycle.py` blob: `021a81c55aebf4e830baeba778730234175ed045`.
+- `tests/lib/test_browser.py` blob: `4d05211cc23b54aae0b0a7f7f5975db6f64678f5`.
+- `tests/lib/test_browser_files.py` blob: `1a4b2fb42f31866847d475096e9421381be56f6f`.
+- `pyproject.toml` blob: `b40395128492daa111daba87903daf0a20156251`.
+- Package optional extras `provider-browser` and `browser-demo` both pin `playwright==1.65.3`; the v3.76.1 quickstart still says `1.64.1`. For package-aligned Stage B, retain 1.65.3 and record the docs discrepancy.
+
+### Fresh source-level cancellation finding
+
+At v3.76.1, both sync and async dispatch paths call the selected driver handler first, then pass its result through `_action_result`. That function validates/snapshots the result and invokes `_check_cancelled(cancelled)` in a `finally` block. A cancellation observed after the driver has returned can therefore raise `BrowserCancelledError` before normal output/state construction; it does not reverse a browser effect already performed by the handler.
+
+The upstream test `test_browser_post_handler_cancel_precedes_output_validation` (in `tests/lib/test_browser.py`, around lines 1655–1680) covers sync and async screenshot handlers. It does not exercise a click/type mutation. A local reversible mutation-after-handler test remains an explicit Stage A acceptance requirement.
+
+### Execution attempt and status
+
+On 2026-12-29, a direct attempt to download the exact wheel with `python -m pip download --no-deps --only-binary=:all: openai==3.76.1` failed because the execution environment could not resolve the package index hostname (`Temporary failure in name resolution`). No package was installed, no import was run, and no SDK runtime test was executed.
+
+Current status: `SOURCE_AUDITED_PINNED_TARGET / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
+
+When package access is restored, verify the downloaded wheel against the SHA-256 above, install it in a disposable environment, and run direct `execute()` tests with a fake in-memory driver. Cover read-only dispatch plus a deterministic reversible mutation followed by cancellation for sync and async helpers. Do not call the Responses API or use an API key. Keep Playwright Stage B separate.
+
+No Factory runtime dependency, production adapter, browser session, API key, external provider action, SQL change, or main-branch change is authorized by this update.
+
+
+### CI completion and retry update — 2026-12-29
+
+- The UPKB validation run for commit `ac2687124afcc6ce693ace9a293b351660e5dfab` completed successfully: run `52595716570`, job `validate`, conclusion `success`. All 29 job steps completed successfully, including UPKB index/schema validation, context packet generation, positive/negative schema/context contracts, worker mock-transport contracts, Desktop Operator prototype compile/contracts, and BrowserToolset synthetic conformance model compile/contracts.
+- This run validates the repository's existing synthetic/model contracts and UPKB consistency. It does not install or import the OpenAI SDK and is not evidence of SDK runtime behavior.
+- A second exact-package retrieval attempt on this continuation again failed at DNS resolution for the package index. The wheel remains unavailable in the execution environment; SHA-256 verification, installation and direct SDK tests remain NOT RUN.
+- PR #79 was re-read after CI completion: OPEN / DRAFT / UNMERGED; branch HEAD remains `ac2687124afcc6ce693ace9a293b351660e5dfab`; base remains `946bc2adc130adf9f5d98818b9a736d071e4aed2`; GitHub reports mergeable=true. No approval or merge action was taken.
+
+Updated status: `REPO_SYNTHETIC_CI_PASS / SOURCE_AUDITED / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
+
+
+
+## PR #79 and main-branch divergence refresh — 2026-12-30
+
+### Exact branch and CI evidence
+
+- PR #79 remains OPEN / DRAFT / UNMERGED; GitHub reports `mergeable=true`. This is metadata, not review approval.
+- Research branch: `research/skydive-sdk-runtime-followup-2026-12-25`.
+- Exact branch HEAD: `545391759135533307c15689e6e5cd6dcea5bd7b`.
+- Exact UPKB validation run: `52602221325`, conclusion `success`, run number 1393. The run is associated with this exact commit and the `pull_request` event.
+- This is repository CI evidence for synthetic/model contracts and UPKB validation. It does not install/import the OpenAI SDK and does not verify SDK runtime or Playwright behavior.
+
+### Main-branch divergence
+
+- Current main HEAD: `7ff9787c8b0a239a69be24834d5fd7a040e33f87`.
+- Merge base: `946bc2adc130adf9f5d98818b9a736d071e4aed2`.
+- Compare status: `diverged`; PR branch is 78 commits ahead and 7 commits behind main.
+- The seven main-side commits since the merge base are:
+  - `59b4f428055cc05a70e4b94bd13d81cf3e03a023` — W5-S4-A / PR #80.
+  - `c7de32dae099be87a17b13b6e00179c97083579d` — W5-S4-B / PR #81.
+  - `30c8ead2402b489324abe0734f501d8357583f15` — W5-S5-0 design freeze / PR #86.
+  - `de8b7c6df115b1a6b43382a0e360cb193f38e504` — W5-S5-A / PR #87.
+  - `467b54b51031b60fffc150633984298184d3fe42` — W5-S5-B / PR #88.
+  - `d61138876887b3eea36fe8b7519158dfa8886214` — W5-S5-C / PR #89.
+  - `7ff9787c8b0a239a69be24834d5fd7a040e33f87` — W5-S5-D / PR #90.
+- The compare endpoint reports 16 files changed on main since the merge base. The PR #79 compare reports 20 changed files; the two changed-file sets have zero exact path overlaps. This lowers the observed direct file-conflict risk but does not prove a clean rebase or semantic compatibility.
+- No rebase, merge, base retarget, or conflict resolution was attempted. Keep PR #79 on its current base until a separate reviewed integration decision.
+
+### SDK package retrieval retry
+
+- A fresh `pip download --no-deps --only-binary=:all: openai==3.76.1` attempt on 2026-12-30 again failed because the package index hostname could not be resolved (`Temporary failure in name resolution`).
+- No wheel was downloaded or hash-verified; no SDK installation/import or runtime test was performed.
+- Status remains `SOURCE_AUDITED / REPO_SYNTHETIC_CI_PASS / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
+
+No source code, tests, runtime dependencies, SQL, workflows, secrets, main-branch files, or production state were changed by this checkpoint.
