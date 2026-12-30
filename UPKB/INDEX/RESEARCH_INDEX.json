@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-29",
   "records": [
     {
       "research_id": "FACTORY-EVENT-INTELLIGENCE-001",
@@ -63,7 +63,7 @@
         "conformance-testing",
         "synthetic-fixtures"
       ],
-      "summary": "Research-only in-memory model and 20 scenario tests for host-side BrowserToolset read/cancellation invariants. Local Python compile and 21 unittest tests passed; this does not execute the OpenAI SDK or a real browser.",
+      "summary": "Research-only in-memory model and 20 scenario tests for host-side BrowserToolset read/cancellation invariants. GitHub Actions on PR #63 merge commit executed py_compile and all 21 synthetic tests successfully. A post-merge audit identifies remaining model-fidelity gaps; no OpenAI SDK or real browser was executed.",
       "license": null,
       "provenance": "Project-specific model derived from the PR #63 adapter contract, SDK compatibility/read-state/cancellation source audits, and the 20-case machine-readable design corpus.",
       "adoption_status": "under-review",
@@ -73,7 +73,10 @@
         "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
         "research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json",
         "research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
-        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md"
+        "UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_BROWSERTOOLSET_CHECKPOINT_2026-12-22.md",
+        "research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8"
       ],
       "tags": [
         "browser-toolset",
@@ -1010,6 +1013,41 @@
           "published_at": "2026-11-17",
           "version_ref": null
         }
+      ]
+    },
+    {
+      "research_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-POST-MERGE-AUDIT-001",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "title": "BrowserToolset synthetic harness post-merge coverage audit",
+      "source": "research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md",
+      "source_date": "2026-12-29",
+      "project_scope": [
+        "browser-toolset",
+        "synthetic-conformance",
+        "test-oracle-coverage",
+        "cancellation",
+        "read-state",
+        "post-merge-audit"
+      ],
+      "summary": "Read-only audit of merged in-memory BrowserToolset model and actual Actions logs. Confirms 21/21 synthetic tests passed on merge commit while documenting untested corpus oracles for byte budgets, dispatch gating, durable receipts/recovery, draining lifecycle and retry decisions. Not SDK/runtime verification.",
+      "license": null,
+      "provenance": "Static review of PR #63 merge commit and exact blob-matched current main sources; actual GitHub Actions job logs for UPKB validation #1311 and Factory Core #271.",
+      "adoption_status": "under-review",
+      "verification_status": "REPORTED",
+      "evidence": [
+        "research/SKYDIVE/prototype/python/browser_toolset_conformance.py",
+        "research/SKYDIVE/prototype/python/test_browser_toolset_conformance.py",
+        "research/SKYDIVE/BROWSERTOOLSET_READ_CANCEL_CONFORMANCE_CORPUS_0.1.json",
+        "research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228"
+      ],
+      "tags": [
+        "browser-toolset",
+        "coverage-audit",
+        "synthetic-model",
+        "ci-verified",
+        "sdk-not-tested"
       ]
     }
   ],

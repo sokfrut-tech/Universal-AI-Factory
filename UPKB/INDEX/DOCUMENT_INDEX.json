@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-29",
   "records": [
     {
       "document_id": "DOC-FACTORY-MASTER-INDEX",
@@ -625,10 +625,10 @@
       "project_id": "UNIVERSAL_AI_FACTORY",
       "document_type": "report",
       "title": "BrowserToolset synthetic conformance harness — 0.1",
-      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/research/skydive-computer-use-2026-12-20/research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/main/research/SKYDIVE/BROWSERTOOLSET_SYNTHETIC_CONFORMANCE_HARNESS_0.1.md",
       "repository": "sokfrut-tech/Universal-AI-Factory",
-      "branch": "research/skydive-computer-use-2026-12-20",
-      "commit_hash": "d56b9c0872b7b01cae69ee0fd0954b51b79d9565",
+      "branch": "main",
+      "commit_hash": "0ba4f68a8632993bb1de4798282fd1fd1ca158b8",
       "affected_area": [
         "browser-toolset",
         "computer-use",
@@ -636,15 +636,15 @@
         "read-safety",
         "cancellation"
       ],
-      "description": "Scope, local verification and limitations of the 20-scenario synthetic host-boundary model. Explicitly not an OpenAI SDK or real-browser certification.",
+      "description": "Original 0.1 report present at PR #63 merge; its pre-merge branch/CI status is historical. Post-merge Actions results and model coverage gaps are reconciled in the 2026-12-29 follow-up report and audit.",
       "created_at": "2026-12-22T17:20:00Z",
       "updated_at": "2026-12-22T17:20:00Z",
       "created_by_agent": null,
       "agent_type": null,
       "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-HARNESS-001",
-      "status": "active",
+      "status": "historical",
       "checkpoint_id": "FACTORY_PR63_SKYDIVE_BROWSERTOOLSET_2026-12-22",
-      "continuation_point": "Pin an exact SDK version and review its driver seam before any isolated adapter-level test.",
+      "continuation_point": "Use the post-merge coverage audit and checkpoint for current verification status.",
       "dependencies": [],
       "verification_status": "REPORTED",
       "evidence": [
@@ -1413,6 +1413,85 @@
         "crash-recovery",
         "SQLite",
         "fault-injection"
+      ]
+    },
+    {
+      "document_id": "DOC-UAF-PR63-SKYDIVE-POST-MERGE-CHECKPOINT-2026-12-29",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "checkpoint",
+      "title": "PR #63 Skydive / BrowserToolset post-merge checkpoint — 2026-12-29",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/docs/pr63-postmerge-evidence-and-model-audit-2026-12-29/UPKB/PROJECTS/UNIVERSAL_AI_FACTORY/PR63_SKYDIVE_POST_MERGE_CHECKPOINT_2026-12-29.json",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "docs/pr63-postmerge-evidence-and-model-audit-2026-12-29",
+      "commit_hash": "6956cd443615adbeca866294444fddb4aad48f85",
+      "affected_area": [
+        "skydive",
+        "browser-toolset",
+        "post-merge-verification",
+        "synthetic-conformance"
+      ],
+      "description": "Structured checkpoint reconciling PR #63 merge state, exact GitHub Actions test evidence, current-main blob identity and outstanding synthetic model coverage gaps.",
+      "created_at": "2026-12-29T20:05:00Z",
+      "updated_at": "2026-12-29T20:05:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-POST-MERGE-AUDIT-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_POST_MERGE_2026-12-29",
+      "continuation_point": "Strengthen the synthetic model in a separate reviewed PR; keep SDK/runtime verification gated.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+        "research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md"
+      ],
+      "tags": [
+        "skydive",
+        "browser-toolset",
+        "checkpoint",
+        "post-merge",
+        "ci-evidence"
+      ]
+    },
+    {
+      "document_id": "DOC-FACTORY-SKYDIVE-POST-MERGE-COVERAGE-AUDIT-0.1",
+      "project_id": "UNIVERSAL_AI_FACTORY",
+      "document_type": "report",
+      "title": "BrowserToolset synthetic harness — post-merge coverage audit 0.1",
+      "document_url": "https://github.com/sokfrut-tech/Universal-AI-Factory/blob/docs/pr63-postmerge-evidence-and-model-audit-2026-12-29/research/SKYDIVE/BROWSERTOOLSET_POST_MERGE_COVERAGE_AUDIT_0.1.md",
+      "repository": "sokfrut-tech/Universal-AI-Factory",
+      "branch": "docs/pr63-postmerge-evidence-and-model-audit-2026-12-29",
+      "commit_hash": "4a9e2e2e311c1312f8c088b02693a5e748c96510",
+      "affected_area": [
+        "browser-toolset",
+        "synthetic-conformance",
+        "test-oracle-coverage",
+        "cancellation",
+        "read-state"
+      ],
+      "description": "Static review of the merged 20-case model against its corpus and actual Actions logs; records 21/21 CI PASS plus precise model-coverage gaps, without claiming SDK/runtime conformance.",
+      "created_at": "2026-12-29T20:05:00Z",
+      "updated_at": "2026-12-29T20:05:00Z",
+      "created_by_agent": null,
+      "agent_type": null,
+      "task_id": "FACTORY-SKYDIVE-BROWSERTOOLSET-POST-MERGE-AUDIT-001",
+      "status": "active",
+      "checkpoint_id": "FACTORY_PR63_SKYDIVE_POST_MERGE_2026-12-29",
+      "continuation_point": "Use the audit's case-by-case gaps as acceptance criteria for a separate model-only improvement PR.",
+      "dependencies": [],
+      "verification_status": "REPORTED",
+      "evidence": [
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678378",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/actions/runs/51354678228",
+        "https://github.com/sokfrut-tech/Universal-AI-Factory/commit/0ba4f68a8632993bb1de4798282fd1fd1ca158b8"
+      ],
+      "tags": [
+        "browser-toolset",
+        "coverage-audit",
+        "synthetic-model",
+        "ci-verified",
+        "sdk-not-tested"
       ]
     }
   ],
