@@ -117,7 +117,8 @@ jobs:
             "test_w5_s5b_publication_bridge.py",
             "test_w5_s5c_promotion_gate.py",
             "test_w5_s5d_e2e_and_conformance.py",
-            "test_w5_s3_handler_v2_e2e.py"
+            "test_w5_s3_handler_v2_e2e.py",
+            "test_w6_a_episode_graph.py"
           )
           foreach ($suite in $suites) {
             Write-Host "=== Running Windows test suite: $suite ==="

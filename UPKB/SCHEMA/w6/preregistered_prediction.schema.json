@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w6/preregistered_prediction.schema.json",
+  "title": "W6 PreRegisteredPrediction Contract",
+  "description": "Ed25519-signed pre-registered prediction separating binary event probabilities from continuous metric intervals. Full signed envelope digest (signed_prediction_digest) must be bound in ExperimentSpec.protocol.steps prior to W5 ExecutionAuthorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "prediction_id",
+    "episode_id",
+    "project_id",
+    "hypothesis_id",
+    "prediction_kind",
+    "target_observable",
+    "predicted_probability",
+    "predicted_point",
+    "predicted_lower",
+    "predicted_upper",
+    "nominal_coverage",
+    "uncertainty_note",
+    "committed_at",
+    "episode_author_id",
+    "episode_author_key_id",
+    "signature_algorithm",
+    "signature",
+    "prediction_payload_digest",
+    "signed_prediction_digest"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w6.preregistered-prediction" },
+    "contract_version": { "const": 1 },
+    "prediction_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "episode_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "hypothesis_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "prediction_kind": {
+      "enum": ["binary_event_probability", "continuous_metric_interval"]
+    },
+    "target_observable": {
+      "enum": [
+        "criterion_met",
+        "beats_negative_control",
+        "hypothesis_verified",
+        "holdout_f1",
+        "brier_score"
+      ]
+    },
+    "predicted_probability": {
+      "type": ["number", "null"],
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "predicted_point": {
+      "type": ["number", "null"],
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "predicted_lower": {
+      "type": ["number", "null"],
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "predicted_upper": {
+      "type": ["number", "null"],
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "nominal_coverage": {
+      "type": ["number", "null"],
+      "enum": [null, 0.5, 0.8, 0.9, 0.95]
+    },
+    "uncertainty_note": { "type": "string", "minLength": 3, "maxLength": 1000 },
+    "committed_at": { "type": "string", "format": "date-time" },
+    "episode_author_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "episode_author_key_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signature_algorithm": { "const": "Ed25519" },
+    "signature": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+    "prediction_payload_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signed_prediction_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "prediction_kind": { "const": "binary_event_probability" } },
+        "required": ["prediction_kind"]
+      },
+      "then": {
+        "properties": {
+          "target_observable": {
+            "enum": ["criterion_met", "beats_negative_control", "hypothesis_verified"]
+          },
+          "predicted_probability": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "predicted_point": { "type": "null" },
+          "predicted_lower": { "type": "null" },
+          "predicted_upper": { "type": "null" },
+          "nominal_coverage": { "type": "null" }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "prediction_kind": { "const": "continuous_metric_interval" } },
+        "required": ["prediction_kind"]
+      },
+      "then": {
+        "properties": {
+          "target_observable": {
+            "enum": ["holdout_f1", "brier_score"]
+          },
+          "predicted_probability": { "type": "null" },
+          "predicted_point": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "predicted_lower": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "predicted_upper": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "nominal_coverage": { "type": "number", "enum": [0.5, 0.8, 0.9, 0.95] }
+        }
+      }
+    }
+  ]
+}

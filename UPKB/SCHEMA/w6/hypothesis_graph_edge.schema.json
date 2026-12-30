@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w6/hypothesis_graph_edge.schema.json",
+  "title": "W6 HypothesisGraphEdge Contract",
+  "description": "Typed, project-scoped directed edge in the W6 Hypothesis Graph. Enforces provenance binding, anti-echo-chamber zero repetition weight, and forbids operational failures from creating SUPPORTS or REFUTES edges.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "edge_id",
+    "project_id",
+    "from_node_id",
+    "to_node_id",
+    "edge_kind",
+    "supporting_episode_id",
+    "supporting_episode_state",
+    "evidence_digest",
+    "independence_group_id",
+    "weight_claim",
+    "created_at",
+    "edge_digest"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w6.hypothesis-graph-edge" },
+    "contract_version": { "const": 1 },
+    "edge_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "from_node_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "to_node_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "edge_kind": {
+      "enum": [
+        "SUPPORTS",
+        "REFUTES",
+        "SUPERSEDES",
+        "COMPETES_WITH",
+        "DEPENDS_ON",
+        "INCONCLUSIVE_ON"
+      ]
+    },
+    "supporting_episode_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "supporting_episode_state": {
+      "enum": [
+        "OPEN",
+        "CONTEXT_RETRIEVED",
+        "PREDICTION_PREREGISTERED",
+        "EXPERIMENT_BOUND",
+        "OUTCOME_RECORDED",
+        "CONTRADICTIONS_CHECKED",
+        "LESSON_CANDIDATE_REVIEWED",
+        "CLOSED_ARCHIVED",
+        "CLOSED_REFUTED",
+        "CLOSED_ABSTAINED",
+        "CLOSED_OPERATIONAL_FAILURE",
+        "INTERRUPTED_RECOVERY_PENDING"
+      ]
+    },
+    "evidence_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "independence_group_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "weight_claim": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "edge_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "edge_kind": { "enum": ["SUPPORTS", "REFUTES"] }
+        },
+        "required": ["edge_kind"]
+      },
+      "then": {
+        "properties": {
+          "supporting_episode_state": {
+            "not": { "const": "CLOSED_OPERATIONAL_FAILURE" }
+          }
+        }
+      }
+    }
+  ]
+}
