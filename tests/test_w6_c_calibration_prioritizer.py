@@ -66,6 +66,9 @@ from scientific_center import (  # noqa: E402
     W6PrimaryVerifiedW5Bundle,
     build_w5_s5_proposal_inputs_from_candidate_lesson,
     compute_expected_information_gain,
+    compute_expected_stage3_verdict,
+    compute_protocol_delta_ref,
+    create_signed_w6_trust_bundle,
     sign_preregistered_prediction,
     validate_w6c_contract,
     verify_candidate_lesson,
@@ -952,16 +955,100 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 new_rationale="retry",
                 rationale_change_refs=(),
             )
+            # P1-2: Unverified free-form strings, nonexistent episode refs, irrelevant refs, or unchanged protocol MUST ALL FAIL CLOSED!
+            other_ref_res = _seed_w6_episode(
+                stack, work_dir, episode_id="W6E-AR-OTHER-REF", prediction_id="W6P-AR-OTHER-REF",
+                execution_id="EXEC-AR-OTHER-REF", node_id="W6N-AR-OTHER", domains=("biological",), seed=252,
+                predicted_probability=0.80, holdout_f1=0.45, neg_ctrl_f1=0.45,
+                close_refuted_category="NEGATIVE_CONTROL_FAIL",
+            )
+            valid_delta_ref = compute_protocol_delta_ref(refuted_episode=ref_res["episode"], new_protocol_sig="proto-fixed")
+
+            cand_freeform_refs = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-FREEFORM",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-fixed",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Added stratified chronological blocking and normalized control baseline after W6E-AR-REFUTED failure.",
+                rationale_change_refs=("feature_normalization_v2", "control_margin_recalibration"),
+            )
+            cand_nonexistent_ref = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-MISSING-EP",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-fixed",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Added stratified chronological blocking and normalized control baseline after nonexistent episode.",
+                rationale_change_refs=("refuted_episode:W6E-DOES-NOT-EXIST", valid_delta_ref),
+            )
+            cand_irrelevant_ref = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-IRRELEVANT-EP",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-fixed",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Citing an unrelated refuted episode from another hypothesis should not unblock W6N-AR-REF.",
+                rationale_change_refs=(f"refuted_episode:{other_ref_res['episode']['episode_id']}", valid_delta_ref),
+            )
+            cand_wrong_delta = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-BAD-DELTA",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-different-from-delta",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Protocol delta digest does not match candidate protocol_sig and must fail closed.",
+                rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", valid_delta_ref),
+            )
             plan_blocked = prio.prioritize(
                 project_id="UNIVERSAL_AI_FACTORY",
                 plan_id="W6PLAN-AR-BLOCKED",
                 calibration_snapshot_digest=snap.calibration_snapshot_digest,
-                candidates=[cand_no_rat, cand_placeholder_rat],
+                candidates=[
+                    cand_no_rat,
+                    cand_placeholder_rat,
+                    cand_freeform_refs,
+                    cand_nonexistent_ref,
+                    cand_irrelevant_ref,
+                    cand_wrong_delta,
+                ],
                 max_budget_usd=0.0,
             )
             self.assertTrue(plan_blocked["abstain_recommended"])
             for r in plan_blocked["ranked_candidates"]:
                 self.assertEqual(r["anti_repeat_status"], "BLOCKED_REFUTED_NO_NEW_RATIONALE")
+                self.assertEqual(r["rationale_change_refs"], [])
+
+            # Also prove compute_protocol_delta_ref rejects unchanged protocol_sig == refuted experiment_spec_digest!
+            with self.assertRaises(ValueError):
+                compute_protocol_delta_ref(
+                    refuted_episode=ref_res["episode"],
+                    new_protocol_sig=str(ref_res["episode"]["experiment_spec_digest"]),
+                )
 
             cand_grounded = ExperimentCandidate(
                 candidate_id="CAND-REF-GROUNDED",
@@ -976,7 +1063,7 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 estimated_cost_usd=0.0,
                 risk_score=0.05,
                 new_rationale="Added stratified chronological blocking and normalized control baseline after W6E-AR-REFUTED failure.",
-                rationale_change_refs=("feature_normalization_v2", "control_margin_recalibration"),
+                rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", valid_delta_ref),
             )
             cand_after_opfail = ExperimentCandidate(
                 candidate_id="CAND-OPFAIL-CLEAR",
@@ -1001,7 +1088,12 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
             self.assertFalse(plan_ok["abstain_recommended"])
             by_id = {r["candidate_id"]: r for r in plan_ok["ranked_candidates"]}
             self.assertEqual(by_id["CAND-REF-GROUNDED"]["anti_repeat_status"], "ALLOWED_WITH_NEW_RATIONALE")
+            self.assertEqual(
+                by_id["CAND-REF-GROUNDED"]["rationale_change_refs"],
+                sorted(["refuted_episode:W6E-AR-REFUTED", valid_delta_ref]),
+            )
             self.assertEqual(by_id["CAND-OPFAIL-CLEAR"]["anti_repeat_status"], "CLEAR")
+            self.assertEqual(by_id["CAND-OPFAIL-CLEAR"]["rationale_change_refs"], [])
 
     def test_w6_17_learning_review_gate_4_roles_5_row_verdict_table_crash_recovery_and_tamper(self) -> None:
         """W6-17: 4-role crypto separation, 3-stage append-only lifecycle, exact 5-row verdict table, crash recovery & tamper."""
@@ -1117,9 +1209,37 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 lesson_ok,
                 draft=draft_ok,
                 critic_review=crit_ok,
+                bound_snapshots=[snap_ok],
                 trust_bundle=e["w6_tb"],
                 now_iso=e["ts"]["now_iso"],
                 expected_project_id="UNIVERSAL_AI_FACTORY",
+            )
+            # P1-3: Full 5-row verdict table enforcement in verify_candidate_lesson()!
+            with self.assertRaisesRegex(PermissionError, "w6_candidate_lesson_bound_snapshot_missing"):
+                verify_candidate_lesson(
+                    lesson_ok,
+                    draft=draft_ok,
+                    critic_review=crit_ok,
+                    bound_snapshots=[snap_insuff],
+                    trust_bundle=e["w6_tb"],
+                    now_iso=e["ts"]["now_iso"],
+                    expected_project_id="UNIVERSAL_AI_FACTORY",
+                )
+            self.assertEqual(
+                compute_expected_stage3_verdict(
+                    critic_recommendation="APPROVE_CANDIDATE",
+                    unresolved_high_contradiction_count=0,
+                    bound_snapshots=[snap_ok],
+                ),
+                "APPROVED_CANDIDATE_ONLY",
+            )
+            self.assertEqual(
+                compute_expected_stage3_verdict(
+                    critic_recommendation="APPROVE_CANDIDATE",
+                    unresolved_high_contradiction_count=0,
+                    bound_snapshots=[snap_insuff],
+                ),
+                "ABSTAIN",
             )
             self.assertEqual(len(gate.list_pending_reviews(project_id="UNIVERSAL_AI_FACTORY")), 0)
 
@@ -1274,7 +1394,7 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, "w6_project_isolation_violation"):
                 gate.get_lesson_review_status(project_id="FOREIGN_PROJECT", lesson_id="W6L-OK-1")
 
-            # Tamper defense: rewrite unkeyed hash-chain to forge statement -> Ed25519 verification catches it!
+            # Tamper defense 1: rewrite unkeyed hash-chain to forge statement -> Ed25519 verification catches it!
             _rewrite_w6_experience_event_payload_and_rehash(
                 work_dir / "w6_exp.sqlite3",
                 project_id="UNIVERSAL_AI_FACTORY",
@@ -1283,6 +1403,211 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
             )
             with self.assertRaisesRegex(PermissionError, "w6_candidate_lesson_digest_mismatch|signature"):
                 gate.get_lesson_review_status(project_id="UNIVERSAL_AI_FACTORY", lesson_id="W6L-OK-1")
+
+            # P1-3 Tamper defense 2: Corrupt CalibrationSnapshot event in a clean store & rewrite unkeyed hash-chain ->
+            # get_lesson_review_status() MUST fail closed (NEVER return FINALIZED with tampered/missing calibration!)
+            cal_tamper_dir = work_dir / "p1_3_cal_tamper"
+            cal_tamper_dir.mkdir(parents=True, exist_ok=True)
+            stack_ct = _make_w6c_stack(cal_tamper_dir, env=e)
+            ct_ep_ids: list[str] = []
+            for idx in range(1, 6):
+                eid = f"W6E-CT-{idx}"
+                _seed_w6_episode(
+                    stack_ct, cal_tamper_dir, episode_id=eid, prediction_id=f"W6P-CT-{idx}", execution_id=f"EXEC-CT-{idx}",
+                    node_id="W6N-CT-1" if idx <= 3 else "W6N-CT-2",
+                    domains=("technological",) if idx <= 3 else ("cognitive",),
+                    seed=350 + idx, predicted_probability=0.85,
+                )
+                ct_ep_ids.append(eid)
+            ct_snap = stack_ct["calibrator"].compute_binary_snapshot(
+                project_id="UNIVERSAL_AI_FACTORY", snapshot_id="W6CAL-CT-1", episode_ids=ct_ep_ids, min_calibration_samples=5
+            )
+            stack_ct["review_gate"].synthesize_draft(
+                project_id="UNIVERSAL_AI_FACTORY",
+                lesson_id="W6L-CT-1",
+                target_subject="world_model:ct",
+                target_predicate="holds",
+                target_layer="cognitive",
+                statement="Lesson bound to calibration snapshot that will be tampered on replay.",
+                domains=("technological",),
+                constraints=("budget_zero_usd",),
+                out_of_scope=("production_writes",),
+                supporting_episode_ids=("W6E-CT-1",),
+                primary_verified_episode_id="W6E-CT-1",
+                primary_calibration_kind="binary_event_probability",
+                binary_calibration_snapshot_digest=ct_snap.calibration_snapshot_digest,
+                synthesizer_id="W6-SYNTH-1",
+                synthesizer_private_key_seed_hex=e["w6_keys"]["experience_synthesizer"]["priv"],
+            )
+            stack_ct["review_gate"].submit_critic_review(
+                project_id="UNIVERSAL_AI_FACTORY",
+                lesson_id="W6L-CT-1",
+                critic_recommendation="APPROVE_CANDIDATE",
+                findings=("Verified.",),
+                learning_critic_id="W6-CRITIC-1",
+                learning_critic_private_key_seed_hex=e["w6_keys"]["learning_critic"]["priv"],
+            )
+            stack_ct["review_gate"].verify_and_finalize_lesson(
+                project_id="UNIVERSAL_AI_FACTORY",
+                lesson_id="W6L-CT-1",
+                learning_verifier_id="W6-VERIFIER-1",
+                learning_verifier_private_key_seed_hex=e["w6_keys"]["learning_verifier"]["priv"],
+            )
+            self.assertEqual(
+                stack_ct["review_gate"].get_lesson_review_status(project_id="UNIVERSAL_AI_FACTORY", lesson_id="W6L-CT-1")[
+                    "lifecycle_state"
+                ],
+                "FINALIZED",
+            )
+            _rewrite_w6_experience_event_payload_and_rehash(
+                cal_tamper_dir / "w6_exp.sqlite3",
+                project_id="UNIVERSAL_AI_FACTORY",
+                transition_id="W6_CALIBRATION_SNAPSHOT_RECORDED",
+                mutate_fn=lambda p: p["calibration_snapshot"].__setitem__("brier_score", 0.0),
+            )
+            with self.assertRaisesRegex(PermissionError, "w6_calibration_snapshot_digest_mismatch|signature"):
+                stack_ct["review_gate"].get_lesson_review_status(project_id="UNIVERSAL_AI_FACTORY", lesson_id="W6L-CT-1")
+
+            # P1-3 Tamper defense 3: DELETE CalibrationSnapshot event & rewrite hash-chain -> get_lesson_review_status() MUST fail closed!
+            conn_del = sqlite3.connect(str(cal_tamper_dir / "w6_exp.sqlite3"))
+            try:
+                conn_del.execute("BEGIN IMMEDIATE")
+                trigs = conn_del.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'w6_episode_events'"
+                ).fetchall()
+                for tname, _ in trigs:
+                    conn_del.execute(f'DROP TRIGGER IF EXISTS "{tname}"')
+                conn_del.execute(
+                    "DELETE FROM w6_episode_events WHERE project_id = 'UNIVERSAL_AI_FACTORY' AND transition_id = 'W6_CALIBRATION_SNAPSHOT_RECORDED'"
+                )
+                rem_rows = conn_del.execute(
+                    """
+                    SELECT sequence_no, event_id, project_id, episode_id, transition_id, idempotency_key,
+                           actor_id, actor_role, occurred_at, payload_json
+                    FROM w6_episode_events WHERE project_id = 'UNIVERSAL_AI_FACTORY' ORDER BY sequence_no ASC
+                    """
+                ).fetchall()
+                prev_h = GENESIS_EVENT_HASH
+                for seq_no, ev_id, pr, ep_id, tr_id, ik, aid, arole, occ, pj in rem_rows:
+                    nh = _compute_event_hash(
+                        event_id=str(ev_id), project_id=str(pr), episode_id=str(ep_id), transition_id=str(tr_id),
+                        idempotency_key=str(ik), actor_id=str(aid), actor_role=str(arole), occurred_at=str(occ),
+                        payload_json=str(pj), previous_hash=prev_h,
+                    )
+                    conn_del.execute(
+                        "UPDATE w6_episode_events SET previous_hash = ?, event_hash = ? WHERE sequence_no = ?",
+                        (prev_h, nh, int(seq_no)),
+                    )
+                    prev_h = nh
+                for _, tsql in trigs:
+                    if tsql:
+                        conn_del.execute(tsql)
+                conn_del.execute("COMMIT")
+            finally:
+                conn_del.close()
+            with self.assertRaisesRegex(PermissionError, "w6_review_gate_calibration_snapshot_not_found"):
+                stack_ct["review_gate"].get_lesson_review_status(project_id="UNIVERSAL_AI_FACTORY", lesson_id="W6L-CT-1")
+
+            # P1-1 Negative test: SAME Ed25519 pubkey pinned under DIFFERENT agent IDs across episode_author vs
+            # experience_synthesizer AND episode_author vs learning_verifier MUST BOTH fail closed!
+            shared_key_dir = work_dir / "p1_1_shared_key"
+            shared_key_dir.mkdir(parents=True, exist_ok=True)
+            e_shared = dict(e)
+            ep_auth_kid = e["w6_keys"]["episode_author"]["kid"]
+            ep_auth_pub = e["w6_keys"]["episode_author"]["pub"]
+            shared_w6_tb, _ = create_signed_w6_trust_bundle(
+                s5_trust_bundle_digest=e["s5_tb"].bundle_digest,
+                trust_bundle_version="w6-tb-shared-key-test",
+                trust_bundle_epoch=1,
+                issued_at=e["ts"]["tb_iss"],
+                expires_at=e["ts"]["tb_exp"],
+                max_age_seconds=7200.0,
+                revocation_snapshot_version="w6-rev-1",
+                revocation_snapshot_seq=1,
+                revocation_snapshot_observed_at=e["ts"]["rev_obs"],
+                pinned_episode_author_pubkeys={"W6-EP-AUTHOR-1": {ep_auth_kid: ep_auth_pub}},
+                pinned_experience_synthesizer_pubkeys={
+                    "W6-SYNTH-1": {e["w6_keys"]["experience_synthesizer"]["kid"]: e["w6_keys"]["experience_synthesizer"]["pub"]},
+                    "W6-SYNTH-CLONE": {ep_auth_kid: ep_auth_pub},
+                },
+                pinned_learning_critic_pubkeys={
+                    "W6-CRITIC-1": {e["w6_keys"]["learning_critic"]["kid"]: e["w6_keys"]["learning_critic"]["pub"]}
+                },
+                pinned_learning_verifier_pubkeys={
+                    "W6-VERIFIER-1": {e["w6_keys"]["learning_verifier"]["kid"]: e["w6_keys"]["learning_verifier"]["pub"]},
+                    "W6-VERIFIER-CLONE": {ep_auth_kid: ep_auth_pub},
+                },
+                trust_root_id="W6-TRUST-ROOT-1",
+                trust_root_private_key_seed_hex=e["w6_keys"]["w6_root"]["priv"],
+                s5_trust_bundle=e["s5_tb"],
+            )
+            e_shared["w6_tb"] = shared_w6_tb
+            stack_sk = _make_w6c_stack(shared_key_dir, env=e_shared)
+            sk_ep_ids: list[str] = []
+            for idx in range(1, 6):
+                eid = f"W6E-SK-{idx}"
+                _seed_w6_episode(
+                    stack_sk, shared_key_dir, episode_id=eid, prediction_id=f"W6P-SK-{idx}", execution_id=f"EXEC-SK-{idx}",
+                    node_id="W6N-SK-1" if idx <= 3 else "W6N-SK-2",
+                    domains=("technological",) if idx <= 3 else ("cognitive",),
+                    seed=380 + idx, predicted_probability=0.85,
+                )
+                sk_ep_ids.append(eid)
+            sk_snap = stack_sk["calibrator"].compute_binary_snapshot(
+                project_id="UNIVERSAL_AI_FACTORY", snapshot_id="W6CAL-SK-1", episode_ids=sk_ep_ids, min_calibration_samples=5
+            )
+            # Stage 1 catches episode_author / experience_synthesizer pubkey collision under different agent IDs
+            with self.assertRaisesRegex(PermissionError, "w6_role_separation_violation|share Ed25519 pubkey"):
+                stack_sk["review_gate"].synthesize_draft(
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    lesson_id="W6L-SK-COLLIDE",
+                    target_subject="world_model:sk",
+                    target_predicate="holds",
+                    target_layer="cognitive",
+                    statement="Must fail closed when synthesizer shares pubkey with episode_author under different agent ID.",
+                    domains=("technological",),
+                    constraints=("budget_zero_usd",),
+                    out_of_scope=("production_writes",),
+                    supporting_episode_ids=("W6E-SK-1",),
+                    primary_verified_episode_id="W6E-SK-1",
+                    primary_calibration_kind="binary_event_probability",
+                    binary_calibration_snapshot_digest=sk_snap.calibration_snapshot_digest,
+                    synthesizer_id="W6-SYNTH-CLONE",
+                    synthesizer_private_key_seed_hex=e["w6_keys"]["episode_author"]["priv"],
+                )
+            # Stage 3 catches episode_author / learning_verifier pubkey collision under different agent IDs!
+            stack_sk["review_gate"].synthesize_draft(
+                project_id="UNIVERSAL_AI_FACTORY",
+                lesson_id="W6L-SK-STAGE3",
+                target_subject="world_model:sk3",
+                target_predicate="holds",
+                target_layer="cognitive",
+                statement="Valid draft and critic, but Stage 3 verifier shares pubkey with episode_author.",
+                domains=("technological",),
+                constraints=("budget_zero_usd",),
+                out_of_scope=("production_writes",),
+                supporting_episode_ids=("W6E-SK-1",),
+                primary_verified_episode_id="W6E-SK-1",
+                primary_calibration_kind="binary_event_probability",
+                binary_calibration_snapshot_digest=sk_snap.calibration_snapshot_digest,
+                synthesizer_id="W6-SYNTH-1",
+                synthesizer_private_key_seed_hex=e["w6_keys"]["experience_synthesizer"]["priv"],
+            )
+            stack_sk["review_gate"].submit_critic_review(
+                project_id="UNIVERSAL_AI_FACTORY",
+                lesson_id="W6L-SK-STAGE3",
+                critic_recommendation="APPROVE_CANDIDATE",
+                findings=("Clean draft.",),
+                learning_critic_id="W6-CRITIC-1",
+                learning_critic_private_key_seed_hex=e["w6_keys"]["learning_critic"]["priv"],
+            )
+            with self.assertRaisesRegex(PermissionError, "w6_role_separation_violation|share Ed25519 pubkey"):
+                stack_sk["review_gate"].verify_and_finalize_lesson(
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    lesson_id="W6L-SK-STAGE3",
+                    learning_verifier_id="W6-VERIFIER-CLONE",
+                    learning_verifier_private_key_seed_hex=e["w6_keys"]["episode_author"]["priv"],
+                )
 
     def test_w6_18_w5_s5_handoff_adapter_preconditions_and_live_frozen_proposal_engine(self) -> None:
         """W6-18: Section 5.3 adapter preconditions + real frozen KnowledgeProposalEngine.create_proposal() with 0 UPKB bytes changed."""

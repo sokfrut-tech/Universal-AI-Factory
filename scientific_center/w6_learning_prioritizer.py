@@ -51,9 +51,10 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 from types import MappingProxyType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .ed25519_pure import public_key_from_seed as _ed25519_public_key_from_seed
 from .w5_execution_auth import (
@@ -219,6 +220,7 @@ _LESSON_DRAFT_KEYS: frozenset[str] = frozenset(
         "binary_calibration_snapshot_digest",
         "continuous_calibration_snapshot_digest",
         "episode_author_id",
+        "episode_author_key_id",
         "experience_synthesizer_id",
         "synthesizer_key_id",
         "w6_trust_bundle_digest",
@@ -1353,19 +1355,145 @@ def compute_expected_information_gain(
     return round(max(0.0, _binary_entropy(p) - exp_post_ent), 6)
 
 
-def _is_grounded_new_rationale(
-    *, new_rationale: str | None, rationale_change_refs: tuple[str, ...]
-) -> tuple[bool, str | None]:
-    """Validate grounded `new_rationale` per P1-4 (`>= 24` chars, non-placeholder, non-empty concrete change refs)."""
+_RATIONALE_REF_PATTERNS: Mapping[str, re.Pattern[str]] = MappingProxyType(
+    {
+        "refuted_episode": re.compile(r"^[A-Z0-9][A-Z0-9._:-]{1,119}$"),
+        "contradiction": re.compile(r"^[A-Z0-9][A-Z0-9._:-]{1,119}$"),
+        "protocol_delta": _SHA256_LOWER_RE,
+        "hypothesis_node": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$"),
+        "calibration_snapshot": _SHA256_LOWER_RE,
+    }
+)
+
+
+def compute_protocol_delta_ref(*, refuted_episode: Mapping[str, Any], new_protocol_sig: str) -> str:
+    """Compute canonical verifiable `protocol_delta:<sha256>` ref proving protocol changed from refuted episode."""
+    ep_id = _validate_w6_id(str(refuted_episode.get("episode_id", "")), "refuted_episode.episode_id")
+    ref_spec_dig = _validate_lower_hex(
+        str(refuted_episode.get("experiment_spec_digest", "")),
+        _SHA256_LOWER_RE,
+        "refuted_episode.experiment_spec_digest",
+    )
+    ref_ep_dig = _validate_lower_hex(
+        str(refuted_episode.get("episode_digest", "")),
+        _SHA256_LOWER_RE,
+        "refuted_episode.episode_digest",
+    )
+    clean_proto = _validate_nonempty_trimmed(new_protocol_sig, "new_protocol_sig")
+    if clean_proto in (ref_spec_dig, ref_ep_dig):
+        raise ValueError("new_protocol_sig must differ from the refuted episode's experiment_spec_digest / episode_digest")
+    delta_payload = {
+        "contract": "factory.w6.protocol-delta-ref",
+        "contract_version": 1,
+        "refuted_episode_id": ep_id,
+        "refuted_experiment_spec_digest": ref_spec_dig,
+        "new_protocol_sig": clean_proto,
+    }
+    return f"protocol_delta:{jcs_sha256(delta_payload)}"
+
+
+def _verify_grounded_new_rationale(
+    *,
+    new_rationale: str | None,
+    rationale_change_refs: tuple[str, ...],
+    matched_refuted_records: Sequence[Mapping[str, Any]],
+    candidate_hyps: tuple[str, ...],
+    new_protocol_sig: str,
+    unresolved_contra_map: Mapping[str, str],
+    all_contra_map: Mapping[str, str],
+    registered_node_ids: frozenset[str],
+    verified_snapshot_digests: frozenset[str],
+) -> tuple[bool, str | None, list[str]]:
+    """Strictly verify grounded `new_rationale` + store-backed `rationale_change_refs` (P1-2, W6-16).
+
+    Every ref MUST match `<kind>:<id>` and resolve to an actual project-scoped record relevant to the
+    matched refuted episode(s) / target hypotheses, or to an exact `protocol_delta:<sha256>` commitment
+    proving `new_protocol_sig` changed relative to a matched refuted episode. Requires BOTH:
+      1. >= 1 verified `refuted_episode:<episode_id>` pointing to an actual matched `CLOSED_REFUTED` episode; AND
+      2. >= 1 verified concrete change ref (`protocol_delta`, `contradiction`, `calibration_snapshot`, or
+         `hypothesis_node`).
+    Fails closed (returns False, None, []) if ANY ref is malformed, nonexistent, or irrelevant.
+    """
     if not isinstance(new_rationale, str):
-        return False, None
+        return False, None, []
     cleaned = new_rationale.strip()
     if len(cleaned) < 24 or cleaned.lower() in _FORBIDDEN_RATIONALE_PLACEHOLDERS:
-        return False, None
-    clean_refs = [r.strip() for r in rationale_change_refs if isinstance(r, str) and r.strip()]
-    if not clean_refs:
-        return False, None
-    return True, cleaned
+        return False, None, []
+    if not rationale_change_refs:
+        return False, None, []
+
+    matched_by_ep_id: dict[str, Mapping[str, Any]] = {
+        str(rec["episode_id"]): rec for rec in matched_refuted_records
+    }
+    matched_hyp_ids: set[str] = {str(rec["target_hypothesis_id"]) for rec in matched_refuted_records}
+    cand_hyp_set = set(candidate_hyps)
+
+    expected_protocol_deltas: set[str] = set()
+    for rec in matched_refuted_records:
+        ep_obj = rec.get("episode")
+        if isinstance(ep_obj, Mapping):
+            spec_dig = ep_obj.get("experiment_spec_digest")
+            ep_dig = ep_obj.get("episode_digest")
+            if new_protocol_sig in (spec_dig, ep_dig):
+                return False, None, []
+            if (
+                isinstance(spec_dig, str)
+                and _SHA256_LOWER_RE.fullmatch(spec_dig)
+                and isinstance(ep_dig, str)
+                and _SHA256_LOWER_RE.fullmatch(ep_dig)
+            ):
+                expected_protocol_deltas.add(
+                    compute_protocol_delta_ref(refuted_episode=ep_obj, new_protocol_sig=new_protocol_sig)
+                )
+
+    verified_refs: list[str] = []
+    seen_refs: set[str] = set()
+    has_refuted_ep_ref = False
+    has_concrete_change_ref = False
+
+    for raw_ref in rationale_change_refs:
+        if not isinstance(raw_ref, str):
+            return False, None, []
+        ref = raw_ref.strip()
+        if ":" not in ref:
+            return False, None, []
+        kind, val = ref.split(":", 1)
+        pat = _RATIONALE_REF_PATTERNS.get(kind)
+        if pat is None or not pat.fullmatch(val):
+            return False, None, []
+        if ref in seen_refs:
+            continue
+        seen_refs.add(ref)
+
+        if kind == "refuted_episode":
+            if val not in matched_by_ep_id:
+                return False, None, []
+            has_refuted_ep_ref = True
+        elif kind == "protocol_delta":
+            if ref not in expected_protocol_deltas:
+                return False, None, []
+            has_concrete_change_ref = True
+        elif kind == "contradiction":
+            c_hyp = unresolved_contra_map.get(val) or all_contra_map.get(val)
+            if c_hyp is None or c_hyp not in cand_hyp_set:
+                return False, None, []
+            has_concrete_change_ref = True
+        elif kind == "calibration_snapshot":
+            if val not in verified_snapshot_digests:
+                return False, None, []
+            has_concrete_change_ref = True
+        elif kind == "hypothesis_node":
+            if val not in registered_node_ids or (val in matched_hyp_ids and len(cand_hyp_set) == 1):
+                return False, None, []
+            has_concrete_change_ref = True
+        else:  # pragma: no cover - guarded by _RATIONALE_REF_PATTERNS
+            return False, None, []
+
+        verified_refs.append(ref)
+
+    if not (has_refuted_ep_ref and has_concrete_change_ref):
+        return False, None, []
+    return True, cleaned, sorted(verified_refs)
 
 
 class ExperimentPrioritizer:
@@ -1447,17 +1575,45 @@ class ExperimentPrioritizer:
             raise ValueError("max_budget_usd must be >= 0.0")
         now_iso = self._now()
 
-        # 1. Re-verify bound W6CalibrationSnapshot from W6ExperienceStore (zero implicit trust!)
+        # 1. Re-verify bound W6CalibrationSnapshot & load verified project snapshots + registered hypothesis nodes
+        #    from W6ExperienceStore in one consistent pass (zero implicit trust; powers P1-2 ref verification!).
         bound_snap = self._verify_bound_snapshot_in_store(
             project_id=proj,
             calibration_snapshot_digest=calibration_snapshot_digest,
             now_iso=now_iso,
         )
+        verified_snap_digests: set[str] = {bound_snap.calibration_snapshot_digest}
+        registered_node_ids: set[str] = set()
+        with _linux_fd_guard():
+            conn_meta = self._exp._connect_verified()
+            try:
+                self._exp._verify_integrity_on_conn(conn_meta, project_id=proj)
+                cal_evs = _replay_stage_c_events_on_conn(
+                    conn_meta,
+                    experience_store=self._exp,
+                    project_id=proj,
+                    transition_id=TRANSITION_W6_CALIBRATION_SNAPSHOT_RECORDED,
+                )
+                for cev in cal_evs:
+                    sr = cev["payload"].get("calibration_snapshot")
+                    if isinstance(sr, Mapping):
+                        vs = verify_calibration_snapshot(
+                            sr, trust_bundle=self._w6_tb, now_iso=now_iso, expected_project_id=proj
+                        )
+                        verified_snap_digests.add(vs.calibration_snapshot_digest)
+                for nrow in conn_meta.execute(
+                    "SELECT node_id FROM w6_hypothesis_nodes WHERE project_id = ?", (proj,)
+                ).fetchall():
+                    registered_node_ids.add(str(nrow[0]))
+            finally:
+                conn_meta.close()
+        verified_snap_digests_f = frozenset(verified_snap_digests)
+        registered_node_ids_f = frozenset(registered_node_ids)
 
         # 2. Load verified indexed episodes (strictly separating CLOSED_REFUTED from CLOSED_OPERATIONAL_FAILURE!)
-        #    and live unresolved HIGH contradictions from W6MemoryStore.
+        #    and contradictions from W6MemoryStore.
         verified_eps = self._idx.list_verified_episodes(project_id=proj)
-        refuted_approach_sigs: set[str] = set()
+        refuted_by_approach_sig: dict[str, list[dict[str, Any]]] = {}
         for rec in verified_eps:
             # Hard invariant (W6-I05, W6-16): ONLY scientific refutation (`CLOSED_REFUTED` / `SCIENTIFIC_REFUTED`),
             # NEVER `CLOSED_OPERATIONAL_FAILURE`!
@@ -1466,9 +1622,16 @@ class ExperimentPrioritizer:
                 and rec.get("outcome_status") == "SCIENTIFIC_REFUTED"
                 and rec.get("is_operational_failure") is False
             ):
-                refuted_approach_sigs.add(str(rec["approach_signature"]))
+                refuted_by_approach_sig.setdefault(str(rec["approach_signature"]), []).append(rec)
 
-        unresolved_contras = self._contra.list_contradictions(project_id=proj, only_unresolved=True)
+        all_contras = self._contra.list_contradictions(project_id=proj, only_unresolved=False)
+        unresolved_contras = [c for c in all_contras if str(c.get("resolution_status")) == "UNRESOLVED"]
+        all_contra_map: dict[str, str] = {
+            str(c["contradiction_id"]): str(c["target_hypothesis_id"]) for c in all_contras
+        }
+        unresolved_contra_map: dict[str, str] = {
+            str(c["contradiction_id"]): str(c["target_hypothesis_id"]) for c in unresolved_contras
+        }
         unresolved_high_map: dict[str, str] = {
             str(c["contradiction_id"]): str(c["target_hypothesis_id"])
             for c in unresolved_contras
@@ -1500,7 +1663,7 @@ class ExperimentPrioritizer:
             tid = _validate_nonempty_trimmed(cand.tool_id, "tool_id")
             tver = _validate_nonempty_trimmed(cand.tool_version, "tool_version")
             fsig = _validate_lower_hex(cand.feature_schema_signature, _SHA256_LOWER_RE, "feature_schema_signature")
-            _validate_nonempty_trimmed(cand.protocol_sig, "protocol_sig")
+            clean_proto_sig = _validate_nonempty_trimmed(cand.protocol_sig, "protocol_sig")
 
             cost = float(_validate_finite_num(cand.estimated_cost_usd, "estimated_cost_usd", allow_zero=True))
             if cost < 0.0:
@@ -1522,24 +1685,43 @@ class ExperimentPrioritizer:
                     "constraints": list(cons),
                 }
             }
-            matches_refuted = any(
-                _compute_approach_signature(target_hypothesis_id=h, episode=pseudo_ep) in refuted_approach_sigs
-                for h in hyps
-            )
-            grounded_ok, clean_rat = _is_grounded_new_rationale(
-                new_rationale=cand.new_rationale,
-                rationale_change_refs=cand.rationale_change_refs,
-            )
+            matched_refuted_records: list[dict[str, Any]] = []
+            for h in hyps:
+                sig_h = _compute_approach_signature(target_hypothesis_id=h, episode=pseudo_ep)
+                matched_refuted_records.extend(refuted_by_approach_sig.get(sig_h, ()))
+            matches_refuted = len(matched_refuted_records) > 0
             if matches_refuted:
+                grounded_ok, clean_rat, verified_refs = _verify_grounded_new_rationale(
+                    new_rationale=cand.new_rationale,
+                    rationale_change_refs=cand.rationale_change_refs,
+                    matched_refuted_records=matched_refuted_records,
+                    candidate_hyps=hyps,
+                    new_protocol_sig=clean_proto_sig,
+                    unresolved_contra_map=unresolved_contra_map,
+                    all_contra_map=all_contra_map,
+                    registered_node_ids=registered_node_ids_f,
+                    verified_snapshot_digests=verified_snap_digests_f,
+                )
                 if grounded_ok:
                     ar_status = "ALLOWED_WITH_NEW_RATIONALE"
                     out_rat: str | None = clean_rat
+                    out_refs = verified_refs
                 else:
                     ar_status = "BLOCKED_REFUTED_NO_NEW_RATIONALE"
-                    out_rat = cand.new_rationale.strip() if isinstance(cand.new_rationale, str) and cand.new_rationale.strip() else None
+                    out_rat = (
+                        cand.new_rationale.strip()
+                        if isinstance(cand.new_rationale, str) and cand.new_rationale.strip()
+                        else None
+                    )
+                    out_refs = []
             else:
                 ar_status = "CLEAR"
-                out_rat = cand.new_rationale.strip() if isinstance(cand.new_rationale, str) and cand.new_rationale.strip() else None
+                out_rat = (
+                    cand.new_rationale.strip()
+                    if isinstance(cand.new_rationale, str) and cand.new_rationale.strip()
+                    else None
+                )
+                out_refs = []
 
             # Verify unresolved HIGH contradictions actually exist in W6MemoryStore for this project & target hypotheses
             cand_contras = tuple(sorted({_validate_w6_id(x, "resolves_contradiction_id") for x in cand.resolves_contradiction_ids}))
@@ -1577,6 +1759,7 @@ class ExperimentPrioritizer:
                 "priority_score": prio,
                 "anti_repeat_status": ar_status,
                 "new_rationale": out_rat,
+                "rationale_change_refs": out_refs,
             }
             scored_rows.append((is_executable, prio, voi, cost, risk, cid, item_doc))
 
@@ -1651,6 +1834,27 @@ class ExperimentPrioritizer:
 # ---------------------------------------------------------------------------
 
 
+def compute_expected_stage3_verdict(
+    *,
+    critic_recommendation: str,
+    unresolved_high_contradiction_count: int,
+    bound_snapshots: Sequence[W6CalibrationSnapshot],
+) -> str:
+    """Exact 5-row deterministic Stage 3 Verdict decision table (Issue #16 #issuecomment-8235316027)."""
+    if critic_recommendation not in VALID_LESSON_CRITIC_RECOMMENDATIONS:
+        raise PermissionError(f"w6_invalid_critic_recommendation: {critic_recommendation!r}")
+    if not bound_snapshots:
+        raise PermissionError("w6_review_gate_missing_bound_calibration_snapshot")
+    all_calibrated = all(s.status == "CALIBRATED" for s in bound_snapshots)
+    if critic_recommendation == "REJECT":
+        return "REJECTED"  # Priority 1
+    if critic_recommendation == "ABSTAIN":
+        return "ABSTAIN"  # Priority 2
+    if int(unresolved_high_contradiction_count) > 0 or not all_calibrated:
+        return "ABSTAIN"  # Priority 3 (failed scientific admission -> never escalates!)
+    return "APPROVED_CANDIDATE_ONLY"  # Priority 4
+
+
 def verify_lesson_draft(
     draft: Mapping[str, Any],
     *,
@@ -1658,7 +1862,7 @@ def verify_lesson_draft(
     now_iso: str,
     expected_project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Cryptographically verify Stage 1 `W6LessonDraft` signature (`experience_synthesizer`) & digest."""
+    """Cryptographically verify Stage 1 `W6LessonDraft` signature, digest & 2-role key/ID disjointness (P1-1)."""
     raw = _unfreeze_for_json(draft)
     if not isinstance(raw, dict):
         raise PermissionError("w6_lesson_draft_invalid: must be JSON object")
@@ -1675,6 +1879,16 @@ def verify_lesson_draft(
         raise PermissionError("w6_lesson_draft_trust_bundle_digest_mismatch")
     if raw["signature_algorithm"] != "Ed25519":
         raise PermissionError("w6_lesson_draft_invalid_sig_alg")
+
+    ep_auth_kid = _validate_lower_hex(str(raw["episode_author_key_id"]), _SHA256_LOWER_RE, "episode_author_key_id")
+    assert_disjoint_w6_roles(
+        role_assignments={
+            "episode_author": (str(raw["episode_author_id"]), ep_auth_kid),
+            "experience_synthesizer": (str(raw["experience_synthesizer_id"]), str(raw["synthesizer_key_id"])),
+        },
+        trust_bundle=trust_bundle,
+        now_iso=now_iso,
+    )
 
     signed_core = {k: v for k, v in raw.items() if k != "draft_digest"}
     if str(raw["draft_digest"]) != jcs_sha256(signed_core):
@@ -1700,7 +1914,7 @@ def verify_lesson_critic_review(
     now_iso: str,
     expected_project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Cryptographically verify Stage 2 `W6LessonCriticReview` signature (`learning_critic`) & `draft_digest` link."""
+    """Cryptographically verify Stage 2 `W6LessonCriticReview` signature, `draft_digest` & 3-role key/ID disjointness (P1-1)."""
     v_draft = verify_lesson_draft(draft, trust_bundle=trust_bundle, now_iso=now_iso, expected_project_id=expected_project_id)
     raw = _unfreeze_for_json(critic_review)
     if not isinstance(raw, dict):
@@ -1725,13 +1939,17 @@ def verify_lesson_critic_review(
     if raw["signature_algorithm"] != "Ed25519":
         raise PermissionError("w6_lesson_critic_review_invalid_sig_alg")
 
-    # Enforce disjointness between episode_author, experience_synthesizer, and learning_critic
+    # Enforce 3-role ID + Ed25519 pubkey disjointness across episode_author, experience_synthesizer & learning_critic!
     crit_id = validate_canonical_agent_id(raw["learning_critic_id"], "learning_critic_id", forbid_placeholders=True)
-    if crit_id.lower() in (
-        str(v_draft["episode_author_id"]).lower(),
-        str(v_draft["experience_synthesizer_id"]).lower(),
-    ):
-        raise PermissionError("w6_role_separation_violation: learning_critic collides with author or synthesizer")
+    assert_disjoint_w6_roles(
+        role_assignments={
+            "episode_author": (str(v_draft["episode_author_id"]), str(v_draft["episode_author_key_id"])),
+            "experience_synthesizer": (str(v_draft["experience_synthesizer_id"]), str(v_draft["synthesizer_key_id"])),
+            "learning_critic": (crit_id, str(raw["critic_key_id"])),
+        },
+        trust_bundle=trust_bundle,
+        now_iso=now_iso,
+    )
 
     signed_core = {k: v for k, v in raw.items() if k != "critic_review_digest"}
     if str(raw["critic_review_digest"]) != jcs_sha256(signed_core):
@@ -1754,18 +1972,20 @@ def verify_candidate_lesson(
     *,
     draft: Mapping[str, Any],
     critic_review: Mapping[str, Any],
+    bound_snapshots: Sequence[W6CalibrationSnapshot],
     trust_bundle: W6TrustBundle,
     now_iso: str,
     expected_project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Full 3-signature, 4-role-disjoint, digest-chained cryptographic verification of `CandidateLesson v1`."""
+    """Full 3-signature, 4-role-disjoint (IDs + keys), bound-snapshot & 5-row verdict verification of `CandidateLesson v1`."""
     v_draft = verify_lesson_draft(draft, trust_bundle=trust_bundle, now_iso=now_iso, expected_project_id=expected_project_id)
     v_crit = verify_lesson_critic_review(
         critic_review, draft=v_draft, trust_bundle=trust_bundle, now_iso=now_iso, expected_project_id=expected_project_id
     )
     lesson = validate_w6c_contract(candidate_lesson, schema_key="factory.w6.candidate-lesson")
 
-    if expected_project_id is not None and str(lesson["project_id"]) != expected_project_id:
+    proj = str(lesson["project_id"])
+    if expected_project_id is not None and proj != expected_project_id:
         raise PermissionError("w6_project_isolation_violation: CandidateLesson project_id mismatch")
     if lesson["authoritative_upkb_committed"] is not False or lesson["active_weights_mutated"] is not False:
         raise PermissionError("w6_authority_escalation_forbidden")
@@ -1777,17 +1997,11 @@ def verify_candidate_lesson(
     if str(lesson["lesson_digest"]) != jcs_sha256(core_no_dig):
         raise PermissionError("w6_candidate_lesson_digest_mismatch")
 
-    # Verify exact 4-role disjointness across ALL 4 W6 roles (case-insensitive canonical IDs AND Ed25519 pubkeys!)
+    # P1-1: Verify ALL FOUR W6 roles (canonical IDs AND Ed25519 pubkeys) in ONE single assert_disjoint_w6_roles() call!
     rsig = lesson["review_signatures"]
-    ep_auth_id = validate_canonical_agent_id(lesson["episode_author_id"], "episode_author_id", forbid_placeholders=True)
-    if ep_auth_id.lower() in (
-        str(lesson["experience_synthesizer_id"]).lower(),
-        str(lesson["learning_critic_id"]).lower(),
-        str(lesson["learning_verifier_id"]).lower(),
-    ):
-        raise PermissionError("w6_role_separation_violation: episode_author collides with review role")
     assert_disjoint_w6_roles(
         role_assignments={
+            "episode_author": (str(v_draft["episode_author_id"]), str(v_draft["episode_author_key_id"])),
             "experience_synthesizer": (str(lesson["experience_synthesizer_id"]), str(rsig["synthesizer_key_id"])),
             "learning_critic": (str(lesson["learning_critic_id"]), str(rsig["critic_key_id"])),
             "learning_verifier": (str(lesson["learning_verifier_id"]), str(rsig["verifier_key_id"])),
@@ -1851,15 +2065,47 @@ def verify_candidate_lesson(
         now_iso=now_iso,
     )
 
-    # Verify verdict consistency with critic_recommendation & unresolved_high_contradiction_count
-    crit_rec = str(v_crit["critic_recommendation"])
-    verdict = str(lesson["review_verdict"])
-    if crit_rec == "REJECT" and verdict != "REJECTED":
-        raise PermissionError("w6_candidate_lesson_verdict_violation: critic REJECT must produce REJECTED")
-    if crit_rec == "ABSTAIN" and verdict != "ABSTAIN":
-        raise PermissionError("w6_candidate_lesson_verdict_violation: critic ABSTAIN must produce ABSTAIN")
-    if int(lesson["unresolved_high_contradiction_count"]) > 0 and verdict == "APPROVED_CANDIDATE_ONLY":
-        raise PermissionError("w6_candidate_lesson_verdict_violation: unresolved HIGH contradictions forbid approval")
+    # P1-3: Re-verify ALL bound W6CalibrationSnapshots & enforce the COMPLETE 5-row Stage 3 Verdict table!
+    verified_by_digest: dict[str, W6CalibrationSnapshot] = {}
+    for snap in bound_snapshots:
+        if not isinstance(snap, W6CalibrationSnapshot):
+            raise PermissionError("w6_candidate_lesson_invalid_bound_snapshot_type")
+        vs = verify_calibration_snapshot(
+            snap.to_dict(),
+            trust_bundle=trust_bundle,
+            now_iso=now_iso,
+            expected_project_id=proj,
+        )
+        verified_by_digest[vs.calibration_snapshot_digest] = vs
+
+    expected_refs: list[tuple[str, str]] = []
+    if lesson["binary_calibration_snapshot_digest"] is not None:
+        expected_refs.append(("binary_event_probability", str(lesson["binary_calibration_snapshot_digest"])))
+    if lesson["continuous_calibration_snapshot_digest"] is not None:
+        expected_refs.append(("continuous_metric_interval", str(lesson["continuous_calibration_snapshot_digest"])))
+    if not expected_refs:
+        raise PermissionError("w6_candidate_lesson_missing_bound_calibration_snapshot")
+
+    matched_snaps: list[W6CalibrationSnapshot] = []
+    for exp_kind, exp_dig in expected_refs:
+        vs_match = verified_by_digest.get(exp_dig)
+        if vs_match is None:
+            raise PermissionError(f"w6_candidate_lesson_bound_snapshot_missing: {exp_dig!r}")
+        if vs_match.prediction_kind != exp_kind:
+            raise PermissionError(
+                f"w6_candidate_lesson_bound_snapshot_kind_mismatch: expected {exp_kind!r}, got {vs_match.prediction_kind!r}"
+            )
+        matched_snaps.append(vs_match)
+
+    expected_verdict = compute_expected_stage3_verdict(
+        critic_recommendation=str(v_crit["critic_recommendation"]),
+        unresolved_high_contradiction_count=int(lesson["unresolved_high_contradiction_count"]),
+        bound_snapshots=matched_snaps,
+    )
+    if str(lesson["review_verdict"]) != expected_verdict:
+        raise PermissionError(
+            f"w6_candidate_lesson_verdict_table_mismatch: expected {expected_verdict!r}, got {lesson['review_verdict']!r}"
+        )
     return lesson
 
 
@@ -1994,6 +2240,7 @@ class LearningReviewGate:
         supp_digests: list[str] = []
         target_hyp: str | None = None
         ep_author_id: str | None = None
+        ep_author_key_id: str | None = None
         for se in supp_eids:
             rec = ix_by_id.get(se)
             if rec is None:
@@ -2004,10 +2251,20 @@ class LearningReviewGate:
             if se == prim_eid:
                 target_hyp = str(rec["target_hypothesis_id"])
                 ep_author_id = str(rec["episode"]["episode_author_id"])
-        assert target_hyp is not None and ep_author_id is not None
+                ep_author_key_id = _validate_lower_hex(
+                    str(rec["episode"]["episode_author_key_id"]), _SHA256_LOWER_RE, "episode_author_key_id"
+                )
+        assert target_hyp is not None and ep_author_id is not None and ep_author_key_id is not None
 
-        if synth_id.lower() == ep_author_id.lower():
-            raise PermissionError("w6_role_separation_violation: experience_synthesizer collides with episode_author")
+        # P1-1: Enforce BOTH canonical ID AND Ed25519 pubkey disjointness between episode_author and experience_synthesizer!
+        assert_disjoint_w6_roles(
+            role_assignments={
+                "episode_author": (ep_author_id, ep_author_key_id),
+                "experience_synthesizer": (synth_id, synth_kid),
+            },
+            trust_bundle=self._w6_tb,
+            now_iso=now_iso,
+        )
 
         cav_digests: list[str] = []
         for ce in cav_eids:
@@ -2053,6 +2310,17 @@ class LearningReviewGate:
                     now_iso=now_iso,
                 )
 
+            # Verify primary CognitiveEpisode in W6ExperienceStore matches episode_author_id & episode_author_key_id
+            prim_row = self._exp._get_episode_row_on_conn(conn, project_id=proj, episode_id=prim_eid)
+            if prim_row is None:
+                raise PermissionError(f"w6_review_gate_primary_episode_not_in_store: {prim_eid!r}")
+            prim_stored_ep = verify_cognitive_episode(prim_row[0], trust_bundle=self._w6_tb, now_iso=now_iso)
+            if (
+                str(prim_stored_ep["episode_author_id"]) != ep_author_id
+                or str(prim_stored_ep["episode_author_key_id"]) != ep_author_key_id
+            ):
+                raise PermissionError("w6_review_gate_primary_episode_author_key_mismatch")
+
             unsigned_draft = {
                 "contract": "factory.w6.lesson-draft",
                 "contract_version": 1,
@@ -2077,6 +2345,7 @@ class LearningReviewGate:
                 "binary_calibration_snapshot_digest": bin_dig,
                 "continuous_calibration_snapshot_digest": cont_dig,
                 "episode_author_id": ep_author_id,
+                "episode_author_key_id": ep_author_key_id,
                 "experience_synthesizer_id": synth_id,
                 "synthesizer_key_id": synth_kid,
                 "w6_trust_bundle_digest": self._w6_tb.bundle_digest,
@@ -2148,11 +2417,15 @@ class LearningReviewGate:
                 now_iso=now_iso,
                 expected_project_id=proj,
             )
-            if crit_id.lower() in (
-                str(v_draft["episode_author_id"]).lower(),
-                str(v_draft["experience_synthesizer_id"]).lower(),
-            ):
-                raise PermissionError("w6_role_separation_violation: learning_critic collides with author or synthesizer")
+            assert_disjoint_w6_roles(
+                role_assignments={
+                    "episode_author": (str(v_draft["episode_author_id"]), str(v_draft["episode_author_key_id"])),
+                    "experience_synthesizer": (str(v_draft["experience_synthesizer_id"]), str(v_draft["synthesizer_key_id"])),
+                    "learning_critic": (crit_id, crit_kid),
+                },
+                trust_bundle=self._w6_tb,
+                now_iso=now_iso,
+            )
 
             unsigned_crit = {
                 "contract": "factory.w6.lesson-critic-review",
@@ -2249,16 +2522,22 @@ class LearningReviewGate:
                 expected_project_id=proj,
             )
 
-            # Priority 0 Pre-check: strict pairwise 4-role disjointness across ALL 4 W6 roles!
-            ep_auth_id = validate_canonical_agent_id(v_draft["episode_author_id"], "episode_author_id", forbid_placeholders=True)
-            if ep_auth_id.lower() in (
-                str(v_draft["experience_synthesizer_id"]).lower(),
-                str(v_crit["learning_critic_id"]).lower(),
-                ver_id.lower(),
+            # Priority 0 Pre-check: Re-verify stored primary CognitiveEpisode author & key_id, then enforce
+            # strict 4-role cryptographic disjointness (canonical IDs + Ed25519 pubkeys) in ONE call (P1-1)!
+            prim_row = self._exp._get_episode_row_on_conn(
+                conn, project_id=proj, episode_id=str(v_draft["primary_verified_episode_id"])
+            )
+            if prim_row is None:
+                raise PermissionError("w6_review_gate_primary_episode_missing_from_store")
+            prim_ep = verify_cognitive_episode(prim_row[0], trust_bundle=self._w6_tb, now_iso=now_iso)
+            if (
+                str(prim_ep["episode_author_id"]) != str(v_draft["episode_author_id"])
+                or str(prim_ep["episode_author_key_id"]) != str(v_draft["episode_author_key_id"])
             ):
-                raise PermissionError("w6_role_separation_violation: episode_author collides with review role")
+                raise PermissionError("w6_review_gate_primary_episode_author_key_mismatch")
             assert_disjoint_w6_roles(
                 role_assignments={
+                    "episode_author": (str(prim_ep["episode_author_id"]), str(prim_ep["episode_author_key_id"])),
                     "experience_synthesizer": (str(v_draft["experience_synthesizer_id"]), str(v_draft["synthesizer_key_id"])),
                     "learning_critic": (str(v_crit["learning_critic_id"]), str(v_crit["critic_key_id"])),
                     "learning_verifier": (ver_id, ver_kid),
@@ -2302,16 +2581,11 @@ class LearningReviewGate:
             eff_high_cnt = max(int(v_draft["unresolved_high_contradiction_count"]), live_high_cnt)
 
             # Exact 5-row Stage 3 Deterministic Verdict Table (#issuecomment-8235316027)
-            crit_rec = str(v_crit["critic_recommendation"])
-            all_calibrated = all(s.status == "CALIBRATED" for s in bound_snaps)
-            if crit_rec == "REJECT":
-                verdict = "REJECTED"  # Priority 1
-            elif crit_rec == "ABSTAIN":
-                verdict = "ABSTAIN"  # Priority 2
-            elif eff_high_cnt > 0 or not all_calibrated:
-                verdict = "ABSTAIN"  # Priority 3 (failed scientific admission -> never escalates!)
-            else:
-                verdict = "APPROVED_CANDIDATE_ONLY"  # Priority 4
+            verdict = compute_expected_stage3_verdict(
+                critic_recommendation=str(v_crit["critic_recommendation"]),
+                unresolved_high_contradiction_count=eff_high_cnt,
+                bound_snapshots=bound_snaps,
+            )
 
             base_body = {
                 "contract": "factory.w6.candidate-lesson",
@@ -2378,6 +2652,7 @@ class LearningReviewGate:
                 lesson_doc,
                 draft=v_draft,
                 critic_review=v_crit,
+                bound_snapshots=bound_snaps,
                 trust_bundle=self._w6_tb,
                 now_iso=now_iso,
                 expected_project_id=proj,
@@ -2410,74 +2685,138 @@ class LearningReviewGate:
         return out_lesson
 
     def get_lesson_review_status(self, *, project_id: str, lesson_id: str) -> dict[str, Any]:
-        """Deterministically replay & cryptographically verify a lesson's exact review state (zero silent escalation!)."""
+        """Deterministically replay & cryptographically verify a lesson's exact review state (P1-1 + P1-3).
+
+        Runs inside ONE verified `W6ExperienceStore` transaction, re-verifying:
+          1. `W6ExperienceStore` integrity (`_verify_integrity_on_conn`);
+          2. Stage 1 `W6LessonDraft` signature + primary `CognitiveEpisode` (`episode_author_id` & `episode_author_key_id`);
+          3. ALL bound `W6CalibrationSnapshot` (`CAL:*`) events (existence, Ed25519 signature, digest, kind);
+          4. Stage 2 `W6LessonCriticReview` signature & 3-role key/ID disjointness;
+          5. Stage 3 `CandidateLesson v1` 4-role key/ID disjointness, 3 signatures & COMPLETE 5-row verdict table!
+        """
         proj = self._check_project(project_id)
         lid = _validate_w6_id(lesson_id, "lesson_id")
         now_iso = self._now()
         ent_id = f"LESSON:{lid}"
 
-        evs = _replay_stage_c_events(
-            experience_store=self._exp,
-            project_id=proj,
-            episode_id=ent_id,
-        )
-        draft_ev = next((e for e in evs if e["transition_id"] == TRANSITION_W6_LESSON_DRAFT_SYNTHESIZED), None)
-        if draft_ev is None:
-            raise KeyError(f"w6_lesson_not_found: {lid!r}")
-        v_draft = verify_lesson_draft(
-            draft_ev["payload"]["lesson_draft"],
-            trust_bundle=self._w6_tb,
-            now_iso=now_iso,
-            expected_project_id=proj,
-        )
-        crit_ev = next((e for e in evs if e["transition_id"] == TRANSITION_W6_LESSON_CRITIC_REVIEWED), None)
-        final_ev = next((e for e in evs if e["transition_id"] == TRANSITION_W6_CANDIDATE_LESSON_VERIFIED), None)
+        with _linux_fd_guard():
+            conn = self._exp._connect_verified()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    self._exp._verify_integrity_on_conn(conn, project_id=proj)
+                    evs = _replay_stage_c_events_on_conn(
+                        conn, experience_store=self._exp, project_id=proj, episode_id=ent_id
+                    )
+                    draft_ev = next((e for e in evs if e["transition_id"] == TRANSITION_W6_LESSON_DRAFT_SYNTHESIZED), None)
+                    if draft_ev is None:
+                        raise KeyError(f"w6_lesson_not_found: {lid!r}")
+                    v_draft = verify_lesson_draft(
+                        draft_ev["payload"]["lesson_draft"],
+                        trust_bundle=self._w6_tb,
+                        now_iso=now_iso,
+                        expected_project_id=proj,
+                    )
 
-        if crit_ev is None:
-            if final_ev is not None:
-                raise PermissionError("w6_lesson_replay_corrupted: finalized event without stage 2 critic review")
-            return {
-                "lesson_id": lid,
-                "project_id": proj,
-                "lifecycle_state": "DRAFT_PENDING_CRITIC",
-                "draft": v_draft,
-                "critic_review": None,
-                "candidate_lesson": None,
-            }
+                    # P1-1: Re-verify stored primary CognitiveEpisode author & key_id on every replay!
+                    prim_row = self._exp._get_episode_row_on_conn(
+                        conn, project_id=proj, episode_id=str(v_draft["primary_verified_episode_id"])
+                    )
+                    if prim_row is None:
+                        raise PermissionError("w6_lesson_replay_primary_episode_missing")
+                    prim_ep = verify_cognitive_episode(prim_row[0], trust_bundle=self._w6_tb, now_iso=now_iso)
+                    if (
+                        str(prim_ep["episode_author_id"]) != str(v_draft["episode_author_id"])
+                        or str(prim_ep["episode_author_key_id"]) != str(v_draft["episode_author_key_id"])
+                    ):
+                        raise PermissionError("w6_lesson_replay_primary_episode_author_key_mismatch")
 
-        v_crit = verify_lesson_critic_review(
-            crit_ev["payload"]["lesson_critic_review"],
-            draft=v_draft,
-            trust_bundle=self._w6_tb,
-            now_iso=now_iso,
-            expected_project_id=proj,
-        )
-        if final_ev is None:
-            return {
-                "lesson_id": lid,
-                "project_id": proj,
-                "lifecycle_state": "CRITIC_REVIEWED_PENDING_VERIFIER",
-                "draft": v_draft,
-                "critic_review": v_crit,
-                "candidate_lesson": None,
-            }
+                    # P1-3: Re-verify ALL bound CalibrationSnapshot events on EVERY replay (fail-closed if missing/tampered!)
+                    bound_snaps: list[W6CalibrationSnapshot] = []
+                    bin_dig = v_draft["binary_calibration_snapshot_digest"]
+                    cont_dig = v_draft["continuous_calibration_snapshot_digest"]
+                    if bin_dig is not None:
+                        bound_snaps.append(
+                            self._replay_calibration_snapshot_on_conn(
+                                conn,
+                                project_id=proj,
+                                calibration_snapshot_digest=str(bin_dig),
+                                expected_prediction_kind="binary_event_probability",
+                                now_iso=now_iso,
+                            )
+                        )
+                    if cont_dig is not None:
+                        bound_snaps.append(
+                            self._replay_calibration_snapshot_on_conn(
+                                conn,
+                                project_id=proj,
+                                calibration_snapshot_digest=str(cont_dig),
+                                expected_prediction_kind="continuous_metric_interval",
+                                now_iso=now_iso,
+                            )
+                        )
+                    if not bound_snaps:
+                        raise PermissionError("w6_lesson_replay_missing_bound_calibration_snapshot")
 
-        v_lesson = verify_candidate_lesson(
-            final_ev["payload"]["candidate_lesson"],
-            draft=v_draft,
-            critic_review=v_crit,
-            trust_bundle=self._w6_tb,
-            now_iso=now_iso,
-            expected_project_id=proj,
-        )
-        return {
-            "lesson_id": lid,
-            "project_id": proj,
-            "lifecycle_state": "FINALIZED",
-            "draft": v_draft,
-            "critic_review": v_crit,
-            "candidate_lesson": v_lesson,
-        }
+                    crit_ev = next((e for e in evs if e["transition_id"] == TRANSITION_W6_LESSON_CRITIC_REVIEWED), None)
+                    final_ev = next((e for e in evs if e["transition_id"] == TRANSITION_W6_CANDIDATE_LESSON_VERIFIED), None)
+
+                    if crit_ev is None:
+                        if final_ev is not None:
+                            raise PermissionError("w6_lesson_replay_corrupted: finalized event without stage 2 critic review")
+                        out_state: dict[str, Any] = {
+                            "lesson_id": lid,
+                            "project_id": proj,
+                            "lifecycle_state": "DRAFT_PENDING_CRITIC",
+                            "draft": v_draft,
+                            "critic_review": None,
+                            "candidate_lesson": None,
+                            "bound_snapshots": bound_snaps,
+                        }
+                    else:
+                        v_crit = verify_lesson_critic_review(
+                            crit_ev["payload"]["lesson_critic_review"],
+                            draft=v_draft,
+                            trust_bundle=self._w6_tb,
+                            now_iso=now_iso,
+                            expected_project_id=proj,
+                        )
+                        if final_ev is None:
+                            out_state = {
+                                "lesson_id": lid,
+                                "project_id": proj,
+                                "lifecycle_state": "CRITIC_REVIEWED_PENDING_VERIFIER",
+                                "draft": v_draft,
+                                "critic_review": v_crit,
+                                "candidate_lesson": None,
+                                "bound_snapshots": bound_snaps,
+                            }
+                        else:
+                            v_lesson = verify_candidate_lesson(
+                                final_ev["payload"]["candidate_lesson"],
+                                draft=v_draft,
+                                critic_review=v_crit,
+                                bound_snapshots=bound_snaps,
+                                trust_bundle=self._w6_tb,
+                                now_iso=now_iso,
+                                expected_project_id=proj,
+                            )
+                            out_state = {
+                                "lesson_id": lid,
+                                "project_id": proj,
+                                "lifecycle_state": "FINALIZED",
+                                "draft": v_draft,
+                                "critic_review": v_crit,
+                                "candidate_lesson": v_lesson,
+                                "bound_snapshots": bound_snaps,
+                            }
+                    conn.execute("COMMIT")
+                    return out_state
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+            finally:
+                conn.close()
 
     def list_pending_reviews(self, *, project_id: str) -> list[dict[str, Any]]:
         """List all incomplete lesson reviews (`DRAFT_PENDING_CRITIC` / `CRITIC_REVIEWED_PENDING_VERIFIER`) via replay."""
@@ -2605,16 +2944,6 @@ def build_w5_s5_proposal_inputs_from_candidate_lesson(
                     now_iso=now_iso,
                     expected_project_id=proj,
                 )
-                v_lesson = verify_candidate_lesson(
-                    lesson,
-                    draft=v_draft,
-                    critic_review=v_crit,
-                    trust_bundle=w6_trust_bundle,
-                    now_iso=now_iso,
-                    expected_project_id=proj,
-                )
-                if str(final_ev["payload"]["candidate_lesson"]["lesson_digest"]) != str(v_lesson["lesson_digest"]):
-                    raise PermissionError("w6_handoff_candidate_lesson_digest_mismatch_with_store")
 
                 # Precondition 4: Replay & strictly verify bound W6CalibrationSnapshot(s) (ALL must be CALIBRATED!)
                 cal_evs = _replay_stage_c_events_on_conn(
@@ -2647,20 +2976,39 @@ def build_w5_s5_proposal_inputs_from_candidate_lesson(
                         )
                     return snap_v
 
-                prim_kind = str(v_lesson["primary_calibration_kind"])
-                bin_dig = v_lesson["binary_calibration_snapshot_digest"]
-                cont_dig = v_lesson["continuous_calibration_snapshot_digest"]
+                prim_kind = str(lesson["primary_calibration_kind"])
+                bin_dig = lesson["binary_calibration_snapshot_digest"]
+                cont_dig = lesson["continuous_calibration_snapshot_digest"]
                 bin_snap = _load_calibrated_snap(str(bin_dig), "binary_event_probability") if bin_dig is not None else None
                 cont_snap = _load_calibrated_snap(str(cont_dig), "continuous_metric_interval") if cont_dig is not None else None
+                bound_snaps = [s for s in (bin_snap, cont_snap) if s is not None]
                 primary_snap = bin_snap if prim_kind == "binary_event_probability" else cont_snap
                 if primary_snap is None:
                     raise PermissionError("w6_handoff_insufficient_calibration_evidence: primary snapshot missing")
 
-                # Precondition 5: Load & verify stored primary CognitiveEpisode v1
+                # Precondition 5: Load & verify stored primary CognitiveEpisode v1 & confirm episode_author_key_id!
                 ep_row = experience_store._get_episode_row_on_conn(conn, project_id=proj, episode_id=prim_eid)
                 if ep_row is None:
                     raise PermissionError(f"w6_handoff_primary_episode_not_found: {prim_eid!r}")
                 stored_ep = verify_cognitive_episode(ep_row[0], trust_bundle=w6_trust_bundle, now_iso=now_iso)
+                if (
+                    str(stored_ep["episode_author_id"]) != str(v_draft["episode_author_id"])
+                    or str(stored_ep["episode_author_key_id"]) != str(v_draft["episode_author_key_id"])
+                ):
+                    raise PermissionError("w6_handoff_primary_episode_author_key_mismatch")
+
+                # Unified full 4-role (IDs + Ed25519 keys), 3-sig, bound-snapshot & 5-row verdict verification!
+                v_lesson = verify_candidate_lesson(
+                    lesson,
+                    draft=v_draft,
+                    critic_review=v_crit,
+                    bound_snapshots=bound_snaps,
+                    trust_bundle=w6_trust_bundle,
+                    now_iso=now_iso,
+                    expected_project_id=proj,
+                )
+                if str(final_ev["payload"]["candidate_lesson"]["lesson_digest"]) != str(v_lesson["lesson_digest"]):
+                    raise PermissionError("w6_handoff_candidate_lesson_digest_mismatch_with_store")
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
@@ -2889,6 +3237,8 @@ __all__ = [
     "W6PrimaryVerifiedW5Bundle",
     "build_w5_s5_proposal_inputs_from_candidate_lesson",
     "compute_expected_information_gain",
+    "compute_expected_stage3_verdict",
+    "compute_protocol_delta_ref",
     "validate_w6c_contract",
     "verify_calibration_snapshot",
     "verify_candidate_lesson",
