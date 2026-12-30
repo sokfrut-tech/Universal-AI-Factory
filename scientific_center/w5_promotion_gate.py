@@ -92,6 +92,39 @@ from .w5_verification_gate import (
 )
 
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if _IS_WINDOWS else None
+if _kernel32 is not None:
+    _kernel32.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    _kernel32.CreateFileW.restype = ctypes.c_void_p
+    _kernel32.FlushFileBuffers.argtypes = [ctypes.c_void_p]
+    _kernel32.FlushFileBuffers.restype = ctypes.c_int
+    _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    _kernel32.CloseHandle.restype = ctypes.c_int
+    _kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+    _kernel32.GetFileAttributesW.restype = ctypes.c_uint32
+    _kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    _kernel32.OpenProcess.restype = ctypes.c_void_p
+    _kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _kernel32.GetExitCodeProcess.restype = ctypes.c_int
+    _kernel32.GetProcessTimes.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    _kernel32.GetProcessTimes.restype = ctypes.c_int
+
+_WIN_INVALID_HANDLE = ctypes.c_void_p(-1).value
+_WIN_FILE_ATTRIBUTE_READONLY_FLAG = 0x00000001
+_WIN_INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
 
 
 def _verify_s5_bundle(
@@ -272,41 +305,75 @@ def _sha256_file(path: Path) -> str:
 
 
 def _fsync_file(path: Path) -> None:
+    """Fail-closed file durability sync (never suppresses OSError)."""
     flags = os.O_RDONLY
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
-    try:
-        fd = os.open(str(path), flags)
-    except OSError:
-        return
+    fd = os.open(str(path), flags)
     try:
         os.fsync(fd)
-    except OSError:
-        pass
     finally:
         os.close(fd)
 
 
 def _fsync_dir(dir_path: Path) -> None:
-    if _IS_WINDOWS or not hasattr(os, "O_RDONLY"):
+    """Fail-closed cross-platform directory metadata sync (POSIX os.fsync / Windows FlushFileBuffers)."""
+    if _IS_WINDOWS:
+        assert _kernel32 is not None
+        _WIN_FILE_ADD_FILE = 0x0002
+        _WIN_FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004
+        _WIN_OPEN_EXISTING = 3
+        _WIN_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+        handle = _kernel32.CreateFileW(
+            str(dir_path),
+            _WIN_FILE_ADD_FILE,
+            _WIN_FILE_SHARE_ALL,
+            None,
+            _WIN_OPEN_EXISTING,
+            _WIN_FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+        if not handle or handle == _WIN_INVALID_HANDLE:
+            err = ctypes.get_last_error()
+            raise OSError(f"windows_dir_flush_open_failed: {str(dir_path)!r} (winerr={err})")
+        try:
+            if not _kernel32.FlushFileBuffers(handle):
+                err = ctypes.get_last_error()
+                raise OSError(f"windows_dir_flush_failed: {str(dir_path)!r} (winerr={err})")
+        finally:
+            _kernel32.CloseHandle(handle)
         return
-    try:
-        fd = os.open(str(dir_path), os.O_RDONLY)
-    except OSError:
-        return
+
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    fd = os.open(str(dir_path), flags)
     try:
         os.fsync(fd)
-    except OSError:
-        pass
     finally:
         os.close(fd)
 
 
 def _set_file_readonly(path: Path) -> None:
+    """Fail-closed read-only enforcement on immutable champion backup (never fails open)."""
     try:
         os.chmod(path, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
-    except OSError:
-        pass
+    except OSError as exc:
+        raise PermissionError(
+            f"champion_backup_readonly_failed: cannot set read-only attribute on {str(path)!r}: {exc}"
+        ) from exc
+
+    if _IS_WINDOWS:
+        assert _kernel32 is not None
+        attrs = int(_kernel32.GetFileAttributesW(str(path)))
+        if attrs == _WIN_INVALID_FILE_ATTRIBUTES or (attrs & _WIN_FILE_ATTRIBUTE_READONLY_FLAG) == 0:
+            raise PermissionError(
+                f"champion_backup_readonly_verification_failed: FILE_ATTRIBUTE_READONLY not confirmed on {str(path)!r}"
+            )
+    else:
+        st = os.stat(path)
+        if (st.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)) != 0:
+            raise PermissionError(
+                f"champion_backup_readonly_verification_failed: write bits still set ({oct(st.st_mode)}) on {str(path)!r}"
+            )
 
 
 def _write_bytes_durable_atomic(dest_path: Path, data: bytes, *, temp_path: Path) -> str:
@@ -2684,16 +2751,103 @@ def _query_process_start_id(pid: int) -> tuple[bool, str | None]:
         return (True, None)
 
 
+class _OSExclusiveGuard:
+    """Short-lived OS-kernel exclusive lock serializing lock creation & stale-lock reclamation.
+
+    Automatically released by the OS kernel immediately upon process exit, `SIGKILL`, or `TerminateProcess`,
+    eliminating any race window where two processes concurrently reclaim a stale lock and delete a live successor.
+    """
+
+    def __init__(self, guard_path: Path, *, deadline: float) -> None:
+        self._guard_path = guard_path
+        self._deadline = deadline
+        self._posix_fd: int | None = None
+        self._win_handle: Any = None
+
+    def __enter__(self) -> _OSExclusiveGuard:
+        if _IS_WINDOWS:
+            assert _kernel32 is not None
+            _WIN_GENERIC_RW = 0x80000000 | 0x40000000
+            _WIN_OPEN_ALWAYS = 4
+            _WIN_FILE_ATTRIBUTE_NORMAL = 0x80
+            _WIN_ERR_SHARING = 32
+            _WIN_ERR_ACCESS = 5
+            while True:
+                h = _kernel32.CreateFileW(
+                    str(self._guard_path),
+                    _WIN_GENERIC_RW,
+                    0,  # dwShareMode=0: kernel-enforced exclusive access across all processes
+                    None,
+                    _WIN_OPEN_ALWAYS,
+                    _WIN_FILE_ATTRIBUTE_NORMAL,
+                    None,
+                )
+                if h and h != _WIN_INVALID_HANDLE:
+                    self._win_handle = h
+                    return self
+                err = ctypes.get_last_error()
+                if err not in (_WIN_ERR_SHARING, _WIN_ERR_ACCESS):
+                    raise OSError(f"windows_lock_guard_failed: {str(self._guard_path)!r} (winerr={err})")
+                if time.monotonic() >= self._deadline:
+                    raise TimeoutError(f"promotion_lock_busy: guard busy on {str(self._guard_path)!r}")
+                time.sleep(0.015)
+        else:
+            import fcntl
+
+            fd = os.open(str(self._guard_path), os.O_CREAT | os.O_RDWR, 0o600)
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._posix_fd = fd
+                    return self
+                except BlockingIOError:
+                    if time.monotonic() >= self._deadline:
+                        os.close(fd)
+                        raise TimeoutError(f"promotion_lock_busy: guard busy on {str(self._guard_path)!r}")
+                    time.sleep(0.015)
+                except Exception:
+                    os.close(fd)
+                    raise
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if _IS_WINDOWS:
+            if self._win_handle is not None and _kernel32 is not None:
+                _kernel32.CloseHandle(self._win_handle)
+                self._win_handle = None
+        else:
+            if self._posix_fd is not None:
+                import fcntl
+
+                try:
+                    fcntl.flock(self._posix_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(self._posix_fd)
+                    self._posix_fd = None
+
+
 class _InterProcessPromotionLock:
-    """Exclusive inter-process file lock with owner_token + PID + start-time identity (never breaks live locks)."""
+    """Exclusive inter-process lock serialized by OS-kernel guard (zero stale-reclaim race; never breaks live locks)."""
 
     def __init__(self, lock_path: Path, *, timeout_s: float = 15.0) -> None:
         self._lock_path = lock_path
+        self._guard_path = lock_path.with_name(f"{lock_path.name}.reclaim.guard")
         self._timeout_s = max(0.05, float(timeout_s))
         self._owner_token = secrets.token_hex(16)
         self._acquired = False
 
-    def _try_recover_provably_dead_lock(self) -> bool:
+    def _write_lock_exclusive_under_guard(self, payload: bytes) -> None:
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(str(self._lock_path), flags, 0o600)
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _fsync_dir(self._lock_path.parent)
+
+    def _is_existing_lock_provably_dead_under_guard(self) -> bool:
         try:
             raw = self._lock_path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -2703,7 +2857,7 @@ class _InterProcessPromotionLock:
         try:
             meta = json.loads(raw)
         except Exception:
-            # Never blindly delete a malformed or partially written lock owned by an active writer!
+            # Never unlink malformed/partially written lock owned by an active writer!
             return False
         if not isinstance(meta, dict):
             return False
@@ -2714,24 +2868,10 @@ class _InterProcessPromotionLock:
         is_alive, current_start = _query_process_start_id(owner_pid)
         if is_alive:
             if recorded_start is not None and current_start is not None and current_start != recorded_start:
-                # PID was recycled by OS -> original owner is provably dead!
-                pass
-            else:
-                # Owner is LIVE (or indeterminate -> fail-safe ALIVE): NEVER delete regardless of age/TTL!
-                return False
-
-        # Reclaim atomically by renaming to a unique tombstone path and re-checking content
-        reclaim_path = self._lock_path.with_name(
-            f"{self._lock_path.name}.stale.{os.getpid()}.{secrets.token_hex(6)}"
-        )
-        try:
-            os.replace(self._lock_path, reclaim_path)
-        except OSError:
+                # PID was recycled by OS -> original lock owner is provably dead!
+                return True
+            # Owner is LIVE (or indeterminate -> fail-safe ALIVE): NEVER delete regardless of age/TTL!
             return False
-        try:
-            reclaim_path.unlink(missing_ok=True)
-        except OSError:
-            pass
         return True
 
     def acquire(self) -> None:
@@ -2748,37 +2888,37 @@ class _InterProcessPromotionLock:
         ).encode("utf-8")
 
         while True:
-            try:
-                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-                if hasattr(os, "O_BINARY"):
-                    flags |= os.O_BINARY
-                fd = os.open(str(self._lock_path), flags, 0o600)
+            with _OSExclusiveGuard(self._guard_path, deadline=deadline):
                 try:
-                    os.write(fd, payload)
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                _fsync_dir(self._lock_path.parent)
-                self._acquired = True
-                return
-            except FileExistsError:
-                if self._try_recover_provably_dead_lock():
-                    continue
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"promotion_lock_busy: another active promotion holds {str(self._lock_path)!r}"
-                    )
-                time.sleep(0.05)
+                    self._write_lock_exclusive_under_guard(payload)
+                    self._acquired = True
+                    return
+                except FileExistsError:
+                    if self._is_existing_lock_provably_dead_under_guard():
+                        # Still inside OS-kernel exclusive guard: zero other process can race here!
+                        self._lock_path.unlink(missing_ok=True)
+                        _fsync_dir(self._lock_path.parent)
+                        self._write_lock_exclusive_under_guard(payload)
+                        self._acquired = True
+                        return
+
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"promotion_lock_busy: another active promotion holds {str(self._lock_path)!r}"
+                )
+            time.sleep(0.03)
 
     def release(self) -> None:
         if not self._acquired:
             return
         try:
-            raw = self._lock_path.read_text(encoding="utf-8")
-            meta = json.loads(raw)
-            if isinstance(meta, dict) and meta.get("owner_token") == self._owner_token:
-                self._lock_path.unlink(missing_ok=True)
-        except OSError:
+            with _OSExclusiveGuard(self._guard_path, deadline=time.monotonic() + 5.0):
+                raw = self._lock_path.read_text(encoding="utf-8")
+                meta = json.loads(raw)
+                if isinstance(meta, dict) and meta.get("owner_token") == self._owner_token:
+                    self._lock_path.unlink(missing_ok=True)
+                    _fsync_dir(self._lock_path.parent)
+        except (OSError, TimeoutError):
             pass
         finally:
             self._acquired = False
@@ -3388,10 +3528,18 @@ class W5S5PromotionGate:
                     reason="champion_changed_before_backup",
                 )
                 raise PermissionError("active_champion_digest_mismatch")
-            _write_bytes_durable_atomic(backup_path, champ_bytes, temp_path=backup_tmp)
-            _set_file_readonly(backup_path)
-            if _sha256_file(backup_path) != champion_digest:
-                raise RuntimeError("champion_backup_sha256_verification_failed")
+            try:
+                _write_bytes_durable_atomic(backup_path, champ_bytes, temp_path=backup_tmp)
+                _set_file_readonly(backup_path)
+                if _sha256_file(backup_path) != champion_digest:
+                    raise RuntimeError("champion_backup_sha256_verification_failed")
+            except Exception as exc:
+                self._ledger.finalize_intent_burned_aborted(
+                    promotion_intent_id=intent_id,
+                    finalized_at=self._tick_clock()[0],
+                    reason=f"backup_durable_failed:{type(exc).__name__}",
+                )
+                raise
 
             self._ledger.advance_intent_state(
                 promotion_intent_id=intent_id,

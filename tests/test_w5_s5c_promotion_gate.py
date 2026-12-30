@@ -43,6 +43,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +73,7 @@ from scientific_center import (  # noqa: E402
     verify_promotion_receipt,
 )
 from scientific_center.w5_independent_critic import _unfreeze_for_json  # noqa: E402
+import scientific_center.w5_promotion_gate as w5_pg_mod  # noqa: E402
 from scientific_center.w5_promotion_gate import _InterProcessPromotionLock  # noqa: E402
 from test_w5_s4a_independent_critic import (  # noqa: E402
     _make_key_bundle,
@@ -988,7 +990,103 @@ gate.execute_promotion(
             # Backup file remains intact and unmodified
             self.assertEqual(_sha(Path(res.champion_backup_path).read_bytes()), setup["champion_digest"])
 
-        # 2. Real OS SIGKILL / TerminateProcess across ALL 6 critical crash windows!
+        # 2. P1-2: Fail-closed directory fsync / flush errors (never silently succeeds!)
+        with _clean_tempdir("s5_29_fsync_fail_") as td:
+            setup = _make_s5c_setup(td)
+            prov = _sign_provenance(setup, provenance_id="CPROV-FSYNC-1")
+            eval_res = _evaluate(setup, prov, promotion_id="PROMO-FSYNC-1")
+            auth1 = _sign_auth(setup, eval_res, authorization_id="PAUTH-FSYNC-1", nonce="f2" * 16)
+            real_fsync_dir = w5_pg_mod._fsync_dir
+            call_counter = {"n": 0}
+
+            def _fail_on_backup_dir_fsync(d: Path) -> None:
+                call_counter["n"] += 1
+                # Call 1 is lock creation; Call 2 is backup dir fsync inside _write_bytes_durable_atomic
+                if str(d.resolve()) == str(setup["backup_dir"].resolve()):
+                    raise OSError("simulated_backup_dir_fsync_failure")
+                real_fsync_dir(d)
+
+            with mock.patch.object(w5_pg_mod, "_fsync_dir", side_effect=_fail_on_backup_dir_fsync):
+                with self.assertRaisesRegex(OSError, "simulated_backup_dir_fsync_failure"):
+                    setup["gate"].execute_promotion(
+                        active_path=setup["active_path"],
+                        candidate_artifact_path=setup["candidate_path"],
+                        candidate_provenance=prov,
+                        promotion_request=eval_res.promotion_request,
+                        governance_envelope=eval_res.governance_envelope,
+                        promotion_authorization=auth1,
+                        post_switch_verify_fn=_make_post_switch_verifier_fn(setup),
+                    )
+            self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
+            self.assertEqual(len(setup["ledger"].list_inflight_intents()), 0)
+
+            # Fail specifically on post-os.replace directory fsync (before SWITCHED commit) -> recovery restores champion!
+            auth2 = _sign_auth(setup, eval_res, authorization_id="PAUTH-FSYNC-2", nonce="f3" * 16)
+            seen_backup_sync = {"done": False}
+
+            def _fail_on_switch_dir_fsync(d: Path) -> None:
+                if str(d.resolve()) == str(setup["backup_dir"].resolve()):
+                    seen_backup_sync["done"] = True
+                    real_fsync_dir(d)
+                    return
+                if seen_backup_sync["done"] and str(d.resolve()) == str(setup["active_path"].parent.resolve()):
+                    seen_backup_sync["done"] = False
+                    raise OSError("simulated_switch_dir_fsync_failure")
+                real_fsync_dir(d)
+
+            with mock.patch.object(w5_pg_mod, "_fsync_dir", side_effect=_fail_on_switch_dir_fsync):
+                with self.assertRaisesRegex(OSError, "simulated_switch_dir_fsync_failure"):
+                    setup["gate"].execute_promotion(
+                        active_path=setup["active_path"],
+                        candidate_artifact_path=setup["candidate_path"],
+                        candidate_provenance=prov,
+                        promotion_request=eval_res.promotion_request,
+                        governance_envelope=eval_res.governance_envelope,
+                        promotion_authorization=auth2,
+                        post_switch_verify_fn=_make_post_switch_verifier_fn(setup),
+                    )
+            # SWITCHED was NEVER committed; recovery rolls back active artifact to verified champion!
+            inflight = setup["ledger"].list_inflight_intents()
+            self.assertEqual(len(inflight), 1)
+            self.assertEqual(inflight[0]["state"], "SWITCH_INTENT")
+            rec_fs = setup["gate"].recover_inflight_promotions()
+            self.assertEqual(len(rec_fs.rolled_back_ids), 1)
+            self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
+
+        # 3. P2-1: Fail-closed read-only backup enforcement (chmod error AND no-op chmod leaving file writable)
+        with _clean_tempdir("s5_29_ro_fail_") as td:
+            setup = _make_s5c_setup(td)
+            prov = _sign_provenance(setup, provenance_id="CPROV-RO-1")
+            eval_res = _evaluate(setup, prov, promotion_id="PROMO-RO-1")
+            auth_ro1 = _sign_auth(setup, eval_res, authorization_id="PAUTH-RO-1", nonce="f4" * 16)
+            with mock.patch.object(w5_pg_mod.os, "chmod", side_effect=OSError("chmod_denied")):
+                with self.assertRaisesRegex(PermissionError, "champion_backup_readonly_failed"):
+                    setup["gate"].execute_promotion(
+                        active_path=setup["active_path"],
+                        candidate_artifact_path=setup["candidate_path"],
+                        candidate_provenance=prov,
+                        promotion_request=eval_res.promotion_request,
+                        governance_envelope=eval_res.governance_envelope,
+                        promotion_authorization=auth_ro1,
+                        post_switch_verify_fn=_make_post_switch_verifier_fn(setup),
+                    )
+            self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
+
+            auth_ro2 = _sign_auth(setup, eval_res, authorization_id="PAUTH-RO-2", nonce="f5" * 16)
+            with mock.patch.object(w5_pg_mod.os, "chmod", side_effect=lambda *_a, **_kw: None):
+                with self.assertRaisesRegex(PermissionError, "champion_backup_readonly_verification_failed"):
+                    setup["gate"].execute_promotion(
+                        active_path=setup["active_path"],
+                        candidate_artifact_path=setup["candidate_path"],
+                        candidate_provenance=prov,
+                        promotion_request=eval_res.promotion_request,
+                        governance_envelope=eval_res.governance_envelope,
+                        promotion_authorization=auth_ro2,
+                        post_switch_verify_fn=_make_post_switch_verifier_fn(setup),
+                    )
+            self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
+
+        # 4. Real OS SIGKILL / TerminateProcess across ALL 6 critical crash windows!
         for scen in (
             "switch_intent_before_swap",
             "switch_intent_after_swap",
@@ -1082,7 +1180,79 @@ time.sleep(60)
 
             self.assertTrue(lock_path.exists(), "Killed holder should leave stale lock file for recovery test")
 
-            # 3. Dead-PID stale lock is atomically reclaimed and explicit revocation completes atomic rollback!
+            # 3. P1-1: 6 concurrent OS subprocesses racing simultaneously to reclaim the SAME stale lock!
+            #    OS-kernel exclusive guard guarantees EXACTLY 1 winner and 5 fail-closed losers (zero split ownership).
+            go_barrier = td / "reclaim_go.flag"
+            racer_script = td / "stale_reclaim_racer.py"
+            racer_script.write_text(
+                f"""
+import pathlib, sys, time
+sys.path.insert(0, {str(ROOT)!r})
+from scientific_center.w5_promotion_gate import _InterProcessPromotionLock
+
+lock_p = pathlib.Path(sys.argv[1])
+go_p = pathlib.Path(sys.argv[2])
+deadline = time.monotonic() + 20.0
+while not go_p.exists():
+    if time.monotonic() > deadline:
+        sys.exit(2)
+    time.sleep(0.01)
+
+lk = _InterProcessPromotionLock(lock_p, timeout_s=0.45)
+try:
+    lk.acquire()
+    try:
+        print('ACQUIRED')
+        sys.stdout.flush()
+        time.sleep(1.1)
+    finally:
+        lk.release()
+except TimeoutError:
+    print('BUSY')
+""",
+                encoding="utf-8",
+            )
+            racers = [
+                subprocess.Popen(
+                    [sys.executable, "-B", str(racer_script), str(lock_path), str(go_barrier)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for _ in range(6)
+            ]
+            time.sleep(0.25)
+            go_barrier.write_text("GO", encoding="utf-8")
+            outcomes: list[str] = []
+            for rp in racers:
+                out, err = rp.communicate(timeout=30)
+                self.assertEqual(rp.returncode, 0, f"Stale-reclaim racer crashed: {err}")
+                outcomes.append(out.strip())
+            self.assertEqual(outcomes.count("ACQUIRED"), 1, f"Expected exactly 1 lock winner, got {outcomes!r}")
+            self.assertEqual(outcomes.count("BUSY"), 5, f"Expected exactly 5 busy losers, got {outcomes!r}")
+            self.assertFalse(lock_path.exists())
+
+            # 4. Create one more dead-PID stale lock, then verify explicit revocation atomically reclaims & rolls back!
+            holder2 = subprocess.Popen(
+                [sys.executable, "-B", str(holder_script), str(lock_path), str(td / "lock_held2.flag")],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            deadline = time.monotonic() + 15.0
+            while not (td / "lock_held2.flag").exists():
+                if holder2.poll() is not None:
+                    _, err = holder2.communicate(timeout=5)
+                    self.fail(f"Holder2 exited early: {err}")
+                if time.monotonic() > deadline:
+                    holder2.kill()
+                    holder2.communicate(timeout=5)
+                    self.fail("Timed out waiting for holder2")
+                time.sleep(0.05)
+            holder2.kill()
+            holder2.communicate(timeout=10)
+            self.assertTrue(lock_path.exists())
+
             rev_res = setup["gate"].revoke_promoted_artifact(promotion_revocation=rev_ok)
             self.assertEqual(rev_res.outcome, "ROLLED_BACK_REVOCATION")
             self.assertEqual(rev_res.active_sha256, setup["champion_digest"])
