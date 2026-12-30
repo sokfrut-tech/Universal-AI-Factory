@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w6/cognitive_episode.schema.json",
+  "title": "W6 CognitiveEpisode Contract",
+  "description": "Signed, project-scoped cognitive episode record binding context, W5 execution/verification digests, pre-registered prediction commitment, segregated failure/abstention status, and forward-compatible recovery hooks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "episode_id",
+    "project_id",
+    "state",
+    "epistemic_class",
+    "context_profile",
+    "research_task_digest",
+    "hypothesis_set_digest",
+    "retrieval_digest",
+    "experiment_spec_digest",
+    "signed_prediction_digest",
+    "execution_authorization_digest",
+    "execution_telemetry_digest",
+    "execution_receipt_digest",
+    "critic_report_digest",
+    "verification_decision_digest",
+    "verification_attestation_digest",
+    "outcome_provenance_digest",
+    "outcome_status",
+    "failure_category",
+    "error_code",
+    "recovery_checkpoint_ref",
+    "fra182_reentry_authorization_digest",
+    "fra182_witness_evidence_digest",
+    "common_identity_schema_version",
+    "episode_author_id",
+    "episode_author_key_id",
+    "signature_algorithm",
+    "signature",
+    "created_at",
+    "updated_at",
+    "episode_digest"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w6.cognitive-episode" },
+    "contract_version": { "const": 1 },
+    "episode_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "state": {
+      "enum": [
+        "OPEN",
+        "CONTEXT_RETRIEVED",
+        "PREDICTION_PREREGISTERED",
+        "EXPERIMENT_BOUND",
+        "OUTCOME_RECORDED",
+        "CONTRADICTIONS_CHECKED",
+        "LESSON_CANDIDATE_REVIEWED",
+        "CLOSED_ARCHIVED",
+        "CLOSED_REFUTED",
+        "CLOSED_ABSTAINED",
+        "CLOSED_OPERATIONAL_FAILURE",
+        "INTERRUPTED_RECOVERY_PENDING"
+      ]
+    },
+    "epistemic_class": {
+      "enum": [
+        "hypothesis",
+        "verified_execution_evidence",
+        "negative_experience",
+        "operational_failure_record"
+      ]
+    },
+    "context_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domains",
+        "constraints",
+        "tool_id",
+        "tool_version",
+        "feature_schema_signature"
+      ],
+      "properties": {
+        "domains": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "physical",
+              "chemical",
+              "biological",
+              "cognitive",
+              "social",
+              "technological",
+              "ecological",
+              "abstract"
+            ]
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "tool_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tool_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "feature_schema_signature": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "research_task_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "hypothesis_set_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "retrieval_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "experiment_spec_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "signed_prediction_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "execution_authorization_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "execution_telemetry_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "execution_receipt_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "critic_report_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "verification_decision_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "verification_attestation_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "outcome_provenance_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "outcome_status": {
+      "enum": [
+        "PENDING",
+        "VERIFIED_POSITIVE",
+        "SCIENTIFIC_REFUTED",
+        "EPISTEMIC_ABSTAINED",
+        "OPERATIONAL_FAILURE"
+      ]
+    },
+    "failure_category": {
+      "type": ["string", "null"],
+      "enum": [
+        null,
+        "LEAKAGE",
+        "NEGATIVE_CONTROL_FAIL",
+        "SCIENTIFIC_REFUTATION",
+        "CRITIC_CHALLENGE",
+        "OOD",
+        "INSUFFICIENT_SUPPORT",
+        "SCIENTIFIC_ABSTAIN",
+        "UNRESOLVED_HIGH_CONTRADICTION",
+        "PRE_CONTEXT_OPERATIONAL_ERROR",
+        "PRE_PREDICTION_OPERATIONAL_ERROR",
+        "PRE_SPEC_OPERATIONAL_ERROR",
+        "AUTH_PRECHECK_FAILURE",
+        "SANDBOX_LAUNCH_ERROR",
+        "SANDBOX_EXIT_ERROR",
+        "SANDBOX_QUOTA_OR_TIMEOUT",
+        "VERIFIER_OPERATIONAL_REFUSAL"
+      ]
+    },
+    "error_code": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+    "recovery_checkpoint_ref": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "fra182_reentry_authorization_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "fra182_witness_evidence_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "common_identity_schema_version": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "episode_author_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "episode_author_key_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signature_algorithm": { "const": "Ed25519" },
+    "signature": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "episode_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}
