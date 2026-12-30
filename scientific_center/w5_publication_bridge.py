@@ -765,9 +765,19 @@ def verify_upkb_world_integrity(
                     "evidence_sha256": str(payload_obj["evidence_digest"]),
                     "operation_kind": str(payload_obj["operation_kind"]),
                 }
-                retracted_prior_id = payload_obj.get("retracted_prior_assertion_id")
-                superseded_id = payload_obj.get("superseded_assertion_id")
-                retracted_sha = payload_obj.get("retracted_assertion_content_sha256")
+                for required_nullable_key in (
+                    "retracted_prior_assertion_id",
+                    "superseded_assertion_id",
+                    "retracted_assertion_content_sha256",
+                ):
+                    if required_nullable_key not in payload_obj:
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} "
+                            f"missing required key {required_nullable_key}"
+                        )
+                retracted_prior_id = payload_obj["retracted_prior_assertion_id"]
+                superseded_id = payload_obj["superseded_assertion_id"]
+                retracted_sha = payload_obj["retracted_assertion_content_sha256"]
                 if retracted_prior_id != superseded_id:
                     raise PermissionError(
                         f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} superseded_assertion_id mismatch"

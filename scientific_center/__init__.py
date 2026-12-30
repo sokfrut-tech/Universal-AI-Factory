@@ -240,6 +240,12 @@ from .w5_promotion_gate import (
     verify_post_switch_verification_attestation,
     verify_promotion_receipt,
 )
+from .w5_s5_conformance import (
+    ALL_32_S5_CRITERIA,
+    W5S5FullConformanceRecord,
+    build_default_s5_full_criterion_specs,
+    execute_w5_s5_full_conformance_matrix,
+)
 from .world_intelligence import (
     ASSERTION_STATUSES,
     GENESIS_HASH,
@@ -532,4 +538,8 @@ __all__ = [
     "verify_candidate_artifact_provenance",
     "verify_post_switch_verification_attestation",
     "verify_promotion_receipt",
+    "ALL_32_S5_CRITERIA",
+    "W5S5FullConformanceRecord",
+    "build_default_s5_full_criterion_specs",
+    "execute_w5_s5_full_conformance_matrix",
 ]
