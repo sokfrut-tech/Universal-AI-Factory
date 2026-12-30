@@ -86,7 +86,7 @@ jobs:
 
   windows-recovery-tests:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -100,7 +100,7 @@ jobs:
           python-version: "3.12"
       - name: Install focused test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
-      - name: Run World Intelligence recovery, trust, W5-S3-C/D, W5-S4-A/B & W5-S5-A/B/C/D tests on Windows
+      - name: Run World Intelligence recovery, trust, W5-S3-C/D, W5-S4-A/B, W5-S5-A/B/C/D & Handler v2 tests on Windows
         shell: pwsh
         env:
           UPKB_SQL_CORE_ROOT: .
@@ -116,7 +116,8 @@ jobs:
             "test_w5_s5a_knowledge_proposal.py",
             "test_w5_s5b_publication_bridge.py",
             "test_w5_s5c_promotion_gate.py",
-            "test_w5_s5d_e2e_and_conformance.py"
+            "test_w5_s5d_e2e_and_conformance.py",
+            "test_w5_s3_handler_v2_e2e.py"
           )
           foreach ($suite in $suites) {
             Write-Host "=== Running Windows test suite: $suite ==="
