@@ -1053,6 +1053,27 @@ gate.execute_promotion(
             self.assertEqual(len(rec_fs.rolled_back_ids), 1)
             self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
 
+            # Direct platform-level _fsync_dir contract verification (GENERIC_WRITE on Windows / O_DIRECTORY on POSIX)
+            if os.name == "nt":
+                captured_access: list[int] = []
+                orig_create = w5_pg_mod._kernel32.CreateFileW
+
+                def _spy_create(path, access, share, sec, disp, flags, tmpl):
+                    captured_access.append(int(access))
+                    return orig_create(path, access, share, sec, disp, flags, tmpl)
+
+                with mock.patch.object(w5_pg_mod._kernel32, "CreateFileW", side_effect=_spy_create):
+                    w5_pg_mod._fsync_dir(td)
+                self.assertEqual(captured_access, [0x40000000], "Windows _fsync_dir must request GENERIC_WRITE (0x40000000)")
+
+                with mock.patch.object(w5_pg_mod._kernel32, "FlushFileBuffers", return_value=0):
+                    with self.assertRaisesRegex(OSError, "windows_dir_flush_failed"):
+                        w5_pg_mod._fsync_dir(td)
+            else:
+                with mock.patch.object(w5_pg_mod.os, "fsync", side_effect=OSError("eio_dir_fsync")):
+                    with self.assertRaisesRegex(OSError, "eio_dir_fsync"):
+                        w5_pg_mod._fsync_dir(td)
+
         # 3. P2-1: Fail-closed read-only backup enforcement (chmod error AND no-op chmod leaving file writable)
         with _clean_tempdir("s5_29_ro_fail_") as td:
             setup = _make_s5c_setup(td)

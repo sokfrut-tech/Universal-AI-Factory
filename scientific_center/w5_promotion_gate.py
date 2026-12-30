@@ -317,16 +317,24 @@ def _fsync_file(path: Path) -> None:
 
 
 def _fsync_dir(dir_path: Path) -> None:
-    """Fail-closed cross-platform directory metadata sync (POSIX os.fsync / Windows FlushFileBuffers)."""
+    """Fail-closed cross-platform directory metadata sync.
+
+    - POSIX/Linux: `os.open(dir_path, O_RDONLY | O_DIRECTORY)` + `os.fsync(fd)` (zero suppressed `OSError`).
+    - Windows NTFS: `CreateFileW(dir_path, GENERIC_WRITE, FILE_SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS)`
+      + `FlushFileBuffers(handle)` per Microsoft's documented `FlushFileBuffers` access-right requirement
+      (`GENERIC_WRITE`, zero suppressed errors). Honest `ci_same_host_supervisor` disclosure: non-elevated
+      directory-handle `FlushFileBuffers` does not equate to elevated raw-volume flush or battery-backed
+      storage power-loss certification (which belongs to `PRODUCTION_VERIFIED` / `isolated_privileged_service`).
+    """
     if _IS_WINDOWS:
         assert _kernel32 is not None
-        _WIN_FILE_ADD_FILE = 0x0002
+        _WIN_GENERIC_WRITE = 0x40000000
         _WIN_FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004
         _WIN_OPEN_EXISTING = 3
         _WIN_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
         handle = _kernel32.CreateFileW(
             str(dir_path),
-            _WIN_FILE_ADD_FILE,
+            _WIN_GENERIC_WRITE,
             _WIN_FILE_SHARE_ALL,
             None,
             _WIN_OPEN_EXISTING,
@@ -4133,6 +4141,11 @@ def execute_w5_s5c_conformance_matrix(
 
     serialized = sorted((r.to_dict() for r in records), key=lambda r: r["criterion_id"])
     passed_count = sum(1 for r in serialized if r["passed"])
+    durability_scope = (
+        "windows_non_elevated_generic_write_dir_flush_only_not_power_loss_certified"
+        if plat == "windows"
+        else "posix_file_and_dir_fsync_ci_same_host_not_hardware_power_loss_certified"
+    )
     body: dict[str, Any] = {
         "contract": "factory.w5.s5c-conformance-report",
         "contract_version": 1,
@@ -4140,6 +4153,7 @@ def execute_w5_s5c_conformance_matrix(
         "git_revision": rev,
         "platform": plat,
         "trust_tier": "ci_same_host_supervisor",
+        "durability_scope": durability_scope,
         "total_criteria": len(serialized),
         "unique_test_nodes": len(node_cache),
         "passed_criteria": passed_count,
