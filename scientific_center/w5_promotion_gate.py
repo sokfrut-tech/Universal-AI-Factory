@@ -103,8 +103,8 @@ if _kernel32 is not None:
         ctypes.c_void_p,
     ]
     _kernel32.CreateFileW.restype = ctypes.c_void_p
-    _kernel32.FlushFileBuffers.argtypes = [ctypes.c_void_p]
-    _kernel32.FlushFileBuffers.restype = ctypes.c_int
+    _kernel32.MoveFileExW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    _kernel32.MoveFileExW.restype = ctypes.c_int
     _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
     _kernel32.CloseHandle.restype = ctypes.c_int
     _kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
@@ -305,10 +305,11 @@ def _sha256_file(path: Path) -> str:
 
 
 def _fsync_file(path: Path) -> None:
-    """Fail-closed file durability sync (never suppresses OSError)."""
-    flags = os.O_RDONLY
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
+    """Fail-closed regular-file durability sync (uses writable handle on Windows for documented FlushFileBuffers)."""
+    if _IS_WINDOWS:
+        flags = os.O_RDWR | getattr(os, "O_BINARY", 0)
+    else:
+        flags = os.O_RDONLY
     fd = os.open(str(path), flags)
     try:
         os.fsync(fd)
@@ -317,47 +318,52 @@ def _fsync_file(path: Path) -> None:
 
 
 def _fsync_dir(dir_path: Path) -> None:
-    """Fail-closed cross-platform directory metadata sync.
+    """POSIX-only fail-closed directory metadata `os.fsync(dir_fd)`.
 
-    - POSIX/Linux: `os.open(dir_path, O_RDONLY | O_DIRECTORY)` + `os.fsync(fd)` (zero suppressed `OSError`).
-    - Windows NTFS: `CreateFileW(dir_path, GENERIC_WRITE, FILE_SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS)`
-      + `FlushFileBuffers(handle)` per Microsoft's documented `FlushFileBuffers` access-right requirement
-      (`GENERIC_WRITE`, zero suppressed errors). Honest `ci_same_host_supervisor` disclosure: non-elevated
-      directory-handle `FlushFileBuffers` does not equate to elevated raw-volume flush or battery-backed
-      storage power-loss certification (which belongs to `PRODUCTION_VERIFIED` / `isolated_privileged_service`).
+    On Windows, public Win32 APIs do not define a supported directory-handle `FlushFileBuffers`
+    contract (`NtCreateFile` forbids `GENERIC_WRITE` on directories and `FlushFileBuffers` is not
+    listed for Directory Handles). Calling `_fsync_dir` on Windows therefore raises
+    `NotImplementedError`; durable Windows replacements MUST use `_durable_atomic_replace()`
+    (`MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` + regular-file `os.fsync`).
     """
     if _IS_WINDOWS:
-        assert _kernel32 is not None
-        _WIN_GENERIC_WRITE = 0x40000000
-        _WIN_FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004
-        _WIN_OPEN_EXISTING = 3
-        _WIN_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
-        handle = _kernel32.CreateFileW(
-            str(dir_path),
-            _WIN_GENERIC_WRITE,
-            _WIN_FILE_SHARE_ALL,
-            None,
-            _WIN_OPEN_EXISTING,
-            _WIN_FILE_FLAG_BACKUP_SEMANTICS,
-            None,
+        raise NotImplementedError(
+            "windows_directory_fsync_unsupported_by_os_contract: use _durable_atomic_replace() "
+            "with MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)"
         )
-        if not handle or handle == _WIN_INVALID_HANDLE:
-            err = ctypes.get_last_error()
-            raise OSError(f"windows_dir_flush_open_failed: {str(dir_path)!r} (winerr={err})")
-        try:
-            if not _kernel32.FlushFileBuffers(handle):
-                err = ctypes.get_last_error()
-                raise OSError(f"windows_dir_flush_failed: {str(dir_path)!r} (winerr={err})")
-        finally:
-            _kernel32.CloseHandle(handle)
-        return
-
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     fd = os.open(str(dir_path), flags)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _durable_atomic_replace(src_path: Path, dest_path: Path) -> None:
+    """Platform-documented fail-closed durable atomic file replacement (Section 7.3).
+
+    - POSIX/Linux: `os.replace(src_path, dest_path)` + fail-closed `os.fsync(parent_dir_fd)`.
+    - Windows: documented `MoveFileExW(src_path, dest_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`
+      + post-move regular-file `os.fsync(dest_path)` (zero undocumented directory-handle `FlushFileBuffers`).
+    """
+    if _IS_WINDOWS:
+        assert _kernel32 is not None
+        _MOVEFILE_REPLACE_EXISTING = 0x00000001
+        _MOVEFILE_WRITE_THROUGH = 0x00000008
+        if not _kernel32.MoveFileExW(
+            str(src_path),
+            str(dest_path),
+            _MOVEFILE_REPLACE_EXISTING | _MOVEFILE_WRITE_THROUGH,
+        ):
+            err = ctypes.get_last_error()
+            raise OSError(
+                f"windows_move_file_write_through_failed: {str(src_path)!r} -> {str(dest_path)!r} (winerr={err})"
+            )
+        _fsync_file(dest_path)
+        return
+
+    os.replace(src_path, dest_path)
+    _fsync_dir(dest_path.parent)
 
 
 def _set_file_readonly(path: Path) -> None:
@@ -385,7 +391,7 @@ def _set_file_readonly(path: Path) -> None:
 
 
 def _write_bytes_durable_atomic(dest_path: Path, data: bytes, *, temp_path: Path) -> str:
-    """Write `data` to `temp_path`, fsync, atomically `os.replace` to `dest_path`, fsync dir, return SHA-256."""
+    """Write `data` to `temp_path`, fsync, execute `_durable_atomic_replace`, return SHA-256."""
     expected_sha = hashlib.sha256(data).hexdigest()
     with open(temp_path, "wb") as fh:
         fh.write(data)
@@ -393,8 +399,7 @@ def _write_bytes_durable_atomic(dest_path: Path, data: bytes, *, temp_path: Path
         os.fsync(fh.fileno())
     if _sha256_file(temp_path) != expected_sha:
         raise RuntimeError(f"durable_staging_sha256_mismatch: {str(temp_path)!r}")
-    os.replace(temp_path, dest_path)
-    _fsync_dir(dest_path.parent)
+    _durable_atomic_replace(temp_path, dest_path)
     return expected_sha
 
 
@@ -2853,7 +2858,8 @@ class _InterProcessPromotionLock:
             os.fsync(fd)
         finally:
             os.close(fd)
-        _fsync_dir(self._lock_path.parent)
+        if not _IS_WINDOWS:
+            _fsync_dir(self._lock_path.parent)
 
     def _is_existing_lock_provably_dead_under_guard(self) -> bool:
         try:
@@ -2905,7 +2911,8 @@ class _InterProcessPromotionLock:
                     if self._is_existing_lock_provably_dead_under_guard():
                         # Still inside OS-kernel exclusive guard: zero other process can race here!
                         self._lock_path.unlink(missing_ok=True)
-                        _fsync_dir(self._lock_path.parent)
+                        if not _IS_WINDOWS:
+                            _fsync_dir(self._lock_path.parent)
                         self._write_lock_exclusive_under_guard(payload)
                         self._acquired = True
                         return
@@ -2925,7 +2932,8 @@ class _InterProcessPromotionLock:
                 meta = json.loads(raw)
                 if isinstance(meta, dict) and meta.get("owner_token") == self._owner_token:
                     self._lock_path.unlink(missing_ok=True)
-                    _fsync_dir(self._lock_path.parent)
+                    if not _IS_WINDOWS:
+                        _fsync_dir(self._lock_path.parent)
         except (OSError, TimeoutError):
             pass
         finally:
@@ -3106,8 +3114,7 @@ class W5S5PromotionGate:
             os.fsync(fh.fileno())
         if _crash_hook_mid_rollback is not None:
             _crash_hook_mid_rollback()
-        os.replace(rollback_tmp, active_path)
-        _fsync_dir(active_path.parent)
+        _durable_atomic_replace(rollback_tmp, active_path)
         restored_sha = _sha256_file(active_path)
         if restored_sha != expected_champion_sha256:
             raise RuntimeError("champion_rollback_verification_failed")
@@ -3579,9 +3586,8 @@ class W5S5PromotionGate:
             if _crash_hook_after_state is not None:
                 _crash_hook_after_state("SWITCH_INTENT")
 
-            # State 4: SWITCHED (atomic os.replace + fsync dir + SQLite COMMIT)
-            os.replace(cand_tmp, act_path)
-            _fsync_dir(act_path.parent)
+            # State 4: SWITCHED (platform-documented durable atomic replace + SQLite COMMIT)
+            _durable_atomic_replace(cand_tmp, act_path)
             if _crash_hook_after_replace_before_switched is not None:
                 _crash_hook_after_replace_before_switched()
 
@@ -4142,7 +4148,7 @@ def execute_w5_s5c_conformance_matrix(
     serialized = sorted((r.to_dict() for r in records), key=lambda r: r["criterion_id"])
     passed_count = sum(1 for r in serialized if r["passed"])
     durability_scope = (
-        "windows_non_elevated_generic_write_dir_flush_only_not_power_loss_certified"
+        "windows_movefile_write_through_and_file_fsync_only_not_power_loss_certified"
         if plat == "windows"
         else "posix_file_and_dir_fsync_ci_same_host_not_hardware_power_loss_certified"
     )

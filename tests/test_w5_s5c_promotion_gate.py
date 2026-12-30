@@ -990,24 +990,21 @@ gate.execute_promotion(
             # Backup file remains intact and unmodified
             self.assertEqual(_sha(Path(res.champion_backup_path).read_bytes()), setup["champion_digest"])
 
-        # 2. P1-2: Fail-closed directory fsync / flush errors (never silently succeeds!)
+        # 2. P1-2: Fail-closed platform-documented durability errors (never silently succeeds!)
         with _clean_tempdir("s5_29_fsync_fail_") as td:
             setup = _make_s5c_setup(td)
             prov = _sign_provenance(setup, provenance_id="CPROV-FSYNC-1")
             eval_res = _evaluate(setup, prov, promotion_id="PROMO-FSYNC-1")
             auth1 = _sign_auth(setup, eval_res, authorization_id="PAUTH-FSYNC-1", nonce="f2" * 16)
-            real_fsync_dir = w5_pg_mod._fsync_dir
-            call_counter = {"n": 0}
+            real_durable_replace = w5_pg_mod._durable_atomic_replace
 
-            def _fail_on_backup_dir_fsync(d: Path) -> None:
-                call_counter["n"] += 1
-                # Call 1 is lock creation; Call 2 is backup dir fsync inside _write_bytes_durable_atomic
-                if str(d.resolve()) == str(setup["backup_dir"].resolve()):
-                    raise OSError("simulated_backup_dir_fsync_failure")
-                real_fsync_dir(d)
+            def _fail_on_backup_durable_replace(src: Path, dst: Path) -> None:
+                if str(dst.parent.resolve()) == str(setup["backup_dir"].resolve()):
+                    raise OSError("simulated_backup_durable_sync_failure")
+                real_durable_replace(src, dst)
 
-            with mock.patch.object(w5_pg_mod, "_fsync_dir", side_effect=_fail_on_backup_dir_fsync):
-                with self.assertRaisesRegex(OSError, "simulated_backup_dir_fsync_failure"):
+            with mock.patch.object(w5_pg_mod, "_durable_atomic_replace", side_effect=_fail_on_backup_durable_replace):
+                with self.assertRaisesRegex(OSError, "simulated_backup_durable_sync_failure"):
                     setup["gate"].execute_promotion(
                         active_path=setup["active_path"],
                         candidate_artifact_path=setup["candidate_path"],
@@ -1020,22 +1017,17 @@ gate.execute_promotion(
             self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
             self.assertEqual(len(setup["ledger"].list_inflight_intents()), 0)
 
-            # Fail specifically on post-os.replace directory fsync (before SWITCHED commit) -> recovery restores champion!
+            # Fail specifically on SWITCHED durable replace after moving file -> SWITCHED NOT committed, recovery rolls back!
             auth2 = _sign_auth(setup, eval_res, authorization_id="PAUTH-FSYNC-2", nonce="f3" * 16)
-            seen_backup_sync = {"done": False}
 
-            def _fail_on_switch_dir_fsync(d: Path) -> None:
-                if str(d.resolve()) == str(setup["backup_dir"].resolve()):
-                    seen_backup_sync["done"] = True
-                    real_fsync_dir(d)
-                    return
-                if seen_backup_sync["done"] and str(d.resolve()) == str(setup["active_path"].parent.resolve()):
-                    seen_backup_sync["done"] = False
-                    raise OSError("simulated_switch_dir_fsync_failure")
-                real_fsync_dir(d)
+            def _fail_on_switch_durable_replace(src: Path, dst: Path) -> None:
+                if str(dst.resolve()) == str(setup["active_path"].resolve()):
+                    os.replace(src, dst)
+                    raise OSError("simulated_switch_durable_sync_failure")
+                real_durable_replace(src, dst)
 
-            with mock.patch.object(w5_pg_mod, "_fsync_dir", side_effect=_fail_on_switch_dir_fsync):
-                with self.assertRaisesRegex(OSError, "simulated_switch_dir_fsync_failure"):
+            with mock.patch.object(w5_pg_mod, "_durable_atomic_replace", side_effect=_fail_on_switch_durable_replace):
+                with self.assertRaisesRegex(OSError, "simulated_switch_durable_sync_failure"):
                     setup["gate"].execute_promotion(
                         active_path=setup["active_path"],
                         candidate_artifact_path=setup["candidate_path"],
@@ -1053,26 +1045,59 @@ gate.execute_promotion(
             self.assertEqual(len(rec_fs.rolled_back_ids), 1)
             self.assertEqual(_sha(setup["active_path"].read_bytes()), setup["champion_digest"])
 
-            # Direct platform-level _fsync_dir contract verification (GENERIC_WRITE on Windows / O_DIRECTORY on POSIX)
+            # Direct platform-documented durability contract verification:
+            # Windows: MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH = 0x09) + _fsync_dir NotImplementedError
+            # POSIX: fail-closed os.fsync(dir_fd)
             if os.name == "nt":
-                captured_access: list[int] = []
-                orig_create = w5_pg_mod._kernel32.CreateFileW
-
-                def _spy_create(path, access, share, sec, disp, flags, tmpl):
-                    captured_access.append(int(access))
-                    return orig_create(path, access, share, sec, disp, flags, tmpl)
-
-                with mock.patch.object(w5_pg_mod._kernel32, "CreateFileW", side_effect=_spy_create):
+                with self.assertRaisesRegex(NotImplementedError, "windows_directory_fsync_unsupported_by_os_contract"):
                     w5_pg_mod._fsync_dir(td)
-                self.assertEqual(captured_access, [0x40000000], "Windows _fsync_dir must request GENERIC_WRITE (0x40000000)")
 
-                with mock.patch.object(w5_pg_mod._kernel32, "FlushFileBuffers", return_value=0):
-                    with self.assertRaisesRegex(OSError, "windows_dir_flush_failed"):
-                        w5_pg_mod._fsync_dir(td)
+                captured_flags: list[int] = []
+                orig_move = w5_pg_mod._kernel32.MoveFileExW
+
+                def _spy_move(src_s, dst_s, flags):
+                    captured_flags.append(int(flags))
+                    return orig_move(src_s, dst_s, flags)
+
+                src_f = td / "wt_src.bin"
+                dst_f = td / "wt_dst.bin"
+                src_f.write_bytes(b"durable-write-through")
+                with mock.patch.object(w5_pg_mod._kernel32, "MoveFileExW", side_effect=_spy_move):
+                    w5_pg_mod._durable_atomic_replace(src_f, dst_f)
+                self.assertEqual(captured_flags, [0x00000001 | 0x00000008])
+
+                src_f2 = td / "wt_src2.bin"
+                src_f2.write_bytes(b"fail-move")
+                with mock.patch.object(w5_pg_mod._kernel32, "MoveFileExW", return_value=0):
+                    with self.assertRaisesRegex(OSError, "windows_move_file_write_through_failed"):
+                        w5_pg_mod._durable_atomic_replace(src_f2, dst_f)
             else:
                 with mock.patch.object(w5_pg_mod.os, "fsync", side_effect=OSError("eio_dir_fsync")):
                     with self.assertRaisesRegex(OSError, "eio_dir_fsync"):
                         w5_pg_mod._fsync_dir(td)
+
+            # Recovery MUST fail closed if champion_backup_path is missing when rollback is required
+            auth3 = _sign_auth(setup, eval_res, authorization_id="PAUTH-NOBACKUP", nonce="f9" * 16)
+            with self.assertRaises(RuntimeError):
+                setup["gate"].execute_promotion(
+                    active_path=setup["active_path"],
+                    candidate_artifact_path=setup["candidate_path"],
+                    candidate_provenance=prov,
+                    promotion_request=eval_res.promotion_request,
+                    governance_envelope=eval_res.governance_envelope,
+                    promotion_authorization=auth3,
+                    post_switch_verify_fn=_make_post_switch_verifier_fn(setup),
+                    _crash_hook_after_state=lambda st: (_ for _ in ()).throw(RuntimeError("halt_at_switched"))
+                    if st == "SWITCHED"
+                    else None,
+                )
+            inf_nb = setup["ledger"].list_inflight_intents()
+            self.assertEqual(len(inf_nb), 1)
+            bak_p = Path(inf_nb[0]["champion_backup_path"])
+            os.chmod(bak_p, stat.S_IWRITE | stat.S_IREAD)
+            bak_p.unlink()
+            with self.assertRaisesRegex(RuntimeError, "champion_backup_missing"):
+                setup["gate"].recover_inflight_promotions()
 
         # 3. P2-1: Fail-closed read-only backup enforcement (chmod error AND no-op chmod leaving file writable)
         with _clean_tempdir("s5_29_ro_fail_") as td:
