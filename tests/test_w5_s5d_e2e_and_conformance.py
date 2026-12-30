@@ -1439,7 +1439,8 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             )
             subprocess.run(["git", "init"], cwd=str(td), env=env, check=True, capture_output=True)
             (td / "hello.txt").write_text("clean\n", encoding="utf-8")
-            subprocess.run(["git", "add", "hello.txt"], cwd=str(td), env=env, check=True, capture_output=True)
+            (td / ".gitignore").write_text("ignored_secret.log\nignored_dir/\n", encoding="utf-8")
+            subprocess.run(["git", "add", "hello.txt", ".gitignore"], cwd=str(td), env=env, check=True, capture_output=True)
             subprocess.run(["git", "commit", "-m", "init"], cwd=str(td), env=env, check=True, capture_output=True)
 
             # 2. Reject missing/extra criteria and criterion redirection (anti-bypass)
@@ -1487,7 +1488,14 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             sneaky_pyc.unlink()
             pycache_dir.rmdir()
 
-            # 4d. Reject modified tracked file
+            # 4d. Reject untracked file explicitly matched by .gitignore (ZERO ignore-rule bypass!)
+            ignored_file = td / "ignored_secret.log"
+            ignored_file.write_text("hidden behind gitignore\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "git_worktree_dirty"):
+                execute_w5_s5_full_conformance_matrix(repo_root=td)
+            ignored_file.unlink()
+
+            # 4e. Reject modified tracked file
             (td / "hello.txt").write_text("dirty\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 execute_w5_s5_full_conformance_matrix(repo_root=td)

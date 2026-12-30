@@ -55,17 +55,17 @@ def _parse_iso_utc(raw: str, field_name: str) -> datetime:
 
 
 def _verify_strict_git_worktree_clean(repo_root: Path) -> str:
-    """Strictly verify clean Git worktree across ALL tracked AND untracked files with ZERO exemptions.
+    """Strictly verify clean Git worktree across ALL tracked, untracked, AND ignored files with ZERO exemptions.
 
     Composes frozen `verify_git_worktree_clean(repo_root)` with an explicit
-    `git status --porcelain=v1 --untracked-files=all` check so NO tracked edit
-    and NO untracked file (including `.pyc`/`.pyo` bytecode) anywhere in the
-    repository can pass clean-worktree verification. Callers/CI should run with
-    `PYTHONDONTWRITEBYTECODE=1` / `python -B`.
+    `git status --porcelain=v1 --untracked-files=all --ignored` check so NO tracked edit,
+    NO untracked file (including `.pyc`/`.pyo` bytecode), and NO `.gitignore`/exclude-ignored
+    file anywhere in the repository can pass clean-worktree verification. Callers/CI should
+    run with `PYTHONDONTWRITEBYTECODE=1` / `python -B`.
     """
     head_sha = verify_git_worktree_clean(repo_root)
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), "status", "--porcelain=v1", "--untracked-files=all"],
+        ["git", "-C", str(repo_root), "status", "--porcelain=v1", "--untracked-files=all", "--ignored"],
         capture_output=True,
         text=True,
         timeout=30,
