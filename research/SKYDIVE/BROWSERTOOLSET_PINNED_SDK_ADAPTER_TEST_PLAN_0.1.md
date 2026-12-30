@@ -234,3 +234,39 @@ No Factory runtime dependency, production adapter, browser session, API key, ext
 - PR #79 was re-read after CI completion: OPEN / DRAFT / UNMERGED; branch HEAD remains `ac2687124afcc6ce693ace9a293b351660e5dfab`; base remains `946bc2adc130adf9f5d98818b9a736d071e4aed2`; GitHub reports mergeable=true. No approval or merge action was taken.
 
 Updated status: `REPO_SYNTHETIC_CI_PASS / SOURCE_AUDITED / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
+
+
+
+## PR #79 and main-branch divergence refresh — 2026-12-30
+
+### Exact branch and CI evidence
+
+- PR #79 remains OPEN / DRAFT / UNMERGED; GitHub reports `mergeable=true`. This is metadata, not review approval.
+- Research branch: `research/skydive-sdk-runtime-followup-2026-12-25`.
+- Exact branch HEAD: `545391759135533307c15689e6e5cd6dcea5bd7b`.
+- Exact UPKB validation run: `52602221325`, conclusion `success`, run number 1393. The run is associated with this exact commit and the `pull_request` event.
+- This is repository CI evidence for synthetic/model contracts and UPKB validation. It does not install/import the OpenAI SDK and does not verify SDK runtime or Playwright behavior.
+
+### Main-branch divergence
+
+- Current main HEAD: `7ff9787c8b0a239a69be24834d5fd7a040e33f87`.
+- Merge base: `946bc2adc130adf9f5d98818b9a736d071e4aed2`.
+- Compare status: `diverged`; PR branch is 78 commits ahead and 7 commits behind main.
+- The seven main-side commits since the merge base are:
+  - `59b4f428055cc05a70e4b94bd13d81cf3e03a023` — W5-S4-A / PR #80.
+  - `c7de32dae099be87a17b13b6e00179c97083579d` — W5-S4-B / PR #81.
+  - `30c8ead2402b489324abe0734f501d8357583f15` — W5-S5-0 design freeze / PR #86.
+  - `de8b7c6df115b1a6b43382a0e360cb193f38e504` — W5-S5-A / PR #87.
+  - `467b54b51031b60fffc150633984298184d3fe42` — W5-S5-B / PR #88.
+  - `d61138876887b3eea36fe8b7519158dfa8886214` — W5-S5-C / PR #89.
+  - `7ff9787c8b0a239a69be24834d5fd7a040e33f87` — W5-S5-D / PR #90.
+- The compare endpoint reports 16 files changed on main since the merge base. The PR #79 compare reports 20 changed files; the two changed-file sets have zero exact path overlaps. This lowers the observed direct file-conflict risk but does not prove a clean rebase or semantic compatibility.
+- No rebase, merge, base retarget, or conflict resolution was attempted. Keep PR #79 on its current base until a separate reviewed integration decision.
+
+### SDK package retrieval retry
+
+- A fresh `pip download --no-deps --only-binary=:all: openai==3.76.1` attempt on 2026-12-30 again failed because the package index hostname could not be resolved (`Temporary failure in name resolution`).
+- No wheel was downloaded or hash-verified; no SDK installation/import or runtime test was performed.
+- Status remains `SOURCE_AUDITED / REPO_SYNTHETIC_CI_PASS / SDK_RUNTIME_BLOCKED_BY_DNS / NOT_RUNTIME_VERIFIED`.
+
+No source code, tests, runtime dependencies, SQL, workflows, secrets, main-branch files, or production state were changed by this checkpoint.
