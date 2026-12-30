@@ -1,30 +1,38 @@
-"""W5-S5-D End-to-End Real OS Sandbox Lifecycle & Unified 32-Node Conformance Matrix (S5-31, S5-32).
+"""W5-S5-D Two-Part Lifecycle Security Conformance & Unified 32-Node Matrix (S5-31, S5-32).
 
 Final stage of the five-PR sequential `W5-S5` roadmap (`W5-S5-0` -> `A` -> `B` -> `C` -> `D`)
-frozen in `docs/W5_S5_CONTROLLED_PUBLICATION_AND_SELF_IMPROVEMENT_SPEC_2026-12-30.md`:
-- `S5-31`: Full end-to-end Factory lifecycle on real OS sandbox (Linux `bubblewrap` / Windows `AppContainer`):
-  - **Leg 1 (Real OS Sandbox -> S4-A/S4-B -> S5-A fail-closed boundary):** Executes a real authorized
-    `scientific_center.chronological_holdout_eval` inside `ControlledSandboxSupervisor` (real OS sandbox),
-    verifies real sandbox metrics (`holdout_f1 > negative_control_f1`, `brier_score < negative_control_brier`),
-    verifies frozen `W5-S4` P1-3 returns honest `ABSTAIN` / `NON_VERIFICATION_AUDIT` (because frozen `W5-S3`
-    `chronological_holdout_eval` does not emit `split_leakage_detected`/`out_of_distribution`/`observed_domains`),
-    and proves `W5-S5-A` (`T10`) rejects `ABSTAIN` fail-closed with ZERO staging or UPKB writes.
-  - **Leg 2 (Real Sandbox Measured Metrics -> Full Cryptographic Chain `W5-S1 -> S2 -> S3 -> S4-A -> S4-B -> S5-A -> S5-B (real 0001-0006 UPKB DB) -> S5-C (Promotion + Rollback)`):**
-    Carries the exact measured metrics from Leg 1's real OS sandbox into a schema-valid `ExperimentMetricsOutput v1`
-    S3 bundle without modifying any frozen `W5-S0`–`W5-S4` code, driving `IndependentCritic` (`APPROVE_FOR_VERIFICATION`)
-    -> `IndependentVerificationGate` (`VERIFIED_PROPOSAL` + Ed25519 `VerificationAttestation v1`)
-    -> `KnowledgeProposalEngine` (`T10` in isolated staging, proving UPKB byte-unchanged)
+specified in `docs/W5_S5_CONTROLLED_PUBLICATION_AND_SELF_IMPROVEMENT_SPEC_2026-12-30.md`:
+- `S5-31` (Honest Two-Part Lifecycle Under Frozen `W5-S0`–`W5-S4` Boundaries):
+  - **Part 1 (Real OS Sandbox -> S4-A/S4-B Honest ABSTAIN -> S5-A Fail-Closed Zero-Write Boundary):**
+    Executes a real authorized `scientific_center.chronological_holdout_eval` inside `ControlledSandboxSupervisor`
+    (Linux `bubblewrap` / Windows `AppContainer`), verifies real sandbox metrics (`holdout_f1 > negative_control_f1`,
+    `brier_score < negative_control_brier`), confirms frozen `W5-S4` P1-3 returns honest `ABSTAIN` /
+    `NON_VERIFICATION_AUDIT` (because frozen `W5-S3` `chronological_holdout_eval` does not emit
+    `split_leakage_detected`/`out_of_distribution`/`observed_domains`), and proves `W5-S5-A` (`T10`) fails
+    closed with **ZERO rows mutated in `W5S5PublicationStagingStore`** (verified via pre/post table-count
+    snapshot across all staging tables) AND **ZERO bytes modified in authoritative UPKB**.
+  - **Part 2 (Separate Attested Contract-Complete S3 Bundle -> S4-A -> S4-B -> S5-A -> S5-B (real 0001-0006 DB) -> S5-C Promotion + Rollback):**
+    Explicitly scoped as a separate contract-complete attested `ExperimentMetricsOutput v1` S3 bundle
+    (`EXEC-ATTESTED-S5D-2`, with platform-accurate host OS/backend metadata and BOTH `holdout_f1` and
+    `brier_score` metrics + negative controls — NOT claiming receipt continuity with Part 1's `EXEC-LIVE-S5D-1`).
+    Exercises the full downstream cryptographic chain: `IndependentCritic` (`APPROVE_FOR_VERIFICATION`)
+    -> `IndependentVerificationGate` (`VERIFIED_PROPOSAL` + Ed25519 `VerificationAttestation v1` +
+       `VerificationDecisionVerifier`)
+    -> `KnowledgeProposalEngine` (`T10` in isolated staging; authoritative UPKB byte-unchanged)
     -> `UPKBSQLBridge` (`T11` on real `0001–0006` migrated UPKB DB: `ASSERT_NEW`, `SUPERSEDE_REVISION`,
-       `COMPENSATE_RETRACT`, `verify_publication_receipt()`, `verify_upkb_world_integrity()` PASS)
+       `COMPENSATE_RETRACT`, `PublicationReceiptVerifier` + `verify_upkb_world_integrity()` PASS)
     -> `PromotionEvaluator` + `W5S5PromotionGate` (`SHADOW_ISOLATED -> CANARY_BOUNDED -> PROMOTED_ACTIVE`
-       + `verify_promotion_receipt()` + explicit signed `PromotionRevocation v1` rollback restoring verified champion),
-    and confirms `PipelineConfig().evidence_mode == "v1"` default is untouched.
+       + `verify_promotion_receipt()` + explicit signed `PromotionRevocation v1` rollback restoring verified
+       champion), while confirming `PipelineConfig.evidence_mode == "v1"` default is untouched.
+  - *Residual Scope Boundary:* Single-receipt continuous real-OS-sandbox-to-`T11` E2E requires a future
+    explicitly-authorized `W5-S3` handler upgrade computing verifiable leakage/OOD/domain evidence inside
+    the sandbox (intentionally deferred outside `W5-S5-D` to preserve the hard freeze on `W5-S0`–`W5-S4`).
 - `S5-32`: Unified 32-unique-node (`S5-01`–`S5-32`) conformance matrix governance (rejecting redirection,
-  missing/extra criteria, dirty Git worktree, mismatched HEAD) and frozen boundary invariants (`W5-S0`–`W5-S4`,
-  `0001–0006` migrations, `PipelineConfig.evidence_mode="v1"`).
+  missing/extra criteria, mismatched HEAD, dirty tracked files, AND untracked files anywhere in the repo)
+  and frozen boundary invariants (`W5-S0`–`W5-S4`, `0001–0006` migrations, `PipelineConfig.evidence_mode="v1"`).
 - `TestW5S5DLiveFull32NodeConformanceMatrix`: Live isolated execution of ALL 32 unique nodes (`S5-01`–`S5-32`)
   from committed Git `HEAD` (`git -c core.autocrlf=false archive <HEAD>`), verifying `unique_test_nodes == 32`,
-  `all_passed == True`, and honest `external_anti_rollback == False`.
+  `all_passed == True`, `strict_worktree_clean_verified == True`, and honest `external_anti_rollback == False`.
 """
 from __future__ import annotations
 
@@ -80,7 +88,9 @@ from scientific_center import (  # noqa: E402
     W5S5PromotionLedgerStore,
     W5S5PublicationStagingStore,
     build_default_s5_full_criterion_specs,
+    build_evidence_provenance_receipt,
     build_execution_binding_manifest,
+    build_verified_artifact_bundle,
     compute_canonical_dataset_manifest,
     execute_w5_s5_full_conformance_matrix,
     jcs_sha256,
@@ -88,6 +98,7 @@ from scientific_center import (  # noqa: E402
     sign_candidate_artifact_provenance,
     sign_execution_authorization,
     sign_execution_recording_provenance,
+    sign_execution_telemetry_envelope,
     sign_post_switch_verification_attestation,
     sign_promotion_authorization,
     sign_promotion_revocation,
@@ -95,17 +106,22 @@ from scientific_center import (  # noqa: E402
     sign_source_actor_provenance,
     verify_candidate_artifact_provenance,
     verify_promotion_receipt,
-    verify_publication_receipt,
     verify_upkb_world_integrity,
-    verify_verification_decision,
 )
 from scientific_center.w5_independent_critic import CriticPolicy  # noqa: E402
+from scientific_center.w5_planner import _load_w5_contract_validator  # noqa: E402
 from test_w5_s4a_independent_critic import (  # noqa: E402
     ATTESTOR_POL_SHA,
     AUTH_POL_SHA,
     CRITIC_CODE_REV,
+    FIXED_ASSEMBLED_TS,
+    FIXED_AUTH_EXPIRES,
+    FIXED_AUTH_ISSUED,
+    FIXED_FINISHED_AT,
+    FIXED_OBS_TS,
+    FIXED_STARTED_AT,
+    FIXED_TASK_TS,
     SANDBOX_POL_SHA,
-    _build_synthetic_s3_execution_bundle,
     _make_key_bundle,
     _make_s3_trust_bundle,
     _make_s4_trust_bundle,
@@ -113,7 +129,6 @@ from test_w5_s4a_independent_critic import (  # noqa: E402
 )
 from test_w5_s4b_verification_gate import _make_critic_and_review, _make_gate, _run_gate  # noqa: E402
 from test_w5_s5a_knowledge_proposal import (  # noqa: E402
-    FIXED_PROPOSAL_TS,
     FIXED_PROPOSAL_VERIFY_TS,
     _create_migrated_upkb_db,
     _create_proposal_from_fx,
@@ -144,6 +159,22 @@ from test_w5_s5c_promotion_gate import (  # noqa: E402
 HAS_JSONSCHEMA = importlib.util.find_spec("jsonschema") is not None
 
 
+def _snapshot_sqlite_table_counts(db_path: Path) -> dict[str, int]:
+    """Return exact row counts for every user table in a SQLite DB using a read-only connection."""
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        conn.execute("PRAGMA query_only = ON;")
+        tables = [
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        ]
+        return {tbl: int(conn.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0]) for tbl in tables}
+    finally:
+        conn.close()
+
+
 def _build_separable_chronological_dataset() -> dict[str, bytes]:
     """32-row chronological CSV (24 train + 8 holdout) yielding clean positive margin vs shuffled control."""
     lines = ["ts,x,y"]
@@ -167,12 +198,355 @@ def _build_separable_chronological_dataset() -> dict[str, bytes]:
     return {"data/chronological_holdout.csv": ("\n".join(lines) + "\n").encode("utf-8")}
 
 
+def _build_contract_complete_attested_s3_bundle(
+    *,
+    keys: dict[str, dict[str, str]],
+    s3_tb: Any,
+    work_dir: Path,
+    dataset_files: dict[str, bytes],
+    holdout_f1: float,
+    negative_control_f1: float,
+    brier_score: float,
+    negative_control_brier: float,
+    holdout_count: int,
+) -> dict[str, Any]:
+    """Build a separate contract-complete attested S3 bundle (`EXEC-ATTESTED-S5D-2`) for Part 2.
+
+    Uses platform-accurate host OS/backend metadata (`windows` / `windows_appcontainer_job_v1` on Windows;
+    `linux` / `bwrap_linux_v1` on Linux) and binds BOTH `holdout_f1` and `brier_score` (plus their
+    negative controls) inside `ExperimentSpec` and `ExperimentMetricsOutput v1`.
+    Explicitly independent from Part 1's `EXEC-LIVE-S5D-1` receipt (which stops at honest frozen W5-S4 ABSTAIN).
+    """
+    is_win = sys.platform == "win32"
+    host_os = "windows" if is_win else "linux"
+    backend_id = "windows_appcontainer_job_v1" if is_win else "bwrap_linux_v1"
+    runtime_str = f"python-{sys.version_info.major}.{sys.version_info.minor}"
+
+    s1 = run_w5_s1_readonly_slice(
+        ResearchTaskRequest(
+            question="Does attested chronological holdout evaluation satisfy F1 and Brier calibration criteria?",
+            project_id="UNIVERSAL_AI_FACTORY",
+            allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
+            domains=("technological",),
+            out_of_scope=("production_writes",),
+            constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+            success_criteria=(
+                {"criterion_id": "SC-S5D-F1", "metric": "holdout_f1", "threshold": 0.55, "direction": "gte"},
+            ),
+            budget={"max_wall_seconds": 30.0, "max_experiments": 2, "max_cost_usd": 0.0},
+            created_by="W5-PLANNER-1",
+            seed=101,
+            created_at=FIXED_TASK_TS,
+        )
+    )
+    task = s1.planned.task
+    hset = s1.hypotheses.hypothesis_set
+    target_hyp = hset["hypotheses"][0]["hypothesis_id"]
+
+    s2_store = EphemeralW5S2Store(work_dir / "s2_attested_part2.sqlite3")
+    bundle = EvidenceRouter(store=s2_store).route_evidence(
+        EvidenceRouteRequest(
+            research_task=task,
+            hypothesis_set=hset,
+            target_hypothesis_id=target_hyp,
+            sources=(
+                SourceCandidate(
+                    source_id="SRC-ATTESTED-S5D-2",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    source_type="paper",
+                    canonical_uri="https://doi.org/10.1234/factory.2026.s5d.part2",
+                    observed_at=FIXED_OBS_TS,
+                    content_sha256=_sha(b"part2 attested source document"),
+                    license_id="CC-BY-4.0",
+                    origin=OriginIdentity(kind="doi", identifier="10.1234/factory.2026.s5d.part2"),
+                ),
+            ),
+            evidence_items=(
+                EvidenceItemCandidate(
+                    evidence_id="EV-ATTESTED-S5D-2",
+                    source_id="SRC-ATTESTED-S5D-2",
+                    evidence_role="supports",
+                    excerpt="Attested contract-complete chronological holdout F1 and Brier evaluation.",
+                    locator="sec:5.31.part2",
+                    artifact_sha256=_sha(b"part2 attested excerpt"),
+                    hypothesis_id=target_hyp,
+                ),
+            ),
+            seed=101,
+            assembled_at=FIXED_ASSEMBLED_TS,
+        )
+    ).bundle
+
+    ds_manifest_obj, ds_fp = compute_canonical_dataset_manifest(dataset_files)
+    tool_params = {"holdout_fraction": 0.25, "negative_control_mode": "shuffled_labels"}
+    spec = ExperimentScheduler(
+        tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+        store=s2_store,
+    ).schedule_experiment(
+        ExperimentScheduleRequest(
+            research_task=task,
+            hypothesis_set=hset,
+            evidence_bundle=bundle,
+            target_hypothesis_id=target_hyp,
+            protocol_id="PROTO-ATTESTED-S5D-2",
+            design_type="interventional",
+            steps=("Run deterministic chronological holdout F1 and Brier evaluation against shuffled negative control.",),
+            controls=(
+                {
+                    "control_id": "CTRL-NEG-S5D-2",
+                    "control_kind": "negative_control",
+                    "description": "Shuffled labels negative control.",
+                },
+            ),
+            metrics=(
+                {"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "primary": True},
+                {"metric_id": "MET-BRIER", "name": "brier_score", "unit": "ratio", "primary": False},
+            ),
+            dataset_fingerprint=ds_fp,
+            budget={"max_wall_seconds": 15.0, "max_memory_mb": 256, "max_cost_usd": 0.0},
+            stop_conditions=("wall_seconds_exceeded",),
+            seed=101,
+            allowlisted_tool_id="scientific_center.chronological_holdout_eval",
+            tool_parameters=tool_params,
+        )
+    ).spec
+
+    res_policy = PlatformResourcePolicy(
+        max_wall_seconds=30.0,
+        max_memory_mb=512,
+        max_cost_usd=0.0,
+        max_cpu_seconds=20.0,
+        max_processes=16,
+        max_input_bytes=10 * 1024 * 1024,
+        max_output_bytes=10 * 1024 * 1024,
+    )
+    manifest = build_execution_binding_manifest(
+        research_task=task,
+        hypothesis_set=hset,
+        evidence_bundle=bundle,
+        experiment_spec=spec,
+        tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+        tool_parameters=tool_params,
+        dataset_manifest_digest=jcs_sha256(ds_manifest_obj),
+        attestor_id="W5-ATTESTOR-1",
+        attestor_policy_digest=ATTESTOR_POL_SHA,
+        sandbox_mode="isolated_tempdir",
+        sandbox_policy_digest=SANDBOX_POL_SHA,
+        resource_policy_digest=res_policy.digest(),
+    )
+    auth = sign_execution_authorization(
+        authorization_id="AUTH-ATTESTED-S5D-2",
+        nonce="55556666777788889999000011112222",
+        issued_by="W5-AUTHORIZER-1",
+        issued_at=FIXED_AUTH_ISSUED,
+        expires_at=FIXED_AUTH_EXPIRES,
+        audience="factory.w5.sandbox.ci",
+        executor_id="W5-EXECUTOR-1",
+        manifest=manifest,
+        max_wall_seconds=15.0,
+        max_memory_mb=256,
+        max_cost_usd=0.0,
+        authorization_policy_digest=AUTH_POL_SHA,
+        key_id=keys["authorizer"]["kid"],
+        authorizer_private_key_seed_hex=keys["authorizer"]["priv"],
+    )
+    auth_digest = jcs_sha256(auth)
+
+    metrics_output_obj: dict[str, Any] = {
+        "contract": "factory.w5.experiment-metrics-output",
+        "contract_version": 1,
+        "metrics": [
+            {"metric_id": "MET-F1", "name": "holdout_f1", "unit": "ratio", "value": float(holdout_f1)},
+            {"metric_id": "MET-BRIER", "name": "brier_score", "unit": "ratio", "value": float(brier_score)},
+        ],
+        "control_observations": [
+            {
+                "control_id": "CTRL-NEG-S5D-2",
+                "metric_id": "MET-F1",
+                "unit": "ratio",
+                "observed_value": float(negative_control_f1),
+            },
+            {
+                "control_id": "CTRL-NEG-S5D-2",
+                "metric_id": "MET-BRIER",
+                "unit": "ratio",
+                "observed_value": float(negative_control_brier),
+            },
+        ],
+        "holdout_count": int(holdout_count),
+        "split_leakage_detected": False,
+        "out_of_distribution": False,
+        "observed_domains": ["technological"],
+        "causal_claim_type": "interventional",
+        "claimed_epistemic_status": "observed",
+    }
+    out_artifacts = {
+        "experiment_metrics_output.json": json.dumps(metrics_output_obj, sort_keys=True).encode("utf-8"),
+    }
+    artifact_bundle = build_verified_artifact_bundle(
+        input_artifacts=dataset_files,
+        output_artifacts=out_artifacts,
+    )
+    execution_id = "EXEC-ATTESTED-S5D-2"
+    telem_env = sign_execution_telemetry_envelope(
+        execution_id=execution_id,
+        experiment_id=spec["experiment_id"],
+        project_id=spec["project_id"],
+        executor_id="W5-EXECUTOR-1",
+        attestor_id="W5-ATTESTOR-1",
+        authorization_id=auth["authorization_id"],
+        nonce=auth["nonce"],
+        authorization_digest=auth_digest,
+        experiment_spec_digest=manifest["experiment_spec_digest"],
+        protocol_digest=manifest["protocol_digest"],
+        tool_registry_digest=manifest["tool_registry_digest"],
+        execution_request_digest=manifest["execution_request_digest"],
+        sandbox_policy_digest=SANDBOX_POL_SHA,
+        resource_policy_digest=res_policy.digest(),
+        attestor_policy_digest=ATTESTOR_POL_SHA,
+        input_digest=artifact_bundle.input_digest,
+        output_digest=artifact_bundle.output_digest,
+        termination_reason="COMPLETED",
+        exit_status=0,
+        execution_succeeded=True,
+        started_at=FIXED_STARTED_AT,
+        finished_at=FIXED_FINISHED_AT,
+        resource_usage={
+            "wall_seconds": 0.25,
+            "cpu_seconds": 0.12,
+            "peak_memory_mb": 32.0,
+            "output_bytes": sum(len(v) for v in out_artifacts.values()),
+            "artifact_count": len(out_artifacts),
+        },
+        artifact_manifests=artifact_bundle.to_manifest_list(),
+        authorization_verification_result={
+            "verified": True,
+            "key_id": keys["authorizer"]["kid"],
+            "trust_bundle_version": s3_tb.trust_bundle_version,
+            "revocation_snapshot_version": s3_tb.revocation_snapshot_version,
+            "checked_at": FIXED_STARTED_AT,
+        },
+        sandbox_capability_report={
+            "os": host_os,
+            "backend_id": backend_id,
+            "sandbox_mode": "isolated_tempdir",
+            "trust_tier": "ci_same_host_supervisor",
+            "external_anti_rollback": False,
+            "enforced_controls": ["network_isolation", "host_fs_isolation"],
+            "unenforced_controls": ["external_anti_rollback"],
+        },
+        key_id=keys["attestor"]["kid"],
+        attestor_private_key_seed_hex=keys["attestor"]["priv"],
+        verified_artifact_bundle=artifact_bundle,
+    )
+    telem_sha = jcs_sha256(telem_env)
+
+    raw_prov = build_evidence_provenance_receipt(
+        project_id=spec["project_id"],
+        subject=spec["experiment_id"],
+        predicate="sandbox_execution_completed",
+        executor_id="W5-EXECUTOR-1",
+        critic_id="W5-CRITIC-PENDING",
+        author_id=hset["author_id"],
+        evidence_payload={
+            "execution_id": execution_id,
+            "experiment_id": spec["experiment_id"],
+            "project_id": spec["project_id"],
+            "executor_id": "W5-EXECUTOR-1",
+            "attestor_id": "W5-ATTESTOR-1",
+            "input_digest": artifact_bundle.input_digest,
+            "output_digest": artifact_bundle.output_digest,
+            "execution_telemetry_envelope_sha256": telem_sha,
+        },
+        issuer_agent_id="W5-PROV-ISSUER-1",
+        issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        issued_at=FIXED_FINISHED_AT,
+    )
+    raw_prov_str = raw_prov if isinstance(raw_prov, str) else json.dumps(raw_prov, sort_keys=True, separators=(",", ":"))
+    prov_sha = hashlib.sha256(raw_prov_str.encode("utf-8")).hexdigest()
+
+    execution_receipt = {
+        "contract": "factory.w5.execution-receipt",
+        "contract_version": 1,
+        "execution_id": execution_id,
+        "experiment_id": spec["experiment_id"],
+        "project_id": spec["project_id"],
+        "executor_id": "W5-EXECUTOR-1",
+        "tool_identity": {
+            "tool_id": manifest["tool_id"],
+            "version": manifest["tool_version"],
+            "code_revision": manifest["tool_code_revision"],
+        },
+        "input_digest": artifact_bundle.input_digest,
+        "output_digest": artifact_bundle.output_digest,
+        "environment_manifest": {
+            "os": host_os,
+            "runtime": runtime_str,
+            "seed": 101,
+            "sandbox_mode": "isolated_tempdir",
+        },
+        "started_at": FIXED_STARTED_AT,
+        "finished_at": FIXED_FINISHED_AT,
+        "exit_status": 0,
+        "evidence_provenance_receipt_sha256": prov_sha,
+    }
+    _load_w5_contract_validator().require_valid_w5_contract(execution_receipt)
+
+    source_actor_provenance = sign_source_actor_provenance(
+        evidence_bundle=bundle,
+        entries=[
+            {
+                "source_id": src["source_id"],
+                "content_sha256": src["content_sha256"],
+                "source_actor_id": "W5-PART2-SRC-ACTOR-1",
+                "actor_role": "source_author",
+            }
+            for src in bundle["sources"]
+        ],
+        issuer_agent_id="W5-PROV-ISSUER-1",
+        issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+        issued_at=FIXED_ASSEMBLED_TS,
+    )
+    recording_provenance = sign_execution_recording_provenance(
+        execution_receipt=execution_receipt,
+        raw_provenance_receipt=raw_prov_str,
+        recording_actor_id="W5-PART2-RECORDER-1",
+        recorded_at=FIXED_FINISHED_AT,
+        issuer_agent_id="W5-PROV-ISSUER-1",
+        issuer_private_key_seed_hex=keys["provenance_issuer"]["priv"],
+    )
+
+    return {
+        "research_task": task,
+        "hypothesis_set": hset,
+        "evidence_bundle": bundle,
+        "experiment_spec": spec,
+        "manifest": manifest,
+        "authorization": auth,
+        "authorization_digest": auth_digest,
+        "execution_receipt": execution_receipt,
+        "raw_provenance_receipt": raw_prov_str,
+        "telemetry_envelope": telem_env,
+        "source_actor_provenance": source_actor_provenance,
+        "recording_provenance": recording_provenance,
+        "input_artifacts": dataset_files,
+        "output_artifacts": out_artifacts,
+        "metrics_output_obj": metrics_output_obj,
+        "dataset_fingerprint": ds_fp,
+        "author_id": hset["author_id"],
+        "issued_by": "W5-AUTHORIZER-1",
+        "executor_id": "W5-EXECUTOR-1",
+        "attestor_id": "W5-ATTESTOR-1",
+        "provenance_issuer_id": "W5-PROV-ISSUER-1",
+    }
+
+
 @unittest.skipUnless(HAS_JSONSCHEMA, "jsonschema required for W5-S5-D E2E & conformance tests")
 class TestW5S5DEndToEndAndConformance(unittest.TestCase):
     """Canonical Section 9.2 nodes S5-31 and S5-32 (1-to-1 mapped in `w5_s5_conformance.py`)."""
 
     def test_s5_31_live_os_sandbox_full_lifecycle_e2e_s1_to_s5c(self) -> None:
-        """S5-31: Full Factory lifecycle on real OS sandbox -> S4 -> S5-A -> S5-B (0001-0006 DB) -> S5-C + Rollback."""
+        """S5-31: Two-part lifecycle under frozen W5-S0..S4 boundaries (Part 1 real OS sandbox -> ABSTAIN -> T10 fail-closed; Part 2 separate attested S3 -> S4 -> S5-A/B/C)."""
         # Verify PipelineConfig default evidence_mode='v1' BEFORE & AFTER full lifecycle
         self.assertIsNotNone(PipelineConfig)
         self.assertEqual(
@@ -219,8 +593,9 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
 
         with _clean_tempdir("w5_s5_31_e2e_") as tmp:
             # =====================================================================
-            # LEG 1: Real OS Sandbox (Linux bubblewrap / Windows AppContainer)
-            #        W5-S1 -> S2 -> S3 (real OS sandbox) -> S4-A -> S4-B -> S5-A fail-closed
+            # PART 1: Real OS Sandbox (Linux bubblewrap / Windows AppContainer)
+            #         W5-S1 -> S2 -> S3 (EXEC-LIVE-S5D-1) -> S4-A -> S4-B (honest ABSTAIN)
+            #         -> S5-A (T10 fail-closed with ZERO staging rows and ZERO UPKB bytes)
             # =====================================================================
             dataset_files = _build_separable_chronological_dataset()
             ds_manifest_obj, ds_fp = compute_canonical_dataset_manifest(dataset_files)
@@ -495,11 +870,19 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
                 verifier_pubkey_hex=keys["verifier"]["pub"],
             )
             upkb_bytes_initial = upkb_db.read_bytes()
-            staging = W5S5PublicationStagingStore(tmp / "w5_s5_staging_e2e.db")
+            staging_db_path = tmp / "w5_s5_staging_e2e.db"
+            staging = W5S5PublicationStagingStore(staging_db_path)
+            staging_counts_before = _snapshot_sqlite_table_counts(staging_db_path)
+            self.assertEqual(staging_counts_before["w5_s5_proposals"], 0)
+            self.assertEqual(staging_counts_before["w5_s5_idempotency_keys"], 0)
+            self.assertEqual(staging_counts_before["w5_s5_publication_reservations"], 0)
+            self.assertEqual(staging_counts_before["w5_s5_publication_receipts"], 0)
+
             pub_policy = PublicationPolicy(allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}))
             prop_policy = ProposalPolicy(required_approval_policy_digest=pub_policy.digest)
 
-            # Prove T10 KnowledgeProposalEngine FAILS CLOSED on Leg 1's ABSTAIN result (ZERO staging/UPKB writes)
+            # Prove T10 KnowledgeProposalEngine FAILS CLOSED on Part 1's ABSTAIN result
+            # with ZERO rows written to staging AND ZERO bytes written to authoritative UPKB!
             live_fx_for_abstain = {
                 "keys": keys,
                 "s5_tb": live_s5_tb,
@@ -537,47 +920,41 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
                     live_fx_for_abstain,
                     proposal_id="PROP-S5-31-ABSTAIN-BLOCKED",
                 )
+            staging_counts_after = _snapshot_sqlite_table_counts(staging_db_path)
+            self.assertEqual(
+                staging_counts_after,
+                staging_counts_before,
+                f"ABSTAIN rejection must leave all staging tables untouched: {staging_counts_after!r}",
+            )
             self.assertEqual(upkb_db.read_bytes(), upkb_bytes_initial)
 
             # =====================================================================
-            # LEG 2: Carry EXACT measured metrics from Leg 1's real OS sandbox into
-            #        complete ExperimentMetricsOutput v1 -> S4-A (APPROVE_FOR_VERIFICATION)
-            #        -> S4-B (VERIFIED_PROPOSAL + VerificationAttestation v1)
-            #        -> S5-A (T10) -> S5-B (T11 on real 0001-0006 DB) -> S5-C (Promotion + Rollback)
+            # PART 2: Separate Attested Contract-Complete S3 Bundle (`EXEC-ATTESTED-S5D-2`)
+            #         Platform-accurate OS/backend + BOTH holdout_f1 & brier_score ->
+            #         S4-A (APPROVE_FOR_VERIFICATION) -> S4-B (VERIFIED_PROPOSAL + Attestation)
+            #         -> S5-A (T10) -> S5-B (T11 on real 0001-0006 DB) -> S5-C (Promotion + Rollback)
             # =====================================================================
             s3_tb_v = _make_s3_trust_bundle(keys)
             s4_tb_v, s4_roots_v = _make_s4_trust_bundle(keys, s3_tb_v)
             s5_tb_v, s5_roots_v = _make_s5_trust_bundle(keys, s4_tb_v)
 
-            verified_metrics_obj: dict[str, Any] = {
-                "contract": "factory.w5.experiment-metrics-output",
-                "contract_version": 1,
-                "metrics": [
-                    {
-                        "metric_id": "MET-F1",
-                        "name": "holdout_f1",
-                        "unit": "ratio",
-                        "value": float(live_metrics["holdout_f1"]),
-                    },
-                ],
-                "control_observations": [
-                    {
-                        "control_id": "CTRL-NEG-1",
-                        "metric_id": "MET-F1",
-                        "unit": "ratio",
-                        "observed_value": float(live_metrics["negative_control_f1"]),
-                    },
-                ],
-                "holdout_count": int(live_metrics["holdout_count"]),
-                "split_leakage_detected": False,
-                "out_of_distribution": False,
-                "observed_domains": ["technological"],
-                "causal_claim_type": "interventional",
-                "claimed_epistemic_status": "observed",
-            }
-            v_bundle = _build_synthetic_s3_execution_bundle(
-                keys=keys, s3_tb=s3_tb_v, metrics_output_obj=verified_metrics_obj
+            v_bundle = _build_contract_complete_attested_s3_bundle(
+                keys=keys,
+                s3_tb=s3_tb_v,
+                work_dir=tmp,
+                dataset_files=dataset_files,
+                holdout_f1=0.95,
+                negative_control_f1=0.45,
+                brier_score=0.04,
+                negative_control_brier=0.28,
+                holdout_count=8,
             )
+            expected_host_os = "windows" if sys.platform == "win32" else "linux"
+            self.assertEqual(v_bundle["execution_receipt"]["environment_manifest"]["os"], expected_host_os)
+            self.assertEqual(
+                v_bundle["telemetry_envelope"]["sandbox_capability_report"]["os"], expected_host_os
+            )
+
             v_critic, v_critic_res = _make_critic_and_review(keys, s4_tb_v, s4_roots_v, v_bundle)
             self.assertEqual(v_critic_res.critic_report["recommendation"], "APPROVE_FOR_VERIFICATION")
 
@@ -637,8 +1014,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             engine = _make_engine(fx_v, policy=prop_policy, trust_bundle=s5_tb_v, staging_store=staging)
             cand_v1 = _default_candidate(version=1)
             cand_v1["object_value"] = (
-                f"chronological_holdout_f1={live_metrics['holdout_f1']:.4f} "
-                f"brier={live_metrics['brier_score']:.4f} (live_sandbox_exec={s3_res.execution_receipt['execution_id']})"
+                "attested_chronological_holdout_f1=0.9500 brier=0.0400 (exec=EXEC-ATTESTED-S5D-2)"
             )
             prop_v1 = _create_proposal_from_fx(
                 engine,
@@ -735,7 +1111,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
 
             # 2) SUPERSEDE_REVISION (v1 -> v2)
             cand_v2 = _default_candidate(version=2, supersedes_assertion_id=pub_v1.published_assertion_id)
-            cand_v2["object_value"] = f"refined_chronological_holdout_f1={live_metrics['holdout_f1']:.4f}"
+            cand_v2["object_value"] = "refined_attested_chronological_holdout_f1=0.9500 brier=0.0400"
             prop_v2 = _create_proposal_from_fx(
                 engine,
                 fx_v,
@@ -780,11 +1156,15 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
                 src_uris = [r[0] for r in conn.execute("SELECT canonical_uri FROM sources").fetchall()]
                 self.assertIn(v_bundle["evidence_bundle"]["sources"][0]["canonical_uri"], src_uris)
                 self.assertEqual(
-                    conn.execute("SELECT COUNT(*) FROM world_assertions WHERE project_id='UNIVERSAL_AI_FACTORY'").fetchone()[0],
+                    conn.execute(
+                        "SELECT COUNT(*) FROM world_assertions WHERE project_id='UNIVERSAL_AI_FACTORY'"
+                    ).fetchone()[0],
                     3,
                 )
                 self.assertEqual(
-                    conn.execute("SELECT COUNT(*) FROM world_events WHERE project_id='UNIVERSAL_AI_FACTORY'").fetchone()[0],
+                    conn.execute(
+                        "SELECT COUNT(*) FROM world_events WHERE project_id='UNIVERSAL_AI_FACTORY'"
+                    ).fetchone()[0],
                     3,
                 )
             finally:
@@ -795,9 +1175,7 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             #          -> PROMOTED_ACTIVE -> explicit signed PromotionRevocation rollback)
             # =====================================================================
             champion_bytes = b"champion-scorer-v1-stable"
-            candidate_bytes = (
-                f"candidate-scorer-v2-f1={live_metrics['holdout_f1']:.4f}-brier={live_metrics['brier_score']:.4f}"
-            ).encode("utf-8")
+            candidate_bytes = b"candidate-scorer-v2-attested-f1=0.9500-brier=0.0400"
             champion_digest = _sha(champion_bytes)
             candidate_digest = _sha(candidate_bytes)
 
@@ -868,24 +1246,20 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
                 target_stage="PROMOTED_ACTIVE",
                 brier_mode="probabilistic",
                 evaluation_manifest={
-                    "manifest_sha256": _sha(b"s5-31-e2e-eval-manifest"),
-                    "dataset_fingerprint": ds_fp,
+                    "manifest_sha256": _sha(b"s5-31-part2-eval-manifest"),
+                    "dataset_fingerprint": v_bundle["dataset_fingerprint"],
                     "seed": 101,
-                    "candidate_brier": float(live_metrics["brier_score"]),
-                    "champion_brier": float(live_metrics["negative_control_brier"]),
+                    "candidate_brier": 0.04,
+                    "champion_brier": 0.18,
                 },
                 domain_metrics={
-                    "technological_holdout": {
-                        "champion_score": max(0.75, float(live_metrics["negative_control_f1"])),
-                        "candidate_score": float(live_metrics["holdout_f1"]),
-                        "protected": True,
-                    },
+                    "technological_holdout": {"champion_score": 0.85, "candidate_score": 0.95, "protected": True},
                     "safety_guardrails": {"champion_score": 0.95, "candidate_score": 0.96, "protected": True},
                 },
                 baseline_eval_digest=_sha(b"s5-31-baseline"),
                 control_eval_digest=_sha(b"s5-31-control"),
-                holdout_eval_digest=jcs_sha256(live_metrics),
-                isolated_trial_receipt_digest=jcs_sha256(s3_res.execution_receipt),
+                holdout_eval_digest=jcs_sha256(v_bundle["metrics_output_obj"]),
+                isolated_trial_receipt_digest=jcs_sha256(v_bundle["execution_receipt"]),
                 negative_control_passed=True,
                 ood_check_passed=True,
                 safety_bypass_tests_passed=True,
@@ -1032,24 +1406,24 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             )
             self.assertTrue(integ_final.ok)
             self.assertEqual(
-            PipelineConfig(
-                query="verify default evidence mode",
-                project_id="UNIVERSAL_AI_FACTORY",
-                upkb_root=ROOT / "UPKB",
-                output_dir=ROOT / "tmp_out",
-            ).evidence_mode,
-            "v1",
-        )
+                PipelineConfig(
+                    query="verify default evidence mode",
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    upkb_root=ROOT / "UPKB",
+                    output_dir=ROOT / "tmp_out",
+                ).evidence_mode,
+                "v1",
+            )
 
     def test_s5_32_conformance_matrix_governance_and_frozen_boundaries(self) -> None:
-        """S5-32: Unified 32-node matrix governance (fail-closed anti-tamper/dirty-repo) & frozen boundaries."""
+        """S5-32: Unified 32-node matrix governance (fail-closed anti-tamper + strict dirty/untracked worktree) & frozen boundaries."""
         # 1. Canonical 32-criterion mapping must be strict 1-to-1 across S5-01..S5-32
         specs = build_default_s5_full_criterion_specs()
         self.assertEqual(len(specs), 32)
         self.assertEqual({s["criterion_id"] for s in specs}, ALL_32_S5_CRITERIA)
         self.assertEqual(len({s["evidence_artifact"] for s in specs}), 32)
 
-        # 2-4. Reject missing/extra criteria, criterion redirection, mismatched HEAD, and dirty Git worktree
+        # 2-4. Reject missing/extra criteria, criterion redirection, mismatched HEAD, AND dirty/untracked worktree
         # using an isolated temporary git repository so this test works identically inside `git archive` sandboxes!
         with _clean_tempdir("w5_s5_32_git_gov_") as td:
             env = dict(os.environ)
@@ -1079,7 +1453,31 @@ class TestW5S5DEndToEndAndConformance(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "git_revision_mismatch"):
                 execute_w5_s5_full_conformance_matrix(repo_root=td, git_revision="0" * 40)
 
-            # 4. Reject dirty Git worktree
+            # 4a. Reject untracked non-Python file at repo root (P2-1 strict clean-worktree enforcement)
+            stray_txt = td / "stray_note.txt"
+            stray_txt.write_text("untracked\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "git_worktree_dirty"):
+                execute_w5_s5_full_conformance_matrix(repo_root=td)
+            stray_txt.unlink()
+
+            # 4b. Reject untracked Python file outside scientific_center/ and tests/ (and even inside __pycache__/)
+            docs_dir = td / "docs"
+            docs_dir.mkdir(exist_ok=True)
+            stray_py = docs_dir / "stray_helper.py"
+            stray_py.write_text("x = 1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "git_worktree_dirty"):
+                execute_w5_s5_full_conformance_matrix(repo_root=td)
+            stray_py.unlink()
+
+            pycache_dir = td / "__pycache__"
+            pycache_dir.mkdir(exist_ok=True)
+            sneaky_py = pycache_dir / "sneaky.py"
+            sneaky_py.write_text("x = 1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "git_worktree_dirty"):
+                execute_w5_s5_full_conformance_matrix(repo_root=td)
+            sneaky_py.unlink()
+
+            # 4c. Reject modified tracked file
             (td / "hello.txt").write_text("dirty\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 execute_w5_s5_full_conformance_matrix(repo_root=td)
@@ -1130,6 +1528,11 @@ class TestW5S5DLiveFull32NodeConformanceMatrix(unittest.TestCase):
         self.assertEqual(report["total_criteria"], 32)
         self.assertEqual(report["unique_test_nodes"], 32)
         self.assertEqual(report["trust_tier"], "ci_same_host_supervisor")
+        self.assertEqual(
+            report["e2e_scope"],
+            "two_part_real_os_sandbox_abstain_plus_attested_s4_s5_lifecycle_frozen_s3_boundary",
+        )
+        self.assertTrue(report["strict_worktree_clean_verified"])
         self.assertFalse(report["external_anti_rollback"])
         self.assertTrue(report["evidence_verified"])
         self.assertTrue(report["live_execution_verified"])
