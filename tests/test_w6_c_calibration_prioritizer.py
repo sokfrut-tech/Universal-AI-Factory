@@ -67,11 +67,12 @@ from scientific_center import (  # noqa: E402
     build_w5_s5_proposal_inputs_from_candidate_lesson,
     compute_expected_information_gain,
     compute_expected_stage3_verdict,
-    compute_protocol_delta_ref,
     create_signed_w6_trust_bundle,
+    protocol_delta_ref_from_revision,
     sign_preregistered_prediction,
     validate_w6c_contract,
     verify_candidate_lesson,
+    verify_protocol_revision,
 )
 from scientific_center.w6_episode_graph import GENESIS_EVENT_HASH, _compute_event_hash  # noqa: E402
 from test_w5_s4a_independent_critic import CRITIC_CODE_REV, SAMPLE_DATASET_FILES, _sha  # noqa: E402
@@ -955,14 +956,57 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 new_rationale="retry",
                 rationale_change_refs=(),
             )
-            # P1-2: Unverified free-form strings, nonexistent episode refs, irrelevant refs, or unchanged protocol MUST ALL FAIL CLOSED!
+            # P1-2 (Round 3 hardened):
+            # 1) Unpersisted/self-computed protocol_delta for arbitrary protocol_sig MUST fail closed!
+            # 2) Existing verified CalibrationSnapshot from unrelated hypotheses MUST fail closed!
+            # 3) Existing registered hypothesis_node with NO graph edge to W6N-AR-REF MUST fail closed!
+            # 4) Free-form strings, nonexistent episode, unrelated refuted episode, and mismatched protocol_sig MUST fail closed!
             other_ref_res = _seed_w6_episode(
                 stack, work_dir, episode_id="W6E-AR-OTHER-REF", prediction_id="W6P-AR-OTHER-REF",
                 execution_id="EXEC-AR-OTHER-REF", node_id="W6N-AR-OTHER", domains=("biological",), seed=252,
                 predicted_probability=0.80, holdout_f1=0.45, neg_ctrl_f1=0.45,
                 close_refuted_category="NEGATIVE_CONTROL_FAIL",
             )
-            valid_delta_ref = compute_protocol_delta_ref(refuted_episode=ref_res["episode"], new_protocol_sig="proto-fixed")
+            stack["graph"].register_node(
+                project_id="UNIVERSAL_AI_FACTORY",
+                node_id="W6N-AR-UNRELATED",
+                statement="Existing registered node in same project with ZERO graph link to W6N-AR-REF.",
+            )
+            e = stack["env"]
+            # Real persisted, Ed25519-signed W6ProtocolRevision stored in W6ExperienceStore.w6_episode_events (W6-ADR-01)
+            signed_rev = prio.register_protocol_revision(
+                project_id="UNIVERSAL_AI_FACTORY",
+                revision_id="W6PREV-AR-001",
+                refuted_episode_id="W6E-AR-REFUTED",
+                new_protocol_sig="proto-fixed-v2",
+                protocol_changes=(
+                    {"field": "control_baseline", "old": "unnormalized_shuffle", "new": "stratified_block_shuffle"},
+                    {"field": "feature_scaling", "old": "raw_counts", "new": "zscore_train_only"},
+                ),
+                rationale="Added stratified chronological blocking and train-only zscore scaling after W6E-AR-REFUTED failure.",
+                author_role="experience_synthesizer",
+                author_id="W6-SYNTH-1",
+                author_private_key_seed_hex=e["w6_keys"]["experience_synthesizer"]["priv"],
+            )
+            verify_protocol_revision(
+                signed_rev, trust_bundle=e["w6_tb"], now_iso=e["ts"]["now_iso"], expected_project_id="UNIVERSAL_AI_FACTORY"
+            )
+            valid_delta_ref = protocol_delta_ref_from_revision(signed_rev)
+            unpersisted_fake_delta_ref = f"protocol_delta:{_sha(b'arbitrary-unpersisted-proto-sig')}"
+
+            # Prove register_protocol_revision itself rejects unchanged protocol_sig == refuted experiment_spec_digest!
+            with self.assertRaises(ValueError):
+                prio.register_protocol_revision(
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    revision_id="W6PREV-AR-UNCHANGED",
+                    refuted_episode_id="W6E-AR-REFUTED",
+                    new_protocol_sig=str(ref_res["episode"]["experiment_spec_digest"]),
+                    protocol_changes=({"field": "control_baseline", "old": "a", "new": "b"},),
+                    rationale="Attempting to register unchanged experiment spec digest must be rejected.",
+                    author_role="experience_synthesizer",
+                    author_id="W6-SYNTH-1",
+                    author_private_key_seed_hex=e["w6_keys"]["experience_synthesizer"]["priv"],
+                )
 
             cand_freeform_refs = ExperimentCandidate(
                 candidate_id="CAND-REF-BLOCKED-FREEFORM",
@@ -972,12 +1016,57 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 tool_id="scientific_center.chronological_holdout_eval",
                 tool_version="1.0.0",
                 feature_schema_signature=ref_fsig,
-                protocol_sig="proto-fixed",
+                protocol_sig="proto-fixed-v2",
                 p_prior=0.50,
                 estimated_cost_usd=0.0,
                 risk_score=0.05,
                 new_rationale="Added stratified chronological blocking and normalized control baseline after W6E-AR-REFUTED failure.",
                 rationale_change_refs=("feature_normalization_v2", "control_margin_recalibration"),
+            )
+            cand_unpersisted_proto = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-UNPERSISTED-PROTO",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-arbitrary-unregistered",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Arbitrary new protocol_sig with no persisted signed W6ProtocolRevision record MUST fail closed.",
+                rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", unpersisted_fake_delta_ref),
+            )
+            cand_irrelevant_snapshot = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-IRRELEVANT-SNAP",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-fixed-v2",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Citing an existing verified calibration snapshot from unrelated hypotheses MUST fail closed.",
+                rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", f"calibration_snapshot:{snap.calibration_snapshot_digest}"),
+            )
+            cand_irrelevant_node = ExperimentCandidate(
+                candidate_id="CAND-REF-BLOCKED-IRRELEVANT-NODE",
+                target_hypothesis_ids=("W6N-AR-REF",),
+                domains=("technological",),
+                constraints=("no_authoritative_upkb_writes", "budget_zero_usd"),
+                tool_id="scientific_center.chronological_holdout_eval",
+                tool_version="1.0.0",
+                feature_schema_signature=ref_fsig,
+                protocol_sig="proto-fixed-v2",
+                p_prior=0.50,
+                estimated_cost_usd=0.0,
+                risk_score=0.05,
+                new_rationale="Citing an existing registered hypothesis node with NO graph link to W6N-AR-REF MUST fail closed.",
+                rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", "hypothesis_node:W6N-AR-UNRELATED"),
             )
             cand_nonexistent_ref = ExperimentCandidate(
                 candidate_id="CAND-REF-BLOCKED-MISSING-EP",
@@ -987,7 +1076,7 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 tool_id="scientific_center.chronological_holdout_eval",
                 tool_version="1.0.0",
                 feature_schema_signature=ref_fsig,
-                protocol_sig="proto-fixed",
+                protocol_sig="proto-fixed-v2",
                 p_prior=0.50,
                 estimated_cost_usd=0.0,
                 risk_score=0.05,
@@ -1002,7 +1091,7 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 tool_id="scientific_center.chronological_holdout_eval",
                 tool_version="1.0.0",
                 feature_schema_signature=ref_fsig,
-                protocol_sig="proto-fixed",
+                protocol_sig="proto-fixed-v2",
                 p_prior=0.50,
                 estimated_cost_usd=0.0,
                 risk_score=0.05,
@@ -1017,11 +1106,11 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 tool_id="scientific_center.chronological_holdout_eval",
                 tool_version="1.0.0",
                 feature_schema_signature=ref_fsig,
-                protocol_sig="proto-different-from-delta",
+                protocol_sig="proto-different-from-signed-revision",
                 p_prior=0.50,
                 estimated_cost_usd=0.0,
                 risk_score=0.05,
-                new_rationale="Protocol delta digest does not match candidate protocol_sig and must fail closed.",
+                new_rationale="Signed protocol revision new_protocol_sig does not match candidate protocol_sig and must fail closed.",
                 rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", valid_delta_ref),
             )
             plan_blocked = prio.prioritize(
@@ -1032,6 +1121,9 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                     cand_no_rat,
                     cand_placeholder_rat,
                     cand_freeform_refs,
+                    cand_unpersisted_proto,
+                    cand_irrelevant_snapshot,
+                    cand_irrelevant_node,
                     cand_nonexistent_ref,
                     cand_irrelevant_ref,
                     cand_wrong_delta,
@@ -1043,13 +1135,6 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 self.assertEqual(r["anti_repeat_status"], "BLOCKED_REFUTED_NO_NEW_RATIONALE")
                 self.assertEqual(r["rationale_change_refs"], [])
 
-            # Also prove compute_protocol_delta_ref rejects unchanged protocol_sig == refuted experiment_spec_digest!
-            with self.assertRaises(ValueError):
-                compute_protocol_delta_ref(
-                    refuted_episode=ref_res["episode"],
-                    new_protocol_sig=str(ref_res["episode"]["experiment_spec_digest"]),
-                )
-
             cand_grounded = ExperimentCandidate(
                 candidate_id="CAND-REF-GROUNDED",
                 target_hypothesis_ids=("W6N-AR-REF",),
@@ -1058,11 +1143,11 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
                 tool_id="scientific_center.chronological_holdout_eval",
                 tool_version="1.0.0",
                 feature_schema_signature=ref_fsig,
-                protocol_sig="proto-fixed",
+                protocol_sig="proto-fixed-v2",
                 p_prior=0.50,
                 estimated_cost_usd=0.0,
                 risk_score=0.05,
-                new_rationale="Added stratified chronological blocking and normalized control baseline after W6E-AR-REFUTED failure.",
+                new_rationale="Added stratified chronological blocking and train-only zscore scaling after W6E-AR-REFUTED failure.",
                 rationale_change_refs=("refuted_episode:W6E-AR-REFUTED", valid_delta_ref),
             )
             cand_after_opfail = ExperimentCandidate(
@@ -1094,6 +1179,23 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
             )
             self.assertEqual(by_id["CAND-OPFAIL-CLEAR"]["anti_repeat_status"], "CLEAR")
             self.assertEqual(by_id["CAND-OPFAIL-CLEAR"]["rationale_change_refs"], [])
+
+            # Tamper defense on persisted W6ProtocolRevision: mutate new_protocol_sig & rewrite unkeyed hash-chain ->
+            # ExperimentPrioritizer.prioritize() MUST fail closed on Ed25519 re-verification!
+            _rewrite_w6_experience_event_payload_and_rehash(
+                work_dir / "w6_exp.sqlite3",
+                project_id="UNIVERSAL_AI_FACTORY",
+                transition_id="W6_PROTOCOL_REVISION_RECORDED",
+                mutate_fn=lambda p: p["protocol_revision"].__setitem__("new_protocol_sig", "proto-tampered"),
+            )
+            with self.assertRaisesRegex(PermissionError, "w6_protocol_revision_digest_mismatch|signature"):
+                prio.prioritize(
+                    project_id="UNIVERSAL_AI_FACTORY",
+                    plan_id="W6PLAN-AR-AFTER-TAMPER",
+                    calibration_snapshot_digest=snap.calibration_snapshot_digest,
+                    candidates=[cand_grounded],
+                    max_budget_usd=0.0,
+                )
 
     def test_w6_17_learning_review_gate_4_roles_5_row_verdict_table_crash_recovery_and_tamper(self) -> None:
         """W6-17: 4-role crypto separation, 3-stage append-only lifecycle, exact 5-row verdict table, crash recovery & tamper."""

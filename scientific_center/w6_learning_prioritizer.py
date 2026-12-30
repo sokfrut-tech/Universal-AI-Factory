@@ -111,11 +111,13 @@ from .w6_experience_memory import (
 # ---------------------------------------------------------------------------
 
 DOMAIN_W6_CALIBRATION_SNAPSHOT_V1 = b"factory.w6.calibration-snapshot.v1"
+DOMAIN_W6_PROTOCOL_REVISION_V1 = b"factory.w6.protocol-revision.v1"
 DOMAIN_W6_LESSON_DRAFT_V1 = b"factory.w6.lesson-draft.v1"
 DOMAIN_W6_LESSON_CRITIC_REVIEW_V1 = b"factory.w6.lesson-critic-review.v1"
 DOMAIN_W6_CANDIDATE_LESSON_VERIFIER_V1 = b"factory.w6.candidate-lesson-verifier.v1"
 
 TRANSITION_W6_CALIBRATION_SNAPSHOT_RECORDED = "W6_CALIBRATION_SNAPSHOT_RECORDED"
+TRANSITION_W6_PROTOCOL_REVISION_RECORDED = "W6_PROTOCOL_REVISION_RECORDED"
 TRANSITION_W6_PRIORITY_PLAN_RECORDED = "W6_PRIORITY_PLAN_RECORDED"
 TRANSITION_W6_LESSON_DRAFT_SYNTHESIZED = "W6_LESSON_DRAFT_SYNTHESIZED"
 TRANSITION_W6_LESSON_CRITIC_REVIEWED = "W6_LESSON_CRITIC_REVIEWED"
@@ -1366,30 +1368,120 @@ _RATIONALE_REF_PATTERNS: Mapping[str, re.Pattern[str]] = MappingProxyType(
 )
 
 
-def compute_protocol_delta_ref(*, refuted_episode: Mapping[str, Any], new_protocol_sig: str) -> str:
-    """Compute canonical verifiable `protocol_delta:<sha256>` ref proving protocol changed from refuted episode."""
-    ep_id = _validate_w6_id(str(refuted_episode.get("episode_id", "")), "refuted_episode.episode_id")
-    ref_spec_dig = _validate_lower_hex(
-        str(refuted_episode.get("experiment_spec_digest", "")),
-        _SHA256_LOWER_RE,
-        "refuted_episode.experiment_spec_digest",
-    )
-    ref_ep_dig = _validate_lower_hex(
-        str(refuted_episode.get("episode_digest", "")),
-        _SHA256_LOWER_RE,
-        "refuted_episode.episode_digest",
-    )
-    clean_proto = _validate_nonempty_trimmed(new_protocol_sig, "new_protocol_sig")
-    if clean_proto in (ref_spec_dig, ref_ep_dig):
-        raise ValueError("new_protocol_sig must differ from the refuted episode's experiment_spec_digest / episode_digest")
-    delta_payload = {
-        "contract": "factory.w6.protocol-delta-ref",
-        "contract_version": 1,
-        "refuted_episode_id": ep_id,
-        "refuted_experiment_spec_digest": ref_spec_dig,
-        "new_protocol_sig": clean_proto,
+_PROTOCOL_REVISION_KEYS: frozenset[str] = frozenset(
+    {
+        "contract",
+        "contract_version",
+        "revision_id",
+        "project_id",
+        "refuted_episode_id",
+        "refuted_episode_digest",
+        "refuted_experiment_spec_digest",
+        "target_hypothesis_id",
+        "new_protocol_sig",
+        "protocol_changes",
+        "rationale",
+        "author_role",
+        "author_id",
+        "author_key_id",
+        "w6_trust_bundle_digest",
+        "signature_algorithm",
+        "recorded_at",
+        "signature",
+        "revision_digest",
     }
-    return f"protocol_delta:{jcs_sha256(delta_payload)}"
+)
+
+
+def _validate_protocol_changes(protocol_changes: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """Validate structured protocol change entries (`field`, `old`, `new` with `old != new`)."""
+    if not protocol_changes:
+        raise ValueError("protocol_changes must be non-empty")
+    out: list[dict[str, str]] = []
+    seen_fields: set[str] = set()
+    for ch in protocol_changes:
+        if not isinstance(ch, Mapping):
+            raise ValueError("each protocol_change must be a mapping")
+        _validate_exact_keys(ch, frozenset({"field", "old", "new"}), "protocol_change")
+        fld = _validate_nonempty_trimmed(ch["field"], "protocol_change.field")
+        old_v = _validate_nonempty_trimmed(ch["old"], "protocol_change.old")
+        new_v = _validate_nonempty_trimmed(ch["new"], "protocol_change.new")
+        if old_v == new_v:
+            raise ValueError(f"protocol_change for {fld!r} must have old != new")
+        if fld in seen_fields:
+            raise ValueError(f"duplicate protocol_change field: {fld!r}")
+        seen_fields.add(fld)
+        out.append({"field": fld, "old": old_v, "new": new_v})
+    out.sort(key=lambda d: d["field"])
+    return out
+
+
+def verify_protocol_revision(
+    revision: Mapping[str, Any],
+    *,
+    trust_bundle: W6TrustBundle,
+    now_iso: str,
+    expected_project_id: str | None = None,
+) -> dict[str, Any]:
+    """Cryptographically verify a persisted `W6ProtocolRevision` record (Ed25519 signature + digest + non-trivial delta)."""
+    raw = _unfreeze_for_json(revision)
+    if not isinstance(raw, dict):
+        raise PermissionError("w6_protocol_revision_invalid: must be JSON object")
+    try:
+        _validate_exact_keys(raw, _PROTOCOL_REVISION_KEYS, "W6ProtocolRevision")
+    except ValueError as exc:
+        raise PermissionError(f"w6_protocol_revision_invalid: {exc}") from exc
+    if raw["contract"] != "factory.w6.protocol-revision" or raw["contract_version"] != 1:
+        raise PermissionError("w6_protocol_revision_invalid: wrong contract/version")
+    proj = _validate_nonempty_trimmed(raw["project_id"], "project_id")
+    if expected_project_id is not None and proj != expected_project_id:
+        raise PermissionError("w6_project_isolation_violation: protocol revision project_id mismatch")
+    if str(raw["w6_trust_bundle_digest"]) != trust_bundle.bundle_digest:
+        raise PermissionError("w6_protocol_revision_trust_bundle_digest_mismatch")
+    if raw["signature_algorithm"] != "Ed25519":
+        raise PermissionError("w6_protocol_revision_invalid_sig_alg")
+    role = str(raw["author_role"])
+    if role not in ("episode_author", "experience_synthesizer"):
+        raise PermissionError(f"w6_protocol_revision_invalid_author_role: {role!r}")
+
+    _validate_w6_id(str(raw["revision_id"]), "revision_id")
+    _validate_w6_id(str(raw["refuted_episode_id"]), "refuted_episode_id")
+    ref_ep_dig = _validate_lower_hex(str(raw["refuted_episode_digest"]), _SHA256_LOWER_RE, "refuted_episode_digest")
+    ref_spec_dig = _validate_lower_hex(
+        str(raw["refuted_experiment_spec_digest"]), _SHA256_LOWER_RE, "refuted_experiment_spec_digest"
+    )
+    _validate_node_id(str(raw["target_hypothesis_id"]), "target_hypothesis_id")
+    new_proto = _validate_nonempty_trimmed(raw["new_protocol_sig"], "new_protocol_sig")
+    if new_proto in (ref_spec_dig, ref_ep_dig):
+        raise PermissionError("w6_protocol_revision_unchanged_protocol")
+    rat = _validate_nonempty_trimmed(raw["rationale"], "rationale")
+    if len(rat) < 24 or rat.lower() in _FORBIDDEN_RATIONALE_PLACEHOLDERS:
+        raise PermissionError("w6_protocol_revision_ungrounded_rationale")
+    try:
+        _validate_protocol_changes(raw["protocol_changes"])
+    except ValueError as exc:
+        raise PermissionError(f"w6_protocol_revision_invalid_changes: {exc}") from exc
+
+    signed_core = {k: v for k, v in raw.items() if k != "revision_digest"}
+    if str(raw["revision_digest"]) != jcs_sha256(signed_core):
+        raise PermissionError("w6_protocol_revision_digest_mismatch")
+    unsigned_core = {k: v for k, v in signed_core.items() if k != "signature"}
+    trust_bundle.verify_role_signature(
+        domain=DOMAIN_W6_PROTOCOL_REVISION_V1,
+        payload=unsigned_core,
+        role=role,
+        agent_id=str(raw["author_id"]),
+        key_id=str(raw["author_key_id"]),
+        signature_hex=str(raw["signature"]),
+        now_iso=now_iso,
+    )
+    return raw
+
+
+def protocol_delta_ref_from_revision(revision: Mapping[str, Any]) -> str:
+    """Return canonical `protocol_delta:<revision_digest>` reference string for a persisted `W6ProtocolRevision`."""
+    dig = _validate_lower_hex(str(revision.get("revision_digest", "")), _SHA256_LOWER_RE, "revision.revision_digest")
+    return f"protocol_delta:{dig}"
 
 
 def _verify_grounded_new_rationale(
@@ -1399,20 +1491,28 @@ def _verify_grounded_new_rationale(
     matched_refuted_records: Sequence[Mapping[str, Any]],
     candidate_hyps: tuple[str, ...],
     new_protocol_sig: str,
+    verified_protocol_revisions: Mapping[str, Mapping[str, Any]],
     unresolved_contra_map: Mapping[str, str],
     all_contra_map: Mapping[str, str],
     registered_node_ids: frozenset[str],
-    verified_snapshot_digests: frozenset[str],
+    linked_nodes_by_hyp: Mapping[str, frozenset[str]],
+    verified_snapshots_by_digest: Mapping[str, W6CalibrationSnapshot],
+    episode_digests_by_hyp: Mapping[str, frozenset[str]],
 ) -> tuple[bool, str | None, list[str]]:
-    """Strictly verify grounded `new_rationale` + store-backed `rationale_change_refs` (P1-2, W6-16).
+    """Strictly verify grounded `new_rationale` + store-backed, subject-matter-relevant `rationale_change_refs` (P1-2).
 
-    Every ref MUST match `<kind>:<id>` and resolve to an actual project-scoped record relevant to the
-    matched refuted episode(s) / target hypotheses, or to an exact `protocol_delta:<sha256>` commitment
-    proving `new_protocol_sig` changed relative to a matched refuted episode. Requires BOTH:
-      1. >= 1 verified `refuted_episode:<episode_id>` pointing to an actual matched `CLOSED_REFUTED` episode; AND
-      2. >= 1 verified concrete change ref (`protocol_delta`, `contradiction`, `calibration_snapshot`, or
-         `hypothesis_node`).
-    Fails closed (returns False, None, []) if ANY ref is malformed, nonexistent, or irrelevant.
+    Every ref MUST match `<kind>:<id>` and resolve to an actual, verified, project-scoped, subject-matter-relevant
+    record in `W6ExperienceStore` / `W6MemoryStore`:
+      - `refuted_episode:<episode_id>`: actual matched `CLOSED_REFUTED` episode for this candidate;
+      - `protocol_delta:<revision_digest>`: persisted & Ed25519-verified `W6ProtocolRevision` in `W6ExperienceStore`
+        matching a matched refuted episode's ID & digest, targeting one of `candidate_hyps`, with exact
+        `new_protocol_sig` distinct from the refuted spec/episode digest;
+      - `contradiction:<contradiction_id>`: real `ContradictionRecord` in `W6MemoryStore` targeting one of `candidate_hyps`;
+      - `calibration_snapshot:<digest>`: persisted & Ed25519-verified `W6CalibrationSnapshot` whose
+        `matched_episode_digests` intersects the verified episodes targeting `candidate_hyps` / matched refuted episodes;
+      - `hypothesis_node:<node_id>`: registered node in `W6ExperienceStore` distinct from `matched_hyp_ids` AND directly
+        linked via an edge in `w6_hypothesis_edges` to at least one matched refuted hypothesis node.
+    Requires BOTH >= 1 verified `refuted_episode` ref AND >= 1 verified concrete change ref. Fails closed if ANY ref fails.
     """
     if not isinstance(new_rationale, str):
         return False, None, []
@@ -1428,23 +1528,20 @@ def _verify_grounded_new_rationale(
     matched_hyp_ids: set[str] = {str(rec["target_hypothesis_id"]) for rec in matched_refuted_records}
     cand_hyp_set = set(candidate_hyps)
 
-    expected_protocol_deltas: set[str] = set()
+    # Forbid unchanged protocol_sig == refuted experiment_spec_digest or episode_digest unconditionally
+    relevant_ep_digests: set[str] = set()
     for rec in matched_refuted_records:
+        relevant_ep_digests.add(str(rec["episode_digest"]))
         ep_obj = rec.get("episode")
         if isinstance(ep_obj, Mapping):
-            spec_dig = ep_obj.get("experiment_spec_digest")
-            ep_dig = ep_obj.get("episode_digest")
-            if new_protocol_sig in (spec_dig, ep_dig):
+            if new_protocol_sig in (ep_obj.get("experiment_spec_digest"), ep_obj.get("episode_digest")):
                 return False, None, []
-            if (
-                isinstance(spec_dig, str)
-                and _SHA256_LOWER_RE.fullmatch(spec_dig)
-                and isinstance(ep_dig, str)
-                and _SHA256_LOWER_RE.fullmatch(ep_dig)
-            ):
-                expected_protocol_deltas.add(
-                    compute_protocol_delta_ref(refuted_episode=ep_obj, new_protocol_sig=new_protocol_sig)
-                )
+    for h in cand_hyp_set:
+        relevant_ep_digests.update(episode_digests_by_hyp.get(h, frozenset()))
+
+    linked_to_matched_hyps: set[str] = set()
+    for mh in matched_hyp_ids:
+        linked_to_matched_hyps.update(linked_nodes_by_hyp.get(mh, frozenset()))
 
     verified_refs: list[str] = []
     seen_refs: set[str] = set()
@@ -1470,7 +1567,18 @@ def _verify_grounded_new_rationale(
                 return False, None, []
             has_refuted_ep_ref = True
         elif kind == "protocol_delta":
-            if ref not in expected_protocol_deltas:
+            rev = verified_protocol_revisions.get(val)
+            if rev is None:
+                return False, None, []
+            rev_ep_id = str(rev["refuted_episode_id"])
+            matched_rec = matched_by_ep_id.get(rev_ep_id)
+            if matched_rec is None:
+                return False, None, []
+            if (
+                str(rev["refuted_episode_digest"]) != str(matched_rec["episode_digest"])
+                or str(rev["target_hypothesis_id"]) not in cand_hyp_set
+                or str(rev["new_protocol_sig"]) != new_protocol_sig
+            ):
                 return False, None, []
             has_concrete_change_ref = True
         elif kind == "contradiction":
@@ -1479,11 +1587,14 @@ def _verify_grounded_new_rationale(
                 return False, None, []
             has_concrete_change_ref = True
         elif kind == "calibration_snapshot":
-            if val not in verified_snapshot_digests:
+            snap_obj = verified_snapshots_by_digest.get(val)
+            if snap_obj is None:
+                return False, None, []
+            if not (set(snap_obj.matched_episode_digests) & relevant_ep_digests):
                 return False, None, []
             has_concrete_change_ref = True
         elif kind == "hypothesis_node":
-            if val not in registered_node_ids or (val in matched_hyp_ids and len(cand_hyp_set) == 1):
+            if val not in registered_node_ids or val in matched_hyp_ids or val not in linked_to_matched_hyps:
                 return False, None, []
             has_concrete_change_ref = True
         else:  # pragma: no cover - guarded by _RATIONALE_REF_PATTERNS
@@ -1558,6 +1669,129 @@ class ExperimentPrioritizer:
             f"w6_prioritizer_missing_or_unverified_calibration_snapshot: {dig!r} not found in W6ExperienceStore"
         )
 
+    def register_protocol_revision(
+        self,
+        *,
+        project_id: str,
+        revision_id: str,
+        refuted_episode_id: str,
+        new_protocol_sig: str,
+        protocol_changes: Sequence[Mapping[str, Any]],
+        rationale: str,
+        author_role: str,
+        author_id: str,
+        author_private_key_seed_hex: str,
+    ) -> dict[str, Any]:
+        """Persist an Ed25519-signed `W6ProtocolRevision` event in `W6ExperienceStore.w6_episode_events` (W6-ADR-01, P1-2).
+
+        Grounds `protocol_delta:<revision_digest>` references in an immutable, signed store record linked to a
+        real `CLOSED_REFUTED` episode rather than allowing unpersisted free-form strings.
+        """
+        proj = self._check_project(project_id)
+        rev_id = _validate_w6_id(revision_id, "revision_id")
+        ref_eid = _validate_w6_id(refuted_episode_id, "refuted_episode_id")
+        clean_proto = _validate_nonempty_trimmed(new_protocol_sig, "new_protocol_sig")
+        clean_changes = _validate_protocol_changes(protocol_changes)
+        clean_rat = _validate_nonempty_trimmed(rationale, "rationale")
+        if len(clean_rat) < 24 or clean_rat.lower() in _FORBIDDEN_RATIONALE_PLACEHOLDERS:
+            raise ValueError("rationale must be >= 24 characters and non-placeholder")
+        if author_role not in ("episode_author", "experience_synthesizer"):
+            raise ValueError(f"unsupported author_role for protocol revision: {author_role!r}")
+
+        aid = validate_canonical_agent_id(author_id, "author_id", forbid_placeholders=True)
+        apub = _pubkey_hex_from_seed_hex(author_private_key_seed_hex)
+        akid = derive_key_id(apub)
+        now_iso = self._now()
+        self._w6_tb.resolve_active_pubkey(role=author_role, agent_id=aid, key_id=akid, now_iso=now_iso)
+
+        # Verify refuted_episode_id exists as a real SCIENTIFIC_REFUTED episode in W6MemoryStore for this project!
+        verified_eps = self._idx.list_verified_episodes(project_id=proj)
+        ref_rec = next((r for r in verified_eps if str(r["episode_id"]) == ref_eid), None)
+        if ref_rec is None:
+            raise KeyError(f"w6_protocol_revision_refuted_episode_not_found: {ref_eid!r}")
+        if (
+            ref_rec.get("epistemic_class") != "negative_experience"
+            or ref_rec.get("outcome_status") != "SCIENTIFIC_REFUTED"
+            or ref_rec.get("is_operational_failure") is not False
+        ):
+            raise PermissionError(
+                f"w6_protocol_revision_episode_not_scientifically_refuted: {ref_eid!r} "
+                f"(status={ref_rec.get('outcome_status')!r})"
+            )
+        ref_ep = ref_rec["episode"]
+        ref_ep_dig = str(ref_ep["episode_digest"])
+        ref_spec_dig = str(ref_ep["experiment_spec_digest"])
+        target_hyp = str(ref_rec["target_hypothesis_id"])
+        if clean_proto in (ref_spec_dig, ref_ep_dig):
+            raise ValueError("new_protocol_sig must differ from the refuted episode's experiment_spec_digest / episode_digest")
+
+        ent_id = f"PROTO_REV:{rev_id}"
+
+        def _prepare(conn: sqlite3.Connection) -> _AtomicEventPlan:
+            self._exp._verify_integrity_on_conn(conn, project_id=proj)
+            exists = conn.execute(
+                """
+                SELECT 1 FROM w6_episode_events
+                WHERE project_id = ? AND episode_id = ? AND transition_id = ?
+                """,
+                (proj, ent_id, TRANSITION_W6_PROTOCOL_REVISION_RECORDED),
+            ).fetchone()
+            if exists is not None:
+                raise PermissionError(f"w6_protocol_revision_id_already_exists: {rev_id!r}")
+
+            ep_row = self._exp._get_episode_row_on_conn(conn, project_id=proj, episode_id=ref_eid)
+            if ep_row is None:
+                raise PermissionError(f"w6_protocol_revision_refuted_episode_missing_in_store: {ref_eid!r}")
+            stored_ep = verify_cognitive_episode(ep_row[0], trust_bundle=self._w6_tb, now_iso=now_iso)
+            if str(stored_ep["episode_digest"]) != ref_ep_dig:
+                raise PermissionError("w6_protocol_revision_refuted_episode_digest_mismatch")
+
+            unsigned_rev = {
+                "contract": "factory.w6.protocol-revision",
+                "contract_version": 1,
+                "revision_id": rev_id,
+                "project_id": proj,
+                "refuted_episode_id": ref_eid,
+                "refuted_episode_digest": ref_ep_dig,
+                "refuted_experiment_spec_digest": ref_spec_dig,
+                "target_hypothesis_id": target_hyp,
+                "new_protocol_sig": clean_proto,
+                "protocol_changes": clean_changes,
+                "rationale": clean_rat,
+                "author_role": author_role,
+                "author_id": aid,
+                "author_key_id": akid,
+                "w6_trust_bundle_digest": self._w6_tb.bundle_digest,
+                "signature_algorithm": "Ed25519",
+                "recorded_at": now_iso,
+            }
+            sig = _sign_obj(DOMAIN_W6_PROTOCOL_REVISION_V1, unsigned_rev, author_private_key_seed_hex)
+            signed_core = {**unsigned_rev, "signature": sig}
+            rev_doc = {**signed_core, "revision_digest": jcs_sha256(signed_core)}
+            verify_protocol_revision(rev_doc, trust_bundle=self._w6_tb, now_iso=now_iso, expected_project_id=proj)
+
+            idem_key = hashlib.sha256(
+                f"{proj}|PROTO_REV|{rev_id}|{rev_doc['revision_digest']}".encode("utf-8")
+            ).hexdigest()
+            ev_id = f"WEV-{idem_key[:16].upper()}"
+            return _AtomicEventPlan(
+                event_id=ev_id,
+                project_id=proj,
+                episode_id=ent_id,
+                transition_id=TRANSITION_W6_PROTOCOL_REVISION_RECORDED,
+                idempotency_key=idem_key,
+                actor_id=aid,
+                actor_role=author_role,
+                occurred_at=now_iso,
+                payload={"protocol_revision": rev_doc},
+                apply_fn=lambda _c: None,
+                result=rev_doc,
+            )
+
+        with _linux_fd_guard():
+            _, _, stored_rev = self._exp.run_atomic_event_tx(_prepare)
+        return stored_rev
+
     def prioritize(
         self,
         *,
@@ -1575,15 +1809,19 @@ class ExperimentPrioritizer:
             raise ValueError("max_budget_usd must be >= 0.0")
         now_iso = self._now()
 
-        # 1. Re-verify bound W6CalibrationSnapshot & load verified project snapshots + registered hypothesis nodes
-        #    from W6ExperienceStore in one consistent pass (zero implicit trust; powers P1-2 ref verification!).
+        # 1. Re-verify bound W6CalibrationSnapshot & load verified snapshots, persisted signed W6ProtocolRevisions,
+        #    registered hypothesis nodes, and verified hypothesis-graph edges from W6ExperienceStore (zero implicit trust!).
         bound_snap = self._verify_bound_snapshot_in_store(
             project_id=proj,
             calibration_snapshot_digest=calibration_snapshot_digest,
             now_iso=now_iso,
         )
-        verified_snap_digests: set[str] = {bound_snap.calibration_snapshot_digest}
+        verified_snapshots_by_digest: dict[str, W6CalibrationSnapshot] = {
+            bound_snap.calibration_snapshot_digest: bound_snap
+        }
+        verified_protocol_revisions: dict[str, dict[str, Any]] = {}
         registered_node_ids: set[str] = set()
+        linked_nodes_mut: dict[str, set[str]] = {}
         with _linux_fd_guard():
             conn_meta = self._exp._connect_verified()
             try:
@@ -1600,21 +1838,46 @@ class ExperimentPrioritizer:
                         vs = verify_calibration_snapshot(
                             sr, trust_bundle=self._w6_tb, now_iso=now_iso, expected_project_id=proj
                         )
-                        verified_snap_digests.add(vs.calibration_snapshot_digest)
+                        verified_snapshots_by_digest[vs.calibration_snapshot_digest] = vs
+                rev_evs = _replay_stage_c_events_on_conn(
+                    conn_meta,
+                    experience_store=self._exp,
+                    project_id=proj,
+                    transition_id=TRANSITION_W6_PROTOCOL_REVISION_RECORDED,
+                )
+                for rev_ev in rev_evs:
+                    rr = rev_ev["payload"].get("protocol_revision")
+                    if not isinstance(rr, Mapping):
+                        raise PermissionError("w6_protocol_revision_event_replay_corrupted")
+                    v_rev = verify_protocol_revision(
+                        rr, trust_bundle=self._w6_tb, now_iso=now_iso, expected_project_id=proj
+                    )
+                    verified_protocol_revisions[str(v_rev["revision_digest"])] = v_rev
                 for nrow in conn_meta.execute(
                     "SELECT node_id FROM w6_hypothesis_nodes WHERE project_id = ?", (proj,)
                 ).fetchall():
                     registered_node_ids.add(str(nrow[0]))
+                for erow in conn_meta.execute(
+                    "SELECT from_node_id, to_node_id FROM w6_hypothesis_edges WHERE project_id = ?", (proj,)
+                ).fetchall():
+                    fn, tn = str(erow[0]), str(erow[1])
+                    if fn != tn:
+                        linked_nodes_mut.setdefault(fn, set()).add(tn)
+                        linked_nodes_mut.setdefault(tn, set()).add(fn)
             finally:
                 conn_meta.close()
-        verified_snap_digests_f = frozenset(verified_snap_digests)
         registered_node_ids_f = frozenset(registered_node_ids)
+        linked_nodes_by_hyp: dict[str, frozenset[str]] = {
+            k: frozenset(v) for k, v in linked_nodes_mut.items()
+        }
 
         # 2. Load verified indexed episodes (strictly separating CLOSED_REFUTED from CLOSED_OPERATIONAL_FAILURE!)
         #    and contradictions from W6MemoryStore.
         verified_eps = self._idx.list_verified_episodes(project_id=proj)
         refuted_by_approach_sig: dict[str, list[dict[str, Any]]] = {}
+        ep_digests_by_hyp_mut: dict[str, set[str]] = {}
         for rec in verified_eps:
+            ep_digests_by_hyp_mut.setdefault(str(rec["target_hypothesis_id"]), set()).add(str(rec["episode_digest"]))
             # Hard invariant (W6-I05, W6-16): ONLY scientific refutation (`CLOSED_REFUTED` / `SCIENTIFIC_REFUTED`),
             # NEVER `CLOSED_OPERATIONAL_FAILURE`!
             if (
@@ -1623,6 +1886,9 @@ class ExperimentPrioritizer:
                 and rec.get("is_operational_failure") is False
             ):
                 refuted_by_approach_sig.setdefault(str(rec["approach_signature"]), []).append(rec)
+        episode_digests_by_hyp: dict[str, frozenset[str]] = {
+            k: frozenset(v) for k, v in ep_digests_by_hyp_mut.items()
+        }
 
         all_contras = self._contra.list_contradictions(project_id=proj, only_unresolved=False)
         unresolved_contras = [c for c in all_contras if str(c.get("resolution_status")) == "UNRESOLVED"]
@@ -1697,10 +1963,13 @@ class ExperimentPrioritizer:
                     matched_refuted_records=matched_refuted_records,
                     candidate_hyps=hyps,
                     new_protocol_sig=clean_proto_sig,
+                    verified_protocol_revisions=verified_protocol_revisions,
                     unresolved_contra_map=unresolved_contra_map,
                     all_contra_map=all_contra_map,
                     registered_node_ids=registered_node_ids_f,
-                    verified_snapshot_digests=verified_snap_digests_f,
+                    linked_nodes_by_hyp=linked_nodes_by_hyp,
+                    verified_snapshots_by_digest=verified_snapshots_by_digest,
+                    episode_digests_by_hyp=episode_digests_by_hyp,
                 )
                 if grounded_ok:
                     ar_status = "ALLOWED_WITH_NEW_RATIONALE"
@@ -3219,11 +3488,13 @@ __all__ = [
     "DOMAIN_W6_CANDIDATE_LESSON_VERIFIER_V1",
     "DOMAIN_W6_LESSON_CRITIC_REVIEW_V1",
     "DOMAIN_W6_LESSON_DRAFT_V1",
+    "DOMAIN_W6_PROTOCOL_REVISION_V1",
     "TRANSITION_W6_CALIBRATION_SNAPSHOT_RECORDED",
     "TRANSITION_W6_CANDIDATE_LESSON_VERIFIED",
     "TRANSITION_W6_LESSON_CRITIC_REVIEWED",
     "TRANSITION_W6_LESSON_DRAFT_SYNTHESIZED",
     "TRANSITION_W6_PRIORITY_PLAN_RECORDED",
+    "TRANSITION_W6_PROTOCOL_REVISION_RECORDED",
     "VALID_ANTI_REPEAT_STATUSES",
     "VALID_CALIBRATION_STATUSES",
     "VALID_LESSON_CRITIC_RECOMMENDATIONS",
@@ -3238,10 +3509,11 @@ __all__ = [
     "build_w5_s5_proposal_inputs_from_candidate_lesson",
     "compute_expected_information_gain",
     "compute_expected_stage3_verdict",
-    "compute_protocol_delta_ref",
+    "protocol_delta_ref_from_revision",
     "validate_w6c_contract",
     "verify_calibration_snapshot",
     "verify_candidate_lesson",
     "verify_lesson_critic_review",
     "verify_lesson_draft",
+    "verify_protocol_revision",
 ]
