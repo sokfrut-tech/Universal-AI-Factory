@@ -97,7 +97,7 @@ All agent IDs inherit `W5-S4`'s strict canonical ASCII format `^[A-Za-z0-9][A-Za
   5. `pinned_promotion_evaluator_pubkeys`
   6. `pinned_promotion_authorizer_pubkeys`
   7. `pinned_post_switch_verifier_pubkeys`
-  plus revocation sets (`revoked_s5_key_ids`, `revoked_s5_pubkeys`, `revoked_proposal_ids`, `revoked_publication_auth_ids`, `revoked_promotion_ids`).
+  plus revocation sets (`revoked_s5_key_ids`, `revoked_s5_pubkeys`, `revoked_proposal_ids`, `revoked_publication_auth_ids`, `revoked_promotion_ids`) and the Trust-Root-pinned `upkb_ddl_manifest_jcs_sha256` (`"262927319845890cde908893f01c475724861742fada3b5acde479e116abc5b4"`, binding the authoritative `0001–0006` DDL integrity manifest cryptographically to the Ed25519 Trust Root).
 - **Recursive Deep Freeze & Root Signature:** Recursively deep-frozen (`MappingProxyType`/`tuple`/`frozenset`, `__slots__`); enforces cross-role canonical ASCII agent-ID & Ed25519 pubkey disjointness across **ALL** roles (Trust Root + all `S3`/`S4`/`S5` roles, including `candidate_author`) plus intra-role pubkey uniqueness; authenticated by root Ed25519 signature under domain tag `factory.w5.s5-trust-bundle.v1`.
 - **RFC 8785 JCS + Domain Separation Tags:**
   - `factory.w5.s5-trust-bundle.v1`
@@ -268,15 +268,105 @@ Because `0006` assigns `sequence_no` via `AUTOINCREMENT` at `INSERT` time and fo
   - **Crashed AFTER authoritative `COMMIT` before staging finalize** (outbox row present in UPKB `world_events`): verifies `canonical_publish_digest` matches, emits signed `PublicationReceipt v1`, and advances staging `IN_FLIGHT_COMMITTING -> PUBLISHED` with **zero duplicate writes** to UPKB!
 
 ### 6.3 UPKB-Native World Integrity Verifier (`P1-02`, Zero Edits to `WorldKnowledgeStore`)
-Existing standalone `WorldKnowledgeStore` intentionally blocks opening authoritative UPKB SQL Core databases via `_reject_upkb_sql_core_connection()`. Therefore `W5-S5` defines a dedicated, read-only **UPKB-native integrity verifier** `verify_upkb_world_integrity(upkb_db_path, *, project_id)` operating directly on the normalized `0001–0006` schema (without modifying `WorldKnowledgeStore`):
-1. **Strict Schema, Index, Constraint & Exact Trigger DDL Verification (Fail-Closed on No-Op / Altered Triggers):**
-   - Queries `sqlite_master` (`type IN ('table', 'index', 'trigger')`) for all required authoritative tables (`projects`, `agents`, `research`, `sources`, `claims`, `evidence`, `world_assertions`, `world_events`), their expected indexes and FK/CHECK/UNIQUE constraints from frozen migrations `0001–0006`, and all four `0006` protective triggers (`world_assertions_no_delete`, `world_assertions_only_retract_update`, `world_events_no_update`, `world_events_no_delete`).
-   - Does **NOT** rely on trigger or table name existence alone: normalizes each `sqlite_master.sql` definition (canonical whitespace normalization) and compares both the normalized SQL definition and its pinned SHA-256 digest against the exact normative DDL frozen in migrations `0001–0006` (specifically `0006_world_intelligence_tables.sql` for `world_assertions`, `world_events`, their indexes, and all 4 protective triggers, and `0001–0005` for the core relational tables/constraints/indexes).
-   - Any missing object, altered table/index/constraint DDL, or a trigger retaining its expected name (`world_assertions_no_delete`, `world_assertions_only_retract_update`, `world_events_no_update`, `world_events_no_delete`) whose SQL body was altered or replaced with a no-op MUST fail closed immediately (`PermissionError("UPKB_INTEGRITY_SCHEMA_OR_TRIGGER_DDL_TAMPERED")`).
-   - Verifies `PRAGMA integrity_check` returns `"ok"` and `PRAGMA foreign_key_check` returns zero violations.
-2. Walks `world_events WHERE project_id = ? ORDER BY sequence_no ASC`: verifies strict monotonic `sequence_no`, exact `previous_hash` chain starting from `GENESIS_HASH`, and exact recomputed `event_hash` per Section 6.1.
-3. Replays every `w5_t11_knowledge_published` / `w5_t11_knowledge_retracted` event against `world_assertions WHERE project_id = ?`: verifies exact content SHA-256 of every active and retracted assertion, version monotonicity, valid `superseded_by` links (no dangling pointers, no active row with non-null `superseded_by`, no duplicate version numbers), and **zero unattested/unlogged `world_assertions` rows** lacking a matching `world_events` publication event.
-4. Cross-checks relational linkage to `research`, `claims`, `sources`, and `evidence` (verifying `evidence.verification_status == 'VERIFIED'` for active publications, `'REJECTED'` for `COMPENSATE_RETRACT`, valid `evidence.verifier_agent_id` in `agents`, and matching `artifact_sha256 == world_assertions.evidence_sha256`).
+Existing standalone `WorldKnowledgeStore` intentionally blocks opening authoritative UPKB SQL Core databases via `_reject_upkb_sql_core_connection()`. Therefore `W5-S5` defines a dedicated, read-only **UPKB-native integrity verifier** `verify_upkb_world_integrity(upkb_db_path, *, project_id, trust_bundle=..., ddl_manifest=...)` operating directly on the normalized `0001–0006` schema (without modifying `WorldKnowledgeStore`):
+
+#### 6.3.1 Exact Lexer-Based SQL Canonicalization Algorithm (`canonicalize_sqlite_ddl_v1`)
+Naive `.split()` whitespace normalization is **FORBIDDEN** because it corrupts whitespace inside string literals and quoted identifiers. Every `sqlite_master.sql` string MUST be normalized using the following deterministic single-pass lexical state machine (`UTF-8` input):
+1. **Single-quoted string literals (`'...'`, with SQL `''` escape):** copy byte-for-byte verbatim (never modify interior whitespace, casing, or comment-like sequences). Unterminated literal -> fail-closed `ValueError`.
+2. **Quoted identifiers (`"..."` with `""` escape, `` `...` `` with `` `` `` escape, `[...]`):** copy byte-for-byte verbatim. Unterminated identifier -> fail-closed `ValueError`.
+3. **SQL line comments (`--` to `\n` or EOF) and block comments (`/* ... */`) outside literals/identifiers:** strip completely and emit a single ASCII space (`0x20`) separator if the output buffer is non-empty and does not already end in `0x20`. Unterminated `/*` -> fail-closed `ValueError`.
+4. **ASCII whitespace runs (`' '`, `\t`, `\r`, `\n`, `\f`, `\v`) outside literals/identifiers:** collapse to a single ASCII space (`0x20`) separator.
+5. **All other characters (keywords, unquoted identifiers, punctuation, operators):** emit verbatim with exact original case (no case-folding).
+6. **Outer trim:** strip leading/trailing ASCII whitespace; if the final character is `;`, remove that single trailing semicolon and any whitespace immediately preceding it.
+7. Compute `sha256(canonical_sql.encode("utf-8")).hexdigest()` (lowercase 64-hex).
+
+#### 6.3.2 Reference Manifest Independence & Self-Verification (Zero Self-Referential Trust)
+- The 57-object authoritative DDL reference manifest (`UPKB_DDL_MANIFEST_V0006`) and its aggregate RFC 8785 JCS root digest (`UPKB_DDL_MANIFEST_V0006_JCS_SHA256 = "262927319845890cde908893f01c475724861742fada3b5acde479e116abc5b4"`) MUST be stored as **immutable frozen code constants** (`MappingProxyType` mapping `"<type>:<name>" -> "<64-hex-sha256>"`) compiled into the verifier module.
+- The reference manifest MUST **NEVER** be computed at runtime from the inspected SQLite database's `sqlite_master` or from mutable `.sql` migration files on disk.
+- **Pre-inspection manifest self-check (Fail-Closed):** Before inspecting the target database, `verify_upkb_world_integrity()` computes `jcs_sha256(active_manifest)` (over `active_manifest = ddl_manifest if ddl_manifest is not None else UPKB_DDL_MANIFEST_V0006`) and verifies BOTH:
+  1. `jcs_sha256(active_manifest) == UPKB_DDL_MANIFEST_V0006_JCS_SHA256` (hardcoded immutable root constant), AND
+  2. When `trust_bundle` is supplied (mandatory in `T11` publication flow), `jcs_sha256(active_manifest) == trust_bundle.upkb_ddl_manifest_jcs_sha256` (signed by the Ed25519 Trust Root).
+  Any discrepancy, missing entry, extra entry, or tampered expected digest in the reference manifest fails closed IMMEDIATELY with `PermissionError("UPKB_INTEGRITY_REFERENCE_MANIFEST_TAMPERED")`.
+
+#### 6.3.3 Normative `UPKB_DDL_MANIFEST_V0006` (All 57 Objects of Frozen Migrations `0001–0006`)
+Scope decision: **ALL 57 schema objects** created by frozen migrations `0001–0006` via `UPKB/SQL/migrate.py` — **23 tables, 24 indexes, and 10 protective triggers** — are mandatory in the integrity check, explicitly **INCLUDING** `asset_nodes`, `exploration_edges`, `idx_exploration_edges_proj_task`, `schema_migrations`, and all 10 append-only/retract-only triggers (`access_audit_log_*`, `legacy_records_*`, `task_events_*`, `world_assertions_*`, `world_events_*`). Only SQLite's internal `sqlite_sequence` auto-table and auto-indexes (`sql IS NULL`) are excluded. Any extra unexpected table/index/trigger or any missing/altered object fails closed.
+
+- **Normative frozen source migrations (LF-normalized SHA-256 on `origin/main@c7de32da`):**
+  - `0001_initial_core.sql`: `7d173debc8a39bfcb04af14195ccc1f702696c869bfe8f58a75504fbff2337c7`
+  - `0002_legacy_record_archive.sql`: `2ffe5dc0184f5ba8a302f4e62a1154ed01218548ffbf7ddd40c45370733791f5`
+  - `0003_project_repository_links.sql`: `b37230066e74b223e683575d5541873d3a48db4fc02017cde62c02ac92a97ff0`
+  - `0004_legacy_records_append_only.sql`: `7589afb5742e4cf82fe7a8954cb5a766925964e26f8ba7d49013f39dace46547`
+  - `0005_access_audit_log.sql`: `ef0534ce2c09ace615dbb599497bdd31b6dff412b31443ff5c909ed4ffbac8ce`
+  - `0006_world_intelligence_tables.sql`: `ba4698bec3b64802300d319486f1d7707b84c78f2e6684d4a6cf5bbed450cdf1`
+- **Aggregate Canonical Manifest Digest (`UPKB_DDL_MANIFEST_V0006_JCS_SHA256`, verified identical on Windows SQLite 3.49.1 & Linux SQLite 3.46.1):**
+  `262927319845890cde908893f01c475724861742fada3b5acde479e116abc5b4`
+
+| `type` | `name` | `tbl_name` | Expected `sha256(canonicalize_sqlite_ddl_v1(sql))` |
+|---|---|---|---|
+| `table` | `access_audit_log` | `access_audit_log` | `a14980e8965e8292fc3654489ba2585bc14e2f6febe325b751e2a17752539839` |
+| `table` | `agents` | `agents` | `197c956799d5a7be07819fb6966635439b0d478f012c0df9e87e7e7157072c1d` |
+| `table` | `artifacts` | `artifacts` | `0a100d40809eaafdc808bff2aa5a610ca05dbf715754d440a83a118e14b58991` |
+| `table` | `asset_nodes` | `asset_nodes` | `c52a975272f23ecbda22c6528a34f5ba87ffd78a1c4dd0fda297daceacd8d17b` |
+| `table` | `checkpoints` | `checkpoints` | `e3dd5138a9a75665a1fa576ba4e97f49bdff1e987dd54d9a9f1189db1583fdcb` |
+| `table` | `claims` | `claims` | `a1b023ab2111e01bca75f8624f9440a4a4f431c6b548d21d1e321523be33a91a` |
+| `table` | `decisions` | `decisions` | `a6af0ad9bae3256cc59ea9a3c94e1b36ae78691d10cb81fa51bf50cbff9fbf29` |
+| `table` | `entity_links` | `entity_links` | `a8fe6e5f2ac475894516eabdf92a235eb38e5cc3d0c52444fdded2782851c2e8` |
+| `table` | `evidence` | `evidence` | `fc9e178bf6804349344aff64d9339d2ec11cbb3ddf882c233b3de3a7724a7a21` |
+| `table` | `experiments` | `experiments` | `7252d8ca05b23b7a8801b9e304dd20300db98acc8b1cd206f02ba70047f6229e` |
+| `table` | `exploration_edges` | `exploration_edges` | `14a3ddc04244146c06bfc99122be6dc7a96777cf8c8362d504193336a6dbeadd` |
+| `table` | `legacy_records` | `legacy_records` | `1e193196a50f3073dede4e9532494b2402a904c13d7e6f2412b3e52be842fe97` |
+| `table` | `project_repositories` | `project_repositories` | `8324e781013d7070ed6f6881ae7358b82f13efe265fc738e625ebc5bf501cbcb` |
+| `table` | `projects` | `projects` | `78adf1d390e142ef450c51d97a8c74930ea54d0dcef3de4f1ec54d08ba1c624d` |
+| `table` | `repositories` | `repositories` | `c5d0ac3e679a940007c4ae24a49b3f513699bb2a36f27f47f4d4a64c704f9e5e` |
+| `table` | `research` | `research` | `104b36e480cc9f502495684ab6abc757fbcd0d049620f0de0fb4bbc8981ad92b` |
+| `table` | `schema_migrations` | `schema_migrations` | `61fb2c5fada8e1e957326b9d03e21de022ea9ba490b9a0b06dbd2b50edcb3da4` |
+| `table` | `sessions` | `sessions` | `d1a27f3f8eaad3685a0b580bebd18a633d5c220e116b68a569495989e44b3557` |
+| `table` | `sources` | `sources` | `db7fe834fc442625abea5ccbf8729e6d9085306c156217e07d937b0bb09a5a33` |
+| `table` | `task_events` | `task_events` | `4b02de41e1171c86536ddaeea7d09a16ee7eca72143a47b09f9803d6a6a584f3` |
+| `table` | `tasks` | `tasks` | `7f6a5df26b286e6ad7e2d8a000c2843748f3c4ee02088d3a587ac48e11e67fd4` |
+| `table` | `world_assertions` | `world_assertions` | `c71845bc7d5ec3d780afece639992f0d6adef7ac1e6918064dc24b6391d7e5d8` |
+| `table` | `world_events` | `world_events` | `a9ddfbace9bacfe34bc66da194adc422b16bda3794e259feb95d15b735a44953` |
+| `index` | `idx_access_audit_actor_time` | `access_audit_log` | `5519d50cf53417f67e1803b80a5bd849f448e3be4bd5b4f2e6011c7a3a554eff` |
+| `index` | `idx_access_audit_project_time` | `access_audit_log` | `65dca0648bc2c1f302c25aa033a273766255256b1d7026b7e5ff541fdbe5f11d` |
+| `index` | `idx_artifacts_project_created` | `artifacts` | `c17eca8e025161e0b73770369e232f43075388a3186b86ba2e3c528ffcfbc676` |
+| `index` | `idx_checkpoints_project_created` | `checkpoints` | `f87a9c4007aea532f695167bdd295de470c9269519baba349a55146987a318d4` |
+| `index` | `idx_claims_research_status` | `claims` | `6452213b5e668e62bf4ab88e544516741910dfec252537ee22a30717c11999b3` |
+| `index` | `idx_decisions_project_status` | `decisions` | `96adad67d8aa5fd3a9f3a0ba799d4b48a5e34e55aa783269d7eb046d79657597` |
+| `index` | `idx_evidence_claim_status` | `evidence` | `efcdfec42a24a9fcef0e7943297155d253f90440addfca9c59eb75d6e20160a6` |
+| `index` | `idx_experiments_project_status` | `experiments` | `068015d6575e91cb71394405532a6646747de9a564dcffe18fcae56287083e36` |
+| `index` | `idx_exploration_edges_proj_task` | `exploration_edges` | `5dc0d6a7f7dae42d5c5e3b97e7065925f549b1b50c8fbcb21d5bfbae91f96115` |
+| `index` | `idx_legacy_records_batch` | `legacy_records` | `f29b4932ee56c7e2ecf119dc8fd3a813c0408f6ce870b19a2735ccd61af17494` |
+| `index` | `idx_legacy_records_project_type` | `legacy_records` | `8b6be3c6619cc9a2926eb3585e0968831ceac2d3696795932005bcc4589f2453` |
+| `index` | `idx_legacy_records_type_id` | `legacy_records` | `155e1b9aed583480e400db9e30ce641600c0ca895cdea112f36a18f10973a784` |
+| `index` | `idx_links_from` | `entity_links` | `459b9c2bf71a466560279f21dc5c2987d95353e4de32c69a5f9febf6974b30f3` |
+| `index` | `idx_links_to` | `entity_links` | `57b3485f98d4c68b99e67afe6bca269201e094912588c71e46b8f79ae15c25b9` |
+| `index` | `idx_project_repositories_one_primary` | `project_repositories` | `1310fc85e58dba9f79064b6d174338064deb928c4df51b3652fa8086a9fd3143` |
+| `index` | `idx_project_repositories_repository` | `project_repositories` | `2b6cd3ecb7ead3d6353b791af8fb6c7569b257ef34b67b1bc62c65cdb401bdbf` |
+| `index` | `idx_research_project_status` | `research` | `9dcfdb949e3796b7710b7ad23f84529d1d4be652987640ce853dbb116eddd137` |
+| `index` | `idx_sources_project_observed` | `sources` | `8684a49a15320537baa770b262dd6925de4d63061c2f6262c3dce88d9125b7e2` |
+| `index` | `idx_task_events_task_sequence` | `task_events` | `4977c606dc9cd8fc2b17e67ba40a63312bf3262d29f77bb220e9b607e29cb855` |
+| `index` | `idx_tasks_project_status` | `tasks` | `79a0c5e152a6fd4bc87a2b8957e3dbfac4f2332a6f46b4dc0fb95e5eaf96b960` |
+| `index` | `idx_tasks_updated` | `tasks` | `1350946b8d56a4f08fc898aeca52ecfeed9339b439b969b059eddd0126b45d26` |
+| `index` | `idx_world_assertions_proj_cat` | `world_assertions` | `1473cba709a23fbb1987252205de15f691df50fb6ecdcf60ad35ab01d8a4ea57` |
+| `index` | `idx_world_assertions_proj_subj_pred` | `world_assertions` | `b4769121ba89019a799232e9d4a0e18c1545c5b37a6008b0be3264bcb1f5ca80` |
+| `index` | `idx_world_events_proj_seq` | `world_events` | `fe3e13810f22eba1bcb64bfa9e9b5fd53253022eb09f3af00d73364ebf992464` |
+| `trigger` | `access_audit_log_no_delete` | `access_audit_log` | `46991555e33a5cddecaf6e7e0faf866a22d537f5a53a7f32a93080f508a30890` |
+| `trigger` | `access_audit_log_no_update` | `access_audit_log` | `2997ff6f2549e82642450f6d2f74b9aaba8c51cf9cd9cc64261912417b6eea33` |
+| `trigger` | `legacy_records_no_delete` | `legacy_records` | `411e8848a9c011b8a4f7fcaa580bf2869c57abf2ae123a763aa6283e3bc33e9a` |
+| `trigger` | `legacy_records_no_update` | `legacy_records` | `9b5841d9fa9ec0ed65db400d0993ba9012097dc0c4280644bee6206946cbe33e` |
+| `trigger` | `task_events_no_delete` | `task_events` | `0cff403f14475bd947f6496057e6d052f955ddd0d1e067a71e5dd9a295b534fd` |
+| `trigger` | `task_events_no_update` | `task_events` | `fb40bd8f472cf59a9d45ed5294a64617d52bd1ccc6ac5352a09d5c799e446c4f` |
+| `trigger` | `world_assertions_no_delete` | `world_assertions` | `2b79fdd8e044c3e79fd73d6f3a98ad0b39069c1628e8cfd4c6fe4be4f8c6f971` |
+| `trigger` | `world_assertions_only_retract_update` | `world_assertions` | `a051b53be4fbe619eea638e7ee5406fcddf7b2f2339a6169be9ab79f9b38341d` |
+| `trigger` | `world_events_no_delete` | `world_events` | `ec231067beb5022e9bdd407887d725f436d16af671065d1a653a709117affaf6` |
+| `trigger` | `world_events_no_update` | `world_events` | `c4f170ec94ef7f7dfd86a7c1bbfc124f0569220a1e1b28f98aa8bc883298f9ef` |
+
+#### 6.3.4 Full `verify_upkb_world_integrity()` Check Sequence
+1. **Self-Verify Reference Manifest:** Validate `jcs_sha256(active_manifest)` against `UPKB_DDL_MANIFEST_V0006_JCS_SHA256` (and `trust_bundle.upkb_ddl_manifest_jcs_sha256` when provided) -> `PermissionError("UPKB_INTEGRITY_REFERENCE_MANIFEST_TAMPERED")` on any tamper/substitution.
+2. **Exact 57-Object `sqlite_master` DDL Verification:** Query `SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name != 'sqlite_sequence'`. Require exact 1-to-1 key set equality with the 57 entries of `UPKB_DDL_MANIFEST_V0006` and exact `sha256(canonicalize_sqlite_ddl_v1(sql))` match for every object (including all 4 `0006` protective triggers, `asset_nodes`, `exploration_edges`, and their indexes). Any missing/extra object or altered/no-op trigger body -> `PermissionError("UPKB_INTEGRITY_SCHEMA_OR_TRIGGER_DDL_TAMPERED")`. Verify `PRAGMA integrity_check == "ok"` and `PRAGMA foreign_key_check` returns zero violations.
+3. **Per-Project `world_events` Hash-Chain Walk:** Walk `world_events WHERE project_id = ? ORDER BY sequence_no ASC`: verify strict monotonic `sequence_no`, exact `previous_hash` chain starting from `GENESIS_HASH`, and exact recomputed `event_hash` per Section 6.1.
+4. **Deterministic Event Replay vs. `world_assertions`:** Replay every `w5_t11_knowledge_published` / `w5_t11_knowledge_retracted` event against `world_assertions WHERE project_id = ?`: verify exact content SHA-256 of every active and retracted assertion, version monotonicity, valid `superseded_by` links (no dangling pointers, no active row with non-null `superseded_by`, no duplicate version numbers), and **zero unattested/unlogged `world_assertions` rows** lacking a matching `world_events` publication event.
+5. **Relational Lineage Cross-Check:** Cross-check `research`, `claims`, `sources`, and `evidence` (verifying `evidence.verification_status == 'VERIFIED'` for active publications, `'REJECTED'` for `COMPENSATE_RETRACT`, valid `evidence.verifier_agent_id` in `agents`, and matching `artifact_sha256 == world_assertions.evidence_sha256`).
 
 ---
 
@@ -389,7 +479,8 @@ SourceCandidate (S2, license + origin_fingerprint)
 | Process crash / `SIGKILL` AFTER authoritative `COMMIT` before staging finalize | Crash Recovery (`T11`) | Reconciler reads `world_events` outbox row -> finalizes staging to `PUBLISHED` + `PublicationReceipt v1` | **ZERO** duplicate writes; staging & UPKB consistent |
 | Process crash / `SIGKILL` at any of `PREPARED`..`VERIFIED` (or repeated `SIGKILL` during rollback) | Crash Recovery (`S5-C`) | Deterministic 6-state recovery per Section 7.3 (unverified switch always idempotently rolled back to `champion_backup_sha256`) | Active artifact guaranteed verified champion or attested candidate |
 | Symlink / NTFS junction / `-wal` sidecar / A→B→A TOCTOU / tampered trigger on staging or promotion DB | Staging / Promotion Ledger | `PermissionError` before `WAL` or DDL | **ZERO** bytes modified |
-| Authoritative UPKB DB with missing table/index/constraint OR protective `0006` trigger keeping expected name with altered/no-op SQL body | `verify_upkb_world_integrity()` / `UPKBSQLBridge` | Fail-closed `PermissionError("UPKB_INTEGRITY_SCHEMA_OR_TRIGGER_DDL_TAMPERED")` | **ZERO** writes / integrity FAIL |
+| Authoritative UPKB DB with missing/extra table/index/constraint (incl. `asset_nodes`/`exploration_edges`) OR protective `0006` trigger keeping expected name with altered/no-op SQL body | `verify_upkb_world_integrity()` / `UPKBSQLBridge` | Fail-closed `PermissionError("UPKB_INTEGRITY_SCHEMA_OR_TRIGGER_DDL_TAMPERED")` | **ZERO** writes / integrity FAIL |
+| Tampered/substituted expected DDL digest or reference manifest passed to `verify_upkb_world_integrity()` | `verify_upkb_world_integrity()` | Fail-closed `PermissionError("UPKB_INTEGRITY_REFERENCE_MANIFEST_TAMPERED")` before inspecting DB | **ZERO** writes / integrity FAIL |
 | Attempt to pass `trust_tier="isolated_privileged_service"` or `external_anti_rollback=True` without external checkpoint service | All `S5` policies & verifiers | `PermissionError("PRODUCTION_ANTI_ROLLBACK_UNAVAILABLE")` | **ZERO** writes / **ZERO** signed artifacts |
 
 ---
@@ -432,7 +523,7 @@ Every criterion `S5-01`–`S5-32` MUST map 1-to-1 to its own unique unittest nod
 | `S5-15` | `S5-SEC-06,10` | Single-field mutation on `KnowledgeWriteProposal`, `ProposalEnvelope`, `PublicationAuthorization`, or S4 `VerificationAttestation` | Ed25519 / digest verification fails closed; ZERO UPKB writes | `W5-S5-B` |
 | `S5-16` | `S5-SEC-06,10` | Expired/revoked `PublicationAuthorization`, unknown `project_id`, cross-project `research` mismatch (`W5-C13`), or unregistered/unpinned verifier in UPKB `agents` | Fail-closed `PermissionError`; ZERO UPKB writes; zero auto-created `projects`/`agents` | `W5-S5-B` |
 | `S5-17` | `S5-SEC-08,12` | `SUPERSEDE_REVISION` (`v1 -> v2`, plus re-asserting `v3` after a `COMPENSATE_RETRACT` `v2`) through `UPKBSQLBridge` | Inserts new version, performs allowed one-way retract on active prior row, preserves full history, passes `verify_upkb_world_integrity()` | `W5-S5-B` |
-| `S5-18` | `S5-SEC-08,12` | `COMPENSATE_RETRACT` rollback through `UPKBSQLBridge` + rejecting `ASSERT_NEW` on previously retracted `(project_id, subject, predicate)` (`P2-02`) + negative test where a `0006` trigger keeps its exact name with an altered/no-op SQL body | Appends compensating tombstone + `world_events` event; **ZERO `DELETE`**; `ASSERT_NEW` on existing history rejected; `verify_upkb_world_integrity()` PASS on intact DB and fails closed (`UPKB_INTEGRITY_SCHEMA_OR_TRIGGER_DDL_TAMPERED`) on altered/no-op trigger body | `W5-S5-B` |
+| `S5-18` | `S5-SEC-08,12` | `COMPENSATE_RETRACT` rollback through `UPKBSQLBridge` + rejecting `ASSERT_NEW` on previously retracted `(project_id, subject, predicate)` (`P2-02`) + negative tests: (a) `0006` trigger keeping exact name with altered/no-op SQL body, (b) tampered `asset_nodes`/`exploration_edges` DDL, and (c) substituted/tampered expected digest in reference DDL manifest | Appends compensating tombstone + `world_events` event; **ZERO `DELETE`**; `ASSERT_NEW` rejected; `verify_upkb_world_integrity()` PASS on intact 57-object DB and fails closed (`UPKB_INTEGRITY_SCHEMA_OR_TRIGGER_DDL_TAMPERED` / `UPKB_INTEGRITY_REFERENCE_MANIFEST_TAMPERED`) on tampered DDL or tampered manifest | `W5-S5-B` |
 | `S5-19` | `S5-SEC-07` | Stale `expected_active_version` / `expected_active_assertion_id` conflict (optimistic concurrency) | `ROLLBACK` + `PermissionError("expected_revision_conflict")`; UPKB unchanged | `W5-S5-B` |
 | `S5-20` | `S5-SEC-07` | Single-use `authorization_id`/`nonce` replay & `T11` idempotent replay vs. conflicting digest replay | Reused grant rejected; identical idempotent replay returns stored receipt (0 duplicates); digest conflict fails closed | `W5-S5-B` |
 | `S5-21` | `S5-SEC-07,11` | Real multiprocess OS race: 6 concurrent subprocesses racing to publish conflicting/identical `T11` proposals against the same `0001–0006` UPKB DB | Exactly 1 winner commits; 5 fail closed or replay cleanly; zero corruption; `verify_upkb_world_integrity()` PASS | `W5-S5-B` |
