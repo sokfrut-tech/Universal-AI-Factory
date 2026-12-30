@@ -2007,6 +2007,80 @@ class UPKBSQLBridge:
         finally:
             conn.close()
 
+    def publish_authorized_proposal(
+        self,
+        *,
+        executor_ctx: Any,
+        knowledge_write_proposal: Any,
+        proposal_envelope: Any,
+        publication_authorization: Any,
+        decision_envelope: Any,
+        verification_attestation: Any,
+        research_task: Any,
+        hypothesis_set: Any,
+        evidence_bundle: Any,
+        experiment_spec: Any,
+        manifest: Any,
+        execution_receipt: Any,
+        raw_provenance_receipt: str,
+        telemetry_envelope: Any,
+        source_actor_provenance: Any,
+        recording_provenance: Any,
+        critic_report: Any,
+        critic_review_envelope: Any,
+        expected_input_digest: str,
+        expected_output_digest: str,
+        input_artifacts: Any = None,
+        output_artifacts: Any = None,
+        expected_prebound_critic_id: str | None = None,
+        extra_upstream_participant_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
+        task_evidence_v2_context: Any = None,
+    ) -> Any:
+        """W5-S5-B `T11` explicit publication boundary into authoritative UPKB SQL Core (`0001–0006`).
+
+        Accepts ZERO caller-supplied timestamp/skew overrides (exclusive internal clock on `executor_ctx`).
+        """
+        from .w5_publication_bridge import _execute_t11_publish_via_bridge
+
+        return _execute_t11_publish_via_bridge(
+            upkb_db_path=self.db_path,
+            bridge_allowed_projects=self.allowed_projects,
+            executor_ctx=executor_ctx,
+            knowledge_write_proposal=knowledge_write_proposal,
+            proposal_envelope=proposal_envelope,
+            publication_authorization=publication_authorization,
+            decision_envelope=decision_envelope,
+            verification_attestation=verification_attestation,
+            research_task=research_task,
+            hypothesis_set=hypothesis_set,
+            evidence_bundle=evidence_bundle,
+            experiment_spec=experiment_spec,
+            manifest=manifest,
+            execution_receipt=execution_receipt,
+            raw_provenance_receipt=raw_provenance_receipt,
+            telemetry_envelope=telemetry_envelope,
+            source_actor_provenance=source_actor_provenance,
+            recording_provenance=recording_provenance,
+            critic_report=critic_report,
+            critic_review_envelope=critic_review_envelope,
+            expected_input_digest=expected_input_digest,
+            expected_output_digest=expected_output_digest,
+            input_artifacts=input_artifacts,
+            output_artifacts=output_artifacts,
+            expected_prebound_critic_id=expected_prebound_critic_id,
+            extra_upstream_participant_ids=extra_upstream_participant_ids,
+            task_evidence_v2_context=task_evidence_v2_context,
+        )
+
+    def recover_inflight_publications(self, *, executor_ctx: Any) -> Any:
+        """W5-S5-B deterministic crash / `SIGKILL` recovery reconciling staging against UPKB `world_events` outbox."""
+        from .w5_publication_bridge import _recover_t11_inflight_via_bridge
+
+        return _recover_t11_inflight_via_bridge(
+            upkb_db_path=self.db_path,
+            executor_ctx=executor_ctx,
+        )
+
 
 # =============================================================================
 # ARTEX CLEAN-ROOM DUAL-GRAPH MEMORY (PERSISTENT SQLITE)
