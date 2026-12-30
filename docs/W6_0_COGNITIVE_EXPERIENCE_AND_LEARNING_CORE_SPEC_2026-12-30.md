@@ -197,13 +197,13 @@ Rather than overloading S5 keys or relying on unauthenticated agent IDs, W6 intr
 - **`W6-I01` (Strict Project Isolation):** Every W6 contract, store query, graph traversal, retrieval, and contradiction check is scoped to a single `project_id` validated against `allowed_projects`. Cross-project edges, reads, or merges fail closed with `PermissionError("w6_project_isolation_violation")`.
 - **`W6-I02` (Zero Authoritative Bypass):** `W6ExperienceStore` inspects `sqlite_master` inside `BEGIN IMMEDIATE` BEFORE `PRAGMA journal_mode=WAL` or any DDL and refuses to open any database containing authoritative UPKB (`0001–0006`) or World Intelligence tables (`projects`, `claims`, `evidence`, `world_assertions`, `world_events`, etc.) with zero bytes modified. Every `LearningReviewGate` output hard-sets `authoritative_upkb_committed = False` and `active_weights_mutated = False`.
 - **`W6-I03` (Anti-Echo-Chamber / Zero Repetition Weight):** Repeating the same claim, hypothesis, or model text `k` times without a new distinct verified `ExecutionReceipt v1` (`execution_id` + `output_digest`) or a new distinct `SourceCandidate` `independence_group` (`origin_fingerprint`) contributes **exactly `0.0` incremental evidence weight** and MUST NOT change confidence, calibration, or epistemic class.
-- **`W6-I04` (Cryptographic Pre-Registration Integrity — Anti-Backdating):** A `PreRegisteredPrediction v1` is valid for calibration ONLY IF ALL four conditions hold:
-  1. It carries a valid Ed25519 signature from a pinned `episode_author` in `W6TrustBundle`, yielding `prediction_digest = jcs_sha256(unsigned_prediction)`.
-  2. The bound frozen `ExperimentSpec.protocol.steps` contains **exactly one** canonical token matching `^.*\bpreregistered_prediction_digest=([0-9a-f]{64})\b.*$` whose digest equals `prediction_digest` (frozen `w5_experiment_scheduler.py` hashes `protocol.steps` directly into `protocol_digest` -> `ExecutionBindingManifest.execution_request_digest`).
-  3. The signed `ExecutionAuthorization` (signed by W5 `authorizer`) and signed `ExecutionTelemetryEnvelope` (signed by W5 `attestor`) bind that exact `protocol_digest` and `experiment_spec_digest` — cryptographically proving the prediction existed **before** execution authorization and sandbox launch, without modifying any frozen W5 contract.
-  4. `committed_at <= authorization.issued_at <= execution_receipt.started_at`, AND `prediction_digest` is committed in `W6ExperienceStore` prior to `OUTCOME_RECORDED`.
+- **`W6-I04` (Cryptographic Pre-Registration Integrity — Anti-Backdating of Signed Commitment):** A `PreRegisteredPrediction v1` is valid for calibration ONLY IF ALL four conditions hold:
+  1. The `episode_author` signs the prediction payload with its pinned Ed25519 key in `W6TrustBundle` (`signature_algorithm = "Ed25519"`), producing the complete signed object `signed_prediction` (containing `prediction_payload_digest = jcs_sha256(unsigned_prediction)`, `committed_at`, `episode_author_id`, `episode_author_key_id`, `signature_algorithm`, and `signature`) and its full-envelope digest **`signed_prediction_digest = jcs_sha256(signed_prediction)`**.
+  2. The bound frozen `ExperimentSpec.protocol.steps` contains **exactly one** canonical token matching `^.*\bpreregistered_prediction_digest=([0-9a-f]{64})\b.*$` whose digest equals **`signed_prediction_digest`** (NOT merely `prediction_payload_digest`). Because frozen `w5_experiment_scheduler.py` hashes normalized `protocol.steps` directly into `protocol_digest` -> `ExecutionBindingManifest.execution_request_digest`, the pre-execution commitment binds the **complete Ed25519 signature, key ID, algorithm, and `committed_at`** before authorization.
+  3. The signed `ExecutionAuthorization` (signed by W5 `authorizer`) and signed `ExecutionTelemetryEnvelope` (signed by W5 `attestor`) bind that exact `protocol_digest` and `experiment_spec_digest` — cryptographically proving that the valid Ed25519-signed prediction already existed **before** execution authorization and sandbox launch (blocking post-authorization signing of a pre-committed unsigned draft), without modifying any frozen W5 contract.
+  4. `committed_at <= authorization.issued_at <= execution_receipt.started_at`, AND `signed_prediction_digest` is committed in `W6ExperienceStore` prior to `OUTCOME_RECORDED`.
   Any violation fails closed (`PermissionError("w6_preregistration_binding_invalid")`).
-  *(Residual trust disclosure: under `ci_same_host_supervisor`, collusion of all local signing keys is out-of-scope; under honest independent W5/W6 key holders, post-execution backdating is cryptographically blocked.)*
+  *(Residual trust disclosure: under `ci_same_host_supervisor`, collusion of all local signing keys is out-of-scope; under honest independent W5/W6 key holders, both post-execution backdating and post-authorization signing are cryptographically blocked.)*
 - **`W6-I05` (Segregated Negative Experience & Operational Failure Discipline):**
   - Scientific negative outcomes (`CLOSED_REFUTED`: `LEAKAGE`, `NEGATIVE_CONTROL_FAIL`, `SCIENTIFIC_REFUTATION`, `CRITIC_CHALLENGE`) and epistemic abstentions (`CLOSED_ABSTAINED`: `OOD`, `INSUFFICIENT_SUPPORT`, `SCIENTIFIC_ABSTAIN`) are preserved as `negative_experience`.
   - Operational failures (`CLOSED_OPERATIONAL_FAILURE`: `AUTH_PRECHECK_FAILURE`, `SANDBOX_LAUNCH_ERROR`, `SANDBOX_EXIT_ERROR`, `SANDBOX_QUOTA_OR_TIMEOUT`, `VERIFIER_OPERATIONAL_REFUSAL`) are preserved as `operational_failure_record` and **MUST NEVER** emit `REFUTES` edges in `HypothesisGraph` or enter calibration as `y=0`.
@@ -230,13 +230,13 @@ All 7 public schemas MUST specify `"$schema": "https://json-schema.org/draft/202
 
 | # | Contract ID | Planned Schema Path | Stage | Key Bound Digests & Mandatory Fields |
 |---|---|---|---|---|
-| 1 | `factory.w6.cognitive-episode` | `UPKB/SCHEMA/w6/cognitive_episode.schema.json` | `W6-A` | `episode_id`, `project_id`, `state`, `epistemic_class`, `context_profile` (`domains`, `constraints`, `tool_id`, `tool_version`, `feature_schema_signature`), `research_task_digest`, `hypothesis_set_digest`, optional `experiment_spec_digest`, `preregistered_prediction_digest`, `execution_authorization_digest`, `execution_telemetry_digest`, `execution_receipt_digest`, `critic_report_digest`, `verification_decision_digest`, `verification_attestation_digest`, `outcome_status`, `failure_category`, `recovery_checkpoint_ref` (nullable), `fra182_reentry_authorization_digest` (nullable), `fra182_witness_evidence_digest` (nullable), `common_identity_schema_version` (nullable), `episode_author_id`, `episode_author_key_id`, `signature`, `created_at`, `updated_at`, `episode_digest`. |
+| 1 | `factory.w6.cognitive-episode` | `UPKB/SCHEMA/w6/cognitive_episode.schema.json` | `W6-A` | `episode_id`, `project_id`, `state`, `epistemic_class`, `context_profile` (`domains`, `constraints`, `tool_id`, `tool_version`, `feature_schema_signature`), `research_task_digest`, `hypothesis_set_digest`, optional `experiment_spec_digest`, `signed_prediction_digest`, `execution_authorization_digest`, `execution_telemetry_digest`, `execution_receipt_digest`, `critic_report_digest`, `verification_decision_digest`, `verification_attestation_digest`, `outcome_status`, `failure_category`, `recovery_checkpoint_ref` (nullable), `fra182_reentry_authorization_digest` (nullable), `fra182_witness_evidence_digest` (nullable), `common_identity_schema_version` (nullable), `episode_author_id`, `episode_author_key_id`, `signature_algorithm`, `signature`, `created_at`, `updated_at`, `episode_digest`. |
 | 2 | `factory.w6.hypothesis-graph-edge` | `UPKB/SCHEMA/w6/hypothesis_graph_edge.schema.json` | `W6-A` | `edge_id`, `project_id`, `from_node_id`, `to_node_id`, `edge_kind` (`SUPPORTS` \| `REFUTES` \| `SUPERSEDES` \| `COMPETES_WITH` \| `DEPENDS_ON` \| `INCONCLUSIVE_ON`), `supporting_episode_id`, `supporting_episode_state` (forbids `CLOSED_OPERATIONAL_FAILURE` on `SUPPORTS`/`REFUTES`), `evidence_digest`, `independence_group_id`, `weight_claim` (`0.0` if non-independent), `created_at`, `edge_digest`. |
-| 3 | `factory.w6.preregistered-prediction` | `UPKB/SCHEMA/w6/preregistered_prediction.schema.json` | `W6-A` | `prediction_id`, `episode_id`, `project_id`, `hypothesis_id`, `prediction_kind` (`binary_event_probability` \| `continuous_metric_interval`), `target_observable` (binary: `criterion_met` \| `beats_negative_control` \| `hypothesis_verified`; continuous: `holdout_f1` \| `brier_score`), `predicted_probability` (required iff binary; `null` iff continuous), `predicted_point` / `predicted_lower` / `predicted_upper` / `nominal_coverage` (required iff continuous; `null` iff binary), `uncertainty_note`, `committed_at`, `episode_author_id`, `episode_author_key_id`, `signature`, `prediction_digest`. |
+| 3 | `factory.w6.preregistered-prediction` | `UPKB/SCHEMA/w6/preregistered_prediction.schema.json` | `W6-A` | `prediction_id`, `episode_id`, `project_id`, `hypothesis_id`, `prediction_kind` (`binary_event_probability` \| `continuous_metric_interval`), `target_observable` (binary: `criterion_met` \| `beats_negative_control` \| `hypothesis_verified`; continuous: `holdout_f1` \| `brier_score`), `predicted_probability` (required iff binary; `null` iff continuous), `predicted_point` / `predicted_lower` / `predicted_upper` / `nominal_coverage` (in `{0.50, 0.80, 0.90, 0.95}`, required iff continuous; `null` iff binary), `uncertainty_note`, `committed_at`, `episode_author_id`, `episode_author_key_id`, `signature_algorithm` (const `"Ed25519"`), `signature`, `prediction_payload_digest` (`jcs_sha256` of unsigned body), `signed_prediction_digest` (`jcs_sha256` of complete signed envelope including `signature`, `episode_author_key_id`, `signature_algorithm`, and `committed_at`). |
 | 4 | `factory.w6.contradiction-record` | `UPKB/SCHEMA/w6/contradiction_record.schema.json` | `W6-B` | `contradiction_id`, `project_id`, `contradiction_kind` (`DIRECT_NUMERIC_CONFLICT` \| `POLARITY_REVERSAL` \| `DOMAIN_BOUNDARY_CONFLICT` \| `TEMPORAL_DRIFT_CONFLICT`), `severity` (`LOW` \| `MEDIUM` \| `HIGH`), `episode_a_id`, `episode_a_digest`, `episode_b_id`, `episode_b_digest`, `context_overlap`, `context_deltas`, `metric_delta`, `resolution_status` (`UNRESOLVED` \| `RESOLVED_BY_DISCRIMINATING_EXPERIMENT` \| `SCOPED_TO_DISTINCT_DOMAINS`), `detected_at`, `contradiction_digest`. |
 | 5 | `factory.w6.experience-retrieval-result` | `UPKB/SCHEMA/w6/experience_retrieval_result.schema.json` | `W6-B` | `retrieval_id`, `project_id`, `query_context_digest`, `matches[]` (each with `episode_id`, `epistemic_class`, `match_tier` [`EXACT_CONTEXT_MATCH` \| `PARTIAL_CONTEXT_ANALOGY`], `equivalence_claim` [bool, `False` for analogy], `similarity_score`, `context_deltas[]`, `applicability_warnings[]`, `provenance_digest`, `is_negative_experience`, `is_operational_failure`), `excluded_incompatible_count`, `insufficient_evidence` (bool), `retrieved_at`, `retrieval_digest`. |
 | 6 | `factory.w6.experiment-priority-plan` | `UPKB/SCHEMA/w6/experiment_priority_plan.schema.json` | `W6-C` | `plan_id`, `project_id`, `calibration_snapshot_digest`, `ranked_candidates[]` (each with `candidate_id`, `target_hypothesis_ids[]`, `resolves_contradiction_ids[]`, `expected_info_gain`, `estimated_cost_usd`, `risk_score`, `priority_score`, `anti_repeat_status` [`CLEAR` \| `BLOCKED_REFUTED_NO_NEW_RATIONALE` \| `ALLOWED_WITH_NEW_RATIONALE`], `new_rationale`), `abstain_recommended` (bool), `abstain_reasons[]`, `planned_at`, `plan_digest`. |
-| 7 | `factory.w6.candidate-lesson` | `UPKB/SCHEMA/w6/candidate_lesson.schema.json` | `W6-C` | `lesson_id`, `project_id`, `epistemic_class` (const `"candidate_lesson"`), `target_subject`, `target_predicate`, `target_layer` (8 valid UPKB layers), `statement`, `applicability_scope` (`domains[]`, `constraints[]`, `out_of_scope[]`), `supporting_episode_digests[]`, `primary_verified_episode_id`, `refuting_or_caveat_episode_digests[]`, `unresolved_contradiction_ids[]`, `unresolved_high_contradiction_count`, `binary_calibration_snapshot_digest` (nullable), `continuous_calibration_snapshot_digest` (nullable), `experience_synthesizer_id`, `learning_critic_id`, `learning_verifier_id`, `review_verdict` (`APPROVED_CANDIDATE_ONLY` \| `REJECTED` \| `ABSTAIN`), `authoritative_upkb_committed` (const `false`), `active_weights_mutated` (const `false`), `w6_trust_bundle_digest`, `review_signatures` (`synthesizer_sig`, `critic_sig`, `verifier_sig`), `reviewed_at`, `lesson_digest`. |
+| 7 | `factory.w6.candidate-lesson` | `UPKB/SCHEMA/w6/candidate_lesson.schema.json` | `W6-C` | `lesson_id`, `project_id`, `epistemic_class` (const `"candidate_lesson"`), `target_subject`, `target_predicate`, `target_layer` (8 valid UPKB layers), `statement`, `applicability_scope` (`domains[]`, `constraints[]`, `out_of_scope[]`), `supporting_episode_digests[]`, `primary_verified_episode_id`, `refuting_or_caveat_episode_digests[]`, `unresolved_contradiction_ids[]`, `unresolved_high_contradiction_count`, `primary_calibration_kind` (`binary_event_probability` \| `continuous_metric_interval`), `binary_calibration_snapshot_digest` (nullable; required if `primary_calibration_kind == "binary_event_probability"`), `continuous_calibration_snapshot_digest` (nullable; required if `primary_calibration_kind == "continuous_metric_interval"`), `episode_author_id`, `experience_synthesizer_id`, `learning_critic_id`, `learning_verifier_id`, `review_verdict` (`APPROVED_CANDIDATE_ONLY` \| `REJECTED` \| `ABSTAIN`), `authoritative_upkb_committed` (const `false`), `active_weights_mutated` (const `false`), `w6_trust_bundle_digest`, `review_signatures` (`synthesizer_sig`, `critic_sig`, `verifier_sig`), `reviewed_at`, `lesson_digest`. |
 
 ### 5.2 Strictly Typed Internal Storage Structures (Non-Public `W6ExperienceStore` Records)
 Two additional deterministic structures are stored internally inside `W6ExperienceStore` (strictly validated in Python with exact key sets, `allow_nan=False`, and `jcs_sha256` digests, rather than registered as external UPKB schemas):
@@ -244,26 +244,72 @@ Two additional deterministic structures are stored internally inside `W6Experien
    - Fields: `sequence_no`, `event_id`, `project_id`, `episode_id`, `transition_id`, `idempotency_key`, `actor_id`, `actor_role`, `occurred_at`, `payload_json`, `previous_hash`, `event_hash` (`sha256` over canonical record including `previous_hash`).
    - Protected by SQLite `BEFORE UPDATE` and `BEFORE DELETE` abort triggers plus full-replay verification in `W6ExperienceStore.verify_integrity()`.
 2. **`W6CalibrationSnapshot` (`w6_calibration_snapshots` table):**
-   - Fields: `snapshot_id`, `project_id`, `prediction_kind` (`binary_event_probability` | `continuous_metric_interval`), `sample_count`, `independence_group_count`, `status` (`CALIBRATED` | `INSUFFICIENT_EVIDENCE`), `brier_score` (nullable; binary only), `ece` (nullable; binary only), `overconfidence_gap` (nullable; binary only), `mae` (nullable; continuous only), `rmse` (nullable; continuous only), `empirical_coverage` (nullable; continuous only), `nominal_coverage` (nullable; continuous only), `interval_calibration_error` (nullable; continuous only), `matched_episode_digests[]`, `computed_at`, `calibration_snapshot_digest` (`jcs_sha256` referenced by `ExperimentPriorityPlan.calibration_snapshot_digest` and `CandidateLesson`).
+   - Fields: `snapshot_id`, `project_id`, `prediction_kind` (`binary_event_probability` | `continuous_metric_interval`), `sample_count`, `independence_group_count`, `status` (`CALIBRATED` | `INSUFFICIENT_EVIDENCE`), `brier_score` (nullable; binary only), `ece` (nullable; binary only), `overconfidence_gap` (nullable; binary only), `mae` (nullable; continuous only), `rmse` (nullable; continuous only), `empirical_coverage` (nullable; continuous only), `per_nominal_coverage_stats` (nullable list of `{nominal_coverage, count, empirical_coverage, abs_error}`; continuous only), `aggregate_interval_calibration_error` (nullable; continuous only), `max_group_interval_error` (nullable; continuous only), `matched_episode_digests[]`, `computed_at`, `calibration_snapshot_digest` (`jcs_sha256` referenced by `ExperimentPriorityPlan.calibration_snapshot_digest` and `CandidateLesson`).
 
 ### 5.3 Deterministic `CandidateLesson v1 -> Frozen W5-S5` Handoff Adapter
-W6 NEVER writes to UPKB directly. To propose an approved `CandidateLesson v1` for authoritative UPKB publication, W6 defines a read-only adapter `build_w5_s5_proposal_inputs_from_candidate_lesson(...)` (implemented in `W6-C`) targeting frozen `KnowledgeProposalEngine.create_proposal(...)` (`scientific_center/w5_knowledge_proposal.py`):
-- **Preconditions (Fail-Closed `PermissionError` on any violation):**
-  1. `candidate_lesson.review_verdict == "APPROVED_CANDIDATE_ONLY"` and `authoritative_upkb_committed is False`.
-  2. All three `W6TrustBundle` signatures (`experience_synthesizer`, `learning_critic`, `learning_verifier`) verify cleanly with pairwise-distinct agents and keys.
-  3. `candidate_lesson.unresolved_high_contradiction_count == 0` (any unresolved `HIGH` contradiction hard-blocks proposal generation).
-  4. The caller supplies the **real primary frozen W5-S3 + W5-S4 `VERIFIED_PROPOSAL` bundle** matching `candidate_lesson.primary_verified_episode_id` and `supporting_episode_digests` (zero synthetic W5 artifacts).
-- **Exact Mapping to Frozen `_ASSERTION_CANDIDATE_KEYS`:**
-  - `subject` <- `candidate_lesson["target_subject"]`
-  - `predicate` <- `candidate_lesson["target_predicate"]`
-  - `layer` <- `candidate_lesson["target_layer"]` (validated against the 8 `0006` layers)
-  - `object_value` <- deterministic canonical JSON summary embedding `statement`, `lesson_digest`, `applicability_scope`, `refuting_or_caveat_episode_digests`, and any `LOW`/`MEDIUM` `unresolved_contradiction_ids` (so applicability bounds and caveats are preserved verbatim inside the frozen W5-S5 proposal payload)
-  - `version` <- `1` (`ASSERT_NEW`) or `expected_active_version + 1` (`SUPERSEDE_REVISION`)
-  - `confidence` <- calibrated confidence bounded above by `1.0 - max(calibration_error, 0.0)` and capped at `0.90` if any `LOW`/`MEDIUM` caveat exists
-  - `uncertainty` <- `max(derived_uncertainty, round(1.0 - confidence, 6))`
-  - `valid_time` / `observed_time` <- `primary_execution_receipt["finished_at"]`
-  - `supersedes_assertion_id` <- `None` (`ASSERT_NEW`) or `expected_active_assertion_id` (`SUPERSEDE_REVISION`)
-- **Fail-Closed Contract Compatibility:** The resulting `assertion_candidate` + primary W5-S3/S4 bundle is passed to frozen `KnowledgeProposalEngine.create_proposal(...)` signed by an authorized `proposal_author` in `W5S5TrustBundle`, followed by separate `PublicationAuthorization` and `UPKBSQLBridge.publish_authorized_proposal(...)`. Any schema/digest/role incompatibility aborts with zero rows written to `W5S5PublicationStagingStore` and zero bytes modified in authoritative UPKB.
+W6 NEVER writes to UPKB directly. To propose an approved `CandidateLesson v1` for authoritative UPKB publication, W6 defines a read-only adapter `build_w5_s5_proposal_inputs_from_candidate_lesson(...)` (implemented in `W6-C`) targeting the exact frozen signature of `KnowledgeProposalEngine.create_proposal(...)` (`scientific_center/w5_knowledge_proposal.py:2833-2872`).
+
+#### 5.3.1 Required Input Structure: `W6PrimaryVerifiedW5Bundle`
+The caller MUST supply a frozen typed bundle `W6PrimaryVerifiedW5Bundle` holding the **real, unmodified** upstream W5-S3 + W5-S4 artifacts for `candidate_lesson.primary_verified_episode_id` (zero synthetic reconstruction):
+- `decision_envelope: Mapping[str, Any]` (signed W5-S4 `VerificationDecisionEnvelope v1` with `verdict == "VERIFIED"`)
+- `verification_attestation: Mapping[str, Any]` (signed W5-S4 `VerificationAttestation v1`)
+- `research_task: Mapping[str, Any]` (`factory.w5.research-task`)
+- `hypothesis_set: Mapping[str, Any]` (`factory.w5.hypothesis-set`)
+- `evidence_bundle: Mapping[str, Any]` (`factory.w5.evidence-bundle`)
+- `experiment_spec: Mapping[str, Any]` (`factory.w5.experiment-spec`)
+- `manifest: Mapping[str, Any]` (`ExecutionBindingManifest`)
+- `execution_receipt: Mapping[str, Any]` (`factory.w5.execution-receipt`, real OS sandbox Handler v2 receipt)
+- `raw_provenance_receipt: str` (signed W5-S3 provenance receipt JSON string)
+- `telemetry_envelope: Mapping[str, Any]` (signed W5-S3 `ExecutionTelemetryEnvelope v1`)
+- `source_actor_provenance: Mapping[str, Any]` (signed W5 source actor provenance)
+- `recording_provenance: Mapping[str, Any]` (signed W5 execution recording provenance)
+- `critic_report: Mapping[str, Any]` (`factory.w5.critic-report`)
+- `critic_review_envelope: Mapping[str, Any]` (signed W5-S4 `CriticReviewEnvelope v1`)
+- `input_artifacts: Mapping[str, bytes]` (raw staged dataset bytes)
+- `output_artifacts: Mapping[str, bytes]` (raw Handler v2 output bytes)
+
+#### 5.3.2 Fail-Closed Preconditions (Abort with `PermissionError`, Zero Staging/UPKB Writes)
+1. `candidate_lesson["review_verdict"] == "APPROVED_CANDIDATE_ONLY"` and `authoritative_upkb_committed is False`.
+2. All `W6TrustBundle` signatures (`synthesizer_sig`, `critic_sig`, `verifier_sig`) verify cleanly with pairwise-distinct agents and Ed25519 keys.
+3. `candidate_lesson["unresolved_high_contradiction_count"] == 0` (any unresolved `HIGH` contradiction hard-blocks proposal generation).
+4. **Strict Calibration Snapshot Sufficiency & Selection Rule:**
+   - The adapter selects the primary `W6CalibrationSnapshot` strictly via `candidate_lesson["primary_calibration_kind"]`:
+     - If `"binary_event_probability"`: MUST load the snapshot matching `binary_calibration_snapshot_digest` and verify `prediction_kind == "binary_event_probability"`.
+     - If `"continuous_metric_interval"`: MUST load the snapshot matching `continuous_calibration_snapshot_digest` and verify `prediction_kind == "continuous_metric_interval"`.
+   - The primary snapshot MUST have `status == "CALIBRATED"`. If a secondary snapshot digest is also attached on `candidate_lesson`, it MUST ALSO have `status == "CALIBRATED"`. If **any** bound snapshot has `status == "INSUFFICIENT_EVIDENCE"` (or digest mismatch), the adapter MUST abort fail-closed (`PermissionError("w6_handoff_insufficient_calibration_evidence")`).
+5. Every upstream digest in `W6PrimaryVerifiedW5Bundle` (`research_task`, `hypothesis_set`, `experiment_spec`, `execution_receipt`, `critic_report`, `verification_attestation`) MUST match the stored `CognitiveEpisode` record for `primary_verified_episode_id` in `W6ExperienceStore`.
+
+#### 5.3.3 Exact Deterministic Confidence & Epistemic Status Rules
+- **Confidence Formula (Segregated by `primary_calibration_kind`, ZERO undefined `calibration_error`):**
+  - If `primary_calibration_kind == "binary_event_probability"`:
+    `raw_conf = round(1.0 - max(snapshot.ece, max(snapshot.overconfidence_gap, 0.0)), 6)`
+  - If `primary_calibration_kind == "continuous_metric_interval"`:
+    `raw_conf = round(max(0.0, snapshot.empirical_coverage - snapshot.aggregate_interval_calibration_error), 6)`
+  - `has_caveats = bool(candidate_lesson["refuting_or_caveat_episode_digests"] or candidate_lesson["unresolved_contradiction_ids"])`
+  - `caveat_cap = 0.90 if has_caveats else 0.95`
+  - `confidence = round(min(max(raw_conf, 0.0), caveat_cap), 6)`
+  - `uncertainty = round(1.0 - confidence, 6)` (guaranteed within `[0.0, 1.0]`)
+- **Epistemic `target_status` & `target_category` Mapping (Exact `EPISTEMIC_STATUS_TO_CATEGORY` Parity in Frozen `w5_knowledge_proposal.py:182-193`):**
+  - If `len(unresolved_contradiction_ids) > 0` (`LOW`/`MEDIUM` only; `HIGH` already blocked): `target_status = "disputed"`, `target_category = "hypothesis"`.
+  - Else if `len(refuting_or_caveat_episode_digests) > 0`: `target_status = "inferred"`, `target_category = "hypothesis"`.
+  - Else: `target_status = "observed"` (if `len(supporting_episode_digests) == 1`) or `"derived"` (if `len(supporting_episode_digests) > 1`), `target_category = "fact"`.
+
+#### 5.3.4 Complete Argument Mapping Table to Frozen `KnowledgeProposalEngine.create_proposal(...)`
+
+| Frozen `create_proposal()` Argument | Adapter Mapping / Passthrough Rule |
+|---|---|
+| `decision_envelope`, `verification_attestation`, `research_task`, `hypothesis_set`, `evidence_bundle`, `experiment_spec`, `manifest`, `execution_receipt`, `raw_provenance_receipt`, `telemetry_envelope`, `source_actor_provenance`, `recording_provenance`, `critic_report`, `critic_review_envelope`, `input_artifacts`, `output_artifacts` | **Verbatim passthrough** from `W6PrimaryVerifiedW5Bundle` (zero mutation, zero synthetic regeneration; all digests cross-checked against `primary_verified_episode_id`). |
+| `expected_input_digest` | `primary_bundle.execution_receipt["input_digest"]` |
+| `expected_output_digest` | `primary_bundle.execution_receipt["output_digest"]` |
+| `assertion_candidate` | Exact frozen `_ASSERTION_CANDIDATE_KEYS`: `subject = target_subject`, `predicate = target_predicate`, `layer = target_layer`, `object_value = canonical JSON({statement, lesson_digest, applicability_scope, refuting_or_caveat_episode_digests, unresolved_contradiction_ids})`, `version = 1` (`ASSERT_NEW`) or `expected_active_version + 1` (`SUPERSEDE_REVISION`), `confidence` & `uncertainty` per Section 5.3.3, `valid_time = observed_time = execution_receipt["finished_at"]`, `supersedes_assertion_id = None` or `expected_active_assertion_id`. |
+| `target_status`, `target_category` | Per exact `EPISTEMIC_STATUS_TO_CATEGORY` rule in Section 5.3.3. |
+| `source_lineage` | Exact 1-to-1 `tuple(src["source_id"] for src in primary_bundle.evidence_bundle["sources"])` (matching frozen `_validate_source_lineage_exact`). |
+| `operation_kind`, `expected_active_version`, `expected_active_assertion_id` | Explicit caller-specified `ASSERT_NEW` (`0`, `None`) or `SUPERSEDE_REVISION` (`>=1`, active ID). |
+| `reason` | Deterministic audit string embedding `lesson_id` and `lesson_digest`. |
+| `extra_upstream_participant_ids` | `(episode_author_id, experience_synthesizer_id, learning_critic_id, learning_verifier_id)` — enforces W5-S5 role separation between all 4 W6 roles and W5 `proposal_author`. |
+| `task_evidence_v2_context` | Optional verbatim passthrough (`None` under default `evidence_mode="v1"`). |
+
+Any contract mismatch, signature error, or policy violation aborts fail-closed with zero rows written to `W5S5PublicationStagingStore` and zero bytes modified in authoritative UPKB.
 
 ---
 
@@ -288,10 +334,21 @@ Scientific Negative & Epistemic Abstention Terminal Branches (`epistemic_class =
 Operational / Pre-Receipt Failure Terminal Branch (`epistemic_class = "operational_failure_record"`):
   OPEN / CONTEXT_RETRIEVED / PREDICTION_PREREGISTERED / EXPERIMENT_BOUND / OUTCOME_RECORDED
                                             --E10--> CLOSED_OPERATIONAL_FAILURE
-    Required signed/provenance binding by stage:
-      * Pre-execution auth/binding failure -> `experiment_spec_digest` + `authorization_digest` (if issued) + structured `error_code`
-      * Sandbox launch / exit / quota / timeout failure -> signed `ExecutionTelemetryEnvelope` (`execution_succeeded=False`) + `ExecutionReceipt v1` (if emitted)
-      * Verifier operational refusal -> signed `VerificationDecisionEnvelope v1` (`verdict="REFUSED"`, `attestation=None`)
+    Minimum signed provenance required per source state (fail-closed if omitted):
+      * From OPEN                    -> `episode_id`, `project_id`, `research_task_digest`, `hypothesis_set_digest`,
+                                        `failure_category="PRE_CONTEXT_OPERATIONAL_ERROR"`, `error_code`,
+                                        Ed25519 signature of `episode_author` (`W6TrustBundle`) on the transition event.
+      * From CONTEXT_RETRIEVED       -> all OPEN fields + `retrieval_digest`,
+                                        `failure_category="PRE_PREDICTION_OPERATIONAL_ERROR"`.
+      * From PREDICTION_PREREGISTERED-> all CONTEXT_RETRIEVED fields + `signed_prediction_digest`,
+                                        `failure_category="PRE_SPEC_OPERATIONAL_ERROR"`.
+      * From EXPERIMENT_BOUND        -> all PREDICTION_PREREGISTERED fields + `experiment_spec_digest` +
+                                        (a) pre-launch auth/binding failure: optional `authorization_digest` + `failure_category="AUTH_PRECHECK_FAILURE"`, OR
+                                        (b) sandbox launch/exit/quota/timeout failure: signed W5 `ExecutionTelemetryEnvelope`
+                                            (`execution_succeeded=False`) + `ExecutionReceipt v1` (if emitted).
+      * From OUTCOME_RECORDED        -> all EXPERIMENT_BOUND fields + signed W5 `ExecutionReceipt v1` +
+                                        signed W5 `VerificationDecisionEnvelope v1` (`verdict="REFUSED"`, `verification_attestation=None`,
+                                        `failure_category="VERIFIER_OPERATIONAL_REFUSAL"`).
     Hard rule: CLOSED_OPERATIONAL_FAILURE NEVER creates `REFUTES` edges and NEVER enters calibration as `y=0`.
 
 Crash Recovery Path:
@@ -325,12 +382,20 @@ Crash Recovery Path:
    - **Expected Calibration Error (`ECE`, `B = 5` fixed equal-width bins `[0.0,0.2), ..., [0.8,1.0]`):**
      `ece = round(math.fsum((len(bin_b) / N) * abs(mean_pred_b - mean_obs_b) for non-empty bin_b), 6)`.
    - **Overconfidence Gap:** `overconfidence_gap = round(mean_pred - mean_obs, 6)`.
-   - Continuous fields (`mae`, `rmse`, `empirical_coverage`, `nominal_coverage`, `interval_calibration_error`) MUST be `None`.
-3. **Mode B — `continuous_metric_interval`** (tuples `(point_i, lower_i, upper_i, nominal_i, v_obs_i)` where `v_obs_i` is the verified continuous metric `holdout_f1` or `brier_score` from `experiment_metrics_output.json`):
-   - **MAE:** `mae = round(math.fsum(abs(point_i - v_obs_i) for ...) / N, 6)`.
-   - **RMSE:** `rmse = round(math.sqrt(math.fsum((point_i - v_obs_i) ** 2 for ...) / N), 6)`.
-   - **Empirical Coverage:** `empirical_coverage = round(math.fsum(1.0 for ... if lower_i <= v_obs_i <= upper_i) / N, 6)`.
-   - **Interval Calibration Error:** `interval_calibration_error = round(abs(empirical_coverage - mean_nominal_coverage), 6)`.
+   - Continuous fields (`mae`, `rmse`, `empirical_coverage`, `per_nominal_coverage_stats`, `aggregate_interval_calibration_error`, `max_group_interval_error`) MUST be `None`.
+3. **Mode B — `continuous_metric_interval`** (tuples `(point_i, lower_i, upper_i, nominal_i, v_obs_i)` where `v_obs_i` is the verified continuous metric `holdout_f1` or `brier_score` from `experiment_metrics_output.json` and `nominal_i` is restricted to discrete canonical levels `VALID_NOMINAL_COVERAGES = {0.50, 0.80, 0.90, 0.95}`):
+   - **Stratified Per-Nominal Sufficiency Rule (Zero Cross-Level Cancellation):** Partition all `N` observations into exact strata `G` keyed by `nominal_i`. If ANY non-empty stratum `g` has sample count `n_g < min_group_samples` (default `5`), the entire snapshot MUST fail closed to `status = "INSUFFICIENT_EVIDENCE"`, `abstain = True`, all numeric metrics `None` (preventing an under-sampled stratum from hiding inside a larger aggregate).
+   - **Per-Stratum Coverage & Absolute Error:** For each stratum `g` with nominal level `alpha_g` and `n_g >= min_group_samples`:
+     - `empirical_coverage_g = round(math.fsum(1.0 for ... in g if lower_i <= v_obs_i <= upper_i) / n_g, 6)`
+     - `abs_error_g = round(abs(empirical_coverage_g - alpha_g), 6)`
+     - Store `{nominal_coverage: alpha_g, count: n_g, empirical_coverage: empirical_coverage_g, abs_error: abs_error_g}` in `per_nominal_coverage_stats` (sorted ascending by `nominal_coverage`).
+   - **Aggregate Metrics (Computed Only When All Strata Pass Sufficiency):**
+     - **MAE:** `mae = round(math.fsum(abs(point_i - v_obs_i) for ...) / N, 6)`
+     - **RMSE:** `rmse = round(math.sqrt(math.fsum((point_i - v_obs_i) ** 2 for ...) / N), 6)`
+     - **Overall Empirical Coverage:** `empirical_coverage = round(math.fsum(1.0 for ... if lower_i <= v_obs_i <= upper_i) / N, 6)`
+     - **Stratified Weighted Absolute Interval Calibration Error (prevents under-coverage at `0.90` from cancelling over-coverage at `0.50`):**
+       `aggregate_interval_calibration_error = round(math.fsum((n_g / N) * abs_error_g for g in G), 6)`
+     - **Worst-Stratum Error:** `max_group_interval_error = round(max(abs_error_g for g in G), 6)`
    - Binary fields (`brier_score`, `ece`, `overconfidence_gap`) MUST be `None`.
 
 ### 7.2 Experiment Prioritization (`ExperimentPrioritizer`)
