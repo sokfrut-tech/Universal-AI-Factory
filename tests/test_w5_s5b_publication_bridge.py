@@ -862,6 +862,74 @@ class TestW5S5BPublicationBridgeConformance(unittest.TestCase):
                         tampered_rel_db, project_id="UNIVERSAL_AI_FACTORY", trust_bundle=setup["s5_tb"]
                     )
 
+            # 8. PR #88 P2 closure: Omitting nullable Section 6.1 keys (`superseded_assertion_id`,
+            # `retracted_assertion_content_sha256`, `retracted_prior_assertion_id`) on an ASSERT_NEW event
+            # MUST fail closed even when the hash-chain and trigger DDL are cleanly recomputed/restored!
+            from scientific_center.w5_publication_bridge import (
+                UPKB_WORLD_GENESIS_HASH,
+                compute_upkb_world_event_hash,
+            )
+            from scientific_center import jcs_canonical_utf8
+
+            for omitted_key in (
+                "superseded_assertion_id",
+                "retracted_assertion_content_sha256",
+                "retracted_prior_assertion_id",
+            ):
+                omitted_db = Path(td) / f"omitted_key_{omitted_key}.db"
+                omitted_db.write_bytes(clean_upkb_bytes)
+                c = sqlite3.connect(str(omitted_db))
+                try:
+                    trig_row = c.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='world_events_no_update'"
+                    ).fetchone()
+                    self.assertIsNotNone(trig_row)
+                    orig_trig_sql = str(trig_row[0])
+                    c.execute("DROP TRIGGER world_events_no_update")
+                    ev_rows = c.execute(
+                        "SELECT sequence_no, event_id, project_id, event_type, actor_id, occurred_at, payload_json "
+                        "FROM world_events WHERE project_id = 'UNIVERSAL_AI_FACTORY' ORDER BY sequence_no ASC"
+                    ).fetchall()
+                    self.assertEqual(len(ev_rows), 2)
+                    prev_h = UPKB_WORLD_GENESIS_HASH
+                    for idx, row in enumerate(ev_rows):
+                        seq_no, ev_id, ev_proj, ev_type, actor_id, occurred_at, payload_str = row
+                        p_obj = json.loads(payload_str)
+                        if idx == 0:
+                            # ASSERT_NEW event originally had `None` for this nullable key; remove the key completely
+                            self.assertIn(omitted_key, p_obj)
+                            self.assertIsNone(p_obj[omitted_key])
+                            del p_obj[omitted_key]
+                        new_payload_bytes = jcs_canonical_utf8(p_obj)
+                        new_payload_str = new_payload_bytes.decode("utf-8")
+                        new_payload_sha = _sha(new_payload_bytes)
+                        new_ev_hash = compute_upkb_world_event_hash(
+                            project_id=str(ev_proj),
+                            event_id=str(ev_id),
+                            event_type=str(ev_type),
+                            actor_id=str(actor_id),
+                            occurred_at=str(occurred_at),
+                            payload_sha256=new_payload_sha,
+                            previous_hash=prev_h,
+                        )
+                        c.execute(
+                            "UPDATE world_events SET payload_json = ?, previous_hash = ?, event_hash = ? "
+                            "WHERE sequence_no = ?",
+                            (new_payload_str, prev_h, new_ev_hash, int(seq_no)),
+                        )
+                        prev_h = new_ev_hash
+                    c.execute(orig_trig_sql)
+                    c.commit()
+                finally:
+                    c.close()
+                with self.assertRaisesRegex(
+                    PermissionError,
+                    f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE.*missing required key {omitted_key}",
+                ):
+                    verify_upkb_world_integrity(
+                        omitted_db, project_id="UNIVERSAL_AI_FACTORY", trust_bundle=setup["s5_tb"]
+                    )
+
     def test_s5_19_stale_expected_revision_conflict_rolls_back(self) -> None:
         """S5-19: Stale expected_active_version / expected_active_assertion_id CAS conflict rolls back cleanly."""
         with tempfile.TemporaryDirectory() as td:
