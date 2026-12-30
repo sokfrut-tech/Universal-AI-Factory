@@ -106,6 +106,7 @@ UPKB_WORLD_GENESIS_HASH = "0" * 64
 
 _AUTH_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._:-]{1,119}$")
 _NONCE_HEX_RE = re.compile(r"^[0-9a-f]{32,64}$")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_KEY_RE = re.compile(r"^(?:table|index|trigger):[A-Za-z0-9_]+$")
 
 _STATUS_TO_UPKB_CLAIM_SECTION_5_3: Mapping[str, str] = MappingProxyType(
@@ -320,6 +321,122 @@ def compute_upkb_assertion_content_sha256(
     )
 
 
+def compute_upkb_research_row_sha256(
+    *,
+    research_id: str,
+    project_id: str,
+    title: str,
+    question: str,
+    lifecycle_status: str,
+    confidence_status: str,
+    owner_agent_id: str | None,
+    created_at: str,
+    updated_at: str,
+    conclusions_json: str,
+) -> str:
+    """Canonical JCS SHA-256 over all 10 columns of an authoritative UPKB `research` row."""
+    return jcs_sha256(
+        {
+            "table": "research",
+            "research_id": research_id,
+            "project_id": project_id,
+            "title": title,
+            "question": question,
+            "lifecycle_status": lifecycle_status,
+            "confidence_status": confidence_status,
+            "owner_agent_id": owner_agent_id,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "conclusions_json": conclusions_json,
+        }
+    )
+
+
+def compute_upkb_claim_row_sha256(
+    *,
+    claim_id: str,
+    research_id: str,
+    statement: str,
+    status: str,
+    confidence: float,
+    created_at: str,
+) -> str:
+    """Canonical JCS SHA-256 over all 6 columns of an authoritative UPKB `claims` row."""
+    return jcs_sha256(
+        {
+            "table": "claims",
+            "claim_id": claim_id,
+            "research_id": research_id,
+            "statement": statement,
+            "status": status,
+            "confidence": float(confidence),
+            "created_at": created_at,
+        }
+    )
+
+
+def compute_upkb_source_row_sha256(
+    *,
+    source_id: str,
+    project_id: str,
+    source_type: str,
+    canonical_uri: str,
+    title: str,
+    publisher: str | None,
+    observed_at: str,
+    content_sha256: str,
+    license_id: str | None,
+    provenance_json: str,
+) -> str:
+    """Canonical JCS SHA-256 over all 10 columns of an authoritative UPKB `sources` row."""
+    return jcs_sha256(
+        {
+            "table": "sources",
+            "source_id": source_id,
+            "project_id": project_id,
+            "source_type": source_type,
+            "canonical_uri": canonical_uri,
+            "title": title,
+            "publisher": publisher,
+            "observed_at": observed_at,
+            "content_sha256": content_sha256,
+            "license_id": license_id,
+            "provenance_json": provenance_json,
+        }
+    )
+
+
+def compute_upkb_evidence_row_sha256(
+    *,
+    evidence_id: str,
+    claim_id: str,
+    source_id: str,
+    evidence_role: str,
+    excerpt: str | None,
+    locator: str | None,
+    verifier_agent_id: str | None,
+    verification_status: str,
+    observed_at: str | None,
+    artifact_sha256: str | None,
+) -> str:
+    """Canonical JCS SHA-256 over all 10 columns of an authoritative UPKB `evidence` row."""
+    return jcs_sha256(
+        {
+            "table": "evidence",
+            "evidence_id": evidence_id,
+            "claim_id": claim_id,
+            "source_id": source_id,
+            "evidence_role": evidence_role,
+            "excerpt": excerpt,
+            "locator": locator,
+            "verifier_agent_id": verifier_agent_id,
+            "verification_status": verification_status,
+            "observed_at": observed_at,
+            "artifact_sha256": artifact_sha256,
+        }
+    )
+
+
 # ---------------------------------------------------------------------------
 # 2. UPKB-Native Read-Only World Integrity Verifier (Section 6.3, P1-02)
 # ---------------------------------------------------------------------------
@@ -461,11 +578,13 @@ def verify_upkb_world_integrity(
     _capture_file_identity(db_abs, open_check=True)
     _verify_sqlite_sidecars_no_symlinks(db_abs, open_check=True)
 
-    # Open strictly read-only so zero bytes of authoritative UPKB can ever be modified
-    conn = sqlite3.connect(f"{db_abs.as_uri()}?mode=ro", uri=True, timeout=30.0)
+    # Open strictly read-only inside an explicit single-snapshot read transaction (`BEGIN`..`ROLLBACK`)
+    # so concurrent writers cannot produce torn multi-table reads across world_events/world_assertions/claims.
+    conn = sqlite3.connect(f"{db_abs.as_uri()}?mode=ro", uri=True, timeout=30.0, isolation_level=None)
     try:
         conn.execute("PRAGMA query_only = ON;")
         conn.execute("PRAGMA busy_timeout = 30000;")
+        conn.execute("BEGIN;")
 
         # Step 2: Exact 57-object sqlite_master DDL verification using frozen_snapshot exclusively
         obj_count = _verify_upkb_ddl_on_connection(conn, frozen_snapshot=frozen_snapshot)
@@ -481,6 +600,8 @@ def verify_upkb_world_integrity(
         prev_seq = 0
         expected_prev_hash = UPKB_WORLD_GENESIS_HASH
         replayed_assertions: dict[str, dict[str, Any]] = {}
+        replayed_research: dict[str, str] = {}
+        replayed_sources: dict[str, str] = {}
         replayed_events_meta: list[dict[str, Any]] = []
 
         for r in ev_rows:
@@ -533,6 +654,100 @@ def verify_upkb_world_integrity(
             expected_prev_hash = ev_hash
 
             if ev_type in {"w5_t11_knowledge_published", "w5_t11_knowledge_retracted"}:
+                # Section 6.1 mandatory provenance bindings check (P1-2)
+                chain_ver = payload_obj.get("chain_version")
+                if isinstance(chain_ver, bool) or chain_ver != 1:
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} invalid chain_version={chain_ver!r}"
+                    )
+                idem_key = payload_obj.get("idempotency_key")
+                if not isinstance(idem_key, str) or not _HEX64_RE.fullmatch(idem_key) or ev_id != f"W5-T11-PUB:{idem_key}":
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} missing/mismatched idempotency_key"
+                    )
+                for hex_field in (
+                    "canonical_publish_digest",
+                    "proposal_jcs_sha256",
+                    "authorization_digest",
+                    "attestation_jcs_sha256",
+                    "published_assertion_content_sha256",
+                    "assertion_content_sha256",
+                    "evidence_digest",
+                    "research_row_sha256",
+                    "claim_row_sha256",
+                ):
+                    hv = payload_obj.get(hex_field)
+                    if not isinstance(hv, str) or not _HEX64_RE.fullmatch(hv):
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} missing/invalid {hex_field}"
+                        )
+                if payload_obj["published_assertion_content_sha256"] != payload_obj["assertion_content_sha256"]:
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} assertion content digest mismatch"
+                    )
+                for str_field in (
+                    "proposal_id",
+                    "authorization_id",
+                    "attestation_id",
+                    "operation_kind",
+                    "published_assertion_id",
+                    "upkb_research_id",
+                    "upkb_claim_id",
+                    "proposal_author_id",
+                    "critic_id",
+                    "verifier_agent_id",
+                    "publication_authorizer_id",
+                    "bridge_executor_id",
+                ):
+                    sv = payload_obj.get(str_field)
+                    if not isinstance(sv, str) or not sv.strip():
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} missing/empty {str_field}"
+                        )
+                if str(payload_obj["bridge_executor_id"]) != actor_id:
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} bridge_executor_id != actor_id"
+                    )
+
+                src_ids_raw = payload_obj.get("upkb_source_ids")
+                ev_ids_raw = payload_obj.get("upkb_evidence_ids")
+                src_hashes_raw = payload_obj.get("source_row_sha256s")
+                ev_hashes_raw = payload_obj.get("evidence_row_sha256s")
+                if (
+                    not isinstance(src_ids_raw, list)
+                    or not src_ids_raw
+                    or not isinstance(ev_ids_raw, list)
+                    or not ev_ids_raw
+                    or not isinstance(src_hashes_raw, Mapping)
+                    or not isinstance(ev_hashes_raw, Mapping)
+                ):
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} missing source/evidence row hashes"
+                    )
+                src_id_list = [str(s) for s in src_ids_raw]
+                ev_id_list = [str(e) for e in ev_ids_raw]
+                if set(src_hashes_raw.keys()) != set(src_id_list) or set(ev_hashes_raw.keys()) != set(ev_id_list):
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} source/evidence hash map key mismatch"
+                    )
+                for sid_k, sh_v in src_hashes_raw.items():
+                    if not isinstance(sh_v, str) or not _HEX64_RE.fullmatch(sh_v):
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} invalid source_row_sha256 for {sid_k!r}"
+                        )
+                    if sid_k in replayed_sources and replayed_sources[sid_k] != sh_v:
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: source {sid_k!r} digest mutated across events"
+                        )
+                    replayed_sources[sid_k] = sh_v
+                for eid_k, eh_v in ev_hashes_raw.items():
+                    if not isinstance(eh_v, str) or not _HEX64_RE.fullmatch(eh_v):
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} invalid evidence_row_sha256 for {eid_k!r}"
+                        )
+
+                replayed_research[str(payload_obj["upkb_research_id"])] = str(payload_obj["research_row_sha256"])
+
                 aid = str(payload_obj.get("published_assertion_id", ""))
                 if not aid or aid in replayed_assertions:
                     raise PermissionError(
@@ -543,7 +758,7 @@ def verify_upkb_world_integrity(
                     "subject": str(payload_obj["subject"]),
                     "predicate": str(payload_obj["predicate"]),
                     "version": int(payload_obj["published_version"]),
-                    "content_sha256": str(payload_obj["assertion_content_sha256"]),
+                    "content_sha256": str(payload_obj["published_assertion_content_sha256"]),
                     "status": str(payload_obj["target_status"]),
                     "knowledge_category": str(payload_obj["target_category"]),
                     "superseded_by": None,
@@ -551,6 +766,12 @@ def verify_upkb_world_integrity(
                     "operation_kind": str(payload_obj["operation_kind"]),
                 }
                 retracted_prior_id = payload_obj.get("retracted_prior_assertion_id")
+                superseded_id = payload_obj.get("superseded_assertion_id")
+                retracted_sha = payload_obj.get("retracted_assertion_content_sha256")
+                if retracted_prior_id != superseded_id:
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} superseded_assertion_id mismatch"
+                    )
                 if retracted_prior_id is not None:
                     prior_key = str(retracted_prior_id)
                     if prior_key not in replayed_assertions:
@@ -562,9 +783,22 @@ def verify_upkb_world_integrity(
                         raise PermissionError(
                             f"UPKB_INTEGRITY_REPLAY_MISMATCH: event {ev_id!r} double-retracts {prior_key!r}"
                         )
+                    if (
+                        not isinstance(retracted_sha, str)
+                        or not _HEX64_RE.fullmatch(retracted_sha)
+                        or retracted_sha != prior_state["content_sha256"]
+                    ):
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_REPLAY_MISMATCH: event {ev_id!r} retracted_assertion_content_sha256 mismatch"
+                        )
                     prior_state["status"] = "retracted"
                     prior_state["knowledge_category"] = "retracted"
                     prior_state["superseded_by"] = aid
+                else:
+                    if retracted_sha is not None:
+                        raise PermissionError(
+                            f"UPKB_INTEGRITY_OUTBOX_PROVENANCE_INCOMPLETE: event {ev_id!r} unexpected retracted_assertion_content_sha256"
+                        )
                 replayed_events_meta.append(dict(payload_obj))
 
         # Step 4: Replay verification against actual `world_assertions` rows (zero unlogged assertions!)
@@ -632,7 +866,59 @@ def verify_upkb_world_integrity(
                     f"UPKB_INTEGRITY_REPLAY_MISMATCH: non-monotonic or duplicate versions {vers!r} for {sp_key!r}"
                 )
 
-        # Step 5: Relational linkage cross-check (research, claims, sources, evidence, agents)
+        # Step 5: Full relational lineage & column-level content cross-check (research, claims, sources, evidence, agents)
+        for res_id, expected_res_sha in replayed_research.items():
+            res_row = conn.execute(
+                "SELECT research_id, project_id, title, question, lifecycle_status, confidence_status, "
+                "owner_agent_id, created_at, updated_at, conclusions_json "
+                "FROM research WHERE research_id = ?",
+                (res_id,),
+            ).fetchone()
+            if res_row is None or str(res_row[1]) != clean_proj:
+                raise PermissionError(f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: invalid research row {res_id!r}")
+            actual_res_sha = compute_upkb_research_row_sha256(
+                research_id=str(res_row[0]),
+                project_id=str(res_row[1]),
+                title=str(res_row[2]),
+                question=str(res_row[3]),
+                lifecycle_status=str(res_row[4]),
+                confidence_status=str(res_row[5]),
+                owner_agent_id=None if res_row[6] is None else str(res_row[6]),
+                created_at=str(res_row[7]),
+                updated_at=str(res_row[8]),
+                conclusions_json=str(res_row[9]),
+            )
+            if actual_res_sha != expected_res_sha:
+                raise PermissionError(
+                    f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: research row {res_id!r} content tampered"
+                )
+
+        for sid, expected_src_sha in replayed_sources.items():
+            s_row = conn.execute(
+                "SELECT source_id, project_id, source_type, canonical_uri, title, publisher, "
+                "observed_at, content_sha256, license_id, provenance_json "
+                "FROM sources WHERE source_id = ?",
+                (sid,),
+            ).fetchone()
+            if s_row is None or str(s_row[1]) != clean_proj:
+                raise PermissionError(f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: invalid source row {sid!r}")
+            actual_src_sha = compute_upkb_source_row_sha256(
+                source_id=str(s_row[0]),
+                project_id=str(s_row[1]),
+                source_type=str(s_row[2]),
+                canonical_uri=str(s_row[3]),
+                title=str(s_row[4]),
+                publisher=None if s_row[5] is None else str(s_row[5]),
+                observed_at=str(s_row[6]),
+                content_sha256=str(s_row[7]),
+                license_id=None if s_row[8] is None else str(s_row[8]),
+                provenance_json=str(s_row[9]),
+            )
+            if actual_src_sha != expected_src_sha:
+                raise PermissionError(
+                    f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: source row {sid!r} content tampered"
+                )
+
         verified_claims = 0
         verified_evidence = 0
         for meta in replayed_events_meta:
@@ -643,46 +929,70 @@ def verify_upkb_world_integrity(
             aid = str(meta["published_assertion_id"])
             ev_digest = str(meta["evidence_digest"])
             op_kind = str(meta["operation_kind"])
-
-            res_row = conn.execute(
-                "SELECT project_id FROM research WHERE research_id = ?", (res_id,)
-            ).fetchone()
-            if res_row is None or str(res_row[0]) != clean_proj:
-                raise PermissionError(f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: invalid research row {res_id!r}")
+            expected_claim_sha = str(meta["claim_row_sha256"])
+            expected_ev_hashes = meta["evidence_row_sha256s"]
+            expected_verifier_id = str(meta["verifier_agent_id"])
 
             clm_row = conn.execute(
-                "SELECT research_id FROM claims WHERE claim_id = ?", (claim_id,)
+                "SELECT claim_id, research_id, statement, status, confidence, created_at "
+                "FROM claims WHERE claim_id = ?",
+                (claim_id,),
             ).fetchone()
-            if clm_row is None or str(clm_row[0]) != res_id:
+            if clm_row is None or str(clm_row[1]) != res_id:
                 raise PermissionError(f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: invalid claim row {claim_id!r}")
+            actual_claim_sha = compute_upkb_claim_row_sha256(
+                claim_id=str(clm_row[0]),
+                research_id=str(clm_row[1]),
+                statement=str(clm_row[2]),
+                status=str(clm_row[3]),
+                confidence=float(clm_row[4]),
+                created_at=str(clm_row[5]),
+            )
+            if actual_claim_sha != expected_claim_sha:
+                raise PermissionError(
+                    f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: claim row {claim_id!r} content tampered"
+                )
             verified_claims += 1
 
-            for sid in src_ids:
-                s_row = conn.execute(
-                    "SELECT project_id FROM sources WHERE source_id = ?", (str(sid),)
-                ).fetchone()
-                if s_row is None or str(s_row[0]) != clean_proj:
-                    raise PermissionError(f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: invalid source row {sid!r}")
-
+            expected_ev_role = "contradicts" if op_kind == "COMPENSATE_RETRACT" else "supports"
             expected_ver_status = "REJECTED" if op_kind == "COMPENSATE_RETRACT" else "VERIFIED"
             for evid in ev_ids:
                 e_row = conn.execute(
-                    "SELECT claim_id, source_id, verifier_agent_id, verification_status, artifact_sha256 "
+                    "SELECT evidence_id, claim_id, source_id, evidence_role, excerpt, locator, "
+                    "verifier_agent_id, verification_status, observed_at, artifact_sha256 "
                     "FROM evidence WHERE evidence_id = ?",
                     (str(evid),),
                 ).fetchone()
                 if e_row is None:
                     raise PermissionError(f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: missing evidence row {evid!r}")
                 if (
-                    str(e_row[0]) != claim_id
-                    or str(e_row[1]) not in src_ids
-                    or str(e_row[3]) != expected_ver_status
-                    or str(e_row[4]) != ev_digest
+                    str(e_row[1]) != claim_id
+                    or str(e_row[2]) not in src_ids
+                    or str(e_row[3]) != expected_ev_role
+                    or str(e_row[6] or "") != expected_verifier_id
+                    or str(e_row[7]) != expected_ver_status
+                    or str(e_row[9]) != ev_digest
                 ):
                     raise PermissionError(
                         f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: evidence row {evid!r} binding mismatch for {aid!r}"
                     )
-                ver_agent = str(e_row[2] or "")
+                actual_ev_sha = compute_upkb_evidence_row_sha256(
+                    evidence_id=str(e_row[0]),
+                    claim_id=str(e_row[1]),
+                    source_id=str(e_row[2]),
+                    evidence_role=str(e_row[3]),
+                    excerpt=None if e_row[4] is None else str(e_row[4]),
+                    locator=None if e_row[5] is None else str(e_row[5]),
+                    verifier_agent_id=None if e_row[6] is None else str(e_row[6]),
+                    verification_status=str(e_row[7]),
+                    observed_at=None if e_row[8] is None else str(e_row[8]),
+                    artifact_sha256=None if e_row[9] is None else str(e_row[9]),
+                )
+                if actual_ev_sha != str(expected_ev_hashes[str(evid)]):
+                    raise PermissionError(
+                        f"UPKB_INTEGRITY_RELATIONAL_MISMATCH: evidence row {evid!r} content tampered for {aid!r}"
+                    )
+                ver_agent = str(e_row[6] or "")
                 ag_row = conn.execute(
                     "SELECT agent_kind, trust_level FROM agents WHERE agent_id = ?",
                     (ver_agent,),
@@ -706,6 +1016,10 @@ def verify_upkb_world_integrity(
             verified_evidence_count=verified_evidence,
         )
     finally:
+        try:
+            conn.execute("ROLLBACK;")
+        except Exception:
+            pass
         conn.close()
 
 
@@ -1524,6 +1838,7 @@ def _execute_t11_publish_via_bridge(
         require_production_crypto=executor_ctx._require_production_crypto,
     )
     authorization_id = str(auth["authorization_id"])
+    authorization_digest = jcs_sha256(auth)
     nonce = str(auth["nonce"])
     pub_auth_id = str(auth["publication_authorizer_id"])
 
@@ -1792,6 +2107,7 @@ def _execute_t11_publish_via_bridge(
                 ).fetchone()
                 existing_count, max_version = int(cnt_max[0]), int(cnt_max[1])
 
+                retracted_prior_content_sha: str | None = None
                 if op_kind == "ASSERT_NEW":
                     # P2-02: MUST have COUNT(*) == 0 AND MAX(version) == 0 (including retracted history!)
                     if existing_count != 0 or max_version != 0:
@@ -1806,7 +2122,10 @@ def _execute_t11_publish_via_bridge(
                             f"actual max_version={max_version}"
                         )
                     prior_row = conn.execute(
-                        "SELECT assertion_id, status, superseded_by FROM world_assertions "
+                        "SELECT assertion_id, status, superseded_by, "
+                        "project_id, subject, predicate, object_value, layer, version, "
+                        "confidence, uncertainty, source, method, valid_time, observed_time, evidence_sha256 "
+                        "FROM world_assertions "
                         "WHERE project_id = ? AND subject = ? AND predicate = ? AND version = ?",
                         (project_id, subj, pred, verified_prop.expected_active_version),
                     ).fetchone()
@@ -1817,6 +2136,22 @@ def _execute_t11_publish_via_bridge(
                         )
                     if str(prior_row[1]) != "retracted" and prior_row[2] is None:
                         retracted_prior_id = str(prior_row[0])
+                        retracted_prior_content_sha = compute_upkb_assertion_content_sha256(
+                            assertion_id=str(prior_row[0]),
+                            project_id=str(prior_row[3]),
+                            subject=str(prior_row[4]),
+                            predicate=str(prior_row[5]),
+                            object_value=str(prior_row[6]),
+                            layer=str(prior_row[7]),
+                            version=int(prior_row[8]),
+                            confidence=float(prior_row[9]),
+                            uncertainty=float(prior_row[10]),
+                            source=str(prior_row[11]),
+                            method=str(prior_row[12]),
+                            valid_time=str(prior_row[13]),
+                            observed_time=str(prior_row[14]),
+                            evidence_sha256=str(prior_row[15]),
+                        )
                 elif op_kind == "COMPENSATE_RETRACT":
                     if max_version != verified_prop.expected_active_version:
                         raise PermissionError(
@@ -1824,7 +2159,10 @@ def _execute_t11_publish_via_bridge(
                             f"actual max_version={max_version}"
                         )
                     prior_row = conn.execute(
-                        "SELECT assertion_id, status, superseded_by FROM world_assertions "
+                        "SELECT assertion_id, status, superseded_by, "
+                        "project_id, subject, predicate, object_value, layer, version, "
+                        "confidence, uncertainty, source, method, valid_time, observed_time, evidence_sha256 "
+                        "FROM world_assertions "
                         "WHERE project_id = ? AND subject = ? AND predicate = ? AND version = ?",
                         (project_id, subj, pred, verified_prop.expected_active_version),
                     ).fetchone()
@@ -1838,6 +2176,22 @@ def _execute_t11_publish_via_bridge(
                             f"expected_revision_conflict: COMPENSATE_RETRACT target {prior_row[0]!r} is already retracted"
                         )
                     retracted_prior_id = str(prior_row[0])
+                    retracted_prior_content_sha = compute_upkb_assertion_content_sha256(
+                        assertion_id=str(prior_row[0]),
+                        project_id=str(prior_row[3]),
+                        subject=str(prior_row[4]),
+                        predicate=str(prior_row[5]),
+                        object_value=str(prior_row[6]),
+                        layer=str(prior_row[7]),
+                        version=int(prior_row[8]),
+                        confidence=float(prior_row[9]),
+                        uncertainty=float(prior_row[10]),
+                        source=str(prior_row[11]),
+                        method=str(prior_row[12]),
+                        valid_time=str(prior_row[13]),
+                        observed_time=str(prior_row[14]),
+                        evidence_sha256=str(prior_row[15]),
+                    )
                 else:
                     raise PermissionError(f"unallowlisted_operation_kind: {op_kind!r}")
 
@@ -1879,6 +2233,25 @@ def _execute_t11_publish_via_bridge(
                             published_at,
                         ),
                     )
+                res_after = conn.execute(
+                    "SELECT research_id, project_id, title, question, lifecycle_status, confidence_status, "
+                    "owner_agent_id, created_at, updated_at, conclusions_json "
+                    "FROM research WHERE research_id = ?",
+                    (research_id,),
+                ).fetchone()
+                assert res_after is not None
+                research_row_sha256 = compute_upkb_research_row_sha256(
+                    research_id=str(res_after[0]),
+                    project_id=str(res_after[1]),
+                    title=str(res_after[2]),
+                    question=str(res_after[3]),
+                    lifecycle_status=str(res_after[4]),
+                    confidence_status=str(res_after[5]),
+                    owner_agent_id=None if res_after[6] is None else str(res_after[6]),
+                    created_at=str(res_after[7]),
+                    updated_at=str(res_after[8]),
+                    conclusions_json=str(res_after[9]),
+                )
 
                 # 6. Insert new `world_assertions` row (+ allowed one-way retraction on active prior row if applicable)
                 wa_source = f"W5-EB:{env['evidence_bundle_id']}:{str(env['evidence_bundle_provenance_digest'])[:16]}"
@@ -1916,7 +2289,8 @@ def _execute_t11_publish_via_bridge(
                         (assertion_id, retracted_prior_id),
                     )
 
-                # 7. Insert content-addressed `sources[]`, `claims`, and `evidence[]`
+                # 7. Insert content-addressed `sources[]`, `claims`, and `evidence[]` + compute full row digests
+                source_row_sha256s: dict[str, str] = {}
                 for src_pk, src in source_rows_plan:
                     origin = src.get("origin")
                     publisher = str(origin["kind"]) if isinstance(origin, Mapping) and origin.get("kind") else None
@@ -1932,24 +2306,66 @@ def _execute_t11_publish_via_bridge(
                         separators=(",", ":"),
                         ensure_ascii=False,
                     )
-                    conn.execute(
-                        "INSERT OR IGNORE INTO sources ("
-                        "source_id, project_id, source_type, canonical_uri, title, publisher, "
-                        "observed_at, content_sha256, license_id, provenance_json"
-                        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            src_pk,
-                            project_id,
-                            str(src["source_type"]),
-                            str(src["canonical_uri"]),
-                            str(src["source_id"]),
-                            publisher,
-                            str(src["observed_at"]),
-                            str(src["content_sha256"]),
-                            src.get("license_id"),
-                            prov_json,
-                        ),
-                    )
+                    existing_src = conn.execute(
+                        "SELECT source_id, project_id, source_type, canonical_uri, title, publisher, "
+                        "observed_at, content_sha256, license_id, provenance_json "
+                        "FROM sources WHERE source_id = ?",
+                        (src_pk,),
+                    ).fetchone()
+                    if existing_src is not None:
+                        if (
+                            str(existing_src[1]) != project_id
+                            or str(existing_src[2]) != str(src["source_type"])
+                            or str(existing_src[3]) != str(src["canonical_uri"])
+                            or str(existing_src[7]) != str(src["content_sha256"])
+                            or existing_src[8] != src.get("license_id")
+                        ):
+                            raise PermissionError(
+                                f"source_content_conflict: existing UPKB source {src_pk!r} conflicts with proposal"
+                            )
+                        source_row_sha256s[src_pk] = compute_upkb_source_row_sha256(
+                            source_id=str(existing_src[0]),
+                            project_id=str(existing_src[1]),
+                            source_type=str(existing_src[2]),
+                            canonical_uri=str(existing_src[3]),
+                            title=str(existing_src[4]),
+                            publisher=None if existing_src[5] is None else str(existing_src[5]),
+                            observed_at=str(existing_src[6]),
+                            content_sha256=str(existing_src[7]),
+                            license_id=None if existing_src[8] is None else str(existing_src[8]),
+                            provenance_json=str(existing_src[9]),
+                        )
+                    else:
+                        conn.execute(
+                            "INSERT INTO sources ("
+                            "source_id, project_id, source_type, canonical_uri, title, publisher, "
+                            "observed_at, content_sha256, license_id, provenance_json"
+                            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                src_pk,
+                                project_id,
+                                str(src["source_type"]),
+                                str(src["canonical_uri"]),
+                                str(src["source_id"]),
+                                publisher,
+                                str(src["observed_at"]),
+                                str(src["content_sha256"]),
+                                src.get("license_id"),
+                                prov_json,
+                            ),
+                        )
+                        source_row_sha256s[src_pk] = compute_upkb_source_row_sha256(
+                            source_id=src_pk,
+                            project_id=project_id,
+                            source_type=str(src["source_type"]),
+                            canonical_uri=str(src["canonical_uri"]),
+                            title=str(src["source_id"]),
+                            publisher=publisher,
+                            observed_at=str(src["observed_at"]),
+                            content_sha256=str(src["content_sha256"]),
+                            license_id=None if src.get("license_id") is None else str(src.get("license_id")),
+                            provenance_json=prov_json,
+                        )
 
                 claim_status = _STATUS_TO_UPKB_CLAIM_SECTION_5_3[str(prop["target_status"])]
                 claim_statement = (
@@ -1961,10 +2377,22 @@ def _execute_t11_publish_via_bridge(
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (claim_id, research_id, claim_statement, claim_status, float(cand["confidence"]), published_at),
                 )
+                claim_row_sha256 = compute_upkb_claim_row_sha256(
+                    claim_id=claim_id,
+                    research_id=research_id,
+                    statement=claim_statement,
+                    status=claim_status,
+                    confidence=float(cand["confidence"]),
+                    created_at=published_at,
+                )
 
                 ev_role = "contradicts" if op_kind == "COMPENSATE_RETRACT" else "supports"
                 ev_ver_status = "REJECTED" if op_kind == "COMPENSATE_RETRACT" else "VERIFIED"
+                evidence_row_sha256s: dict[str, str] = {}
                 for i, (src_pk, _) in enumerate(source_rows_plan):
+                    ev_excerpt = f"W5-S5 T11 {op_kind} proposal={verified_prop.proposal_id} attestation={verified_prop.attestation_id}"
+                    ev_locator = f"w5:proposal:{verified_prop.proposal_id}:attestation:{verified_prop.attestation_id}"
+                    ev_obs = str(cand["observed_time"])
                     conn.execute(
                         "INSERT INTO evidence ("
                         "evidence_id, claim_id, source_id, evidence_role, excerpt, locator, "
@@ -1975,13 +2403,25 @@ def _execute_t11_publish_via_bridge(
                             claim_id,
                             src_pk,
                             ev_role,
-                            f"W5-S5 T11 {op_kind} proposal={verified_prop.proposal_id} attestation={verified_prop.attestation_id}",
-                            f"w5:proposal:{verified_prop.proposal_id}:attestation:{verified_prop.attestation_id}",
+                            ev_excerpt,
+                            ev_locator,
                             verifier_agent_id,
                             ev_ver_status,
-                            str(cand["observed_time"]),
+                            ev_obs,
                             verified_prop.evidence_digest,
                         ),
+                    )
+                    evidence_row_sha256s[upkb_evidence_ids[i]] = compute_upkb_evidence_row_sha256(
+                        evidence_id=upkb_evidence_ids[i],
+                        claim_id=claim_id,
+                        source_id=src_pk,
+                        evidence_role=ev_role,
+                        excerpt=ev_excerpt,
+                        locator=ev_locator,
+                        verifier_agent_id=verifier_agent_id,
+                        verification_status=ev_ver_status,
+                        observed_at=ev_obs,
+                        artifact_sha256=verified_prop.evidence_digest,
                     )
 
                 # 8. Compute pre-insert per-project hash-chained `world_events` outbox row (Section 6.1)
@@ -2008,27 +2448,40 @@ def _execute_t11_publish_via_bridge(
                     evidence_sha256=verified_prop.evidence_digest,
                 )
                 outbox_payload = {
+                    "chain_version": 1,
+                    "idempotency_key": t11_idem_key,
                     "t11_idempotency_key": t11_idem_key,
                     "canonical_publish_digest": canonical_pub_digest,
                     "project_id": project_id,
                     "research_task_id": verified_prop.research_task_id,
                     "proposal_id": verified_prop.proposal_id,
+                    "proposal_jcs_sha256": verified_prop.proposal_jcs_sha256,
                     "authorization_id": authorization_id,
+                    "authorization_digest": authorization_digest,
+                    "attestation_id": verified_prop.attestation_id,
+                    "attestation_jcs_sha256": str(env["attestation_jcs_sha256"]),
                     "operation_kind": op_kind,
                     "published_assertion_id": assertion_id,
+                    "published_assertion_content_sha256": assertion_content_sha,
+                    "assertion_content_sha256": assertion_content_sha,
                     "published_version": int(cand["version"]),
+                    "superseded_assertion_id": retracted_prior_id,
                     "supersedes_assertion_id": cand.get("supersedes_assertion_id"),
                     "retracted_prior_assertion_id": retracted_prior_id,
+                    "retracted_assertion_content_sha256": retracted_prior_content_sha,
                     "subject": subj,
                     "predicate": pred,
                     "target_status": str(prop["target_status"]),
                     "target_category": str(prop["target_category"]),
-                    "assertion_content_sha256": assertion_content_sha,
                     "evidence_digest": verified_prop.evidence_digest,
                     "upkb_research_id": research_id,
                     "upkb_claim_id": claim_id,
                     "upkb_source_ids": upkb_source_ids,
                     "upkb_evidence_ids": upkb_evidence_ids,
+                    "research_row_sha256": research_row_sha256,
+                    "claim_row_sha256": claim_row_sha256,
+                    "source_row_sha256s": source_row_sha256s,
+                    "evidence_row_sha256s": evidence_row_sha256s,
                     "proposal_author_id": verified_prop.proposal_author_id,
                     "critic_id": critic_id,
                     "verifier_agent_id": verifier_agent_id,
@@ -2176,10 +2629,11 @@ def _recover_t11_inflight_via_bridge(
     published: list[str] = []
     receipts: list[Mapping[str, Any]] = []
 
-    conn = sqlite3.connect(f"{db_abs.as_uri()}?mode=ro", uri=True, timeout=30.0)
+    conn = sqlite3.connect(f"{db_abs.as_uri()}?mode=ro", uri=True, timeout=30.0, isolation_level=None)
     try:
         conn.execute("PRAGMA query_only = ON;")
         conn.execute("PRAGMA busy_timeout = 30000;")
+        conn.execute("BEGIN;")
         for res in inflight:
             auth_id = str(res["authorization_id"])
             idem_key = str(res["t11_idempotency_key"])
@@ -2252,6 +2706,10 @@ def _recover_t11_inflight_via_bridge(
                 published.append(auth_id)
                 receipts.append(stored_rec)
     finally:
+        try:
+            conn.execute("ROLLBACK;")
+        except Exception:
+            pass
         conn.close()
 
     return W5S5CrashRecoveryReport(

@@ -749,6 +749,119 @@ class TestW5S5BPublicationBridgeConformance(unittest.TestCase):
                     tampered_db_b, project_id="UNIVERSAL_AI_FACTORY", trust_bundle=setup["s5_tb"]
                 )
 
+            # 6. P1-2: Verify ALL normative Section 6.1 provenance bindings exist in world_events outbox
+            c = sqlite3.connect(str(setup["upkb_db"]))
+            try:
+                ev_payloads = [
+                    json.loads(row[0])
+                    for row in c.execute(
+                        "SELECT payload_json FROM world_events WHERE project_id = 'UNIVERSAL_AI_FACTORY' ORDER BY sequence_no ASC"
+                    ).fetchall()
+                ]
+            finally:
+                c.close()
+            self.assertEqual(len(ev_payloads), 2)
+            for idx, ev_p in enumerate(ev_payloads):
+                self.assertEqual(ev_p["chain_version"], 1)
+                for req_hex in (
+                    "idempotency_key",
+                    "canonical_publish_digest",
+                    "proposal_jcs_sha256",
+                    "authorization_digest",
+                    "attestation_jcs_sha256",
+                    "published_assertion_content_sha256",
+                    "research_row_sha256",
+                    "claim_row_sha256",
+                ):
+                    self.assertEqual(len(ev_p[req_hex]), 64, f"Missing/invalid {req_hex} in event {idx}")
+                self.assertTrue(ev_p["attestation_id"])
+                self.assertTrue(ev_p["source_row_sha256s"])
+                self.assertTrue(ev_p["evidence_row_sha256s"])
+            self.assertIsNone(ev_payloads[0]["superseded_assertion_id"])
+            self.assertIsNone(ev_payloads[0]["retracted_assertion_content_sha256"])
+            self.assertEqual(ev_payloads[1]["superseded_assertion_id"], r1.published_assertion_id)
+            self.assertEqual(
+                ev_payloads[1]["retracted_assertion_content_sha256"],
+                ev_payloads[0]["published_assertion_content_sha256"],
+            )
+
+            # 7. P1-2: Post-publication relational tampering across sources, claims, evidence & research MUST fail closed!
+            relational_tamper_cases = [
+                (
+                    "sources_canonical_uri",
+                    "UPDATE sources SET canonical_uri = 'https://evil.example/tampered' WHERE source_id = ?",
+                    (r1.upkb_source_ids[0],),
+                ),
+                (
+                    "sources_content_sha256",
+                    "UPDATE sources SET content_sha256 = ? WHERE source_id = ?",
+                    ("f" * 64, r1.upkb_source_ids[0]),
+                ),
+                (
+                    "claims_statement",
+                    "UPDATE claims SET statement = 'TAMPERED CLAIM STATEMENT' WHERE claim_id = ?",
+                    (r1.upkb_claim_id,),
+                ),
+                (
+                    "claims_status",
+                    "UPDATE claims SET status = 'challenged' WHERE claim_id = ?",
+                    (r1.upkb_claim_id,),
+                ),
+                (
+                    "claims_confidence",
+                    "UPDATE claims SET confidence = 0.01 WHERE claim_id = ?",
+                    (r1.upkb_claim_id,),
+                ),
+                (
+                    "evidence_role",
+                    "UPDATE evidence SET evidence_role = 'contradicts' WHERE evidence_id = ?",
+                    (r1.upkb_evidence_ids[0],),
+                ),
+                (
+                    "evidence_excerpt",
+                    "UPDATE evidence SET excerpt = 'TAMPERED EXCERPT' WHERE evidence_id = ?",
+                    (r1.upkb_evidence_ids[0],),
+                ),
+                (
+                    "evidence_locator",
+                    "UPDATE evidence SET locator = 'w5:tampered:locator' WHERE evidence_id = ?",
+                    (r1.upkb_evidence_ids[0],),
+                ),
+                (
+                    "evidence_observed_at",
+                    "UPDATE evidence SET observed_at = '2020-01-01T00:00:00Z' WHERE evidence_id = ?",
+                    (r1.upkb_evidence_ids[0],),
+                ),
+                (
+                    "research_title",
+                    "UPDATE research SET title = 'TAMPERED RESEARCH TITLE' WHERE research_id = ?",
+                    (r1.upkb_research_id,),
+                ),
+                (
+                    "research_question",
+                    "UPDATE research SET question = 'TAMPERED RESEARCH QUESTION' WHERE research_id = ?",
+                    (r1.upkb_research_id,),
+                ),
+            ]
+            clean_upkb_bytes = setup["upkb_db"].read_bytes()
+            for label, sql_stmt, params in relational_tamper_cases:
+                tampered_rel_db = Path(td) / f"tampered_rel_{label}.db"
+                tampered_rel_db.write_bytes(clean_upkb_bytes)
+                c = sqlite3.connect(str(tampered_rel_db))
+                try:
+                    c.execute(sql_stmt, params)
+                    c.commit()
+                finally:
+                    c.close()
+                with self.assertRaisesRegex(
+                    PermissionError,
+                    "UPKB_INTEGRITY_RELATIONAL_MISMATCH",
+                    msg=f"Relational tamper {label} was not caught by verify_upkb_world_integrity",
+                ):
+                    verify_upkb_world_integrity(
+                        tampered_rel_db, project_id="UNIVERSAL_AI_FACTORY", trust_bundle=setup["s5_tb"]
+                    )
+
     def test_s5_19_stale_expected_revision_conflict_rolls_back(self) -> None:
         """S5-19: Stale expected_active_version / expected_active_assertion_id CAS conflict rolls back cleanly."""
         with tempfile.TemporaryDirectory() as td:

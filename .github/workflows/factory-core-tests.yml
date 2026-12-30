@@ -97,13 +97,26 @@ jobs:
       - name: Install focused test dependencies
         run: python -m pip install --disable-pip-version-check "jsonschema>=4.22,<5"
       - name: Run World Intelligence recovery, trust, W5-S3-C/D, W5-S4-A/B & W5-S5-A/B tests on Windows
+        shell: pwsh
         env:
           UPKB_SQL_CORE_ROOT: .
         run: |
-          python -m unittest discover -s tests -p "test_world_intelligence_p0_p1_fixes.py" -v
-          python -m unittest discover -s tests -p "test_w5_s3c_windows_sandbox.py" -v
-          python -m unittest discover -s tests -p "test_w5_s3d_lifecycle_recovery_conformance.py" -v
-          python -m unittest discover -s tests -p "test_w5_s4a_independent_critic.py" -v
-          python -m unittest discover -s tests -p "test_w5_s4b_verification_gate.py" -v
-          python -m unittest discover -s tests -p "test_w5_s5a_knowledge_proposal.py" -v
-          python -m unittest discover -s tests -p "test_w5_s5b_publication_bridge.py" -v
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $suites = @(
+            "test_world_intelligence_p0_p1_fixes.py",
+            "test_w5_s3c_windows_sandbox.py",
+            "test_w5_s3d_lifecycle_recovery_conformance.py",
+            "test_w5_s4a_independent_critic.py",
+            "test_w5_s4b_verification_gate.py",
+            "test_w5_s5a_knowledge_proposal.py",
+            "test_w5_s5b_publication_bridge.py"
+          )
+          foreach ($suite in $suites) {
+            Write-Host "=== Running Windows test suite: $suite ==="
+            python -m unittest discover -s tests -p $suite -v
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "Windows test suite FAILED: $suite (exit code $LASTEXITCODE)"
+              exit $LASTEXITCODE
+            }
+          }
