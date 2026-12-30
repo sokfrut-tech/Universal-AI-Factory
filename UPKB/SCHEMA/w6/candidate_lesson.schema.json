@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w6/candidate_lesson.schema.json",
+  "title": "W6 CandidateLesson Contract",
+  "description": "Independently reviewed candidate scientific lesson with 4-role W6TrustBundle separation, segregated calibration bindings, and strict non-authority guarantees (W6-0 Section 5.1; authoritative_upkb_committed=false, active_weights_mutated=false).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "lesson_id",
+    "project_id",
+    "epistemic_class",
+    "target_subject",
+    "target_predicate",
+    "target_layer",
+    "statement",
+    "applicability_scope",
+    "supporting_episode_digests",
+    "primary_verified_episode_id",
+    "refuting_or_caveat_episode_digests",
+    "unresolved_contradiction_ids",
+    "unresolved_high_contradiction_count",
+    "primary_calibration_kind",
+    "binary_calibration_snapshot_digest",
+    "continuous_calibration_snapshot_digest",
+    "episode_author_id",
+    "experience_synthesizer_id",
+    "learning_critic_id",
+    "learning_verifier_id",
+    "review_verdict",
+    "authoritative_upkb_committed",
+    "active_weights_mutated",
+    "w6_trust_bundle_digest",
+    "review_signatures",
+    "reviewed_at",
+    "lesson_digest"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w6.candidate-lesson" },
+    "contract_version": { "const": 1 },
+    "lesson_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "epistemic_class": { "const": "candidate_lesson" },
+    "target_subject": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "target_predicate": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "target_layer": {
+      "enum": [
+        "physical",
+        "chemical",
+        "biological",
+        "cognitive",
+        "social",
+        "technological",
+        "ecological",
+        "abstract"
+      ]
+    },
+    "statement": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "applicability_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domains", "constraints", "out_of_scope"],
+      "properties": {
+        "domains": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "physical",
+              "chemical",
+              "biological",
+              "cognitive",
+              "social",
+              "technological",
+              "ecological",
+              "abstract"
+            ]
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "out_of_scope": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      }
+    },
+    "supporting_episode_digests": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "primary_verified_episode_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "refuting_or_caveat_episode_digests": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "unresolved_contradiction_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" }
+    },
+    "unresolved_high_contradiction_count": { "type": "integer", "minimum": 0 },
+    "primary_calibration_kind": {
+      "enum": ["binary_event_probability", "continuous_metric_interval"]
+    },
+    "binary_calibration_snapshot_digest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "continuous_calibration_snapshot_digest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "episode_author_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "experience_synthesizer_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "learning_critic_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "learning_verifier_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+    "review_verdict": {
+      "enum": ["APPROVED_CANDIDATE_ONLY", "REJECTED", "ABSTAIN"]
+    },
+    "authoritative_upkb_committed": { "const": false },
+    "active_weights_mutated": { "const": false },
+    "w6_trust_bundle_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "review_signatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "synthesizer_key_id",
+        "synthesizer_sig",
+        "critic_key_id",
+        "critic_sig",
+        "verifier_key_id",
+        "verifier_sig"
+      ],
+      "properties": {
+        "synthesizer_key_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "synthesizer_sig": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+        "critic_key_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "critic_sig": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+        "verifier_key_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "verifier_sig": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+      }
+    },
+    "reviewed_at": { "type": "string", "format": "date-time" },
+    "lesson_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "primary_calibration_kind": { "const": "binary_event_probability" } },
+        "required": ["primary_calibration_kind"]
+      },
+      "then": {
+        "properties": {
+          "binary_calibration_snapshot_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "primary_calibration_kind": { "const": "continuous_metric_interval" } },
+        "required": ["primary_calibration_kind"]
+      },
+      "then": {
+        "properties": {
+          "continuous_calibration_snapshot_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "unresolved_high_contradiction_count": { "type": "integer", "minimum": 1 } },
+        "required": ["unresolved_high_contradiction_count"]
+      },
+      "then": {
+        "properties": {
+          "review_verdict": { "enum": ["REJECTED", "ABSTAIN"] }
+        }
+      }
+    }
+  ]
+}

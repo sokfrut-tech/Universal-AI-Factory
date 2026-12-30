@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w6/experiment_priority_plan.schema.json",
+  "title": "W6 ExperimentPriorityPlan Contract",
+  "description": "Deterministic uncertainty-reducing next-experiment priority plan bound to a verified W6CalibrationSnapshot digest with anti-repeat refutation guard and zero execution authority (W6-0 Sections 5.1 & 7.2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "plan_id",
+    "project_id",
+    "calibration_snapshot_digest",
+    "ranked_candidates",
+    "abstain_recommended",
+    "abstain_reasons",
+    "planned_at",
+    "plan_digest"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w6.experiment-priority-plan" },
+    "contract_version": { "const": 1 },
+    "plan_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "calibration_snapshot_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ranked_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_id",
+          "target_hypothesis_ids",
+          "resolves_contradiction_ids",
+          "expected_info_gain",
+          "estimated_cost_usd",
+          "risk_score",
+          "priority_score",
+          "anti_repeat_status",
+          "new_rationale"
+        ],
+        "properties": {
+          "candidate_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+          "target_hypothesis_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" }
+          },
+          "resolves_contradiction_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" }
+          },
+          "expected_info_gain": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "estimated_cost_usd": { "type": "number", "minimum": 0.0 },
+          "risk_score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "priority_score": { "type": "number" },
+          "anti_repeat_status": {
+            "enum": [
+              "CLEAR",
+              "BLOCKED_REFUTED_NO_NEW_RATIONALE",
+              "ALLOWED_WITH_NEW_RATIONALE"
+            ]
+          },
+          "new_rationale": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "anti_repeat_status": { "const": "ALLOWED_WITH_NEW_RATIONALE" } },
+              "required": ["anti_repeat_status"]
+            },
+            "then": {
+              "properties": {
+                "new_rationale": { "type": "string", "minLength": 24, "maxLength": 1024 }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "abstain_recommended": { "type": "boolean" },
+    "abstain_reasons": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    },
+    "planned_at": { "type": "string", "format": "date-time" },
+    "plan_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "abstain_recommended": { "const": true } },
+        "required": ["abstain_recommended"]
+      },
+      "then": {
+        "properties": {
+          "abstain_reasons": { "type": "array", "minItems": 1 }
+        }
+      },
+      "else": {
+        "properties": {
+          "abstain_reasons": { "type": "array", "maxItems": 0 }
+        }
+      }
+    }
+  ]
+}
