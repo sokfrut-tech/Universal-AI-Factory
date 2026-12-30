@@ -335,6 +335,23 @@ from .w6_episode_graph import (
     verify_preregistered_prediction,
     verify_preregistration_before_execution,
 )
+from .w6_experience_memory import (
+    DOMAIN_W6_INDEXED_EPISODE_V1,
+    VALID_CONTRADICTION_KINDS,
+    VALID_CONTRADICTION_SEVERITIES,
+    VALID_MATCH_TIERS,
+    VALID_OUTBOX_COMMAND_TYPES,
+    VALID_OUTBOX_EVENT_KINDS,
+    VALID_RESOLUTION_STATUSES,
+    ContradictionEngine,
+    EvidenceMemoryIndex,
+    ExperienceQueryContext,
+    ExperienceRetriever,
+    W6GraphSyncDeliveryReport,
+    W6MemoryIntegrityReport,
+    W6MemoryStore,
+    validate_w6b_contract,
+)
 
 try:
     from .pipeline import (
@@ -650,4 +667,19 @@ __all__ = [
     "verify_outcome_provenance",
     "verify_preregistered_prediction",
     "verify_preregistration_before_execution",
+    "DOMAIN_W6_INDEXED_EPISODE_V1",
+    "VALID_CONTRADICTION_KINDS",
+    "VALID_CONTRADICTION_SEVERITIES",
+    "VALID_MATCH_TIERS",
+    "VALID_OUTBOX_COMMAND_TYPES",
+    "VALID_OUTBOX_EVENT_KINDS",
+    "VALID_RESOLUTION_STATUSES",
+    "ContradictionEngine",
+    "EvidenceMemoryIndex",
+    "ExperienceQueryContext",
+    "ExperienceRetriever",
+    "W6GraphSyncDeliveryReport",
+    "W6MemoryIntegrityReport",
+    "W6MemoryStore",
+    "validate_w6b_contract",
 ]

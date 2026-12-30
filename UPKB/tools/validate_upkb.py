@@ -73,6 +73,8 @@ SCHEMA_NAMES = (
     "w6/cognitive_episode",
     "w6/hypothesis_graph_edge",
     "w6/preregistered_prediction",
+    "w6/contradiction_record",
+    "w6/experience_retrieval_result",
 )
 SCHEMAS: dict[str, dict] = {}
 for name in SCHEMA_NAMES:
