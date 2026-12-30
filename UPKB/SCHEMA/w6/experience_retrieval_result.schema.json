@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://universal-ai-factory.local/schemas/w6/experience_retrieval_result.schema.json",
+  "title": "W6 ExperienceRetrievalResult Contract",
+  "description": "Deterministic, project-scoped context-aware retrieval result strictly separating EXACT_CONTEXT_MATCH from PARTIAL_CONTEXT_ANALOGY (equivalence_claim=false) and surfacing negative experience, operational failures, and unresolved HIGH contradictions (W6-0 Section 5.1 + explicit W6-B v1 provenance/contradiction references).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "retrieval_id",
+    "project_id",
+    "query_context_digest",
+    "matches",
+    "excluded_incompatible_count",
+    "unresolved_high_contradictions",
+    "insufficient_evidence",
+    "retrieved_at",
+    "retrieval_digest"
+  ],
+  "properties": {
+    "contract": { "const": "factory.w6.experience-retrieval-result" },
+    "contract_version": { "const": 1 },
+    "retrieval_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "query_context_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "episode_id",
+          "episode_digest",
+          "epistemic_class",
+          "match_tier",
+          "equivalence_claim",
+          "similarity_score",
+          "context_deltas",
+          "applicability_warnings",
+          "provenance_digest",
+          "is_negative_experience",
+          "is_operational_failure",
+          "unresolved_high_contradiction_ids"
+        ],
+        "properties": {
+          "episode_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+          "episode_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "epistemic_class": {
+            "enum": [
+              "verified_execution_evidence",
+              "negative_experience",
+              "operational_failure_record"
+            ]
+          },
+          "match_tier": {
+            "enum": ["EXACT_CONTEXT_MATCH", "PARTIAL_CONTEXT_ANALOGY"]
+          },
+          "equivalence_claim": { "type": "boolean" },
+          "similarity_score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "context_deltas": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+          },
+          "applicability_warnings": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+          },
+          "provenance_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "is_negative_experience": { "type": "boolean" },
+          "is_operational_failure": { "type": "boolean" },
+          "unresolved_high_contradiction_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "match_tier": { "const": "PARTIAL_CONTEXT_ANALOGY" } },
+              "required": ["match_tier"]
+            },
+            "then": {
+              "properties": {
+                "equivalence_claim": { "const": false },
+                "context_deltas": { "minItems": 1 },
+                "applicability_warnings": { "minItems": 1 }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "match_tier": { "const": "EXACT_CONTEXT_MATCH" } },
+              "required": ["match_tier"]
+            },
+            "then": {
+              "properties": {
+                "equivalence_claim": { "const": true },
+                "context_deltas": { "maxItems": 0 }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "excluded_incompatible_count": { "type": "integer", "minimum": 0 },
+    "unresolved_high_contradictions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contradiction_id",
+          "contradiction_digest",
+          "target_hypothesis_id",
+          "contradiction_kind",
+          "severity"
+        ],
+        "properties": {
+          "contradiction_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+          "contradiction_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "target_hypothesis_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+          "contradiction_kind": {
+            "enum": [
+              "DIRECT_NUMERIC_CONFLICT",
+              "POLARITY_REVERSAL",
+              "DOMAIN_BOUNDARY_CONFLICT",
+              "TEMPORAL_DRIFT_CONFLICT"
+            ]
+          },
+          "severity": { "const": "HIGH" }
+        }
+      }
+    },
+    "insufficient_evidence": { "type": "boolean" },
+    "retrieved_at": { "type": "string", "format": "date-time" },
+    "retrieval_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}
