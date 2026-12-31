@@ -386,6 +386,13 @@ from .w6_learning_prioritizer import (
     verify_lesson_draft,
     verify_protocol_revision,
 )
+from .w6_conformance import (
+    ALL_24_W6_CRITERIA,
+    VALID_W6_STAGES,
+    W6FullConformanceRecord,
+    build_default_w6_criterion_specs,
+    execute_w6_full_conformance_matrix,
+)
 
 try:
     from .pipeline import (
@@ -748,4 +755,9 @@ __all__ = [
     "verify_lesson_critic_review",
     "verify_lesson_draft",
     "verify_protocol_revision",
+    "ALL_24_W6_CRITERIA",
+    "VALID_W6_STAGES",
+    "W6FullConformanceRecord",
+    "build_default_w6_criterion_specs",
+    "execute_w6_full_conformance_matrix",
 ]
