@@ -79,6 +79,9 @@ SCHEMA_NAMES = (
     "w6/candidate_lesson",
     "w7/cross_layer_lineage_envelope",
     "w7/cross_layer_audit_verdict",
+    "w7/recovery_witness_bundle",
+    "w7/recovery_reentry_authorization",
+    "w7/recovery_receipt",
 )
 SCHEMAS: dict[str, dict] = {}
 for name in SCHEMA_NAMES:

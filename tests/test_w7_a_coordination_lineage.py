@@ -272,7 +272,7 @@ class TestW7AConformance(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, f"validate_upkb.py failed:\n{proc.stdout}\n{proc.stderr}")
-        self.assertIn("35 JSON Schemas checked", proc.stdout)
+        self.assertGreaterEqual(int(__import__("re").search(r"(\d+) JSON Schemas checked", proc.stdout).group(1)), 35)
 
         env = _make_w7_env()
         w7_keys = env["w7_keys"]

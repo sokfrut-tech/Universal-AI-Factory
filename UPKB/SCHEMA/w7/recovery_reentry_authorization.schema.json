@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "W7 Recovery Re-Entry Authorization v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "authorization_id",
+    "nonce",
+    "coordination_id",
+    "project_id",
+    "task_id",
+    "expected_witness_bundle_id",
+    "expected_witness_bundle_digest",
+    "expected_source_tips",
+    "recovery_checkpoint_ref",
+    "authorized_action",
+    "target_stage",
+    "forbidden_replay_targets",
+    "rationale",
+    "issued_at",
+    "expires_at",
+    "authorizer_id",
+    "authorizer_key_id",
+    "authorization_digest",
+    "signature"
+  ],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "factory.w7.recovery-reentry-authorization"
+    },
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "authorization_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "coordination_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "expected_witness_bundle_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "expected_witness_bundle_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "expected_source_tips": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "task_ledger": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w5_s3_ledger": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w5_s4_ledger": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w5_s5_staging": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w5_s5_promotion": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w6_experience": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w6_memory": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "upkb_target": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "w7_coordination": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "recovery_checkpoint_ref": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "authorized_action": {
+      "type": "string",
+      "enum": [
+        "RECONCILE_FORWARD",
+        "COMPENSATE_ABORT",
+        "AUTHORIZED_NEW_REENTRY_EPISODE",
+        "QUARANTINE_ESCALATE"
+      ]
+    },
+    "target_stage": {
+      "type": "string",
+      "enum": [
+        "INTAKE",
+        "PLANNED",
+        "PREREGISTERED",
+        "RECEIPT_CAPTURED",
+        "CRITIC_VERIFIED",
+        "EXPERIENCE_LEARNED",
+        "PROPOSAL_STAGED",
+        "COMMITTED_DELIVERED",
+        "ABORTED",
+        "QUARANTINED"
+      ]
+    },
+    "forbidden_replay_targets": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      }
+    },
+    "rationale": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "authorizer_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "authorizer_key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "authorization_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "authorized_action": { "const": "COMPENSATE_ABORT" } }, "required": ["authorized_action"] },
+      "then": { "properties": { "target_stage": { "const": "ABORTED" } } }
+    },
+    {
+      "if": { "properties": { "authorized_action": { "const": "QUARANTINE_ESCALATE" } }, "required": ["authorized_action"] },
+      "then": { "properties": { "target_stage": { "const": "QUARANTINED" } } }
+    },
+    {
+      "if": { "properties": { "authorized_action": { "const": "AUTHORIZED_NEW_REENTRY_EPISODE" } }, "required": ["authorized_action"] },
+      "then": { "properties": { "target_stage": { "enum": ["INTAKE", "PLANNED", "PREREGISTERED"] } } }
+    },
+    {
+      "if": { "properties": { "authorized_action": { "const": "RECONCILE_FORWARD" } }, "required": ["authorized_action"] },
+      "then": {
+        "properties": {
+          "target_stage": {
+            "enum": [
+              "PLANNED",
+              "PREREGISTERED",
+              "RECEIPT_CAPTURED",
+              "CRITIC_VERIFIED",
+              "EXPERIENCE_LEARNED",
+              "PROPOSAL_STAGED",
+              "COMMITTED_DELIVERED"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

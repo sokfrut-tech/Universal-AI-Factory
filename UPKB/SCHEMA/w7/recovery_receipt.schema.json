@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "W7 Recovery Receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "recovery_receipt_id",
+    "coordination_id",
+    "project_id",
+    "task_id",
+    "authorization_id",
+    "authorization_digest",
+    "pre_witness_bundle_digest",
+    "post_witness_bundle_digest",
+    "executed_action",
+    "recovery_outcome",
+    "resumed_to_lifecycle_state",
+    "w6_episode_slots_verified_on_w6_store",
+    "w6_reentry_episode_id",
+    "downstream_receipt_digests",
+    "w7_coordination_record_digest",
+    "full_store_rollback_protected",
+    "external_anti_rollback",
+    "trust_tier",
+    "recorded_at",
+    "coordinator_id",
+    "coordinator_key_id",
+    "receipt_digest",
+    "signature"
+  ],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "factory.w7.recovery-receipt"
+    },
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "recovery_receipt_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "coordination_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "authorization_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "authorization_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "pre_witness_bundle_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "post_witness_bundle_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "executed_action": {
+      "type": "string",
+      "enum": [
+        "RECONCILE_FORWARD",
+        "COMPENSATE_ABORT",
+        "AUTHORIZED_NEW_REENTRY_EPISODE",
+        "QUARANTINE_ESCALATE"
+      ]
+    },
+    "recovery_outcome": {
+      "type": "string",
+      "enum": [
+        "RECOVERED_TO_LIFECYCLE",
+        "ABORTED_CONFIRMED",
+        "QUARANTINED"
+      ]
+    },
+    "resumed_to_lifecycle_state": {
+      "type": ["string", "null"],
+      "enum": [
+        "INTAKE",
+        "PLANNED",
+        "PREREGISTERED",
+        "RECEIPT_CAPTURED",
+        "CRITIC_VERIFIED",
+        "EXPERIENCE_LEARNED",
+        "PROPOSAL_STAGED",
+        "COMMITTED_DELIVERED",
+        null
+      ]
+    },
+    "w6_episode_slots_verified_on_w6_store": {
+      "type": "boolean"
+    },
+    "w6_reentry_episode_id": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "downstream_receipt_digests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "w7_coordination_record_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "full_store_rollback_protected": {
+      "type": "boolean",
+      "const": false
+    },
+    "external_anti_rollback": {
+      "type": "boolean",
+      "const": false
+    },
+    "trust_tier": {
+      "type": "string",
+      "const": "ci_same_host_supervisor"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "coordinator_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "coordinator_key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "receipt_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "recovery_outcome": { "const": "RECOVERED_TO_LIFECYCLE" } }, "required": ["recovery_outcome"] },
+      "then": { "properties": { "resumed_to_lifecycle_state": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "recovery_outcome": { "enum": ["ABORTED_CONFIRMED", "QUARANTINED"] } }, "required": ["recovery_outcome"] },
+      "then": { "properties": { "resumed_to_lifecycle_state": { "type": "null" } } }
+    },
+    {
+      "if": { "properties": { "w6_episode_slots_verified_on_w6_store": { "const": true } }, "required": ["w6_episode_slots_verified_on_w6_store"] },
+      "then": { "properties": { "w6_reentry_episode_id": { "type": "string" } } }
+    }
+  ]
+}
