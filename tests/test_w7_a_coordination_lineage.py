@@ -704,6 +704,11 @@ class TestW7AConformance(unittest.TestCase):
         w7_keys = env["w7_keys"]
         now_iso = env["ts"]["now_iso"]
 
+        upkb_l17 = base / "upkb_l17.db"
+        _create_migrated_upkb_db(upkb_l17)
+        upkb_l17_sha_before = _file_sha256(upkb_l17)
+        s3_ledger_nom = ExecutionLedgerStore(base / "w5_s3_nom.db")
+
         store = W7CoordinationStore(base / "w7_fsm.db")
         coord = W7LifecycleCoordinator(
             store=store,
@@ -712,6 +717,7 @@ class TestW7AConformance(unittest.TestCase):
             coordinator_id="W7-COORD-1",
             coordinator_private_key_seed_hex=w7_keys["lifecycle_coordinator"]["priv"],
             clock=lambda: now_iso,
+            trusted_upkb_db_path=upkb_l17,
         )
 
         # Build genuine frozen W5-S1/S2/S3/S4 positive bundle for nominal L01..L08
@@ -758,6 +764,7 @@ class TestW7AConformance(unittest.TestCase):
                 tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
                 s3_trust_bundle=env["s3_tb"],
                 platform_policy=platform_policy,
+                w5_s3_ledger=s3_ledger_nom,
                 expected_audience="factory.w5.sandbox.ci",
                 expected_executor_id="W5-EXECUTOR-1",
                 expected_attestor_id="W5-ATTESTOR-1",
@@ -796,12 +803,13 @@ class TestW7AConformance(unittest.TestCase):
                 tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
                 s3_trust_bundle=env["s3_tb"],
                 platform_policy=platform_policy,
+                w5_s3_ledger=s3_ledger_nom,
                 expected_audience="factory.w5.sandbox.ci",
                 expected_executor_id="W5-EXECUTOR-1",
                 expected_attestor_id="W5-ATTESTOR-1",
             )
 
-        # Positive L04a: genuine frozen W5-S3 ExecutionAuthorization + Manifest + Sandbox Probe + 3 Pins
+        # Positive L04a: genuine frozen W5-S3 ExecutionAuthorization + Manifest + Sandbox Probe + 3 Pins + Ledger binding
         e4a = coord.record_executing(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-NOM-1",
@@ -812,6 +820,7 @@ class TestW7AConformance(unittest.TestCase):
             tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
             s3_trust_bundle=env["s3_tb"],
             platform_policy=platform_policy,
+            w5_s3_ledger=s3_ledger_nom,
             expected_audience="factory.w5.sandbox.ci",
             expected_executor_id="W5-EXECUTOR-1",
             expected_attestor_id="W5-ATTESTOR-1",
@@ -1100,9 +1109,6 @@ class TestW7AConformance(unittest.TestCase):
         s3_ledger_l17 = ExecutionLedgerStore(base / "w5_s3_l17.db")
         staging_l17 = W5S5PublicationStagingStore(base / "w5_s5_staging_l17.db")
         promo_l17 = W5S5PromotionLedgerStore(base / "w5_s5_promo_l17.db")
-        upkb_l17 = base / "upkb_l17.db"
-        _create_migrated_upkb_db(upkb_l17)
-        upkb_l17_sha_before = _file_sha256(upkb_l17)
 
         l_l17 = base / "task_l17.jsonl"
         _seed_task_ledger(l_l17, "TASK-L17-1", "pending", now_iso)
@@ -1131,6 +1137,7 @@ class TestW7AConformance(unittest.TestCase):
             tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
             s3_trust_bundle=env["s3_tb"],
             platform_policy=platform_policy,
+            w5_s3_ledger=s3_ledger_l17,
             expected_audience="factory.w5.sandbox.ci",
             expected_executor_id="W5-EXECUTOR-1",
             expected_attestor_id="W5-ATTESTOR-1",
@@ -1174,15 +1181,14 @@ class TestW7AConformance(unittest.TestCase):
                 w5_proposal_digest=_sha("p-illegal"),
             )
 
-        # Negative L17 #0: empty/foreign ExecutionLedgerStore (get_grant_state == None) on post-L04b lineage MUST fail closed!
-        s3_ledger_empty = ExecutionLedgerStore(base / "w5_s3_empty.db")
+        # Negative L17 #0a: L04a-bound ledger with NO reservation (get_grant_state == None) MUST fail closed!
         with self.assertRaises(PermissionError) as ctx_empty_ledger:
             coord.record_clean_non_publication_abort(
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
-                reason="empty_foreign_ledger_attack",
+                reason="unreserved_bound_ledger_attack",
                 research_task=w5_rej["task"],
-                w5_s3_ledger=s3_ledger_empty,
+                w5_s3_ledger=s3_ledger_l17,
                 w5_s5_staging_store=staging_l17,
                 w5_s5_promotion_store=promo_l17,
                 upkb_db_path=upkb_l17,
@@ -1206,6 +1212,49 @@ class TestW7AConformance(unittest.TestCase):
             expected_attestor_id="W5-ATTESTOR-1",
             reference_time=now_iso,
         )
+
+        # Negative L17 #0b (R3-01): Lookalike ExecutionLedgerStore containing SAME authorization_id in CONSUMED+unlocked state
+        # MUST fail closed because its canonical path & OS file identity do NOT match L04a-bound ledger!
+        s3_ledger_lookalike = ExecutionLedgerStore(base / "w5_s3_lookalike.db")
+        s3_ledger_lookalike.reserve_authorization_and_lock(
+            verified_auth=verified_rej_auth,
+            experiment_id=w5_rej["spec"]["experiment_id"],
+            project_id="UNIVERSAL_AI_FACTORY",
+            execution_id="EXEC-L17-1",
+            owner_pid=os.getpid(),
+            owner_token="tok-lookalike",
+            reserved_at=now_iso,
+        )
+        s3_ledger_lookalike.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="STARTED",
+            owner_token="tok-lookalike",
+            updated_at=now_iso,
+        )
+        s3_ledger_lookalike.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="CONSUMED",
+            owner_token="tok-lookalike",
+            updated_at=now_iso,
+            release_experiment_id=w5_rej["spec"]["experiment_id"],
+        )
+        with self.assertRaises(PermissionError) as ctx_lookalike_s3:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="lookalike_s3_ledger_substitution_attack",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_lookalike,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_w5_s3_ledger_identity_mismatch", str(ctx_lookalike_s3.exception))
+
         s3_ledger_l17.reserve_authorization_and_lock(
             verified_auth=verified_rej_auth,
             experiment_id=w5_rej["spec"]["experiment_id"],
@@ -1257,8 +1306,64 @@ class TestW7AConformance(unittest.TestCase):
             )
         self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_st.exception))
 
-        # Negative L17 #3: BURNED ledger -> rejected!
+        # Negative L17 #3: Dedicated lineage bound to a real BURNED ledger -> rejected!
         s3_ledger_burned = ExecutionLedgerStore(base / "w5_s3_burned.db")
+        l_burn = base / "task_burn.jsonl"
+        _seed_task_ledger(l_burn, "TASK-BURN-1", "pending", now_iso)
+        coord.open_lineage(coordination_id="W7C-BURN-1", project_id="UNIVERSAL_AI_FACTORY", task_id="TASK-BURN-1", task_ledger_path=l_burn)
+        coord.record_planned(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-BURN-1",
+            research_task_digest=jcs_sha256(w5_rej["task"]),
+            hypothesis_set_digest=jcs_sha256(w5_rej["hset"]),
+            evidence_bundle_digest=jcs_sha256(w5_rej["evidence_bundle"]),
+            task_ledger_path=l_burn,
+        )
+        coord.record_preregistered(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-BURN-1",
+            w6_episode_id="W6E-BURN-1",
+            experiment_spec_digest=w5_rej["manifest"]["experiment_spec_digest"],
+        )
+        coord.record_executing(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-BURN-1",
+            execution_id="EXEC-L17-1",
+            execution_authorization=w5_rej["auth"],
+            execution_binding_manifest=w5_rej["manifest"],
+            experiment_spec=w5_rej["spec"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            s3_trust_bundle=env["s3_tb"],
+            platform_policy=platform_policy,
+            w5_s3_ledger=s3_ledger_burned,
+            expected_audience="factory.w5.sandbox.ci",
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+        )
+        coord.capture_execution_receipt(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-BURN-1",
+            execution_receipt=w5_rej["receipt"],
+            raw_provenance_receipt=w5_rej["raw_provenance_receipt"],
+            telemetry_envelope=w5_rej["telemetry"],
+            s3_trust_bundle=env["s3_tb"],
+            experiment_spec=w5_rej["spec"],
+            execution_authorization=w5_rej["auth"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+            expected_input_digest=w5_rej["expected_input_digest"],
+            output_artifacts=w5_rej["output_artifacts"],
+            input_artifacts=w5_rej["input_artifacts"],
+            expected_provenance_issuer_id="W5-PROV-ISSUER-1",
+        )
+        coord.record_critic_verified(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-BURN-1",
+            critic_report_digest=jcs_sha256(w5_rej["critic_res"].critic_report),
+            verification_decision_digest=w5_rej["gate_res"].decision_envelope_digest,
+            verification_attestation_digest=None,
+        )
         s3_ledger_burned.reserve_authorization_and_lock(
             verified_auth=verified_rej_auth,
             experiment_id=w5_rej["spec"]["experiment_id"],
@@ -1284,7 +1389,7 @@ class TestW7AConformance(unittest.TestCase):
         with self.assertRaises(PermissionError) as ctx_burn:
             coord.record_clean_non_publication_abort(
                 project_id="UNIVERSAL_AI_FACTORY",
-                coordination_id="W7C-L17-1",
+                coordination_id="W7C-BURN-1",
                 reason="scientific_refutation",
                 research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_burned,
@@ -1294,12 +1399,69 @@ class TestW7AConformance(unittest.TestCase):
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
-                task_ledger_path=l_l17,
+                task_ledger_path=l_burn,
             )
         self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_burn.exception))
 
-        # Negative L17 #4: CONSUMED grant with experiment STILL LOCKED — rejected even when experiment_id kwarg omitted!
+        # Negative L17 #4: Dedicated lineage bound to a CONSUMED ledger with experiment STILL LOCKED —
+        # rejected even when experiment_id kwarg is omitted!
         s3_ledger_locked = ExecutionLedgerStore(base / "w5_s3_locked.db")
+        l_lk = base / "task_lk.jsonl"
+        _seed_task_ledger(l_lk, "TASK-LK-1", "pending", now_iso)
+        coord.open_lineage(coordination_id="W7C-LK-1", project_id="UNIVERSAL_AI_FACTORY", task_id="TASK-LK-1", task_ledger_path=l_lk)
+        coord.record_planned(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-LK-1",
+            research_task_digest=jcs_sha256(w5_rej["task"]),
+            hypothesis_set_digest=jcs_sha256(w5_rej["hset"]),
+            evidence_bundle_digest=jcs_sha256(w5_rej["evidence_bundle"]),
+            task_ledger_path=l_lk,
+        )
+        coord.record_preregistered(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-LK-1",
+            w6_episode_id="W6E-LK-1",
+            experiment_spec_digest=w5_rej["manifest"]["experiment_spec_digest"],
+        )
+        coord.record_executing(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-LK-1",
+            execution_id="EXEC-L17-1",
+            execution_authorization=w5_rej["auth"],
+            execution_binding_manifest=w5_rej["manifest"],
+            experiment_spec=w5_rej["spec"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            s3_trust_bundle=env["s3_tb"],
+            platform_policy=platform_policy,
+            w5_s3_ledger=s3_ledger_locked,
+            expected_audience="factory.w5.sandbox.ci",
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+        )
+        coord.capture_execution_receipt(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-LK-1",
+            execution_receipt=w5_rej["receipt"],
+            raw_provenance_receipt=w5_rej["raw_provenance_receipt"],
+            telemetry_envelope=w5_rej["telemetry"],
+            s3_trust_bundle=env["s3_tb"],
+            experiment_spec=w5_rej["spec"],
+            execution_authorization=w5_rej["auth"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+            expected_input_digest=w5_rej["expected_input_digest"],
+            output_artifacts=w5_rej["output_artifacts"],
+            input_artifacts=w5_rej["input_artifacts"],
+            expected_provenance_issuer_id="W5-PROV-ISSUER-1",
+        )
+        coord.record_critic_verified(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-LK-1",
+            critic_report_digest=jcs_sha256(w5_rej["critic_res"].critic_report),
+            verification_decision_digest=w5_rej["gate_res"].decision_envelope_digest,
+            verification_attestation_digest=None,
+        )
         s3_ledger_locked.reserve_authorization_and_lock(
             verified_auth=verified_rej_auth,
             experiment_id=w5_rej["spec"]["experiment_id"],
@@ -1325,7 +1487,7 @@ class TestW7AConformance(unittest.TestCase):
         with self.assertRaises(PermissionError) as ctx_locked:
             coord.record_clean_non_publication_abort(
                 project_id="UNIVERSAL_AI_FACTORY",
-                coordination_id="W7C-L17-1",
+                coordination_id="W7C-LK-1",
                 reason="locked_experiment_without_kwarg",
                 research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_locked,
@@ -1335,7 +1497,7 @@ class TestW7AConformance(unittest.TestCase):
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
-                task_ledger_path=l_l17,
+                task_ledger_path=l_lk,
             )
         self.assertIn("w7_l17_ineligible_experiment_still_locked", str(ctx_locked.exception))
 
@@ -1420,6 +1582,7 @@ class TestW7AConformance(unittest.TestCase):
             tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
             s3_trust_bundle=env["s3_tb"],
             platform_policy=platform_policy,
+            w5_s3_ledger=s3_ledger_l17,
             expected_audience="factory.w5.sandbox.ci",
             expected_executor_id="W5-EXECUTOR-1",
             expected_attestor_id="W5-ATTESTOR-1",
@@ -1484,29 +1647,61 @@ class TestW7AConformance(unittest.TestCase):
             )
         self.assertIn("w7_l17_requires_upkb_db_path", str(ctx_no_upkb.exception))
 
-        fake_upkb = base / "fake_not_upkb.db"
-        conn_f = sqlite3.connect(str(fake_upkb))
+        # Negative L17 #8b (R3-02): Lookalike SQLite with ALL THREE expected UPKB tables (projects, world_assertions, world_events)
+        # MUST fail closed because it lacks the authentic 57-object UPKB 0001-0006 DDL manifest & migrations!
+        lookalike_3tbl_upkb = base / "lookalike_3tbl_upkb.db"
+        conn_3t = sqlite3.connect(str(lookalike_3tbl_upkb))
         try:
-            conn_f.execute("CREATE TABLE dummy (id INTEGER PRIMARY KEY);")
-            conn_f.commit()
+            conn_3t.execute("CREATE TABLE projects (project_id TEXT PRIMARY KEY);")
+            conn_3t.execute(
+                "CREATE TABLE world_assertions ("
+                "assertion_id TEXT PRIMARY KEY, project_id TEXT, source TEXT, method TEXT, "
+                "evidence_sha256 TEXT, object_value TEXT);"
+            )
+            conn_3t.execute(
+                "CREATE TABLE world_events ("
+                "event_id TEXT PRIMARY KEY, project_id TEXT, payload_json TEXT);"
+            )
+            conn_3t.commit()
         finally:
-            conn_f.close()
-        with self.assertRaises(PermissionError) as ctx_fake_upkb:
+            conn_3t.close()
+        with self.assertRaises(PermissionError) as ctx_3tbl_upkb:
             coord.record_clean_non_publication_abort(
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
-                reason="fake_upkb_schema",
+                reason="lookalike_3table_upkb_attack",
                 research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_l17,
                 w5_s5_staging_store=staging_l17,
                 w5_s5_promotion_store=promo_l17,
-                upkb_db_path=fake_upkb,
+                upkb_db_path=lookalike_3tbl_upkb,
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
                 task_ledger_path=l_l17,
             )
-        self.assertIn("w7_l17_invalid_upkb_db_schema", str(ctx_fake_upkb.exception))
+        self.assertIn("w7_l17_invalid_upkb_db_schema", str(ctx_3tbl_upkb.exception))
+
+        # Negative L17 #8c (R3-02): Lookalike FULL 57-object migrated UPKB clone at a different path/inode
+        # MUST fail closed because it does NOT match coordinator's pinned trusted UPKB instance!
+        lookalike_57_upkb = base / "lookalike_57_upkb.db"
+        _create_migrated_upkb_db(lookalike_57_upkb)
+        with self.assertRaises(PermissionError) as ctx_57_upkb:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="lookalike_57obj_upkb_clone_attack",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=lookalike_57_upkb,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_upkb_instance_mismatch", str(ctx_57_upkb.exception))
 
         # Negative L17 #9: non-zero downstream T10 proposal in W5S5PublicationStagingStore MUST fail closed!
         staging_dirty = W5S5PublicationStagingStore(base / "w5_s5_staging_dirty.db")
