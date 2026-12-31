@@ -159,6 +159,7 @@ DOMAIN_W7_TRUST_BUNDLE_V1 = b"FACTORY_W7_TRUST_BUNDLE_V1:"
 DOMAIN_W7_LINEAGE_ENVELOPE_V1 = b"FACTORY_W7_LINEAGE_ENVELOPE_V1:"
 DOMAIN_W7_AUDIT_VERDICT_V1 = b"FACTORY_W7_AUDIT_VERDICT_V1:"
 DOMAIN_W7_COORDINATION_EVENT_V1 = b"FACTORY_W7_COORDINATION_EVENT_V1:"
+DOMAIN_W7_LEDGER_BINDING_V1 = b"FACTORY_W7_LEDGER_BINDING_V1:"
 
 VALID_W7_ROLES: frozenset[str] = frozenset(
     {
@@ -1213,6 +1214,142 @@ def verify_cross_layer_audit_verdict(
     return plain
 
 
+def _sign_w5_s3_ledger_binding(
+    *,
+    coordination_id: str,
+    project_id: str,
+    task_id: str,
+    execution_id: str,
+    authorization_id: str,
+    l04a_lineage_digest: str,
+    canonical_path: str,
+    file_identity: list[Any],
+    bound_at: str,
+    coordinator_id: str,
+    coordinator_private_key_seed_hex: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Build and Ed25519-sign a `DOMAIN_W7_LEDGER_BINDING_V1` attestation binding L04a to an authoritative W5-S3 ledger."""
+    coord_pub = _ed25519_public_key_from_seed(bytes.fromhex(coordinator_private_key_seed_hex)).hex()
+    coord_kid = derive_key_id(coord_pub)
+    unsigned_binding = {
+        "coordination_id": coordination_id,
+        "project_id": project_id,
+        "task_id": task_id,
+        "execution_id": execution_id,
+        "authorization_id": authorization_id,
+        "l04a_lineage_digest": l04a_lineage_digest,
+        "canonical_path": canonical_path,
+        "file_identity": list(file_identity),
+        "bound_at": bound_at,
+        "coordinator_id": coordinator_id,
+        "coordinator_key_id": coord_kid,
+    }
+    binding_digest = jcs_sha256(unsigned_binding)
+    sig_hex = _w7_sign_obj(
+        DOMAIN_W7_LEDGER_BINDING_V1,
+        {"binding_digest": binding_digest},
+        coordinator_private_key_seed_hex,
+        require_production_crypto=require_production_crypto,
+    )
+    return {**unsigned_binding, "binding_digest": binding_digest, "signature": sig_hex}
+
+
+def _verify_w5_s3_ledger_binding(
+    binding: Mapping[str, Any],
+    *,
+    expected_project_id: str,
+    expected_coordination_id: str,
+    expected_l04a_lineage_digest: str,
+    trust_bundle: W7TrustBundle | None = None,
+    now_iso: str | None = None,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Verify canonical JCS digest, L04a lineage linkage, and pinned coordinator Ed25519 signature of a ledger binding."""
+    plain = _unfreeze_for_json(binding)
+    req_keys = {
+        "coordination_id",
+        "project_id",
+        "task_id",
+        "execution_id",
+        "authorization_id",
+        "l04a_lineage_digest",
+        "canonical_path",
+        "file_identity",
+        "bound_at",
+        "coordinator_id",
+        "coordinator_key_id",
+        "binding_digest",
+        "signature",
+    }
+    if not isinstance(plain, dict) or set(plain.keys()) != req_keys:
+        raise PermissionError("w7_ledger_binding_invalid_schema")
+    if plain["project_id"] != expected_project_id or plain["coordination_id"] != expected_coordination_id:
+        raise PermissionError("w7_ledger_binding_lineage_mismatch")
+    if plain["l04a_lineage_digest"] != expected_l04a_lineage_digest:
+        raise PermissionError("w7_ledger_binding_l04a_digest_mismatch")
+    unsigned_binding = {k: v for k, v in plain.items() if k not in {"binding_digest", "signature"}}
+    if jcs_sha256(unsigned_binding) != plain["binding_digest"]:
+        raise PermissionError("w7_ledger_binding_digest_mismatch")
+    if trust_bundle is not None:
+        pub = trust_bundle.resolve_role_pubkey(
+            role="lifecycle_coordinator",
+            agent_id=str(plain["coordinator_id"]),
+            key_id=str(plain["coordinator_key_id"]),
+            now_iso=now_iso or str(plain["bound_at"]),
+        )
+        if not _w7_verify_obj(
+            DOMAIN_W7_LEDGER_BINDING_V1,
+            {"binding_digest": plain["binding_digest"]},
+            str(plain["signature"]),
+            pub,
+            require_production_crypto=require_production_crypto,
+        ):
+            raise PermissionError("w7_ledger_binding_invalid_signature")
+    return plain
+
+
+def _assert_authentic_w5_s3_ledger_instance(w5_s3_ledger: Any) -> Path:
+    """Reject proxy/subclass/monkey-patched objects masquerading as frozen `ExecutionLedgerStore` (R5-01)."""
+    if type(w5_s3_ledger) is not ExecutionLedgerStore:
+        raise PermissionError(
+            f"w7_invalid_w5_s3_ledger_type: expected exact ExecutionLedgerStore, got {type(w5_s3_ledger).__name__!r}"
+        )
+    inst_dict = getattr(w5_s3_ledger, "__dict__", {})
+    for forbidden_override in ("get_grant_state", "is_experiment_locked", "reserve_authorization_and_lock", "transition_grant_state"):
+        if forbidden_override in inst_dict:
+            raise PermissionError(
+                f"w7_tampered_w5_s3_ledger_instance: monkey-patched attribute {forbidden_override!r} rejected"
+            )
+    s3_path = Path(w5_s3_ledger.db_path)
+    if not s3_path.exists() or not s3_path.is_file():
+        raise PermissionError(f"w7_w5_s3_ledger_not_found: {s3_path}")
+    if _is_reparse_or_symlink(s3_path):
+        raise PermissionError(f"w7_symlink_or_reparse_rejected: {s3_path}")
+    _verify_parent_chain_no_symlinks(s3_path.parent)
+    return s3_path
+
+
+def _expected_upkb_migration_checksums() -> dict[str, str]:
+    """Compute exact SHA-256 checksums of frozen `UPKB/SQL/migrations/0001..0006` matching `UPKB/SQL/migrate.py` (R5-03)."""
+    mig_dir = Path(__file__).resolve().parents[1] / "UPKB" / "SQL" / "migrations"
+    versions = (
+        "0001_initial_core",
+        "0002_legacy_record_archive",
+        "0003_project_repository_links",
+        "0004_legacy_records_append_only",
+        "0005_access_audit_log",
+        "0006_world_intelligence_tables",
+    )
+    out: dict[str, str] = {}
+    for ver in versions:
+        sql_path = mig_dir / f"{ver}.sql"
+        if not sql_path.exists() or not sql_path.is_file():
+            raise PermissionError(f"w7_missing_frozen_upkb_migration_file: {sql_path}")
+        out[ver] = hashlib.sha256(sql_path.read_bytes()).hexdigest()
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Cross-Platform Multiprocess Coordination Lock (Live-PID Safe, Dead-PID CAS)
 # ---------------------------------------------------------------------------
@@ -2129,9 +2266,13 @@ class W7CoordinationStore:
         w7_trust_bundle: W7TrustBundle | None = None,
         now_iso: str | None = None,
     ) -> dict[str, Any] | None:
-        """Read-only lookup of the `L04a`-bound authoritative W5-S3 `ExecutionLedgerStore` identity."""
+        """Read-only verified lookup of the Ed25519-signed `L04a` W5-S3 `ExecutionLedgerStore` binding (R5-02)."""
         proj = _validate_w7_id(project_id, "project_id")
         cid = _validate_w7_id(coordination_id, "coordination_id")
+        # 1. Verify full project hash-chain, triggers, materialized tables & Ed25519 signatures BEFORE reading!
+        rep = self.verify_integrity(project_id=proj, w7_trust_bundle=w7_trust_bundle, now_iso=now_iso)
+        if not rep.ok:
+            raise PermissionError(f"w7_coordination_store_integrity_failed: {rep.failure_reason}")
         conn = self._connect(readonly=True)
         try:
             row = conn.execute(
@@ -2144,7 +2285,9 @@ class W7CoordinationStore:
                 return None
             payload = parse_strict_json(str(row["payload_json"]))
             env = payload.get("envelope")
-            if w7_trust_bundle is not None and isinstance(env, dict):
+            if not isinstance(env, dict):
+                raise PermissionError("w7_l04a_missing_envelope")
+            if w7_trust_bundle is not None:
                 verify_cross_layer_lineage_envelope(
                     env,
                     trust_bundle=w7_trust_bundle,
@@ -2152,7 +2295,16 @@ class W7CoordinationStore:
                     expected_project_id=proj,
                 )
             lid = payload.get("w5_s3_ledger_identity")
-            return dict(lid) if isinstance(lid, dict) else None
+            if not isinstance(lid, dict):
+                return None
+            return _verify_w5_s3_ledger_binding(
+                lid,
+                expected_project_id=proj,
+                expected_coordination_id=cid,
+                expected_l04a_lineage_digest=str(env["lineage_digest"]),
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso or str(env.get("updated_at", "")),
+            )
         finally:
             conn.close()
 
@@ -2317,6 +2469,18 @@ class W7CoordinationStore:
                         if "staged_execution_evidence" in payload:
                             stg = payload["staged_execution_evidence"]
                             exp_staged[(str(env["coordination_id"]), str(stg["execution_id"]))] = jcs_sha256(stg)
+                        if "w5_s3_ledger_identity" in payload:
+                            try:
+                                _verify_w5_s3_ledger_binding(
+                                    payload["w5_s3_ledger_identity"],
+                                    expected_project_id=proj,
+                                    expected_coordination_id=str(env["coordination_id"]),
+                                    expected_l04a_lineage_digest=str(env["lineage_digest"]),
+                                    trust_bundle=w7_trust_bundle,
+                                    now_iso=ref_now,
+                                )
+                            except Exception as exc:
+                                return _fail(f"w5_s3_ledger_binding_verification_failed: {exc}")
 
                 last_tip = prev_hash
 
@@ -2830,43 +2994,56 @@ class W7LifecycleCoordinator:
         if auth_id is None:
             raise PermissionError("w7_l04a_invalid_verified_authorization_id")
 
-        # 5. Bind authoritative W5-S3 ExecutionLedgerStore canonical path & OS file identity (R3-01)
-        s3_path = Path(w5_s3_ledger.db_path)
-        if not s3_path.exists() or not s3_path.is_file():
-            raise PermissionError(f"w7_l04a_w5_s3_ledger_not_found: {s3_path}")
-        if _is_reparse_or_symlink(s3_path):
-            raise PermissionError(f"w7_symlink_or_reparse_rejected: {s3_path}")
-        _verify_parent_chain_no_symlinks(s3_path.parent)
+        # 5. Mandatory trusted W5-S3 ExecutionLedgerStore anchor, authentic type & Ed25519-signed binding (R5-01, R5-02)
+        if self._trusted_w5_s3_canonical_path is None or self._trusted_w5_s3_file_identity is None:
+            raise PermissionError(
+                "w7_trusted_w5_s3_ledger_anchor_not_configured: coordinator must pin trusted_w5_s3_ledger_path"
+            )
+        s3_path = _assert_authentic_w5_s3_ledger_instance(w5_s3_ledger)
         s3_canon = str(s3_path.resolve())
         s3_fid = _capture_file_identity(s3_path)
-        if self._trusted_w5_s3_canonical_path is not None and (
-            s3_canon != self._trusted_w5_s3_canonical_path or s3_fid != self._trusted_w5_s3_file_identity
-        ):
+        if s3_canon != self._trusted_w5_s3_canonical_path or s3_fid != self._trusted_w5_s3_file_identity:
             raise PermissionError(
                 "w7_l04a_w5_s3_ledger_identity_mismatch: supplied ExecutionLedgerStore does not match trusted coordinator ledger"
             )
-        w5_s3_ledger_identity = {
-            "canonical_path": s3_canon,
-            "file_identity": list(s3_fid),
-            "authorization_id": auth_id,
-        }
 
         bindings = dict(cur["layer_bindings"])
         bindings["execution_id"] = clean_exec_id
         bindings["execution_authorization_id"] = auth_id
-        return self._commit_signed_state(
-            transition_id="L04a",
+        l04a_env = sign_cross_layer_lineage_envelope(
             coordination_id=coordination_id,
             project_id=cur["project_id"],
             task_id=cur["task_id"],
-            new_state="EXECUTING",
+            lifecycle_state="EXECUTING",
             evidence_mode=cur["evidence_mode"],
             task_ledger_head_hash=cur["task_ledger_head_hash"],
             task_ledger_sequence=int(cur["task_ledger_sequence"]),
             layer_bindings=bindings,
-            now_iso=now_iso,
-            w5_s3_ledger_identity=w5_s3_ledger_identity,
+            updated_at=now_iso,
+            coordinator_id=self._coordinator_id,
+            coordinator_private_key_seed_hex=self._priv_seed,
+            require_production_crypto=self._require_production_crypto,
         )
+        signed_ledger_binding = _sign_w5_s3_ledger_binding(
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            execution_id=clean_exec_id,
+            authorization_id=auth_id,
+            l04a_lineage_digest=l04a_env["lineage_digest"],
+            canonical_path=s3_canon,
+            file_identity=list(s3_fid),
+            bound_at=now_iso,
+            coordinator_id=self._coordinator_id,
+            coordinator_private_key_seed_hex=self._priv_seed,
+            require_production_crypto=self._require_production_crypto,
+        )
+        self._store.record_lineage_transition(
+            transition_id="L04a",
+            envelope=l04a_env,
+            w5_s3_ledger_identity=signed_ledger_binding,
+        )
+        return l04a_env
 
     # --- L04b: EXECUTING -> RECEIPT_CAPTURED (Write-Ahead Staged Verified W5-S3 Evidence) ---
     def capture_execution_receipt(
@@ -3481,17 +3658,8 @@ class W7LifecycleCoordinator:
 
     @staticmethod
     def _authenticate_authoritative_upkb_readonly(*, upkb_p: Path, project_id: str) -> None:
-        """Strictly read-only verify authoritative UPKB 0001-0006 57-object DDL manifest & schema_migrations."""
-        expected_migrations = frozenset(
-            {
-                "0001_initial_core",
-                "0002_legacy_record_archive",
-                "0003_project_repository_links",
-                "0004_legacy_records_append_only",
-                "0005_access_audit_log",
-                "0006_world_intelligence_tables",
-            }
-        )
+        """Strictly read-only verify authoritative UPKB 0001-0006 57-object DDL & exact migration checksums (R5-03)."""
+        expected_checksums = _expected_upkb_migration_checksums()
         try:
             rep = verify_upkb_world_integrity(upkb_p, project_id=project_id)
         except Exception as exc:
@@ -3512,17 +3680,22 @@ class W7LifecycleCoordinator:
         try:
             conn.execute("PRAGMA query_only = ON;")
             m_rows = conn.execute("SELECT version, checksum_sha256 FROM schema_migrations").fetchall()
-            seen_versions: set[str] = set()
+            actual_checksums: dict[str, str] = {}
             for ver, csum in m_rows:
-                v_str = str(ver)
-                c_str = str(csum)
-                if not _SHA256_LOWER_RE.fullmatch(c_str):
-                    raise PermissionError(f"w7_l17_invalid_upkb_db_schema: invalid migration checksum for {v_str!r}")
-                seen_versions.add(v_str)
-            if not expected_migrations.issubset(seen_versions):
+                actual_checksums[str(ver)] = str(csum)
+            if set(actual_checksums.keys()) != set(expected_checksums.keys()):
                 raise PermissionError(
-                    f"w7_l17_invalid_upkb_db_schema: missing UPKB migrations {sorted(expected_migrations - seen_versions)!r}"
+                    f"w7_l17_unexpected_upkb_migrations: expected exact {sorted(expected_checksums)!r}, "
+                    f"got {sorted(actual_checksums)!r}"
                 )
+            for ver, exp_sha in expected_checksums.items():
+                if actual_checksums[ver] != exp_sha:
+                    raise PermissionError(
+                        f"w7_l17_invalid_upkb_migration_checksum: migration {ver!r} checksum "
+                        f"{actual_checksums[ver]!r} != expected {exp_sha!r}"
+                    )
+        except PermissionError:
+            raise
         except sqlite3.DatabaseError as exc:
             raise PermissionError(f"w7_l17_invalid_upkb_db_schema: schema_migrations check failed ({exc})") from exc
         finally:
@@ -3619,7 +3792,13 @@ class W7LifecycleCoordinator:
                     f"w7_l17_experiment_id_mismatch: supplied {experiment_id!r} != staged {verified_experiment_id!r}"
                 )
 
-            # R3-01: Verify supplied ExecutionLedgerStore matches L04a-bound authoritative ledger (canonical path + OS file identity!)
+            # R5-01 & R5-02: Mandatory trusted W5-S3 anchor, exact type check, full store integrity + Ed25519-signed L04a binding,
+            # and fresh ExecutionLedgerStore instantiation from the verified trusted file!
+            if self._trusted_w5_s3_canonical_path is None or self._trusted_w5_s3_file_identity is None:
+                raise PermissionError(
+                    "w7_trusted_w5_s3_ledger_anchor_not_configured: coordinator must pin trusted_w5_s3_ledger_path"
+                )
+            s3_p = _assert_authentic_w5_s3_ledger_instance(w5_s3_ledger)
             bound_ledger = self._store.get_bound_w5_s3_ledger_identity(
                 project_id=cur["project_id"],
                 coordination_id=coordination_id,
@@ -3628,30 +3807,26 @@ class W7LifecycleCoordinator:
             )
             if bound_ledger is None:
                 raise PermissionError("w7_l17_missing_bound_w5_s3_ledger_identity")
-            s3_p = Path(w5_s3_ledger.db_path)
-            if not s3_p.exists() or not s3_p.is_file():
-                raise PermissionError(f"w7_l17_w5_s3_ledger_not_found: {s3_p}")
-            if _is_reparse_or_symlink(s3_p):
-                raise PermissionError(f"w7_symlink_or_reparse_rejected: {s3_p}")
-            _verify_parent_chain_no_symlinks(s3_p.parent)
             s3_canon = str(s3_p.resolve())
             s3_fid = _capture_file_identity(s3_p)
             if (
                 s3_canon != bound_ledger.get("canonical_path")
                 or list(s3_fid) != bound_ledger.get("file_identity")
                 or bound_ledger.get("authorization_id") != auth_id
+                or bound_ledger.get("execution_id") != exec_id
             ):
                 raise PermissionError(
                     "w7_l17_w5_s3_ledger_identity_mismatch: supplied ExecutionLedgerStore does not match L04a-bound authoritative ledger"
                 )
-            if self._trusted_w5_s3_canonical_path is not None and (
-                s3_canon != self._trusted_w5_s3_canonical_path or s3_fid != self._trusted_w5_s3_file_identity
-            ):
+            if s3_canon != self._trusted_w5_s3_canonical_path or s3_fid != self._trusted_w5_s3_file_identity:
                 raise PermissionError(
                     "w7_l17_w5_s3_ledger_identity_mismatch: supplied ExecutionLedgerStore does not match trusted coordinator ledger"
                 )
 
-            actual_grant_state = w5_s3_ledger.get_grant_state(auth_id)
+            # Open a fresh frozen ExecutionLedgerStore directly on the verified trusted path and invoke unbound class methods
+            # (eliminating any proxy, subclass, or instance monkey-patch spoofing!).
+            fresh_trusted_ledger = ExecutionLedgerStore(self._trusted_w5_s3_canonical_path)
+            actual_grant_state = ExecutionLedgerStore.get_grant_state(fresh_trusted_ledger, auth_id)
             if actual_grant_state is None:
                 raise PermissionError(
                     f"w7_l17_unknown_w5_s3_grant_state: authorization_id {auth_id!r} not found in supplied ExecutionLedgerStore"
@@ -3660,7 +3835,7 @@ class W7LifecycleCoordinator:
                 raise PermissionError(
                     f"w7_l17_ineligible_for_w5_s3_grant_state: {actual_grant_state!r} MUST follow L09 -> OUTCOME_UNKNOWN"
                 )
-            if w5_s3_ledger.is_experiment_locked(verified_experiment_id):
+            if ExecutionLedgerStore.is_experiment_locked(fresh_trusted_ledger, verified_experiment_id):
                 raise PermissionError(
                     f"w7_l17_ineligible_experiment_still_locked: {verified_experiment_id!r} MUST follow L09 -> OUTCOME_UNKNOWN"
                 )
