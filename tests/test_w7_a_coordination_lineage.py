@@ -55,8 +55,12 @@ from factory_runner.task_ledger import (  # noqa: E402
 )
 from scientific_center import (  # noqa: E402
     CANONICAL_W7_AUDIT_CHECKS,
+    DEFAULT_TOOL_ALLOWLIST_REGISTRY,
     RECOVERY_W7_TRANSITION_IDS,
     ExecutionLedgerStore,
+    PlatformResourcePolicy,
+    W5S5PromotionLedgerStore,
+    W5S5PublicationStagingStore,
     W6ExperienceStore,
     W7CoordinationLock,
     W7CoordinationStore,
@@ -73,11 +77,15 @@ from scientific_center import (  # noqa: E402
     validate_w7a_contract,
     verify_cross_layer_audit_verdict,
     verify_cross_layer_lineage_envelope,
+    verify_execution_authorization,
 )
 from scientific_center.w7_coordination import _compute_w7_event_hash  # noqa: E402
 from test_w5_s5a_knowledge_proposal import _create_migrated_upkb_db  # noqa: E402
 from test_w5_s5c_promotion_gate import _clean_tempdir  # noqa: E402
-from test_w6_a_episode_graph import _make_w6_test_env  # noqa: E402
+from test_w6_a_episode_graph import (  # noqa: E402
+    _build_full_w5_s4_bundle_for_prediction,
+    _make_w6_test_env,
+)
 
 HAS_JSONSCHEMA = importlib.util.find_spec("jsonschema") is not None
 
@@ -706,6 +714,26 @@ class TestW7AConformance(unittest.TestCase):
             clock=lambda: now_iso,
         )
 
+        # Build genuine frozen W5-S1/S2/S3/S4 positive bundle for nominal L01..L08
+        w5_nom = _build_full_w5_s4_bundle_for_prediction(
+            env=env,
+            work_dir=base / "w5_nom_work",
+            signed_prediction_digest=_sha("pred-nom-1"),
+            execution_id="EXEC-NOM-1",
+            seed=201,
+            holdout_f1=0.92,
+            neg_ctrl_f1=0.45,
+        )
+        platform_policy = PlatformResourcePolicy(
+            max_wall_seconds=30.0,
+            max_memory_mb=512,
+            max_cost_usd=0.0,
+            max_cpu_seconds=20.0,
+            max_processes=16,
+            max_input_bytes=10 * 1024 * 1024,
+            max_output_bytes=10 * 1024 * 1024,
+        )
+
         # --- Part A: Full positive nominal path L01 -> L02 -> L03 -> L04a -> L04b -> L05 -> L06 -> L07 -> L08 ---
         ledger_nom = base / "task_nom.jsonl"
         _seed_task_ledger(ledger_nom, "TASK-NOM-1", "pending", now_iso)
@@ -723,16 +751,24 @@ class TestW7AConformance(unittest.TestCase):
             coord.record_executing(
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-NOM-1",
-                execution_id="EXEC-SKIP-1",
-                execution_authorization_id="AUTH-SKIP-1",
+                execution_id="EXEC-NOM-1",
+                execution_authorization=w5_nom["auth"],
+                execution_binding_manifest=w5_nom["manifest"],
+                experiment_spec=w5_nom["spec"],
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                s3_trust_bundle=env["s3_tb"],
+                platform_policy=platform_policy,
+                expected_audience="factory.w5.sandbox.ci",
+                expected_executor_id="W5-EXECUTOR-1",
+                expected_attestor_id="W5-ATTESTOR-1",
             )
 
         e2 = coord.record_planned(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-NOM-1",
-            research_task_digest=_sha("rt-1"),
-            hypothesis_set_digest=_sha("hs-1"),
-            evidence_bundle_digest=_sha("eb-1"),
+            research_task_digest=jcs_sha256(w5_nom["task"]),
+            hypothesis_set_digest=jcs_sha256(w5_nom["hset"]),
+            evidence_bundle_digest=jcs_sha256(w5_nom["evidence_bundle"]),
             task_ledger_path=ledger_nom,
         )
         self.assertEqual(e2["lifecycle_state"], "PLANNED")
@@ -742,33 +778,107 @@ class TestW7AConformance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-NOM-1",
             w6_episode_id="W6E-NOM-1",
-            experiment_spec_digest=_sha("spec-1"),
+            experiment_spec_digest=w5_nom["manifest"]["experiment_spec_digest"],
         )
         self.assertEqual(e3["lifecycle_state"], "PREREGISTERED")
 
+        # Negative L04a: forged/tampered ExecutionAuthorization signature MUST fail closed!
+        bad_auth = dict(w5_nom["auth"])
+        bad_auth["signature"] = ("0" if bad_auth["signature"][0] != "0" else "1") + bad_auth["signature"][1:]
+        with self.assertRaises(PermissionError):
+            coord.record_executing(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-NOM-1",
+                execution_id="EXEC-NOM-1",
+                execution_authorization=bad_auth,
+                execution_binding_manifest=w5_nom["manifest"],
+                experiment_spec=w5_nom["spec"],
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                s3_trust_bundle=env["s3_tb"],
+                platform_policy=platform_policy,
+                expected_audience="factory.w5.sandbox.ci",
+                expected_executor_id="W5-EXECUTOR-1",
+                expected_attestor_id="W5-ATTESTOR-1",
+            )
+
+        # Positive L04a: genuine frozen W5-S3 ExecutionAuthorization + Manifest + Sandbox Probe + 3 Pins
         e4a = coord.record_executing(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-NOM-1",
             execution_id="EXEC-NOM-1",
-            execution_authorization_id="AUTH-NOM-1",
+            execution_authorization=w5_nom["auth"],
+            execution_binding_manifest=w5_nom["manifest"],
+            experiment_spec=w5_nom["spec"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            s3_trust_bundle=env["s3_tb"],
+            platform_policy=platform_policy,
+            expected_audience="factory.w5.sandbox.ci",
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
         )
         self.assertEqual(e4a["lifecycle_state"], "EXECUTING")
+        self.assertEqual(e4a["layer_bindings"]["execution_authorization_id"], w5_nom["auth"]["authorization_id"])
 
-        # L04b write-ahead staging
-        exec_receipt = {
-            "contract": "factory.w5.execution-receipt",
-            "execution_id": "EXEC-NOM-1",
-            "project_id": "UNIVERSAL_AI_FACTORY",
-            "status": "COMPLETED",
-        }
-        tel_env = {"execution_id": "EXEC-NOM-1", "duration_ms": 120}
+        # Negative L04b #1: arbitrary unverified receipt dict MUST fail closed!
+        with self.assertRaises(PermissionError):
+            coord.capture_execution_receipt(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-NOM-1",
+                execution_receipt={
+                    "contract": "factory.w5.execution-receipt",
+                    "execution_id": "EXEC-NOM-1",
+                    "project_id": "UNIVERSAL_AI_FACTORY",
+                },
+                raw_provenance_receipt='{"forged": true}',
+                telemetry_envelope={"execution_id": "EXEC-NOM-1"},
+                s3_trust_bundle=env["s3_tb"],
+                experiment_spec=w5_nom["spec"],
+                execution_authorization=w5_nom["auth"],
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                expected_executor_id="W5-EXECUTOR-1",
+                expected_attestor_id="W5-ATTESTOR-1",
+                expected_input_digest=w5_nom["expected_input_digest"],
+                output_artifacts={"experiment_metrics_output.json": b'{"forged":true}'},
+            )
+
+        # Negative L04b #2: 1-byte tampered output artifact MUST fail closed!
+        tampered_out = {k: v + b" " for k, v in w5_nom["output_artifacts"].items()}
+        with self.assertRaises(PermissionError):
+            coord.capture_execution_receipt(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-NOM-1",
+                execution_receipt=w5_nom["receipt"],
+                raw_provenance_receipt=w5_nom["raw_provenance_receipt"],
+                telemetry_envelope=w5_nom["telemetry"],
+                s3_trust_bundle=env["s3_tb"],
+                experiment_spec=w5_nom["spec"],
+                execution_authorization=w5_nom["auth"],
+                tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+                expected_executor_id="W5-EXECUTOR-1",
+                expected_attestor_id="W5-ATTESTOR-1",
+                expected_input_digest=w5_nom["expected_input_digest"],
+                output_artifacts=tampered_out,
+                input_artifacts=w5_nom["input_artifacts"],
+                expected_provenance_issuer_id="W5-PROV-ISSUER-1",
+            )
+
+        # Positive L04b: genuine frozen verify_execution_receipt_dag(...) PASS & atomic write-ahead staging
         e4b = coord.capture_execution_receipt(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-NOM-1",
-            execution_receipt=exec_receipt,
-            raw_provenance_receipt='{"kind":"provenance","execution_id":"EXEC-NOM-1"}',
-            telemetry_envelope=tel_env,
-            output_artifacts_sha256={"metrics.json": _sha("metrics-bytes")},
+            execution_receipt=w5_nom["receipt"],
+            raw_provenance_receipt=w5_nom["raw_provenance_receipt"],
+            telemetry_envelope=w5_nom["telemetry"],
+            s3_trust_bundle=env["s3_tb"],
+            experiment_spec=w5_nom["spec"],
+            execution_authorization=w5_nom["auth"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+            expected_input_digest=w5_nom["expected_input_digest"],
+            output_artifacts=w5_nom["output_artifacts"],
+            input_artifacts=w5_nom["input_artifacts"],
+            expected_provenance_issuer_id="W5-PROV-ISSUER-1",
         )
         self.assertEqual(e4b["lifecycle_state"], "RECEIPT_CAPTURED")
         self.assertIsNotNone(e4b["layer_bindings"]["staged_execution_evidence_digest"])
@@ -779,14 +889,14 @@ class TestW7AConformance(unittest.TestCase):
         )
         self.assertIsNotNone(staged)
         self.assertEqual(staged["execution_id"], "EXEC-NOM-1")
-        self.assertEqual(staged["execution_receipt"]["status"], "COMPLETED")
+        self.assertEqual(staged["execution_receipt"]["exit_status"], 0)
 
         e5 = coord.record_critic_verified(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-NOM-1",
-            critic_report_digest=_sha("critic-1"),
-            verification_decision_digest=_sha("vdec-1"),
-            verification_attestation_digest=_sha("vatt-1"),
+            critic_report_digest=jcs_sha256(w5_nom["critic_res"].critic_report),
+            verification_decision_digest=w5_nom["gate_res"].decision_envelope_digest,
+            verification_attestation_digest=w5_nom["gate_res"].attestation_jcs_sha256,
         )
         self.assertEqual(e5["lifecycle_state"], "CRITIC_VERIFIED")
 
@@ -975,44 +1085,79 @@ class TestW7AConformance(unittest.TestCase):
             meta_t = store.get_lineage_record_meta(project_id="UNIVERSAL_AI_FACTORY", coordination_id=cid)
             self.assertEqual(meta_t["ledger_status_preserved"], f"w7_task_ledger_terminal_mismatch:{term_status}")
 
-        # --- Part C: Clean Nominal Non-Publication Closure L17 (rejects BURNED, emits 0 RecoveryReceipt) ---
+        # --- Part C: Clean Nominal Non-Publication Closure L17 (real W5-S4 REJECTED proof + real stores) ---
+        w5_rej = _build_full_w5_s4_bundle_for_prediction(
+            env=env,
+            work_dir=base / "w5_rej_work",
+            signed_prediction_digest=_sha("pred-l17-1"),
+            execution_id="EXEC-L17-1",
+            seed=202,
+            holdout_f1=0.55,
+            neg_ctrl_f1=0.54,  # Fails margin -> genuine signed W5-S4 REJECTED decision envelope!
+        )
+        self.assertEqual(w5_rej["gate_res"].verdict, "REJECTED")
+
+        s3_ledger_l17 = ExecutionLedgerStore(base / "w5_s3_l17.db")
+        staging_l17 = W5S5PublicationStagingStore(base / "w5_s5_staging_l17.db")
+        promo_l17 = W5S5PromotionLedgerStore(base / "w5_s5_promo_l17.db")
+        upkb_l17 = base / "upkb_l17.db"
+        _create_migrated_upkb_db(upkb_l17)
+        upkb_l17_sha_before = _file_sha256(upkb_l17)
+
         l_l17 = base / "task_l17.jsonl"
         _seed_task_ledger(l_l17, "TASK-L17-1", "pending", now_iso)
         coord.open_lineage(coordination_id="W7C-L17-1", project_id="UNIVERSAL_AI_FACTORY", task_id="TASK-L17-1", task_ledger_path=l_l17)
         coord.record_planned(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
-            research_task_digest=_sha("rt-17"),
-            hypothesis_set_digest=_sha("hs-17"),
-            evidence_bundle_digest=_sha("eb-17"),
+            research_task_digest=jcs_sha256(w5_rej["task"]),
+            hypothesis_set_digest=jcs_sha256(w5_rej["hset"]),
+            evidence_bundle_digest=jcs_sha256(w5_rej["evidence_bundle"]),
             task_ledger_path=l_l17,
         )
         coord.record_preregistered(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
             w6_episode_id="W6E-L17-1",
-            experiment_spec_digest=_sha("spec-17"),
+            experiment_spec_digest=w5_rej["manifest"]["experiment_spec_digest"],
         )
         coord.record_executing(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
             execution_id="EXEC-L17-1",
-            execution_authorization_id="AUTH-L17-1",
+            execution_authorization=w5_rej["auth"],
+            execution_binding_manifest=w5_rej["manifest"],
+            experiment_spec=w5_rej["spec"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            s3_trust_bundle=env["s3_tb"],
+            platform_policy=platform_policy,
+            expected_audience="factory.w5.sandbox.ci",
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
         )
         coord.capture_execution_receipt(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
-            execution_receipt={"execution_id": "EXEC-L17-1", "project_id": "UNIVERSAL_AI_FACTORY", "status": "COMPLETED"},
-            raw_provenance_receipt='{"execution_id":"EXEC-L17-1"}',
-            telemetry_envelope={"execution_id": "EXEC-L17-1"},
-            output_artifacts_sha256={"out.json": _sha("o17")},
+            execution_receipt=w5_rej["receipt"],
+            raw_provenance_receipt=w5_rej["raw_provenance_receipt"],
+            telemetry_envelope=w5_rej["telemetry"],
+            s3_trust_bundle=env["s3_tb"],
+            experiment_spec=w5_rej["spec"],
+            execution_authorization=w5_rej["auth"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+            expected_input_digest=w5_rej["expected_input_digest"],
+            output_artifacts=w5_rej["output_artifacts"],
+            input_artifacts=w5_rej["input_artifacts"],
+            expected_provenance_issuer_id="W5-PROV-ISSUER-1",
         )
         coord.record_critic_verified(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
-            critic_report_digest=_sha("cr-17"),
-            verification_decision_digest=_sha("vd-17"),
-            verification_attestation_digest=None,  # Rejected/abstained scientifically
+            critic_report_digest=jcs_sha256(w5_rej["critic_res"].critic_report),
+            verification_decision_digest=w5_rej["gate_res"].decision_envelope_digest,
+            verification_attestation_digest=None,  # Rejected scientifically
         )
         coord.record_experience_learned(
             project_id="UNIVERSAL_AI_FACTORY",
@@ -1028,28 +1173,207 @@ class TestW7AConformance(unittest.TestCase):
                 w5_proposal_id="W5P-ILLEGAL",
                 w5_proposal_digest=_sha("p-illegal"),
             )
-        # L17 rejects W5-S3 BURNED/STARTED/RESERVED
-        for bad_grant in ("RESERVED", "STARTED", "BURNED"):
-            with self.assertRaises(PermissionError) as ctx_l17:
-                coord.record_clean_non_publication_abort(
-                    project_id="UNIVERSAL_AI_FACTORY",
-                    coordination_id="W7C-L17-1",
-                    reason="scientific_refutation",
-                    w5_s3_grant_state=bad_grant,
-                    task_ledger_path=l_l17,
-                )
-            self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_l17.exception))
 
-        # L17 succeeds cleanly on CONSUMED grant -> ABORTED (and task_ledger -> failed)
+        # Negative L17 #1: bare reason without verified W5-S4 or W6 scientific proof MUST fail closed!
+        with self.assertRaises(PermissionError) as ctx_no_proof:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="bare_unverified_reason",
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_requires_verified_scientific_non_publication_proof", str(ctx_no_proof.exception))
+
+        # Negative L17 #2: passing a VERIFIED decision envelope MUST fail closed!
+        with self.assertRaises(PermissionError):
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="wrong_verified_decision",
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                w5_s4_decision_envelope=w5_nom["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+
+        # Negative L17 #3: real ExecutionLedgerStore in RESERVED, STARTED, and BURNED states MUST fail closed!
+        verified_rej_auth = verify_execution_authorization(
+            authorization=w5_rej["auth"],
+            manifest=w5_rej["manifest"],
+            experiment_spec=w5_rej["spec"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            trust_bundle=env["s3_tb"],
+            platform_policy=platform_policy,
+            expected_audience="factory.w5.sandbox.ci",
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+            reference_time=now_iso,
+        )
+        s3_ledger_l17.reserve_authorization_and_lock(
+            verified_auth=verified_rej_auth,
+            experiment_id=w5_rej["spec"]["experiment_id"],
+            project_id="UNIVERSAL_AI_FACTORY",
+            execution_id="EXEC-L17-1",
+            owner_pid=os.getpid(),
+            owner_token="tok-l17",
+            reserved_at=now_iso,
+        )
+        # RESERVED -> rejected
+        with self.assertRaises(PermissionError) as ctx_res:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="scientific_refutation",
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_res.exception))
+
+        # STARTED -> rejected
+        s3_ledger_l17.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="STARTED",
+            owner_token="tok-l17",
+            updated_at=now_iso,
+        )
+        with self.assertRaises(PermissionError) as ctx_st:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="scientific_refutation",
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_st.exception))
+
+        # Separate BURNED ledger -> rejected!
+        s3_ledger_burned = ExecutionLedgerStore(base / "w5_s3_burned.db")
+        s3_ledger_burned.reserve_authorization_and_lock(
+            verified_auth=verified_rej_auth,
+            experiment_id=w5_rej["spec"]["experiment_id"],
+            project_id="UNIVERSAL_AI_FACTORY",
+            execution_id="EXEC-L17-1",
+            owner_pid=os.getpid(),
+            owner_token="tok-burn",
+            reserved_at=now_iso,
+        )
+        s3_ledger_burned.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="STARTED",
+            owner_token="tok-burn",
+            updated_at=now_iso,
+        )
+        s3_ledger_burned.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="BURNED",
+            owner_token="tok-burn",
+            updated_at=now_iso,
+            release_experiment_id=w5_rej["spec"]["experiment_id"],
+        )
+        with self.assertRaises(PermissionError) as ctx_burn:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="scientific_refutation",
+                w5_s3_ledger=s3_ledger_burned,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_burn.exception))
+
+        # Transition real ledger to CONSUMED & release experiment lock
+        s3_ledger_l17.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="CONSUMED",
+            owner_token="tok-l17",
+            updated_at=now_iso,
+            release_experiment_id=w5_rej["spec"]["experiment_id"],
+        )
+
+        # Negative L17 #4: non-zero downstream T10 proposal in W5S5PublicationStagingStore MUST fail closed!
+        staging_dirty = W5S5PublicationStagingStore(base / "w5_s5_staging_dirty.db")
+        conn_d = sqlite3.connect(str(staging_dirty.db_path))
+        try:
+            conn_d.execute(
+                "INSERT INTO w5_s5_proposals("
+                "proposal_id, idempotency_key, project_id, research_task_id, execution_id, "
+                "proposal_version, supersedes_proposal_id, operation_kind, proposal_jcs_sha256, "
+                "proposal_canonical_sha256, envelope_digest, proposal_json, envelope_json, "
+                "created_at, expires_at, recorded_at, lifecycle_status"
+                ") VALUES (?, ?, ?, ?, ?, 1, NULL, 'ASSERT_NEW', ?, ?, ?, ?, ?, ?, ?, ?, 'PROPOSAL_READY')",
+                (
+                    "W5P-DIRTY-L17",
+                    _sha("idem-dirty-l17"),
+                    "UNIVERSAL_AI_FACTORY",
+                    w5_rej["task"]["task_id"],
+                    "EXEC-L17-1",
+                    _sha("pj-dirty"),
+                    _sha("pc-dirty"),
+                    _sha("ed-dirty"),
+                    json.dumps({"execution_id": "EXEC-L17-1"}),
+                    json.dumps({"proposal_id": "W5P-DIRTY-L17"}),
+                    now_iso,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            conn_d.commit()
+        finally:
+            conn_d.close()
+        with self.assertRaises(PermissionError) as ctx_dirty:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="scientific_refutation_blocked_by_t10",
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_dirty,
+                w5_s5_promotion_store=promo_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                experiment_id=w5_rej["spec"]["experiment_id"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_forbidden_downstream_t10_proposal_detected", str(ctx_dirty.exception))
+
+        # Positive L17 PASS with real CONSUMED ledger + signed W5-S4 REJECTED decision + clean W5-S5 & UPKB stores!
         e_l17 = coord.record_clean_non_publication_abort(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
             reason="scientific_refutation_clean_close",
-            w5_s3_grant_state="CONSUMED",
+            w5_s3_ledger=s3_ledger_l17,
+            w5_s5_staging_store=staging_l17,
+            w5_s5_promotion_store=promo_l17,
+            w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+            w5_s4_trust_bundle=env["s4_tb"],
+            w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+            experiment_id=w5_rej["spec"]["experiment_id"],
+            upkb_db_path=upkb_l17,
             task_ledger_path=l_l17,
         )
         self.assertEqual(e_l17["lifecycle_state"], "ABORTED")
         self.assertEqual(task_ledger_read_ledger(l_l17, "TASK-L17-1").status, "failed")
+        self.assertEqual(_file_sha256(upkb_l17), upkb_l17_sha_before)
 
         # --- Part D: ALL Recovery Transitions L10..L16 Blocked Fail-Closed Until W7-B ---
         dummy_env = sign_cross_layer_lineage_envelope(
@@ -1268,9 +1592,67 @@ class TestW7AConformance(unittest.TestCase):
         self.assertEqual(proc_dead.returncode, 0)
         self.assertTrue(lock_file.exists(), "crashed subprocess should leave stale lock behind")
 
-        # Atomic CAS stale-lock recovery succeeds for dead PID!
+        # Atomic linearized stale-lock recovery succeeds for dead PID!
         with W7CoordinationLock(lock_file, timeout_s=2.0, stale_lock_min_age_s=0.0):
             self.assertTrue(lock_file.exists())
+        self.assertFalse(lock_file.exists())
+
+        # --- Part C: Adversarial 4-Process Concurrent Dead-PID Stale-Lock Recovery Race ---
+        # Create a single dead-PID stale lock, then launch 4 concurrent subprocesses simultaneously
+        # racing to recover it. Proves ZERO live-lock steals & strictly non-overlapping intervals!
+        proc_dead_race = subprocess.Popen([sys.executable, "-B", "-c", dead_holder_script])
+        proc_dead_race.wait(timeout=10)
+        self.assertEqual(proc_dead_race.returncode, 0)
+        self.assertTrue(lock_file.exists())
+
+        race_go = base / "race_go.flag"
+        race_results_dir = base / "race_results"
+        race_results_dir.mkdir(parents=True, exist_ok=True)
+        contender_script = (
+            "import json, os, sys, time; from pathlib import Path\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from scientific_center.w7_coordination import W7CoordinationLock\n"
+            "idx = sys.argv[1]\n"
+            f"go = Path({str(race_go)!r})\n"
+            "while not go.exists():\n"
+            "    time.sleep(0.005)\n"
+            f"lp = Path({str(lock_file)!r})\n"
+            "lk = W7CoordinationLock(lp, timeout_s=15.0, poll_interval_s=0.01, stale_lock_min_age_s=0.0)\n"
+            "lk.acquire()\n"
+            "t_acq = time.time()\n"
+            "time.sleep(0.12)\n"
+            "# Assert our live lock was NEVER moved, unlinked, or stolen by any concurrent contender!\n"
+            "assert lp.exists(), f'lock file vanished while held by contender {idx}'\n"
+            "meta = json.loads(lp.read_text(encoding='utf-8'))\n"
+            "assert meta.get('owner_token') == lk.owner_token, f'lock stolen! {meta!r} != {lk.owner_token!r}'\n"
+            "assert meta.get('pid') == os.getpid(), f'pid mismatch! {meta!r}'\n"
+            "t_rel = time.time()\n"
+            "lk.release()\n"
+            f"out = Path({str(race_results_dir)!r}) / f'contender_{{idx}}.json'\n"
+            "out.write_text(json.dumps({'idx': idx, 'pid': os.getpid(), 'acq': t_acq, 'rel': t_rel}), encoding='utf-8')\n"
+        )
+        contenders = [
+            subprocess.Popen([sys.executable, "-B", "-c", contender_script, str(i)])
+            for i in range(4)
+        ]
+        time.sleep(0.10)
+        race_go.write_text("GO", encoding="utf-8")
+        for p in contenders:
+            p.wait(timeout=20)
+            self.assertEqual(p.returncode, 0, f"concurrent stale-lock recovery contender failed (rc={p.returncode})")
+
+        intervals = []
+        for i in range(4):
+            rec = json.loads((race_results_dir / f"contender_{i}.json").read_text(encoding="utf-8"))
+            self.assertLess(rec["acq"], rec["rel"])
+            intervals.append((rec["acq"], rec["rel"], rec["idx"]))
+        intervals.sort(key=lambda x: x[0])
+        for prev, nxt in zip(intervals, intervals[1:]):
+            self.assertLessEqual(
+                prev[1],
+                nxt[0] + 0.005,
+                f"mutual exclusion violated during concurrent stale-lock recovery: {prev} overlapped {nxt}",
+            )
         self.assertFalse(lock_file.exists())
 
 

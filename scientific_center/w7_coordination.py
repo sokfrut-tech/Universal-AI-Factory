@@ -67,17 +67,32 @@ from factory_runner.task_ledger import (
 )
 from .ed25519_pure import public_key_from_seed as _ed25519_public_key_from_seed
 from .w5_execution_auth import (
+    ExecutionLedgerStore,
+    PlatformResourcePolicy,
+    TrustBundle,
     _domain_signing_bytes,
     _ed25519_sign_payload,
     _ed25519_verify_payload,
+    _load_w5_contract_validator,
     _parse_iso_utc,
     _validate_finite_num,
     _validate_lower_hex,
     _validate_nonempty_trimmed,
     jcs_sha256,
     parse_strict_json,
+    verify_execution_authorization,
+    verify_execution_binding_manifest,
+    verify_execution_receipt_dag,
+)
+from .w5_experiment_scheduler import ToolAllowlistRegistry
+from .w5_handler_v2 import (
+    HANDLER_V2_TOOL_ID,
+    PINNED_HANDLER_V2_SOURCE_SHA256,
+    verify_handler_v2_evidence_diagnostics,
+    verify_handler_v2_source_pin,
 )
 from .w5_independent_critic import (
+    W5S4TrustBundle,
     _ED25519_SIG_LOWER_RE,
     _SHA256_LOWER_RE,
     _deep_freeze,
@@ -89,19 +104,37 @@ from .w5_independent_critic import (
     derive_key_id,
     validate_canonical_agent_id,
 )
-from .w5_knowledge_proposal import W5S5TrustBundle
+from .w5_knowledge_proposal import W5S5PublicationStagingStore, W5S5TrustBundle
+from .w5_linux_sandbox import (
+    PINNED_LINUX_WORKER_ENTRYPOINT_SHA256,
+    _verify_linux_worker_entrypoint_bytes,
+    probe_linux_sandbox_capabilities,
+)
+from .w5_promotion_gate import W5S5PromotionLedgerStore
 from .w5_verification_gate import (
+    DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1,
     _capture_file_identity,
     _posix_create_or_verify_regular_file,
     _verify_parent_chain_no_symlinks,
     _verify_sqlite_sidecars_no_symlinks,
     _win_create_or_verify_regular_file,
 )
-from .w6_episode_graph import W6TrustBundle
+from .w5_windows_sandbox import (
+    PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256,
+    _verify_windows_worker_entrypoint_bytes,
+    probe_windows_sandbox_capabilities,
+)
+from .w6_episode_graph import W6TrustBundle, verify_cognitive_episode
 from .world_intelligence import _reject_upkb_sql_core_connection
 
 _IS_WINDOWS = sys.platform == "win32"
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if _IS_WINDOWS else None
+if _IS_WINDOWS:
+    import msvcrt as _msvcrt  # type: ignore[import-not-found]
+    _fcntl = None
+else:
+    import fcntl as _fcntl  # type: ignore[import-not-found]
+    _msvcrt = None
 _HAS_JSONSCHEMA = importlib.util.find_spec("jsonschema") is not None
 
 _SCHEMA_DIR = Path(__file__).resolve().parents[1] / "UPKB" / "SCHEMA" / "w7"
@@ -1218,8 +1251,89 @@ def _is_pid_alive(pid: int) -> bool:
         return True
 
 
+_WIN_LOCKFILE_FAIL_IMMEDIATELY = 0x00000001
+_WIN_LOCKFILE_EXCLUSIVE_LOCK = 0x00000002
+_WIN_LOCK_SENTINEL_OFFSET = 0x40000000
+
+
+class _WIN_OVERLAPPED(ctypes.Structure):
+    _fields_ = [
+        ("Internal", ctypes.c_void_p),
+        ("InternalHigh", ctypes.c_void_p),
+        ("Offset", ctypes.c_ulong),
+        ("OffsetHigh", ctypes.c_ulong),
+        ("hEvent", ctypes.c_void_p),
+    ]
+
+
+if _IS_WINDOWS and _kernel32 is not None:
+    _kernel32.LockFileEx.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.POINTER(_WIN_OVERLAPPED),
+    ]
+    _kernel32.LockFileEx.restype = ctypes.c_int
+    _kernel32.UnlockFileEx.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.POINTER(_WIN_OVERLAPPED),
+    ]
+    _kernel32.UnlockFileEx.restype = ctypes.c_int
+
+
+def _kernel_lock_fd(fd: int, *, blocking: bool) -> bool:
+    """Acquire an OS-kernel exclusive lock on `fd` (auto-released by kernel on crash/SIGKILL)."""
+    if _IS_WINDOWS and _kernel32 is not None and _msvcrt is not None:
+        handle = _msvcrt.get_osfhandle(fd)
+        ov = _WIN_OVERLAPPED()
+        ov.Offset = _WIN_LOCK_SENTINEL_OFFSET
+        ov.OffsetHigh = 0
+        flags = _WIN_LOCKFILE_EXCLUSIVE_LOCK | (0 if blocking else _WIN_LOCKFILE_FAIL_IMMEDIATELY)
+        ok = bool(_kernel32.LockFileEx(ctypes.c_void_p(handle), flags, 0, 1, 0, ctypes.byref(ov)))
+        return ok
+    assert _fcntl is not None
+    op = _fcntl.LOCK_EX if blocking else (_fcntl.LOCK_EX | _fcntl.LOCK_NB)
+    try:
+        _fcntl.flock(fd, op)
+        return True
+    except BlockingIOError:
+        return False
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+            return False
+        raise
+
+
+def _kernel_unlock_fd(fd: int) -> None:
+    """Release an OS-kernel exclusive lock on `fd`."""
+    if _IS_WINDOWS and _kernel32 is not None and _msvcrt is not None:
+        handle = _msvcrt.get_osfhandle(fd)
+        ov = _WIN_OVERLAPPED()
+        ov.Offset = _WIN_LOCK_SENTINEL_OFFSET
+        ov.OffsetHigh = 0
+        _kernel32.UnlockFileEx(ctypes.c_void_p(handle), 0, 1, 0, ctypes.byref(ov))
+        return
+    assert _fcntl is not None
+    try:
+        _fcntl.flock(fd, _fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
 class W7CoordinationLock:
-    """Exclusive cross-process lock with live-PID protection and atomic CAS dead-PID recovery (`W7-06`)."""
+    """Linearizable exclusive cross-process lock with live-PID & kernel-handle protection (`W7-06`).
+
+    Every acquire, stale-lock check/in-place takeover, and release executes inside a persistent
+    kernel-locked sibling gate (`<lock>.gate`), eliminating any rename/unlink race between
+    concurrent processes attempting to recover a dead-PID lock. In addition, the live owner holds
+    an OS-kernel exclusive lock (`flock` / `LockFileEx`) on an open fd of `<lock>` itself, so
+    neither TTL expiry nor PID reuse can steal a live process's lock.
+    """
 
     def __init__(
         self,
@@ -1230,15 +1344,66 @@ class W7CoordinationLock:
         stale_lock_min_age_s: float = 0.0,
     ) -> None:
         self._lock_path = Path(lock_path)
+        self._gate_path = self._lock_path.with_name(f"{self._lock_path.name}.gate")
         self._timeout_s = float(timeout_s)
         self._poll_interval_s = float(poll_interval_s)
         self._stale_lock_min_age_s = float(stale_lock_min_age_s)
         self._owner_token = secrets.token_hex(16)
         self._held = False
+        self._lock_fd: int | None = None
 
     @property
     def owner_token(self) -> str:
         return self._owner_token
+
+    def _open_and_lock_gate(self) -> int:
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        _verify_parent_chain_no_symlinks(self._lock_path.parent)
+        if _is_reparse_or_symlink(self._gate_path):
+            raise PermissionError(f"w7_symlink_or_reparse_rejected: {self._gate_path}")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        gate_fd = os.open(str(self._gate_path), flags, 0o600)
+        try:
+            _kernel_lock_fd(gate_fd, blocking=True)
+        except Exception:
+            os.close(gate_fd)
+            raise
+        return gate_fd
+
+    def _close_gate(self, gate_fd: int) -> None:
+        try:
+            _kernel_unlock_fd(gate_fd)
+        finally:
+            os.close(gate_fd)
+
+    @staticmethod
+    def _read_meta_from_fd(fd: int) -> dict[str, Any] | None:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            chunks: list[bytes] = []
+            while True:
+                buf = os.read(fd, 4096)
+                if not buf:
+                    break
+                chunks.append(buf)
+            parsed = json.loads(b"".join(chunks).decode("utf-8"))
+            return parsed if isinstance(parsed, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _write_owner_meta_to_fd(self, fd: int) -> None:
+        payload = json.dumps(
+            {
+                "pid": os.getpid(),
+                "owner_token": self._owner_token,
+                "created_epoch": time.time(),
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        os.write(fd, payload)
+        os.fsync(fd)
 
     def _read_lock_meta(self) -> dict[str, Any] | None:
         try:
@@ -1252,73 +1417,89 @@ class W7CoordinationLock:
         except (OSError, ValueError):
             return None
 
-    def _try_atomic_create(self) -> bool:
+    def _try_acquire_under_gate(self) -> bool:
+        """Linearizable single-step create OR dead-PID in-place takeover while holding `self._gate_path`."""
         _verify_parent_chain_no_symlinks(self._lock_path.parent)
         if _is_reparse_or_symlink(self._lock_path):
             raise PermissionError(f"w7_symlink_or_reparse_rejected: {self._lock_path}")
-        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
-        payload = json.dumps(
-            {
-                "pid": os.getpid(),
-                "owner_token": self._owner_token,
-                "created_epoch": time.time(),
-            },
-            sort_keys=True,
-        ).encode("utf-8")
-        try:
-            fd = os.open(str(self._lock_path), flags, 0o600)
-        except FileExistsError:
-            return False
-        try:
-            os.write(fd, payload)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        return True
 
-    def _try_recover_dead_owner(self) -> bool:
-        meta = self._read_lock_meta()
-        if meta is None:
-            return False
-        owner_pid = meta.get("pid")
-        created_epoch = meta.get("created_epoch")
-        if not isinstance(owner_pid, int) or owner_pid <= 0:
-            return False
-        # HARD RULE: A live PID NEVER loses its lock solely due to TTL expiration!
-        if _is_pid_alive(owner_pid):
-            return False
-        if isinstance(created_epoch, (int, float)) and (time.time() - float(created_epoch)) < self._stale_lock_min_age_s:
-            return False
-        # Atomic CAS quarantine rename of dead-PID lock (prevents dual-recovery race!)
-        quarantine_path = self._lock_path.with_name(
-            f"{self._lock_path.name}.stale.{os.getpid()}.{secrets.token_hex(6)}"
-        )
+        # Path 1: Fast atomic creation when lock file does not exist
+        create_flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         try:
-            os.rename(str(self._lock_path), str(quarantine_path))
-        except OSError:
-            return False
-        try:
-            # Verify the moved file still belonged to the same dead PID before unlinking
-            moved_raw = quarantine_path.read_text(encoding="utf-8")
-            moved_meta = json.loads(moved_raw)
-            if isinstance(moved_meta, dict) and moved_meta.get("pid") == owner_pid:
-                quarantine_path.unlink(missing_ok=True)
+            fd = os.open(str(self._lock_path), create_flags, 0o600)
+        except FileExistsError:
+            fd = -1
+
+        if fd >= 0:
+            try:
+                if not _kernel_lock_fd(fd, blocking=False):
+                    raise OSError("newly created lock fd could not be kernel-locked")
+                self._write_owner_meta_to_fd(fd)
+                self._lock_fd = fd
+                self._held = True
                 return True
-        except OSError:
-            pass
-        return False
+            except Exception:
+                os.close(fd)
+                raise
+
+        # Path 2: Lock file exists — inspect & attempt strictly linearizable dead-PID in-place takeover
+        open_flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        try:
+            fd = os.open(str(self._lock_path), open_flags)
+        except FileNotFoundError:
+            return False
+
+        try:
+            # First check kernel lock: if ANY live OS process still holds the open fd lock, NEVER touch!
+            if not _kernel_lock_fd(fd, blocking=False):
+                os.close(fd)
+                return False
+
+            meta = self._read_meta_from_fd(fd)
+            if meta is None:
+                _kernel_unlock_fd(fd)
+                os.close(fd)
+                return False
+            owner_pid = meta.get("pid")
+            owner_token = meta.get("owner_token")
+            created_epoch = meta.get("created_epoch")
+            if not isinstance(owner_pid, int) or owner_pid <= 0 or not isinstance(owner_token, str) or not owner_token:
+                _kernel_unlock_fd(fd)
+                os.close(fd)
+                return False
+            # HARD RULE: A live PID NEVER loses its lock solely due to TTL expiration!
+            if _is_pid_alive(owner_pid):
+                _kernel_unlock_fd(fd)
+                os.close(fd)
+                return False
+            if isinstance(created_epoch, (int, float)) and (time.time() - float(created_epoch)) < self._stale_lock_min_age_s:
+                _kernel_unlock_fd(fd)
+                os.close(fd)
+                return False
+
+            # Linearized in-place takeover: we hold BOTH the gate lock AND the kernel lock on `fd`,
+            # so NO concurrent process can read/modify/unlink `self._lock_path`!
+            self._write_owner_meta_to_fd(fd)
+            self._lock_fd = fd
+            self._held = True
+            return True
+        except Exception:
+            try:
+                _kernel_unlock_fd(fd)
+            finally:
+                os.close(fd)
+            raise
 
     def acquire(self) -> None:
         self._lock_path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self._timeout_s
         while True:
-            if self._try_atomic_create():
-                self._held = True
-                return
-            self._try_recover_dead_owner()
-            if self._try_atomic_create():
-                self._held = True
-                return
+            gate_fd = self._open_and_lock_gate()
+            try:
+                if self._try_acquire_under_gate():
+                    return
+            finally:
+                self._close_gate(gate_fd)
             if time.monotonic() >= deadline:
                 meta = self._read_lock_meta()
                 raise TimeoutError(f"w7_coordination_lock_timeout: lock held by {meta!r}")
@@ -1327,12 +1508,22 @@ class W7CoordinationLock:
     def release(self) -> None:
         if not self._held:
             return
+        gate_fd = self._open_and_lock_gate()
         try:
-            meta = self._read_lock_meta()
-            if meta is not None and meta.get("owner_token") == self._owner_token:
+            should_unlink = False
+            if self._lock_fd is not None:
+                meta = self._read_meta_from_fd(self._lock_fd)
+                should_unlink = meta is not None and meta.get("owner_token") == self._owner_token
+                try:
+                    _kernel_unlock_fd(self._lock_fd)
+                finally:
+                    os.close(self._lock_fd)
+                    self._lock_fd = None
+            if should_unlink:
                 self._lock_path.unlink(missing_ok=True)
         finally:
             self._held = False
+            self._close_gate(gate_fd)
 
     def __enter__(self) -> "W7CoordinationLock":
         self.acquire()
@@ -2455,25 +2646,112 @@ class W7LifecycleCoordinator:
             now_iso=now_iso,
         )
 
-    # --- L04a: PREREGISTERED -> EXECUTING ---
+    # --- L04a: PREREGISTERED -> EXECUTING (Verified W5-S3 Authorization, Manifest, Sandbox Probe & Pins) ---
     def record_executing(
         self,
         *,
         project_id: str,
         coordination_id: str,
         execution_id: str,
-        execution_authorization_id: str,
+        execution_authorization: Mapping[str, Any],
+        execution_binding_manifest: Mapping[str, Any],
+        experiment_spec: Mapping[str, Any],
+        tool_registry: ToolAllowlistRegistry,
+        s3_trust_bundle: TrustBundle,
+        platform_policy: PlatformResourcePolicy,
+        expected_audience: str,
+        expected_executor_id: str,
+        expected_attestor_id: str,
+        expected_dataset_manifest_digest: str | None = None,
+        expected_sandbox_policy_digest: str | None = None,
+        expected_resource_policy_digest: str | None = None,
+        expected_attestor_policy_digest: str | None = None,
+        expected_authorization_policy_digest: str | None = None,
     ) -> dict[str, Any]:
+        """L04a (`PREREGISTERED -> EXECUTING`): verify frozen W5-S3 authorization, manifest, sandbox probe & pins."""
         now_iso = self._now()
         self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
         cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
         if cur["lifecycle_state"] != "PREREGISTERED":
-            raise PermissionError(f"w7_forbidden_lifecycle_transition: L04a requires PREREGISTERED, got {cur['lifecycle_state']!r}")
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L04a requires PREREGISTERED, got {cur['lifecycle_state']!r}"
+            )
+        clean_exec_id = _validate_ext_id_opt(execution_id, "execution_id")
+        if clean_exec_id is None:
+            raise ValueError("L04a requires non-empty execution_id")
+
+        spec_plain = _unfreeze_for_json(experiment_spec)
+        auth_plain = _unfreeze_for_json(execution_authorization)
+        manifest_plain = _unfreeze_for_json(execution_binding_manifest)
+
+        # 1. Cryptographic binding to pre-registered L03 experiment_spec_digest & project isolation
+        spec_digest = _load_w5_contract_validator().require_valid_w5_contract(spec_plain)
+        if spec_digest != cur["layer_bindings"]["experiment_spec_digest"]:
+            raise PermissionError(
+                f"w7_l04a_experiment_spec_digest_mismatch: {spec_digest!r} != {cur['layer_bindings']['experiment_spec_digest']!r}"
+            )
+        if str(spec_plain.get("project_id")) != cur["project_id"] or str(auth_plain.get("project_id")) != cur["project_id"]:
+            raise PermissionError("w7_cross_project_violation: L04a experiment_spec/authorization project_id mismatch")
+
+        # 2. Frozen W5-S3 ExecutionBindingManifest & ExecutionAuthorization verification (signature, TTL, bindings)
+        try:
+            verify_execution_binding_manifest(
+                manifest=manifest_plain,
+                experiment_spec=spec_plain,
+                tool_registry=tool_registry,
+                expected_dataset_manifest_digest=expected_dataset_manifest_digest,
+                expected_sandbox_policy_digest=expected_sandbox_policy_digest,
+                expected_resource_policy_digest=expected_resource_policy_digest,
+                expected_attestor_policy_digest=expected_attestor_policy_digest,
+            )
+            verified_auth = verify_execution_authorization(
+                authorization=auth_plain,
+                manifest=manifest_plain,
+                experiment_spec=spec_plain,
+                tool_registry=tool_registry,
+                trust_bundle=s3_trust_bundle,
+                platform_policy=platform_policy,
+                expected_audience=expected_audience,
+                expected_executor_id=expected_executor_id,
+                expected_attestor_id=expected_attestor_id,
+                reference_time=now_iso,
+                expected_dataset_manifest_digest=expected_dataset_manifest_digest,
+                expected_sandbox_policy_digest=expected_sandbox_policy_digest,
+                expected_resource_policy_digest=expected_resource_policy_digest,
+                expected_attestor_policy_digest=expected_attestor_policy_digest,
+                expected_authorization_policy_digest=expected_authorization_policy_digest,
+                require_production_crypto=self._require_production_crypto,
+            )
+        except PermissionError:
+            raise
+        except Exception as exc:
+            raise PermissionError(f"w7_l04a_authorization_verification_failed: {exc}") from exc
+
+        # 3. Verify all 3 literal Handler v2 / worker entrypoint source pins
+        try:
+            if verify_handler_v2_source_pin() != PINNED_HANDLER_V2_SOURCE_SHA256:
+                raise PermissionError("w7_l04a_handler_v2_source_pin_mismatch")
+            if _verify_linux_worker_entrypoint_bytes() != PINNED_LINUX_WORKER_ENTRYPOINT_SHA256:
+                raise PermissionError("w7_l04a_linux_entrypoint_pin_mismatch")
+            if _verify_windows_worker_entrypoint_bytes() != PINNED_WINDOWS_WORKER_ENTRYPOINT_SHA256:
+                raise PermissionError("w7_l04a_windows_entrypoint_pin_mismatch")
+        except PermissionError:
+            raise
+        except Exception as exc:
+            raise PermissionError(f"w7_l04a_pin_verification_failed: {exc}") from exc
+
+        # 4. Real host OS sandbox capability probe MUST succeed fail-closed
+        caps = probe_windows_sandbox_capabilities() if _IS_WINDOWS else probe_linux_sandbox_capabilities()
+        if not getattr(caps, "available", False):
+            raise PermissionError(f"w7_l04a_sandbox_capabilities_unavailable: {getattr(caps, 'reason', 'unknown')}")
+
+        auth_id = _validate_ext_id_opt(verified_auth.authorization_id, "execution_authorization_id")
+        if auth_id is None:
+            raise PermissionError("w7_l04a_invalid_verified_authorization_id")
+
         bindings = dict(cur["layer_bindings"])
-        bindings["execution_id"] = _validate_ext_id_opt(execution_id, "execution_id")
-        bindings["execution_authorization_id"] = _validate_ext_id_opt(execution_authorization_id, "execution_authorization_id")
-        if bindings["execution_id"] is None or bindings["execution_authorization_id"] is None:
-            raise ValueError("L04a requires non-empty execution_id and execution_authorization_id")
+        bindings["execution_id"] = clean_exec_id
+        bindings["execution_authorization_id"] = auth_id
         return self._commit_signed_state(
             transition_id="L04a",
             coordination_id=coordination_id,
@@ -2487,7 +2765,7 @@ class W7LifecycleCoordinator:
             now_iso=now_iso,
         )
 
-    # --- L04b: EXECUTING -> RECEIPT_CAPTURED (Write-Ahead Staged Evidence) ---
+    # --- L04b: EXECUTING -> RECEIPT_CAPTURED (Write-Ahead Staged Verified W5-S3 Evidence) ---
     def capture_execution_receipt(
         self,
         *,
@@ -2496,33 +2774,111 @@ class W7LifecycleCoordinator:
         execution_receipt: Mapping[str, Any],
         raw_provenance_receipt: str,
         telemetry_envelope: Mapping[str, Any],
-        output_artifacts_sha256: Mapping[str, str],
+        s3_trust_bundle: TrustBundle,
+        experiment_spec: Mapping[str, Any],
+        execution_authorization: Mapping[str, Any],
+        tool_registry: ToolAllowlistRegistry,
+        expected_executor_id: str,
+        expected_attestor_id: str,
+        expected_input_digest: str,
+        output_artifacts: Mapping[str, bytes],
+        input_artifacts: Mapping[str, bytes] | None = None,
+        research_task: Mapping[str, Any] | None = None,
+        expected_provenance_issuer_id: str | None = None,
     ) -> dict[str, Any]:
-        """L04b (`EXECUTING -> RECEIPT_CAPTURED`): atomically stage verified W5-S3 receipt bundle in W7 store."""
+        """L04b (`EXECUTING -> RECEIPT_CAPTURED`): verify W5-S3 receipt DAG + Handler v2 diagnostics & stage atomically."""
         now_iso = self._now()
         self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
         cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
         if cur["lifecycle_state"] != "EXECUTING":
-            raise PermissionError(f"w7_forbidden_lifecycle_transition: L04b requires EXECUTING, got {cur['lifecycle_state']!r}")
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L04b requires EXECUTING, got {cur['lifecycle_state']!r}"
+            )
         rec_plain = _unfreeze_for_json(execution_receipt)
         tel_plain = _unfreeze_for_json(telemetry_envelope)
+        spec_plain = _unfreeze_for_json(experiment_spec)
+        auth_plain = _unfreeze_for_json(execution_authorization)
+
         if str(rec_plain.get("execution_id")) != cur["layer_bindings"]["execution_id"]:
             raise PermissionError("w7_execution_id_mismatch_on_receipt_capture")
         if str(rec_plain.get("project_id")) != cur["project_id"]:
             raise PermissionError("w7_cross_project_violation: execution_receipt project_id mismatch")
+        if str(auth_plain.get("authorization_id")) != cur["layer_bindings"]["execution_authorization_id"]:
+            raise PermissionError("w7_l04b_authorization_id_mismatch")
+        spec_digest = _load_w5_contract_validator().require_valid_w5_contract(spec_plain)
+        if spec_digest != cur["layer_bindings"]["experiment_spec_digest"]:
+            raise PermissionError("w7_l04b_experiment_spec_digest_mismatch")
         if not isinstance(raw_provenance_receipt, str) or not raw_provenance_receipt.strip():
             raise ValueError("raw_provenance_receipt must be non-empty")
+        if not isinstance(output_artifacts, Mapping) or not output_artifacts:
+            raise ValueError("output_artifacts must be a non-empty mapping of filename -> bytes")
+        for art_name, art_bytes in output_artifacts.items():
+            if not isinstance(art_name, str) or not art_name.strip() or not isinstance(art_bytes, (bytes, bytearray)):
+                raise ValueError(f"output_artifacts[{art_name!r}] must map str -> bytes")
 
+        # 1. Mandatory frozen W5-S3 `verify_execution_receipt_dag(...)`
+        protocol_digest = str(spec_plain.get("protocol", {}).get("protocol_digest", ""))
+        auth_digest = jcs_sha256(auth_plain)
+        try:
+            verify_execution_receipt_dag(
+                execution_receipt=rec_plain,
+                raw_provenance_receipt=raw_provenance_receipt,
+                telemetry_envelope=tel_plain,
+                trust_bundle=s3_trust_bundle,
+                reference_time=now_iso,
+                expected_project_id=cur["project_id"],
+                expected_experiment_id=str(spec_plain["experiment_id"]),
+                expected_executor_id=expected_executor_id,
+                expected_attestor_id=expected_attestor_id,
+                expected_experiment_spec_digest=spec_digest,
+                expected_protocol_digest=protocol_digest,
+                expected_tool_registry_digest=tool_registry.registry_digest,
+                expected_authorization_digest=auth_digest,
+                expected_input_digest=expected_input_digest,
+                expected_provenance_issuer_id=expected_provenance_issuer_id,
+                expected_input_artifacts=input_artifacts,
+                expected_output_artifacts={str(k): bytes(v) for k, v in output_artifacts.items()},
+                require_production_crypto=self._require_production_crypto,
+            )
+        except PermissionError:
+            raise
+        except Exception as exc:
+            raise PermissionError(f"w7_l04b_receipt_dag_verification_failed: {exc}") from exc
+
+        # 2. Mandatory frozen `verify_handler_v2_evidence_diagnostics(...)` for Handler v2 specs (or when research_task provided)
+        spec_tool_id = str(spec_plain.get("allowlisted_tool_id") or spec_plain.get("tool_id") or "")
+        if spec_tool_id == HANDLER_V2_TOOL_ID or research_task is not None:
+            if research_task is None or input_artifacts is None:
+                raise PermissionError(
+                    "w7_l04b_handler_v2_diagnostics_inputs_required: research_task and input_artifacts are mandatory for Handler v2"
+                )
+            try:
+                verify_handler_v2_evidence_diagnostics(
+                    research_task=_unfreeze_for_json(research_task),
+                    experiment_spec=spec_plain,
+                    tool_parameters=spec_plain["tool_parameters"],
+                    execution_receipt=rec_plain,
+                    telemetry_envelope=tel_plain,
+                    input_artifacts={str(k): bytes(v) for k, v in input_artifacts.items()},
+                    output_artifacts={str(k): bytes(v) for k, v in output_artifacts.items()},
+                )
+            except PermissionError:
+                raise
+            except Exception as exc:
+                raise PermissionError(f"w7_l04b_handler_v2_diagnostics_failed: {exc}") from exc
+
+        # Derive output_artifacts_sha256 strictly from verified bytes (NEVER unverified caller claims)
+        verified_out_hashes = {
+            str(k): hashlib.sha256(bytes(v)).hexdigest()
+            for k, v in sorted(output_artifacts.items())
+        }
         staged_bundle = {
             "execution_id": cur["layer_bindings"]["execution_id"],
             "execution_authorization_id": cur["layer_bindings"]["execution_authorization_id"],
             "execution_receipt": rec_plain,
             "raw_provenance_receipt": raw_provenance_receipt,
             "telemetry_envelope": tel_plain,
-            "output_artifacts_sha256": {
-                str(k): _validate_lower_hex(v, _SHA256_LOWER_RE, f"output_artifacts_sha256[{k!r}]")
-                for k, v in sorted(output_artifacts_sha256.items())
-            },
+            "output_artifacts_sha256": verified_out_hashes,
         }
         bindings = dict(cur["layer_bindings"])
         bindings["execution_receipt_digest"] = jcs_sha256(rec_plain)
@@ -2784,20 +3140,237 @@ class W7LifecycleCoordinator:
         )
 
     # --- L17: Clean Nominal Non-Publication Closure (NOT COMPENSATE_ABORT, ZERO RecoveryReceipt) ---
+    @staticmethod
+    def _verify_signed_w5_s4_non_publication_decision(
+        *,
+        decision_envelope: Mapping[str, Any],
+        s4_trust_bundle: W5S4TrustBundle,
+        s4_pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
+        expected_project_id: str,
+        expected_decision_digest: str | None,
+        now_iso: str,
+        require_production_crypto: bool = False,
+    ) -> dict[str, Any]:
+        """Verify signed frozen W5-S4 `VerificationDecisionEnvelope` proves scientific non-publication."""
+        env_plain = _unfreeze_for_json(decision_envelope)
+        if env_plain.get("contract") != "factory.w5.verification-decision-envelope" or env_plain.get("contract_version") != 1:
+            raise PermissionError("w7_l17_invalid_w5_s4_decision_contract")
+        if str(env_plain.get("project_id")) != expected_project_id:
+            raise PermissionError("w7_cross_project_violation: W5-S4 decision_envelope project_id mismatch")
+        dec_digest = jcs_sha256(env_plain)
+        if expected_decision_digest is not None and dec_digest != expected_decision_digest:
+            raise PermissionError(
+                f"w7_l17_w5_s4_decision_digest_mismatch: {dec_digest!r} != {expected_decision_digest!r}"
+            )
+        s4_trust_bundle.assert_fresh_and_authenticated(
+            reference_time=now_iso,
+            pinned_trust_root_pubkeys=s4_pinned_trust_root_pubkeys,
+            require_production_crypto=require_production_crypto,
+        )
+        ver_id = str(env_plain.get("verifier_agent_id", ""))
+        ver_kid = str(env_plain.get("verifier_key_id", ""))
+        ver_sig = str(env_plain.get("signature", ""))
+        att_id = env_plain.get("attestation_id")
+        ver_pub = s4_trust_bundle.resolve_verifier_pubkey(
+            verifier_agent_id=ver_id,
+            key_id=ver_kid,
+            attestation_id=str(att_id) if isinstance(att_id, str) and att_id else None,
+        )
+        unsigned_env = {k: v for k, v in env_plain.items() if k != "signature"}
+        if not _ed25519_verify_payload(
+            ver_pub,
+            _domain_signing_bytes(DOMAIN_VERIFICATION_DECISION_ENVELOPE_V1, unsigned_env),
+            ver_sig,
+            require_production_crypto=require_production_crypto,
+        ):
+            raise PermissionError("w7_l17_invalid_w5_s4_decision_signature")
+        verdict = str(env_plain.get("verdict", ""))
+        epistemic = str(env_plain.get("epistemic_outcome", ""))
+        allowed_verdicts = {"REJECTED", "REFUSED"}
+        allowed_epistemic = {
+            "SCIENTIFIC_REJECT",
+            "SCIENTIFIC_CHALLENGE",
+            "SCIENTIFIC_ABSTAIN",
+            "UNINTERPRETABLE_OPERATIONAL_REFUSAL",
+        }
+        if verdict not in allowed_verdicts or epistemic not in allowed_epistemic:
+            raise PermissionError(
+                f"w7_l17_ineligible_w5_s4_verdict: verdict={verdict!r} epistemic_outcome={epistemic!r} "
+                "does not prove scientific non-publication"
+            )
+        return {
+            "proof_source": "w5_s4_decision_envelope",
+            "decision_envelope_digest": dec_digest,
+            "verdict": verdict,
+            "epistemic_outcome": epistemic,
+        }
+
+    @staticmethod
+    def _assert_zero_downstream_w5_s5_writes_readonly(
+        *,
+        project_id: str,
+        coordination_id: str,
+        layer_bindings: Mapping[str, str | None],
+        w5_s5_staging_store: W5S5PublicationStagingStore,
+        w5_s5_promotion_store: W5S5PromotionLedgerStore,
+        upkb_db_path: str | Path | None = None,
+    ) -> None:
+        """Read-only verification across real W5-S5 stores (and optional UPKB DB) that ZERO T10/T11/T12 writes occurred."""
+        if (
+            layer_bindings.get("w5_proposal_id") is not None
+            or layer_bindings.get("w5_publication_receipt_digest") is not None
+            or layer_bindings.get("w5_promotion_receipt_digest") is not None
+        ):
+            raise PermissionError("w7_l17_forbidden_with_downstream_w5_s5_writes")
+
+        # 1. Inspect W5-S5 T10/T11 PublicationStagingStore strictly read-only
+        if w5_s5_staging_store.list_inflight_publications():
+            for pub in w5_s5_staging_store.list_inflight_publications():
+                if str(pub.get("project_id", "")) == project_id:
+                    raise PermissionError("w7_l17_forbidden_inflight_t11_publication_detected")
+        if w5_s5_staging_store.count_proposals() > 0:
+            # Read-only inspect staging SQLite to verify zero proposals/receipts belong to this lineage
+            st_path = Path(w5_s5_staging_store.db_path)
+            conn = sqlite3.connect(f"{st_path.as_uri()}?mode=ro", uri=True, timeout=5.0)
+            try:
+                conn.execute("PRAGMA query_only = ON;")
+                rows = conn.execute(
+                    "SELECT proposal_id, execution_id, proposal_json FROM w5_s5_proposals WHERE project_id = ?",
+                    (project_id,),
+                ).fetchall()
+                needles = [
+                    x
+                    for x in (
+                        coordination_id,
+                        layer_bindings.get("execution_id"),
+                        layer_bindings.get("verification_decision_digest"),
+                        layer_bindings.get("w6_episode_id"),
+                        layer_bindings.get("w6_candidate_lesson_digest"),
+                    )
+                    if x
+                ]
+                for pid, exec_id, pjson in rows:
+                    if layer_bindings.get("execution_id") and str(exec_id) == layer_bindings["execution_id"]:
+                        raise PermissionError(
+                            f"w7_l17_forbidden_downstream_t10_proposal_detected: proposal_id={pid!r}"
+                        )
+                    p_str = str(pjson)
+                    if any(n in p_str for n in needles):
+                        raise PermissionError(
+                            f"w7_l17_forbidden_downstream_t10_proposal_detected: proposal_id={pid!r}"
+                        )
+                rec_rows = conn.execute(
+                    "SELECT receipt_id, receipt_json FROM w5_s5_publication_receipts WHERE project_id = ?",
+                    (project_id,),
+                ).fetchall()
+                for rid, rjson in rec_rows:
+                    if any(n in str(rjson) for n in needles):
+                        raise PermissionError(
+                            f"w7_l17_forbidden_downstream_t11_receipt_detected: receipt_id={rid!r}"
+                        )
+            finally:
+                conn.close()
+
+        # 2. Inspect W5-S5 T12 PromotionLedgerStore strictly read-only
+        for intent in w5_s5_promotion_store.list_inflight_intents():
+            if str(intent.get("project_id", "")) == project_id:
+                raise PermissionError("w7_l17_forbidden_inflight_t12_promotion_detected")
+        promo_events = w5_s5_promotion_store.list_events(project_id=project_id)
+        if promo_events:
+            needles = [
+                x
+                for x in (
+                    coordination_id,
+                    layer_bindings.get("execution_id"),
+                    layer_bindings.get("w6_episode_id"),
+                    layer_bindings.get("w5_proposal_id"),
+                )
+                if x
+            ]
+            for ev in promo_events:
+                ev_str = json.dumps(ev, sort_keys=True, default=str)
+                if any(n in ev_str for n in needles):
+                    raise PermissionError("w7_l17_forbidden_downstream_t12_promotion_event_detected")
+
+        # 3. Optional strictly read-only check on authoritative UPKB SQLite DB (0 bytes modified)
+        if upkb_db_path is not None:
+            upkb_p = Path(upkb_db_path)
+            conn = sqlite3.connect(f"{upkb_p.as_uri()}?mode=ro", uri=True, timeout=5.0)
+            try:
+                conn.execute("PRAGMA query_only = ON;")
+                needles = [
+                    x
+                    for x in (
+                        coordination_id,
+                        layer_bindings.get("execution_id"),
+                        layer_bindings.get("verification_decision_digest"),
+                        layer_bindings.get("w6_episode_id"),
+                    )
+                    if x
+                ]
+                has_wa = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_assertions'"
+                ).fetchone()
+                if has_wa is not None:
+                    rows = conn.execute(
+                        "SELECT assertion_id, source, method, evidence_sha256, object_value "
+                        "FROM world_assertions WHERE project_id = ?",
+                        (project_id,),
+                    ).fetchall()
+                    for aid, src, meth, ev_sha, obj_val in rows:
+                        row_str = f"{aid} {src} {meth} {ev_sha} {obj_val}"
+                        if any(n in row_str for n in needles):
+                            raise PermissionError(
+                                f"w7_l17_forbidden_downstream_upkb_assertion_detected: assertion_id={aid!r}"
+                            )
+                has_we = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_events'"
+                ).fetchone()
+                if has_we is not None:
+                    ev_rows = conn.execute(
+                        "SELECT event_id, payload_json FROM world_events WHERE project_id = ?",
+                        (project_id,),
+                    ).fetchall()
+                    for eid, pjson in ev_rows:
+                        if any(n in str(pjson or "") for n in needles):
+                            raise PermissionError(
+                                f"w7_l17_forbidden_downstream_upkb_event_detected: event_id={eid!r}"
+                            )
+            finally:
+                conn.close()
+
     def record_clean_non_publication_abort(
         self,
         *,
         project_id: str,
         coordination_id: str,
         reason: str,
-        w5_s3_grant_state: str | None = None,
+        w5_s3_ledger: ExecutionLedgerStore,
+        w5_s5_staging_store: W5S5PublicationStagingStore,
+        w5_s5_promotion_store: W5S5PromotionLedgerStore,
+        w5_s4_decision_envelope: Mapping[str, Any] | None = None,
+        w5_s4_trust_bundle: W5S4TrustBundle | None = None,
+        w5_s4_pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]] | None = None,
+        w6_episode: Mapping[str, Any] | None = None,
+        w6_trust_bundle: W6TrustBundle | None = None,
+        experiment_id: str | None = None,
+        upkb_db_path: str | Path | None = None,
         task_ledger_path: str | Path | None = None,
         fail_event_id: str | None = None,
     ) -> dict[str, Any]:
-        """L17 (`CRITIC_VERIFIED / EXPERIENCE_LEARNED -> ABORTED`): clean scientific non-publication closure.
+        """L17 (`CRITIC_VERIFIED / EXPERIENCE_LEARNED -> ABORTED`): verified clean scientific non-publication closure.
 
-        NEVER claims side-effect compensation, NEVER emits `RecoveryReceipt`/`ABORTED_CONFIRMED`,
-        and rejects `W5-S3` `RESERVED`/`STARTED`/`BURNED` grant states fail-closed.
+        Requires:
+        1. Real frozen `ExecutionLedgerStore` confirming grant state is NOT `RESERVED`/`STARTED`/`BURNED`
+           (and experiment is unlocked when `experiment_id` is provided).
+        2. Cryptographically verified `W5-S4` non-publication `VerificationDecisionEnvelope`
+           (`REJECTED`/`REFUSED`) AND/OR cryptographically verified `W6` `CognitiveEpisode`
+           (`CLOSED_REFUTED`/`CLOSED_ABSTAINED`, or pre-reservation `CLOSED_OPERATIONAL_FAILURE`
+           ONLY when `W5-S3 grant_state is None`).
+        3. Read-only verification across real `W5S5PublicationStagingStore`, `W5S5PromotionLedgerStore`
+           (and optional authoritative UPKB DB) confirming ZERO `T10`/`T11`/`T12` writes.
+
+        NEVER claims side-effect compensation and NEVER emits a `RecoveryReceipt`/`ABORTED_CONFIRMED`.
         """
         now_iso = self._now()
         self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
@@ -2806,14 +3379,89 @@ class W7LifecycleCoordinator:
             raise PermissionError(
                 f"w7_forbidden_lifecycle_transition: L17 requires CRITIC_VERIFIED or EXPERIENCE_LEARNED, got {cur['lifecycle_state']!r}"
             )
-        if w5_s3_grant_state in {"RESERVED", "STARTED", "BURNED"}:
-            raise PermissionError(
-                f"w7_l17_ineligible_for_w5_s3_grant_state: {w5_s3_grant_state!r} MUST follow L09 -> OUTCOME_UNKNOWN"
-            )
-        lb = cur["layer_bindings"]
-        if lb["w5_proposal_id"] is not None or lb["w5_publication_receipt_digest"] is not None or lb["w5_promotion_receipt_digest"] is not None:
-            raise PermissionError("w7_l17_forbidden_with_downstream_w5_s5_writes")
         clean_reason = _validate_nonempty_trimmed(reason, "reason")
+        lb = cur["layer_bindings"]
+
+        # 1. Verify actual W5-S3 grant state directly from frozen ExecutionLedgerStore (NEVER trust caller string!)
+        auth_id = lb.get("execution_authorization_id")
+        actual_grant_state: str | None = None
+        if auth_id is not None:
+            actual_grant_state = w5_s3_ledger.get_grant_state(auth_id)
+        if actual_grant_state in {"RESERVED", "STARTED", "BURNED"}:
+            raise PermissionError(
+                f"w7_l17_ineligible_for_w5_s3_grant_state: {actual_grant_state!r} MUST follow L09 -> OUTCOME_UNKNOWN"
+            )
+        if experiment_id is not None and w5_s3_ledger.is_experiment_locked(experiment_id):
+            raise PermissionError(
+                f"w7_l17_ineligible_experiment_still_locked: {experiment_id!r} MUST follow L09 -> OUTCOME_UNKNOWN"
+            )
+
+        # 2. Verify at least one real cryptographically signed scientific non-publication proof (W5-S4 and/or W6)
+        verified_proofs: list[dict[str, Any]] = []
+        if w5_s4_decision_envelope is not None:
+            if w5_s4_trust_bundle is None or w5_s4_pinned_trust_root_pubkeys is None:
+                raise PermissionError(
+                    "w7_l17_requires_s4_trust_bundle: w5_s4_trust_bundle and w5_s4_pinned_trust_root_pubkeys are required"
+                )
+            verified_proofs.append(
+                self._verify_signed_w5_s4_non_publication_decision(
+                    decision_envelope=w5_s4_decision_envelope,
+                    s4_trust_bundle=w5_s4_trust_bundle,
+                    s4_pinned_trust_root_pubkeys=w5_s4_pinned_trust_root_pubkeys,
+                    expected_project_id=cur["project_id"],
+                    expected_decision_digest=lb.get("verification_decision_digest"),
+                    now_iso=now_iso,
+                    require_production_crypto=self._require_production_crypto,
+                )
+            )
+
+        if w6_episode is not None:
+            if w6_trust_bundle is None:
+                raise PermissionError("w7_l17_requires_w6_trust_bundle")
+            verified_ep = verify_cognitive_episode(w6_episode, trust_bundle=w6_trust_bundle, now_iso=now_iso)
+            if str(verified_ep.get("project_id")) != cur["project_id"]:
+                raise PermissionError("w7_cross_project_violation: W6 episode project_id mismatch")
+            if lb.get("w6_episode_id") is not None and str(verified_ep.get("episode_id")) != lb["w6_episode_id"]:
+                raise PermissionError("w7_l17_w6_episode_id_mismatch")
+            ep_digest = jcs_sha256(verified_ep)
+            if lb.get("w6_episode_digest") is not None and ep_digest != lb["w6_episode_digest"]:
+                raise PermissionError("w7_l17_w6_episode_digest_mismatch")
+            ep_state = str(verified_ep.get("episode_state", ""))
+            if ep_state in {"CLOSED_REFUTED", "CLOSED_ABSTAINED"}:
+                pass
+            elif ep_state == "CLOSED_OPERATIONAL_FAILURE":
+                if actual_grant_state is not None:
+                    raise PermissionError(
+                        f"w7_l17_operational_failure_requires_unreserved_grant: actual_grant_state={actual_grant_state!r}"
+                    )
+            else:
+                raise PermissionError(
+                    f"w7_l17_ineligible_w6_episode_state: {ep_state!r} does not prove scientific non-publication"
+                )
+            verified_proofs.append(
+                {
+                    "proof_source": "w6_cognitive_episode",
+                    "episode_id": str(verified_ep["episode_id"]),
+                    "episode_state": ep_state,
+                    "episode_digest": ep_digest,
+                }
+            )
+
+        if not verified_proofs:
+            raise PermissionError(
+                "w7_l17_requires_verified_scientific_non_publication_proof: "
+                "must supply signed W5-S4 REJECTED/REFUSED decision_envelope and/or signed W6 CLOSED_REFUTED/CLOSED_ABSTAINED episode"
+            )
+
+        # 3. Read-only verification of ZERO downstream T10/T11/T12 writes
+        self._assert_zero_downstream_w5_s5_writes_readonly(
+            project_id=cur["project_id"],
+            coordination_id=coordination_id,
+            layer_bindings=lb,
+            w5_s5_staging_store=w5_s5_staging_store,
+            w5_s5_promotion_store=w5_s5_promotion_store,
+            upkb_db_path=upkb_db_path,
+        )
 
         head_hash = cur["task_ledger_head_hash"]
         seq_len = int(cur["task_ledger_sequence"])
@@ -2825,7 +3473,12 @@ class W7LifecycleCoordinator:
                     task_id=cur["task_id"],
                     actor=self._coordinator_id,
                     event_type="task.failed",
-                    payload={"coordination_id": coordination_id, "reason": clean_reason, "nominal_non_publication": True},
+                    payload={
+                        "coordination_id": coordination_id,
+                        "reason": clean_reason,
+                        "nominal_non_publication": True,
+                        "verified_non_publication_proofs": verified_proofs,
+                    },
                     expected_head=snap.head_hash,
                     event_id=fail_event_id or f"EV-L17-FAIL-{coordination_id}",
                     timestamp=now_iso,
