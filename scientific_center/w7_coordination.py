@@ -1255,17 +1255,14 @@ def _sign_w5_s3_ledger_binding(
     return {**unsigned_binding, "binding_digest": binding_digest, "signature": sig_hex}
 
 
-def _verify_w5_s3_ledger_binding(
+def _verify_w5_s3_ledger_binding_structure(
     binding: Mapping[str, Any],
     *,
     expected_project_id: str,
     expected_coordination_id: str,
     expected_l04a_lineage_digest: str,
-    trust_bundle: W7TrustBundle | None = None,
-    now_iso: str | None = None,
-    require_production_crypto: bool = False,
 ) -> dict[str, Any]:
-    """Verify canonical JCS digest, L04a lineage linkage, and pinned coordinator Ed25519 signature of a ledger binding."""
+    """Verify structural schema, L04a lineage linkage, and canonical JCS digest of a ledger binding (no Ed25519 check)."""
     plain = _unfreeze_for_json(binding)
     req_keys = {
         "coordination_id",
@@ -1291,21 +1288,42 @@ def _verify_w5_s3_ledger_binding(
     unsigned_binding = {k: v for k, v in plain.items() if k not in {"binding_digest", "signature"}}
     if jcs_sha256(unsigned_binding) != plain["binding_digest"]:
         raise PermissionError("w7_ledger_binding_digest_mismatch")
-    if trust_bundle is not None:
-        pub = trust_bundle.resolve_role_pubkey(
-            role="lifecycle_coordinator",
-            agent_id=str(plain["coordinator_id"]),
-            key_id=str(plain["coordinator_key_id"]),
-            now_iso=now_iso or str(plain["bound_at"]),
-        )
-        if not _w7_verify_obj(
-            DOMAIN_W7_LEDGER_BINDING_V1,
-            {"binding_digest": plain["binding_digest"]},
-            str(plain["signature"]),
-            pub,
-            require_production_crypto=require_production_crypto,
-        ):
-            raise PermissionError("w7_ledger_binding_invalid_signature")
+    return plain
+
+
+def _verify_w5_s3_ledger_binding(
+    binding: Mapping[str, Any],
+    *,
+    expected_project_id: str,
+    expected_coordination_id: str,
+    expected_l04a_lineage_digest: str,
+    trust_bundle: W7TrustBundle,
+    now_iso: str | None = None,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Verify canonical JCS digest, L04a lineage linkage, and MANDATORY pinned coordinator Ed25519 signature (R6-01)."""
+    if not isinstance(trust_bundle, W7TrustBundle):
+        raise PermissionError("w7_ledger_binding_trust_bundle_required")
+    plain = _verify_w5_s3_ledger_binding_structure(
+        binding,
+        expected_project_id=expected_project_id,
+        expected_coordination_id=expected_coordination_id,
+        expected_l04a_lineage_digest=expected_l04a_lineage_digest,
+    )
+    pub = trust_bundle.resolve_role_pubkey(
+        role="lifecycle_coordinator",
+        agent_id=str(plain["coordinator_id"]),
+        key_id=str(plain["coordinator_key_id"]),
+        now_iso=now_iso or str(plain["bound_at"]),
+    )
+    if not _w7_verify_obj(
+        DOMAIN_W7_LEDGER_BINDING_V1,
+        {"binding_digest": plain["binding_digest"]},
+        str(plain["signature"]),
+        pub,
+        require_production_crypto=require_production_crypto,
+    ):
+        raise PermissionError("w7_ledger_binding_invalid_signature")
     return plain
 
 
@@ -2263,15 +2281,17 @@ class W7CoordinationStore:
         *,
         project_id: str,
         coordination_id: str,
-        w7_trust_bundle: W7TrustBundle | None = None,
+        w7_trust_bundle: W7TrustBundle,
         now_iso: str | None = None,
     ) -> dict[str, Any] | None:
-        """Read-only verified lookup of the Ed25519-signed `L04a` W5-S3 `ExecutionLedgerStore` binding (R5-02)."""
+        """Read-only verified lookup of the Ed25519-signed `L04a` W5-S3 `ExecutionLedgerStore` binding (R5-02/R6-01)."""
+        if not isinstance(w7_trust_bundle, W7TrustBundle):
+            raise PermissionError("w7_trust_bundle_required_for_ledger_binding_lookup")
         proj = _validate_w7_id(project_id, "project_id")
         cid = _validate_w7_id(coordination_id, "coordination_id")
-        # 1. Verify full project hash-chain, triggers, materialized tables & Ed25519 signatures BEFORE reading!
+        # 1. Verify full project hash-chain, triggers, materialized tables & mandatory Ed25519 signatures BEFORE reading!
         rep = self.verify_integrity(project_id=proj, w7_trust_bundle=w7_trust_bundle, now_iso=now_iso)
-        if not rep.ok:
+        if not rep.ok or not rep.signature_reverification_performed:
             raise PermissionError(f"w7_coordination_store_integrity_failed: {rep.failure_reason}")
         conn = self._connect(readonly=True)
         try:
@@ -2287,13 +2307,12 @@ class W7CoordinationStore:
             env = payload.get("envelope")
             if not isinstance(env, dict):
                 raise PermissionError("w7_l04a_missing_envelope")
-            if w7_trust_bundle is not None:
-                verify_cross_layer_lineage_envelope(
-                    env,
-                    trust_bundle=w7_trust_bundle,
-                    now_iso=now_iso or str(env.get("updated_at", "")),
-                    expected_project_id=proj,
-                )
+            verify_cross_layer_lineage_envelope(
+                env,
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso or str(env.get("updated_at", "")),
+                expected_project_id=proj,
+            )
             lid = payload.get("w5_s3_ledger_identity")
             if not isinstance(lid, dict):
                 return None
@@ -2471,14 +2490,22 @@ class W7CoordinationStore:
                             exp_staged[(str(env["coordination_id"]), str(stg["execution_id"]))] = jcs_sha256(stg)
                         if "w5_s3_ledger_identity" in payload:
                             try:
-                                _verify_w5_s3_ledger_binding(
-                                    payload["w5_s3_ledger_identity"],
-                                    expected_project_id=proj,
-                                    expected_coordination_id=str(env["coordination_id"]),
-                                    expected_l04a_lineage_digest=str(env["lineage_digest"]),
-                                    trust_bundle=w7_trust_bundle,
-                                    now_iso=ref_now,
-                                )
+                                if w7_trust_bundle is not None:
+                                    _verify_w5_s3_ledger_binding(
+                                        payload["w5_s3_ledger_identity"],
+                                        expected_project_id=proj,
+                                        expected_coordination_id=str(env["coordination_id"]),
+                                        expected_l04a_lineage_digest=str(env["lineage_digest"]),
+                                        trust_bundle=w7_trust_bundle,
+                                        now_iso=ref_now,
+                                    )
+                                else:
+                                    _verify_w5_s3_ledger_binding_structure(
+                                        payload["w5_s3_ledger_identity"],
+                                        expected_project_id=proj,
+                                        expected_coordination_id=str(env["coordination_id"]),
+                                        expected_l04a_lineage_digest=str(env["lineage_digest"]),
+                                    )
                             except Exception as exc:
                                 return _fail(f"w5_s3_ledger_binding_verification_failed: {exc}")
 

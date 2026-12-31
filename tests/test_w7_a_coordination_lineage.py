@@ -1675,6 +1675,50 @@ class TestW7AConformance(unittest.TestCase):
         self.assertIn("w7_coordination_store_integrity_failed", str(ctx_tampered_lid.exception))
         self.assertIn("w7_ledger_binding_invalid_signature", str(ctx_tampered_lid.exception))
 
+        # Negative L17 #4c (R6-01): Calling public get_bound_w5_s3_ledger_identity() or
+        # _verify_w5_s3_ledger_binding() WITHOUT a valid W7TrustBundle MUST ALWAYS fail closed
+        # (both on the tampered store with recomputed digest+hash-chain AND on a clean store)!
+        from scientific_center.w7_coordination import _verify_w5_s3_ledger_binding
+
+        with self.assertRaises(TypeError):
+            W7CoordinationStore(burn_store_path).get_bound_w5_s3_ledger_identity(  # type: ignore[call-arg]
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-BURN-1",
+            )
+        with self.assertRaises(PermissionError) as ctx_no_tb_tampered:
+            W7CoordinationStore(burn_store_path).get_bound_w5_s3_ledger_identity(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-BURN-1",
+                w7_trust_bundle=None,  # type: ignore[arg-type]
+                now_iso=now_iso,
+            )
+        self.assertIn("w7_trust_bundle_required_for_ledger_binding_lookup", str(ctx_no_tb_tampered.exception))
+        with self.assertRaises(PermissionError) as ctx_no_tb_clean:
+            store.get_bound_w5_s3_ledger_identity(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-NOM-1",
+                w7_trust_bundle=None,  # type: ignore[arg-type]
+                now_iso=now_iso,
+            )
+        self.assertIn("w7_trust_bundle_required_for_ledger_binding_lookup", str(ctx_no_tb_clean.exception))
+        verified_nom_binding = store.get_bound_w5_s3_ledger_identity(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-NOM-1",
+            w7_trust_bundle=w7_tb,
+            now_iso=now_iso,
+        )
+        self.assertIsNotNone(verified_nom_binding)
+        with self.assertRaises(PermissionError) as ctx_direct_no_tb:
+            _verify_w5_s3_ledger_binding(
+                verified_nom_binding,  # type: ignore[arg-type]
+                expected_project_id="UNIVERSAL_AI_FACTORY",
+                expected_coordination_id="W7C-NOM-1",
+                expected_l04a_lineage_digest=str(verified_nom_binding["l04a_lineage_digest"]),  # type: ignore[index]
+                trust_bundle=None,  # type: ignore[arg-type]
+                now_iso=now_iso,
+            )
+        self.assertIn("w7_ledger_binding_trust_bundle_required", str(ctx_direct_no_tb.exception))
+
         # Transition real ledger to CONSUMED & release experiment lock for remaining negative + positive checks
         s3_ledger_l17.transition_grant_state(
             authorization_id=verified_rej_auth.authorization_id,
