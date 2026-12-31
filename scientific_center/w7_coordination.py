@@ -1,0 +1,2902 @@
+"""W7-A: Cross-Layer Coordination Store, W7TrustBundle, Lineage Envelopes & Lifecycle FSM.
+
+Implements Stage A (PR 2 of 5) of frozen `docs/W7_0_CROSS_LAYER_INTEGRATION_AND_RECOVERY_ASSURANCE_SPEC_2026-12-31.md`
+and Stage-Boundary Addendum (`Issue #16 #issuecomment-8248168019`):
+1. **Strict Draft 2020-12 Contract Validation (`W7-01`):**
+   - Validates `factory.w7.cross-layer-lineage-envelope` v1 and
+     `factory.w7.cross-layer-audit-verdict` v1 against closed `UPKB/SCHEMA/w7/*.schema.json`.
+   - Zero edits to frozen `UPKB/SCHEMA/w5/*`, `UPKB/SCHEMA/w6/*`, or existing 33 schemas.
+2. **Isolated Non-Authoritative `W7CoordinationStore` (`W7-02`, `W7-06`):**
+   - Cross-platform symlink / NTFS junction / reparse-point & TOCTOU defense.
+   - Read-only `sqlite_master` inspection BEFORE `PRAGMA journal_mode=WAL` or any DDL,
+     rejecting authoritative UPKB (`0001–0006`) and foreign W5/W6 DBs with ZERO bytes modified.
+   - Atomic `O_CREAT | O_EXCL` multiprocess coordination lock with PID/owner-token tracking:
+     live PID NEVER loses its lock solely due to TTL; dead-PID stale-lock recovery uses atomic CAS.
+   - Append-only `w7_coordination_events` hash-chain protected by SQLite `BEFORE UPDATE`/`BEFORE DELETE`
+     triggers, full event-replay reconciliation against materialized tables, and Ed25519 signature
+     re-verification (detecting unkeyed chain rewrites).
+   - Honest durability disclosure: `full_store_rollback_protected=False`, `external_anti_rollback=False`,
+     `trust_tier="ci_same_host_supervisor"`.
+3. **Root-Authenticated `W7TrustBundle` (`W7-03`):**
+   - Deeply frozen (`__slots__`, `MappingProxyType`), Ed25519 root-signed, bound to
+     `W5S5TrustBundle.bundle_digest` and `W6TrustBundle.bundle_digest`.
+   - Enforces 4-way role disjointness (`lifecycle_coordinator`, `recovery_witness`,
+     `recovery_authorizer`, `recovery_auditor`) AND cross-layer disjointness from W5/W6 keys & IDs.
+4. **Signed `CrossLayerLineageEnvelope v1` & `CrossLayerAuditVerdict v1` (`W7-04`):**
+   - RFC 8785 JCS canonical digests, domain-separated Ed25519 signatures, strict `project_id` isolation.
+5. **`W7LifecycleCoordinator` FSM (`W7-05` + Stage-Boundary Addendum):**
+   - Positively enforces nominal transitions `L01`–`L08` (including `L04b` write-ahead receipt staging),
+     `L09` (`OUTCOME_UNKNOWN` + full Section 8.2 `factory_runner/task_ledger.py` compatibility table),
+     clean nominal non-publication closure `L17` (ZERO `RecoveryReceipt`/`ABORTED_CONFIRMED`), and
+     fail-closed `L18` bypass rejection.
+   - Recognizes recovery transitions `L10`–`L16` in the canonical FSM registry and unconditionally
+     blocks them fail-closed with `PermissionError("w7_recovery_transition_requires_w7_b_governor")`
+     (ZERO `W7-B` `W7RecoveryGovernor` or recovery schema implementation in `W7-A`).
+
+Frozen boundaries preserved: ZERO edits to `factory_runner/task_ledger.py`, `UPKB/SQL/migrations/0001–0006`,
+`W5`, `W6`, `world_intelligence.py`, `cognitive_system.py`, `pipeline.py`, or `docs/W7_0_*.md`.
+"""
+from __future__ import annotations
+
+import ctypes
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import errno
+import hashlib
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import sys
+import time
+from types import MappingProxyType
+from typing import Any, Callable, Mapping
+
+from factory_runner.task_ledger import (
+    LedgerError,
+    LedgerIntegrityError,
+    LedgerSnapshot,
+    VerificationContext,
+    VerificationContextV2,
+    append_event as task_ledger_append_event,
+    read_ledger as task_ledger_read_ledger,
+)
+from .ed25519_pure import public_key_from_seed as _ed25519_public_key_from_seed
+from .w5_execution_auth import (
+    _domain_signing_bytes,
+    _ed25519_sign_payload,
+    _ed25519_verify_payload,
+    _parse_iso_utc,
+    _validate_finite_num,
+    _validate_lower_hex,
+    _validate_nonempty_trimmed,
+    jcs_sha256,
+    parse_strict_json,
+)
+from .w5_independent_critic import (
+    _ED25519_SIG_LOWER_RE,
+    _SHA256_LOWER_RE,
+    _deep_freeze,
+    _freeze_root_key_map,
+    _freeze_s4_role_key_map,
+    _unfreeze_for_json,
+    _utc_now_iso,
+    _validate_positive_int,
+    derive_key_id,
+    validate_canonical_agent_id,
+)
+from .w5_knowledge_proposal import W5S5TrustBundle
+from .w5_verification_gate import (
+    _capture_file_identity,
+    _posix_create_or_verify_regular_file,
+    _verify_parent_chain_no_symlinks,
+    _verify_sqlite_sidecars_no_symlinks,
+    _win_create_or_verify_regular_file,
+)
+from .w6_episode_graph import W6TrustBundle
+from .world_intelligence import _reject_upkb_sql_core_connection
+
+_IS_WINDOWS = sys.platform == "win32"
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if _IS_WINDOWS else None
+_HAS_JSONSCHEMA = importlib.util.find_spec("jsonschema") is not None
+
+_SCHEMA_DIR = Path(__file__).resolve().parents[1] / "UPKB" / "SCHEMA" / "w7"
+_SCHEMA_CACHE: dict[str, dict[str, Any]] = {}
+
+# ---------------------------------------------------------------------------
+# Constants, Domain Separation Tags & Canonical FSM Registry
+# ---------------------------------------------------------------------------
+
+W7_COMMON_IDENTITY_SCHEMA_VERSION = "1.0.0"
+GENESIS_W7_EVENT_HASH = "0" * 64
+
+DOMAIN_W7_TRUST_BUNDLE_V1 = b"FACTORY_W7_TRUST_BUNDLE_V1:"
+DOMAIN_W7_LINEAGE_ENVELOPE_V1 = b"FACTORY_W7_LINEAGE_ENVELOPE_V1:"
+DOMAIN_W7_AUDIT_VERDICT_V1 = b"FACTORY_W7_AUDIT_VERDICT_V1:"
+DOMAIN_W7_COORDINATION_EVENT_V1 = b"FACTORY_W7_COORDINATION_EVENT_V1:"
+
+VALID_W7_ROLES: frozenset[str] = frozenset(
+    {
+        "lifecycle_coordinator",
+        "recovery_witness",
+        "recovery_authorizer",
+        "recovery_auditor",
+    }
+)
+VALID_W7_EVIDENCE_MODES: frozenset[str] = frozenset({"v1", "v2"})
+VALID_W7_AUDIT_VERDICTS: frozenset[str] = frozenset({"AUDIT_PASS", "AUDIT_FAIL", "AUDIT_QUARANTINE"})
+
+VALID_W7_LIFECYCLE_STATES: frozenset[str] = frozenset(
+    {
+        "INTAKE",
+        "PLANNED",
+        "PREREGISTERED",
+        "EXECUTING",
+        "RECEIPT_CAPTURED",
+        "CRITIC_VERIFIED",
+        "EXPERIENCE_LEARNED",
+        "PROPOSAL_STAGED",
+        "OUTCOME_UNKNOWN",
+        "RECOVERY_PENDING",
+        "RECOVERY_AUTHORIZED",
+        "RECONCILING",
+        "RECOVERED",
+        "COMMITTED_DELIVERED",
+        "ABORTED",
+        "QUARANTINED",
+    }
+)
+TERMINAL_W7_LIFECYCLE_STATES: frozenset[str] = frozenset(
+    {"COMMITTED_DELIVERED", "ABORTED", "QUARANTINED"}
+)
+RECOVERY_W7_TRANSITION_IDS: frozenset[str] = frozenset(
+    {"L10", "L11", "L12", "L13", "L13b", "L14", "L15", "L16"}
+)
+CANONICAL_W7_TRANSITION_IDS: frozenset[str] = frozenset(
+    {
+        "L01",
+        "L02",
+        "L03",
+        "L04a",
+        "L04b",
+        "L05",
+        "L06",
+        "L07",
+        "L08",
+        "L09",
+        "L10",
+        "L11",
+        "L12",
+        "L13",
+        "L13b",
+        "L14",
+        "L15",
+        "L16",
+        "L17",
+        "L18",
+    }
+)
+W7A_ACTIVE_TRANSITION_IDS: frozenset[str] = frozenset(
+    {
+        "L01",
+        "L02",
+        "L03",
+        "L04a",
+        "L04b",
+        "L05",
+        "L06",
+        "L07",
+        "L08",
+        "L09",
+        "L17",
+    }
+)
+CANONICAL_W7_AUDIT_CHECKS: tuple[str, ...] = (
+    "lineage_chain_intact",
+    "witness_consistency_valid",
+    "authorization_and_role_separation_valid",
+    "no_blind_replay_verified",
+    "authority_boundaries_intact",
+    "frozen_contracts_untouched",
+)
+CANONICAL_W7_LAYER_BINDING_KEYS: tuple[str, ...] = (
+    "research_task_digest",
+    "hypothesis_set_digest",
+    "evidence_bundle_digest",
+    "experiment_spec_digest",
+    "execution_id",
+    "execution_authorization_id",
+    "execution_receipt_digest",
+    "telemetry_envelope_digest",
+    "staged_execution_evidence_digest",
+    "critic_report_digest",
+    "verification_decision_digest",
+    "verification_attestation_digest",
+    "w6_episode_id",
+    "w6_episode_digest",
+    "w6_candidate_lesson_digest",
+    "w5_proposal_id",
+    "w5_proposal_digest",
+    "w5_publication_receipt_digest",
+    "w5_promotion_receipt_digest",
+    "task_evidence_v2_context_digest",
+)
+
+_W7_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._:-]{1,119}$")
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_EXT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$")
+_SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+
+_W7_OWNED_TABLES: frozenset[str] = frozenset(
+    {
+        "w7_coordination_meta",
+        "w7_coordination_events",
+        "w7_lineages",
+        "w7_staged_execution_evidence",
+        "w7_audit_verdicts",
+        "w7_trust_watermarks",
+    }
+)
+_FOREIGN_FORBIDDEN_TABLE_PREFIXES: tuple[str, ...] = (
+    "w5_s3_",
+    "w5_s4_",
+    "w5_s5_",
+    "w6_",
+)
+_FOREIGN_FORBIDDEN_TABLES: frozenset[str] = frozenset(
+    {
+        "schema_migrations",
+        "projects",
+        "research",
+        "sources",
+        "claims",
+        "evidence",
+        "experiments",
+        "artifacts",
+        "agents",
+        "tasks",
+        "task_events",
+        "decisions",
+        "checkpoints",
+        "entity_links",
+        "world_assertions",
+        "world_events",
+        "asset_nodes",
+        "exploration_edges",
+    }
+)
+
+_WIN_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+_WIN_INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
+_WIN_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_WIN_ERROR_ACCESS_DENIED = 5
+_WIN_STILL_ACTIVE = 259
+
+
+# ---------------------------------------------------------------------------
+# Internal Helpers & Schema Validation (`W7-01`)
+# ---------------------------------------------------------------------------
+
+
+def _w7_sign_obj(
+    domain_tag: bytes,
+    unsigned_obj: Mapping[str, Any],
+    private_key_seed_hex: str,
+    *,
+    require_production_crypto: bool = False,
+) -> str:
+    msg = _domain_signing_bytes(domain_tag, unsigned_obj)
+    return _ed25519_sign_payload(
+        private_key_seed_hex,
+        msg,
+        require_production_crypto=require_production_crypto,
+    )
+
+
+def _w7_verify_obj(
+    domain_tag: bytes,
+    unsigned_obj: Mapping[str, Any],
+    signature_hex: str,
+    pubkey_hex: str,
+    *,
+    require_production_crypto: bool = False,
+) -> bool:
+    msg = _domain_signing_bytes(domain_tag, unsigned_obj)
+    return _ed25519_verify_payload(
+        pubkey_hex,
+        msg,
+        signature_hex,
+        require_production_crypto=require_production_crypto,
+    )
+
+
+def _validate_w7_id(val: Any, label: str) -> str:
+    if not isinstance(val, str) or not _W7_ID_RE.fullmatch(val):
+        raise ValueError(f"{label} must match ^[A-Z0-9][A-Z0-9._:-]{{1,119}}$, got {val!r}")
+    return val
+
+
+def _validate_task_id(val: Any, label: str = "task_id") -> str:
+    if not isinstance(val, str) or not _TASK_ID_RE.fullmatch(val):
+        raise ValueError(f"{label} must match ^[A-Za-z0-9][A-Za-z0-9._:-]{{0,127}}$, got {val!r}")
+    return val
+
+
+def _validate_ext_id_opt(val: Any, label: str) -> str | None:
+    if val is None:
+        return None
+    if not isinstance(val, str) or not _EXT_ID_RE.fullmatch(val):
+        raise ValueError(f"{label} must be null or match ^[A-Za-z0-9][A-Za-z0-9._:-]{{1,127}}$, got {val!r}")
+    return val
+
+
+def _validate_hex64_opt(val: Any, label: str) -> str | None:
+    if val is None:
+        return None
+    return _validate_lower_hex(val, _SHA256_LOWER_RE, label)
+
+
+def _validate_no_nonfinite_values(obj: Any, path: str = "$") -> None:
+    if isinstance(obj, bool) or obj is None or isinstance(obj, str):
+        return
+    if isinstance(obj, int):
+        return
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise ValueError(f"non-finite float at {path}: {obj!r}")
+        return
+    if isinstance(obj, Mapping):
+        for k, v in obj.items():
+            if not isinstance(k, str):
+                raise ValueError(f"non-string object key at {path}: {k!r}")
+            _validate_no_nonfinite_values(v, f"{path}.{k}")
+        return
+    if isinstance(obj, (list, tuple)):
+        for i, item in enumerate(obj):
+            _validate_no_nonfinite_values(item, f"{path}[{i}]")
+        return
+    raise ValueError(f"unsupported JSON value type at {path}: {type(obj).__name__}")
+
+
+def _load_w7a_schema(schema_name: str) -> dict[str, Any]:
+    allowed = {"cross_layer_lineage_envelope", "cross_layer_audit_verdict"}
+    if schema_name not in allowed:
+        raise ValueError(f"unknown_w7a_schema: {schema_name!r} (allowed: {sorted(allowed)})")
+    if schema_name not in _SCHEMA_CACHE:
+        path = _SCHEMA_DIR / f"{schema_name}.schema.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"W7-A schema file missing: {path}")
+        _SCHEMA_CACHE[schema_name] = json.loads(path.read_text(encoding="utf-8"))
+    return _SCHEMA_CACHE[schema_name]
+
+
+def validate_w7a_contract(schema_name: str, payload: Mapping[str, Any]) -> None:
+    """Strictly validate a W7-A payload against its closed Draft 2020-12 JSON Schema (`W7-01`)."""
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"{schema_name}: payload must be a JSON object")
+    plain = _unfreeze_for_json(payload)
+    _validate_no_nonfinite_values(plain)
+    schema = _load_w7a_schema(schema_name)
+
+    if _HAS_JSONSCHEMA:
+        from jsonschema import Draft202012Validator, FormatChecker
+
+        validator = Draft202012Validator(schema, format_checker=FormatChecker())
+        errors = sorted(validator.iter_errors(plain), key=lambda e: list(map(str, e.absolute_path)))
+        if errors:
+            first = errors[0]
+            loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name} at {loc}): {first.message}")
+
+    # Enforce strict structural invariants even in minimal non-jsonschema environments
+    if schema_name == "cross_layer_lineage_envelope":
+        expected_keys = set(schema["required"])
+        if set(plain.keys()) != expected_keys:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): unexpected/missing keys")
+        if plain["contract"] != "factory.w7.cross-layer-lineage-envelope" or type(plain["contract_version"]) is not int or plain["contract_version"] != 1:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid contract/version")
+        if not isinstance(plain["common_identity_schema_version"], str) or not _SEMVER_RE.fullmatch(plain["common_identity_schema_version"]):
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid semver")
+        _validate_w7_id(plain["coordination_id"], "coordination_id")
+        _validate_w7_id(plain["project_id"], "project_id")
+        _validate_task_id(plain["task_id"], "task_id")
+        if plain["lifecycle_state"] not in VALID_W7_LIFECYCLE_STATES:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid lifecycle_state")
+        if plain["evidence_mode"] not in VALID_W7_EVIDENCE_MODES:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid evidence_mode")
+        _validate_lower_hex(plain["task_ledger_head_hash"], _SHA256_LOWER_RE, "task_ledger_head_hash")
+        if type(plain["task_ledger_sequence"]) is not int or plain["task_ledger_sequence"] < 0:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid task_ledger_sequence")
+        lb = plain["layer_bindings"]
+        if not isinstance(lb, dict) or set(lb.keys()) != set(CANONICAL_W7_LAYER_BINDING_KEYS):
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid layer_bindings keys")
+        _parse_iso_utc(plain["updated_at"], "updated_at")
+        _validate_w7_id(plain["coordinator_id"], "coordinator_id")
+        _validate_lower_hex(plain["coordinator_key_id"], _SHA256_LOWER_RE, "coordinator_key_id")
+        _validate_lower_hex(plain["lineage_digest"], _SHA256_LOWER_RE, "lineage_digest")
+        _validate_lower_hex(plain["signature"], _ED25519_SIG_LOWER_RE, "signature")
+    elif schema_name == "cross_layer_audit_verdict":
+        expected_keys = set(schema["required"])
+        if set(plain.keys()) != expected_keys:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): unexpected/missing keys")
+        if plain["contract"] != "factory.w7.cross-layer-audit-verdict" or type(plain["contract_version"]) is not int or plain["contract_version"] != 1:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid contract/version")
+        _validate_w7_id(plain["audit_verdict_id"], "audit_verdict_id")
+        _validate_w7_id(plain["coordination_id"], "coordination_id")
+        _validate_w7_id(plain["project_id"], "project_id")
+        _validate_task_id(plain["task_id"], "task_id")
+        _validate_lower_hex(plain["lineage_digest"], _SHA256_LOWER_RE, "lineage_digest")
+        _validate_hex64_opt(plain["recovery_receipt_digest"], "recovery_receipt_digest")
+        chk = plain["checks"]
+        if not isinstance(chk, dict) or set(chk.keys()) != set(CANONICAL_W7_AUDIT_CHECKS):
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid checks keys")
+        for ck in CANONICAL_W7_AUDIT_CHECKS:
+            if type(chk[ck]) is not bool:
+                raise ValueError(f"w7a_schema_validation_failed ({schema_name}): checks.{ck} must be bool")
+        if plain["verdict"] not in VALID_W7_AUDIT_VERDICTS:
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid verdict")
+        if plain["verdict"] == "AUDIT_PASS" and not all(chk[ck] is True for ck in CANONICAL_W7_AUDIT_CHECKS):
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): AUDIT_PASS requires all 6 checks true")
+        if not isinstance(plain["findings"], list) or any(not isinstance(f, str) or not f for f in plain["findings"]):
+            raise ValueError(f"w7a_schema_validation_failed ({schema_name}): invalid findings")
+        _parse_iso_utc(plain["audited_at"], "audited_at")
+        _validate_w7_id(plain["auditor_id"], "auditor_id")
+        _validate_lower_hex(plain["auditor_key_id"], _SHA256_LOWER_RE, "auditor_key_id")
+        _validate_lower_hex(plain["verdict_digest"], _SHA256_LOWER_RE, "verdict_digest")
+        _validate_lower_hex(plain["signature"], _ED25519_SIG_LOWER_RE, "signature")
+
+
+def empty_w7_layer_bindings() -> dict[str, str | None]:
+    """Return a clean nullable 20-field `layer_bindings` template."""
+    return {k: None for k in CANONICAL_W7_LAYER_BINDING_KEYS}
+
+
+# ---------------------------------------------------------------------------
+# W7TrustBundle & 4-Role + Cross-Layer Disjointness (`W7-03`)
+# ---------------------------------------------------------------------------
+
+
+def _collect_w5_identities_and_keys(s5_tb: W5S5TrustBundle) -> tuple[set[str], set[str], set[str]]:
+    """Collect all agent IDs, key IDs, and pubkeys pinned anywhere inside a frozen W5S5TrustBundle."""
+    ids: set[str] = {s5_tb.trust_root_id}
+    kids: set[str] = {s5_tb.trust_root_key_id}
+    pubs: set[str] = set()
+
+    s5_maps = (
+        s5_tb.pinned_proposal_author_pubkeys,
+        s5_tb.pinned_publication_authorizer_pubkeys,
+        s5_tb.pinned_bridge_executor_pubkeys,
+        s5_tb.pinned_candidate_author_pubkeys,
+        s5_tb.pinned_promotion_evaluator_pubkeys,
+        s5_tb.pinned_promotion_authorizer_pubkeys,
+        s5_tb.pinned_post_switch_verifier_pubkeys,
+    )
+    for mp in s5_maps:
+        for aid, kmap in mp.items():
+            ids.add(str(aid))
+            for kid, pub in kmap.items():
+                kids.add(str(kid))
+                pubs.add(str(pub).lower())
+
+    s4_tb = s5_tb.s4_trust_bundle
+    if s4_tb is not None:
+        if getattr(s4_tb, "trust_root_id", None):
+            ids.add(str(s4_tb.trust_root_id))
+        if getattr(s4_tb, "trust_root_key_id", None):
+            kids.add(str(s4_tb.trust_root_key_id))
+        for attr in ("pinned_critic_pubkeys", "pinned_verifier_pubkeys"):
+            mp = getattr(s4_tb, attr, None)
+            if isinstance(mp, Mapping):
+                for aid, kmap in mp.items():
+                    ids.add(str(aid))
+                    for kid, pub in kmap.items():
+                        kids.add(str(kid))
+                        pubs.add(str(pub).lower())
+        s3_tb = getattr(s4_tb, "s3_trust_bundle", None)
+        if s3_tb is not None:
+            for attr in ("authorizer_pubkeys", "attestor_pubkeys", "provenance_issuer_pubkeys"):
+                mp = getattr(s3_tb, attr, None)
+                if isinstance(mp, Mapping):
+                    for aid, val in mp.items():
+                        ids.add(str(aid))
+                        if isinstance(val, Mapping):
+                            for kid, pub in val.items():
+                                kids.add(str(kid))
+                                pubs.add(str(pub).lower())
+                        elif isinstance(val, str):
+                            pubs.add(val.lower())
+    return ids, kids, pubs
+
+
+def _collect_w6_identities_and_keys(w6_tb: W6TrustBundle) -> tuple[set[str], set[str], set[str]]:
+    """Collect all agent IDs, key IDs, and pubkeys pinned inside a frozen W6TrustBundle."""
+    ids: set[str] = {str(getattr(w6_tb, "_trust_root_id", ""))}
+    kids: set[str] = {str(getattr(w6_tb, "_trust_root_key_id", ""))}
+    pubs: set[str] = set()
+    ids.discard("")
+    kids.discard("")
+    for role in ("episode_author", "experience_synthesizer", "learning_critic", "learning_verifier"):
+        rmap = w6_tb._role_map(role)
+        for aid, kmap in rmap.items():
+            ids.add(str(aid))
+            for kid, pub in kmap.items():
+                kids.add(str(kid))
+                pubs.add(str(pub).lower())
+    return ids, kids, pubs
+
+
+class W7TrustBundle:
+    """Deeply frozen, root-authenticated W7 trust bundle pinning 4 disjoint W7 roles (`W7-03`)."""
+
+    __slots__ = (
+        "_s5_trust_bundle_digest",
+        "_w6_trust_bundle_digest",
+        "_trust_bundle_version",
+        "_trust_bundle_epoch",
+        "_issued_at",
+        "_expires_at",
+        "_max_age_seconds",
+        "_revocation_snapshot_version",
+        "_revocation_snapshot_seq",
+        "_revocation_snapshot_observed_at",
+        "_pinned_lifecycle_coordinator_pubkeys",
+        "_pinned_recovery_witness_pubkeys",
+        "_pinned_recovery_authorizer_pubkeys",
+        "_pinned_recovery_auditor_pubkeys",
+        "_revoked_w7_key_ids",
+        "_revoked_w7_pubkeys",
+        "_trust_root_id",
+        "_trust_root_key_id",
+        "_signature",
+        "_unsigned_doc",
+        "_bundle_digest",
+    )
+
+    def __init__(
+        self,
+        *,
+        s5_trust_bundle_digest: str,
+        w6_trust_bundle_digest: str,
+        trust_bundle_version: str,
+        trust_bundle_epoch: int,
+        issued_at: str,
+        expires_at: str,
+        max_age_seconds: float,
+        revocation_snapshot_version: str,
+        revocation_snapshot_seq: int,
+        revocation_snapshot_observed_at: str,
+        pinned_lifecycle_coordinator_pubkeys: Mapping[str, Mapping[str, str]],
+        pinned_recovery_witness_pubkeys: Mapping[str, Mapping[str, str]],
+        pinned_recovery_authorizer_pubkeys: Mapping[str, Mapping[str, str]],
+        pinned_recovery_auditor_pubkeys: Mapping[str, Mapping[str, str]],
+        trust_root_id: str,
+        trust_root_key_id: str,
+        signature: str,
+        pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
+        revoked_w7_key_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
+        revoked_w7_pubkeys: tuple[str, ...] | list[str] | frozenset[str] = (),
+        s5_trust_bundle: W5S5TrustBundle | None = None,
+        w6_trust_bundle: W6TrustBundle | None = None,
+        require_production_crypto: bool = False,
+    ) -> None:
+        s5_dig = _validate_lower_hex(s5_trust_bundle_digest, _SHA256_LOWER_RE, "s5_trust_bundle_digest")
+        w6_dig = _validate_lower_hex(w6_trust_bundle_digest, _SHA256_LOWER_RE, "w6_trust_bundle_digest")
+        if s5_trust_bundle is not None and s5_trust_bundle.bundle_digest != s5_dig:
+            raise PermissionError("w7_s5_trust_bundle_digest_mismatch")
+        if w6_trust_bundle is not None and w6_trust_bundle.bundle_digest != w6_dig:
+            raise PermissionError("w7_w6_trust_bundle_digest_mismatch")
+
+        tb_ver = _validate_nonempty_trimmed(trust_bundle_version, "trust_bundle_version")
+        tb_epoch = _validate_positive_int(trust_bundle_epoch, "trust_bundle_epoch")
+        iss_dt = _parse_iso_utc(issued_at, "issued_at")
+        exp_dt = _parse_iso_utc(expires_at, "expires_at")
+        if exp_dt <= iss_dt:
+            raise ValueError("w7_trust_bundle expires_at must be > issued_at")
+        max_age = _validate_finite_num(max_age_seconds, "max_age_seconds")
+        if max_age < 1.0 or max_age > 86400.0 * 30:
+            raise ValueError("max_age_seconds must be within [1.0, 2592000.0]")
+        rev_ver = _validate_nonempty_trimmed(revocation_snapshot_version, "revocation_snapshot_version")
+        rev_seq = _validate_positive_int(revocation_snapshot_seq, "revocation_snapshot_seq")
+        _parse_iso_utc(revocation_snapshot_observed_at, "revocation_snapshot_observed_at")
+
+        lc_map = _freeze_s4_role_key_map(pinned_lifecycle_coordinator_pubkeys, "pinned_lifecycle_coordinator_pubkeys")
+        rw_map = _freeze_s4_role_key_map(pinned_recovery_witness_pubkeys, "pinned_recovery_witness_pubkeys")
+        ra_map = _freeze_s4_role_key_map(pinned_recovery_authorizer_pubkeys, "pinned_recovery_authorizer_pubkeys")
+        au_map = _freeze_s4_role_key_map(pinned_recovery_auditor_pubkeys, "pinned_recovery_auditor_pubkeys")
+        root_map = _freeze_root_key_map(pinned_trust_root_pubkeys, "pinned_trust_root_pubkeys")
+
+        rev_kids = frozenset(_validate_lower_hex(k, _SHA256_LOWER_RE, "revoked_w7_key_id") for k in revoked_w7_key_ids)
+        rev_pubs = frozenset(_validate_lower_hex(p, _SHA256_LOWER_RE, "revoked_w7_pubkey") for p in revoked_w7_pubkeys)
+
+        root_id = validate_canonical_agent_id(trust_root_id, "trust_root_id", forbid_placeholders=True)
+        root_kid = _validate_lower_hex(trust_root_key_id, _SHA256_LOWER_RE, "trust_root_key_id")
+        sig_hex = _validate_lower_hex(signature, _ED25519_SIG_LOWER_RE, "signature")
+
+        if root_id not in root_map or root_kid not in root_map[root_id]:
+            raise PermissionError(f"w7_trust_root_unpinned: root={root_id!r}, key_id={root_kid!r}")
+        root_pub = root_map[root_id][root_kid]
+
+        # Enforce 4-way pairwise disjointness across all W7 roles (IDs, key_ids, AND pubkeys!)
+        role_maps = (
+            ("lifecycle_coordinator", lc_map),
+            ("recovery_witness", rw_map),
+            ("recovery_authorizer", ra_map),
+            ("recovery_auditor", au_map),
+        )
+        seen_ids: dict[str, str] = {root_id: "trust_root"}
+        seen_kids: dict[str, str] = {root_kid: "trust_root"}
+        seen_pubs: dict[str, str] = {root_pub.lower(): "trust_root"}
+        for rname, rmap in role_maps:
+            for aid, kmap in rmap.items():
+                if aid in seen_ids and seen_ids[aid] != rname:
+                    raise PermissionError(
+                        f"w7_role_separation_violation: agent_id {aid!r} shared between {seen_ids[aid]!r} and {rname!r}"
+                    )
+                seen_ids[aid] = rname
+                for kid, pub in kmap.items():
+                    if kid in seen_kids and seen_kids[kid] != rname:
+                        raise PermissionError(
+                            f"w7_role_separation_violation: key_id {kid!r} shared between {seen_kids[kid]!r} and {rname!r}"
+                        )
+                    seen_kids[kid] = rname
+                    pub_l = pub.lower()
+                    if pub_l in seen_pubs and seen_pubs[pub_l] != rname:
+                        raise PermissionError(
+                            f"w7_role_separation_violation: pubkey shared between {seen_pubs[pub_l]!r} and {rname!r}"
+                        )
+                    seen_pubs[pub_l] = rname
+
+        unsigned_doc: dict[str, Any] = {
+            "contract": "factory.w7.trust-bundle",
+            "contract_version": 1,
+            "s5_trust_bundle_digest": s5_dig,
+            "w6_trust_bundle_digest": w6_dig,
+            "trust_bundle_version": tb_ver,
+            "trust_bundle_epoch": tb_epoch,
+            "issued_at": issued_at,
+            "expires_at": expires_at,
+            "max_age_seconds": float(max_age),
+            "revocation_snapshot_version": rev_ver,
+            "revocation_snapshot_seq": rev_seq,
+            "revocation_snapshot_observed_at": revocation_snapshot_observed_at,
+            "pinned_lifecycle_coordinator_pubkeys": _unfreeze_for_json(lc_map),
+            "pinned_recovery_witness_pubkeys": _unfreeze_for_json(rw_map),
+            "pinned_recovery_authorizer_pubkeys": _unfreeze_for_json(ra_map),
+            "pinned_recovery_auditor_pubkeys": _unfreeze_for_json(au_map),
+            "revoked_w7_key_ids": sorted(rev_kids),
+            "revoked_w7_pubkeys": sorted(rev_pubs),
+            "trust_root_id": root_id,
+            "trust_root_key_id": root_kid,
+        }
+        if not _w7_verify_obj(
+            DOMAIN_W7_TRUST_BUNDLE_V1,
+            unsigned_doc,
+            sig_hex,
+            root_pub,
+            require_production_crypto=require_production_crypto,
+        ):
+            raise PermissionError("w7_trust_bundle_invalid_root_signature")
+
+        signed_doc = {**unsigned_doc, "signature_algorithm": "Ed25519", "signature": sig_hex}
+        bundle_digest = jcs_sha256(signed_doc)
+
+        object.__setattr__(self, "_s5_trust_bundle_digest", s5_dig)
+        object.__setattr__(self, "_w6_trust_bundle_digest", w6_dig)
+        object.__setattr__(self, "_trust_bundle_version", tb_ver)
+        object.__setattr__(self, "_trust_bundle_epoch", tb_epoch)
+        object.__setattr__(self, "_issued_at", issued_at)
+        object.__setattr__(self, "_expires_at", expires_at)
+        object.__setattr__(self, "_max_age_seconds", float(max_age))
+        object.__setattr__(self, "_revocation_snapshot_version", rev_ver)
+        object.__setattr__(self, "_revocation_snapshot_seq", rev_seq)
+        object.__setattr__(self, "_revocation_snapshot_observed_at", revocation_snapshot_observed_at)
+        object.__setattr__(self, "_pinned_lifecycle_coordinator_pubkeys", lc_map)
+        object.__setattr__(self, "_pinned_recovery_witness_pubkeys", rw_map)
+        object.__setattr__(self, "_pinned_recovery_authorizer_pubkeys", ra_map)
+        object.__setattr__(self, "_pinned_recovery_auditor_pubkeys", au_map)
+        object.__setattr__(self, "_revoked_w7_key_ids", rev_kids)
+        object.__setattr__(self, "_revoked_w7_pubkeys", rev_pubs)
+        object.__setattr__(self, "_trust_root_id", root_id)
+        object.__setattr__(self, "_trust_root_key_id", root_kid)
+        object.__setattr__(self, "_signature", sig_hex)
+        object.__setattr__(self, "_unsigned_doc", _deep_freeze(unsigned_doc))
+        object.__setattr__(self, "_bundle_digest", bundle_digest)
+
+        if s5_trust_bundle is not None or w6_trust_bundle is not None:
+            self.assert_cross_layer_disjointness(
+                s5_trust_bundle=s5_trust_bundle,
+                w6_trust_bundle=w6_trust_bundle,
+            )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("W7TrustBundle is immutable")
+
+    @property
+    def s5_trust_bundle_digest(self) -> str:
+        return self._s5_trust_bundle_digest
+
+    @property
+    def w6_trust_bundle_digest(self) -> str:
+        return self._w6_trust_bundle_digest
+
+    @property
+    def trust_bundle_version(self) -> str:
+        return self._trust_bundle_version
+
+    @property
+    def trust_bundle_epoch(self) -> int:
+        return self._trust_bundle_epoch
+
+    @property
+    def revocation_snapshot_seq(self) -> int:
+        return self._revocation_snapshot_seq
+
+    @property
+    def bundle_digest(self) -> str:
+        return self._bundle_digest
+
+    @property
+    def issued_at(self) -> str:
+        return self._issued_at
+
+    @property
+    def expires_at(self) -> str:
+        return self._expires_at
+
+    @property
+    def trust_root_id(self) -> str:
+        return self._trust_root_id
+
+    @property
+    def trust_root_key_id(self) -> str:
+        return self._trust_root_key_id
+
+    def role_map(self, role: str) -> Mapping[str, Mapping[str, str]]:
+        mapping = {
+            "lifecycle_coordinator": self._pinned_lifecycle_coordinator_pubkeys,
+            "recovery_witness": self._pinned_recovery_witness_pubkeys,
+            "recovery_authorizer": self._pinned_recovery_authorizer_pubkeys,
+            "recovery_auditor": self._pinned_recovery_auditor_pubkeys,
+        }
+        if role not in mapping:
+            raise ValueError(f"unknown_w7_role: {role!r}")
+        return mapping[role]
+
+    def assert_fresh(
+        self,
+        *,
+        now_iso: str,
+        min_bundle_epoch: int = 1,
+        min_revocation_seq: int = 1,
+    ) -> datetime:
+        now_dt = _parse_iso_utc(now_iso, "now_iso")
+        iss_dt = _parse_iso_utc(self._issued_at, "issued_at")
+        exp_dt = _parse_iso_utc(self._expires_at, "expires_at")
+        if now_dt < iss_dt:
+            raise PermissionError("w7_trust_bundle_not_yet_valid")
+        if now_dt > exp_dt:
+            raise PermissionError("w7_trust_bundle_expired")
+        if (now_dt - iss_dt).total_seconds() > self._max_age_seconds:
+            raise PermissionError("w7_trust_bundle_max_age_exceeded")
+        if self._trust_bundle_epoch < min_bundle_epoch:
+            raise PermissionError(
+                f"w7_trust_bundle_epoch_rollback: {self._trust_bundle_epoch} < {min_bundle_epoch}"
+            )
+        if self._revocation_snapshot_seq < min_revocation_seq:
+            raise PermissionError(
+                f"w7_revocation_seq_rollback: {self._revocation_snapshot_seq} < {min_revocation_seq}"
+            )
+        return now_dt
+
+    def resolve_role_pubkey(
+        self,
+        *,
+        role: str,
+        agent_id: str,
+        key_id: str,
+        now_iso: str,
+        min_bundle_epoch: int = 1,
+        min_revocation_seq: int = 1,
+    ) -> str:
+        self.assert_fresh(
+            now_iso=now_iso,
+            min_bundle_epoch=min_bundle_epoch,
+            min_revocation_seq=min_revocation_seq,
+        )
+        rmap = self.role_map(role)
+        aid = validate_canonical_agent_id(agent_id, f"{role}_id", forbid_placeholders=True)
+        kid = _validate_lower_hex(key_id, _SHA256_LOWER_RE, f"{role}_key_id")
+        if kid in self._revoked_w7_key_ids:
+            raise PermissionError(f"w7_key_revoked: role={role!r}, key_id={kid!r}")
+        if aid not in rmap or kid not in rmap[aid]:
+            raise PermissionError(f"w7_role_key_unpinned: role={role!r}, agent_id={aid!r}, key_id={kid!r}")
+        pub = rmap[aid][kid]
+        if pub.lower() in self._revoked_w7_pubkeys:
+            raise PermissionError(f"w7_pubkey_revoked: role={role!r}, agent_id={aid!r}")
+        return pub
+
+    def assert_cross_layer_disjointness(
+        self,
+        *,
+        s5_trust_bundle: W5S5TrustBundle | None = None,
+        w6_trust_bundle: W6TrustBundle | None = None,
+    ) -> None:
+        """Enforce zero reuse of agent_id, key_id, or Ed25519 pubkey between W7 and frozen W5/W6."""
+        w7_ids: set[str] = {self._trust_root_id}
+        w7_kids: set[str] = {self._trust_root_key_id}
+        w7_pubs: set[str] = set()
+        for role in VALID_W7_ROLES:
+            for aid, kmap in self.role_map(role).items():
+                w7_ids.add(str(aid))
+                for kid, pub in kmap.items():
+                    w7_kids.add(str(kid))
+                    w7_pubs.add(str(pub).lower())
+
+        if s5_trust_bundle is not None:
+            if s5_trust_bundle.bundle_digest != self._s5_trust_bundle_digest:
+                raise PermissionError("w7_s5_trust_bundle_digest_mismatch")
+            s5_ids, s5_kids, s5_pubs = _collect_w5_identities_and_keys(s5_trust_bundle)
+            if w7_ids & s5_ids:
+                raise PermissionError(f"w7_cross_layer_key_reuse_violation: W7/W5 shared agent_ids={sorted(w7_ids & s5_ids)!r}")
+            if w7_kids & s5_kids:
+                raise PermissionError(f"w7_cross_layer_key_reuse_violation: W7/W5 shared key_ids={sorted(w7_kids & s5_kids)!r}")
+            if w7_pubs & s5_pubs:
+                raise PermissionError("w7_cross_layer_key_reuse_violation: W7/W5 shared Ed25519 pubkey")
+
+        if w6_trust_bundle is not None:
+            if w6_trust_bundle.bundle_digest != self._w6_trust_bundle_digest:
+                raise PermissionError("w7_w6_trust_bundle_digest_mismatch")
+            w6_ids, w6_kids, w6_pubs = _collect_w6_identities_and_keys(w6_trust_bundle)
+            if w7_ids & w6_ids:
+                raise PermissionError(f"w7_cross_layer_key_reuse_violation: W7/W6 shared agent_ids={sorted(w7_ids & w6_ids)!r}")
+            if w7_kids & w6_kids:
+                raise PermissionError(f"w7_cross_layer_key_reuse_violation: W7/W6 shared key_ids={sorted(w7_kids & w6_kids)!r}")
+            if w7_pubs & w6_pubs:
+                raise PermissionError("w7_cross_layer_key_reuse_violation: W7/W6 shared Ed25519 pubkey")
+
+
+def create_signed_w7_trust_bundle(
+    *,
+    s5_trust_bundle: W5S5TrustBundle,
+    w6_trust_bundle: W6TrustBundle,
+    trust_bundle_version: str,
+    trust_bundle_epoch: int,
+    issued_at: str,
+    expires_at: str,
+    max_age_seconds: float,
+    revocation_snapshot_version: str,
+    revocation_snapshot_seq: int,
+    revocation_snapshot_observed_at: str,
+    pinned_lifecycle_coordinator_pubkeys: Mapping[str, Mapping[str, str]],
+    pinned_recovery_witness_pubkeys: Mapping[str, Mapping[str, str]],
+    pinned_recovery_authorizer_pubkeys: Mapping[str, Mapping[str, str]],
+    pinned_recovery_auditor_pubkeys: Mapping[str, Mapping[str, str]],
+    trust_root_id: str,
+    trust_root_private_key_seed_hex: str,
+    revoked_w7_key_ids: tuple[str, ...] | list[str] | frozenset[str] = (),
+    revoked_w7_pubkeys: tuple[str, ...] | list[str] | frozenset[str] = (),
+    require_production_crypto: bool = False,
+) -> tuple[W7TrustBundle, Mapping[str, Mapping[str, str]]]:
+    """Sign and return an immutable `(W7TrustBundle, pinned_w7_trust_root_pubkeys)` pair."""
+    root_pub = _ed25519_public_key_from_seed(bytes.fromhex(trust_root_private_key_seed_hex)).hex()
+    root_kid = derive_key_id(root_pub)
+    pinned_roots = _freeze_root_key_map({trust_root_id: {root_kid: root_pub}}, "pinned_w7_trust_root_pubkeys")
+
+    lc_map = _freeze_s4_role_key_map(pinned_lifecycle_coordinator_pubkeys, "pinned_lifecycle_coordinator_pubkeys")
+    rw_map = _freeze_s4_role_key_map(pinned_recovery_witness_pubkeys, "pinned_recovery_witness_pubkeys")
+    ra_map = _freeze_s4_role_key_map(pinned_recovery_authorizer_pubkeys, "pinned_recovery_authorizer_pubkeys")
+    au_map = _freeze_s4_role_key_map(pinned_recovery_auditor_pubkeys, "pinned_recovery_auditor_pubkeys")
+    rev_kids = sorted(_validate_lower_hex(k, _SHA256_LOWER_RE, "revoked_w7_key_id") for k in revoked_w7_key_ids)
+    rev_pubs = sorted(_validate_lower_hex(p, _SHA256_LOWER_RE, "revoked_w7_pubkey") for p in revoked_w7_pubkeys)
+
+    unsigned_doc: dict[str, Any] = {
+        "contract": "factory.w7.trust-bundle",
+        "contract_version": 1,
+        "s5_trust_bundle_digest": s5_trust_bundle.bundle_digest,
+        "w6_trust_bundle_digest": w6_trust_bundle.bundle_digest,
+        "trust_bundle_version": trust_bundle_version.strip(),
+        "trust_bundle_epoch": int(trust_bundle_epoch),
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "max_age_seconds": float(max_age_seconds),
+        "revocation_snapshot_version": revocation_snapshot_version.strip(),
+        "revocation_snapshot_seq": int(revocation_snapshot_seq),
+        "revocation_snapshot_observed_at": revocation_snapshot_observed_at,
+        "pinned_lifecycle_coordinator_pubkeys": _unfreeze_for_json(lc_map),
+        "pinned_recovery_witness_pubkeys": _unfreeze_for_json(rw_map),
+        "pinned_recovery_authorizer_pubkeys": _unfreeze_for_json(ra_map),
+        "pinned_recovery_auditor_pubkeys": _unfreeze_for_json(au_map),
+        "revoked_w7_key_ids": rev_kids,
+        "revoked_w7_pubkeys": rev_pubs,
+        "trust_root_id": trust_root_id,
+        "trust_root_key_id": root_kid,
+    }
+    sig_hex = _w7_sign_obj(
+        DOMAIN_W7_TRUST_BUNDLE_V1,
+        unsigned_doc,
+        trust_root_private_key_seed_hex,
+        require_production_crypto=require_production_crypto,
+    )
+    tb = W7TrustBundle(
+        s5_trust_bundle_digest=s5_trust_bundle.bundle_digest,
+        w6_trust_bundle_digest=w6_trust_bundle.bundle_digest,
+        trust_bundle_version=trust_bundle_version,
+        trust_bundle_epoch=trust_bundle_epoch,
+        issued_at=issued_at,
+        expires_at=expires_at,
+        max_age_seconds=max_age_seconds,
+        revocation_snapshot_version=revocation_snapshot_version,
+        revocation_snapshot_seq=revocation_snapshot_seq,
+        revocation_snapshot_observed_at=revocation_snapshot_observed_at,
+        pinned_lifecycle_coordinator_pubkeys=lc_map,
+        pinned_recovery_witness_pubkeys=rw_map,
+        pinned_recovery_authorizer_pubkeys=ra_map,
+        pinned_recovery_auditor_pubkeys=au_map,
+        trust_root_id=trust_root_id,
+        trust_root_key_id=root_kid,
+        signature=sig_hex,
+        pinned_trust_root_pubkeys=pinned_roots,
+        revoked_w7_key_ids=rev_kids,
+        revoked_w7_pubkeys=rev_pubs,
+        s5_trust_bundle=s5_trust_bundle,
+        w6_trust_bundle=w6_trust_bundle,
+        require_production_crypto=require_production_crypto,
+    )
+    return tb, pinned_roots
+
+
+def assert_disjoint_w7_roles(
+    *,
+    role_assignments: Mapping[str, tuple[str, str]],
+    trust_bundle: W7TrustBundle,
+    now_iso: str,
+    min_bundle_epoch: int = 1,
+    min_revocation_seq: int = 1,
+) -> None:
+    """Assert every supplied W7 role resolves to a distinct, non-revoked (agent_id, key_id, pubkey)."""
+    seen_ids: dict[str, str] = {}
+    seen_kids: dict[str, str] = {}
+    seen_pubs: dict[str, str] = {}
+    for role, pair in role_assignments.items():
+        if role not in VALID_W7_ROLES:
+            raise ValueError(f"unknown_w7_role: {role!r}")
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError(f"role_assignments[{role!r}] must be (agent_id, key_id)")
+        aid, kid = pair
+        pub = trust_bundle.resolve_role_pubkey(
+            role=role,
+            agent_id=aid,
+            key_id=kid,
+            now_iso=now_iso,
+            min_bundle_epoch=min_bundle_epoch,
+            min_revocation_seq=min_revocation_seq,
+        )
+        if aid in seen_ids:
+            raise PermissionError(f"w7_role_separation_violation: agent_id {aid!r} reused by {seen_ids[aid]!r} and {role!r}")
+        if kid in seen_kids:
+            raise PermissionError(f"w7_role_separation_violation: key_id {kid!r} reused by {seen_kids[kid]!r} and {role!r}")
+        pub_l = pub.lower()
+        if pub_l in seen_pubs:
+            raise PermissionError(f"w7_role_separation_violation: pubkey reused by {seen_pubs[pub_l]!r} and {role!r}")
+        seen_ids[aid] = role
+        seen_kids[kid] = role
+        seen_pubs[pub_l] = role
+
+
+# ---------------------------------------------------------------------------
+# Cross-Layer Lineage Envelope & Audit Verdict Signing/Verification (`W7-04`)
+# ---------------------------------------------------------------------------
+
+
+def sign_cross_layer_lineage_envelope(
+    *,
+    coordination_id: str,
+    project_id: str,
+    task_id: str,
+    lifecycle_state: str,
+    task_ledger_head_hash: str,
+    task_ledger_sequence: int,
+    layer_bindings: Mapping[str, str | None],
+    updated_at: str,
+    coordinator_id: str,
+    coordinator_private_key_seed_hex: str,
+    evidence_mode: str = "v1",
+    common_identity_schema_version: str = W7_COMMON_IDENTITY_SCHEMA_VERSION,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Build and Ed25519-sign a `factory.w7.cross-layer-lineage-envelope` v1 contract."""
+    coord_pub = _ed25519_public_key_from_seed(bytes.fromhex(coordinator_private_key_seed_hex)).hex()
+    coord_kid = derive_key_id(coord_pub)
+    bindings = {k: layer_bindings.get(k) for k in CANONICAL_W7_LAYER_BINDING_KEYS}
+    unsigned_body: dict[str, Any] = {
+        "contract": "factory.w7.cross-layer-lineage-envelope",
+        "contract_version": 1,
+        "common_identity_schema_version": common_identity_schema_version,
+        "coordination_id": coordination_id,
+        "project_id": project_id,
+        "task_id": task_id,
+        "lifecycle_state": lifecycle_state,
+        "evidence_mode": evidence_mode,
+        "task_ledger_head_hash": task_ledger_head_hash,
+        "task_ledger_sequence": task_ledger_sequence,
+        "layer_bindings": bindings,
+        "updated_at": updated_at,
+        "coordinator_id": coordinator_id,
+        "coordinator_key_id": coord_kid,
+    }
+    lineage_digest = jcs_sha256(unsigned_body)
+    sig_hex = _w7_sign_obj(
+        DOMAIN_W7_LINEAGE_ENVELOPE_V1,
+        {"lineage_digest": lineage_digest},
+        coordinator_private_key_seed_hex,
+        require_production_crypto=require_production_crypto,
+    )
+    envelope = {**unsigned_body, "lineage_digest": lineage_digest, "signature": sig_hex}
+    validate_w7a_contract("cross_layer_lineage_envelope", envelope)
+    return envelope
+
+
+def verify_cross_layer_lineage_envelope(
+    envelope: Mapping[str, Any],
+    *,
+    trust_bundle: W7TrustBundle,
+    now_iso: str,
+    expected_project_id: str | None = None,
+    min_bundle_epoch: int = 1,
+    min_revocation_seq: int = 1,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Validate schema, JCS digest, project isolation, and pinned Ed25519 signature of a lineage envelope."""
+    validate_w7a_contract("cross_layer_lineage_envelope", envelope)
+    plain = _unfreeze_for_json(envelope)
+    if expected_project_id is not None and plain["project_id"] != expected_project_id:
+        raise PermissionError(
+            f"w7_cross_project_violation: envelope project_id {plain['project_id']!r} != {expected_project_id!r}"
+        )
+    unsigned_body = {k: v for k, v in plain.items() if k not in {"lineage_digest", "signature"}}
+    recomputed = jcs_sha256(unsigned_body)
+    if recomputed != plain["lineage_digest"]:
+        raise PermissionError(
+            f"w7_lineage_digest_mismatch: recomputed {recomputed!r} != claimed {plain['lineage_digest']!r}"
+        )
+    pub = trust_bundle.resolve_role_pubkey(
+        role="lifecycle_coordinator",
+        agent_id=plain["coordinator_id"],
+        key_id=plain["coordinator_key_id"],
+        now_iso=now_iso,
+        min_bundle_epoch=min_bundle_epoch,
+        min_revocation_seq=min_revocation_seq,
+    )
+    if not _w7_verify_obj(
+        DOMAIN_W7_LINEAGE_ENVELOPE_V1,
+        {"lineage_digest": plain["lineage_digest"]},
+        plain["signature"],
+        pub,
+        require_production_crypto=require_production_crypto,
+    ):
+        raise PermissionError("w7_lineage_invalid_signature")
+    return plain
+
+
+def sign_cross_layer_audit_verdict(
+    *,
+    audit_verdict_id: str,
+    coordination_id: str,
+    project_id: str,
+    task_id: str,
+    lineage_digest: str,
+    recovery_receipt_digest: str | None,
+    checks: Mapping[str, bool],
+    verdict: str,
+    findings: tuple[str, ...] | list[str],
+    audited_at: str,
+    auditor_id: str,
+    auditor_private_key_seed_hex: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Build and Ed25519-sign a `factory.w7.cross-layer-audit-verdict` v1 contract."""
+    aud_pub = _ed25519_public_key_from_seed(bytes.fromhex(auditor_private_key_seed_hex)).hex()
+    aud_kid = derive_key_id(aud_pub)
+    chk_obj = {k: checks[k] for k in CANONICAL_W7_AUDIT_CHECKS}
+    unsigned_body: dict[str, Any] = {
+        "contract": "factory.w7.cross-layer-audit-verdict",
+        "contract_version": 1,
+        "audit_verdict_id": audit_verdict_id,
+        "coordination_id": coordination_id,
+        "project_id": project_id,
+        "task_id": task_id,
+        "lineage_digest": lineage_digest,
+        "recovery_receipt_digest": recovery_receipt_digest,
+        "checks": chk_obj,
+        "verdict": verdict,
+        "findings": list(findings),
+        "audited_at": audited_at,
+        "auditor_id": auditor_id,
+        "auditor_key_id": aud_kid,
+    }
+    verdict_digest = jcs_sha256(unsigned_body)
+    sig_hex = _w7_sign_obj(
+        DOMAIN_W7_AUDIT_VERDICT_V1,
+        {"verdict_digest": verdict_digest},
+        auditor_private_key_seed_hex,
+        require_production_crypto=require_production_crypto,
+    )
+    doc = {**unsigned_body, "verdict_digest": verdict_digest, "signature": sig_hex}
+    validate_w7a_contract("cross_layer_audit_verdict", doc)
+    return doc
+
+
+def verify_cross_layer_audit_verdict(
+    verdict_doc: Mapping[str, Any],
+    *,
+    trust_bundle: W7TrustBundle,
+    now_iso: str,
+    expected_project_id: str | None = None,
+    min_bundle_epoch: int = 1,
+    min_revocation_seq: int = 1,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    """Validate schema, JCS digest, project isolation, and pinned `recovery_auditor` Ed25519 signature."""
+    validate_w7a_contract("cross_layer_audit_verdict", verdict_doc)
+    plain = _unfreeze_for_json(verdict_doc)
+    if expected_project_id is not None and plain["project_id"] != expected_project_id:
+        raise PermissionError(
+            f"w7_cross_project_violation: audit verdict project_id {plain['project_id']!r} != {expected_project_id!r}"
+        )
+    unsigned_body = {k: v for k, v in plain.items() if k not in {"verdict_digest", "signature"}}
+    recomputed = jcs_sha256(unsigned_body)
+    if recomputed != plain["verdict_digest"]:
+        raise PermissionError(
+            f"w7_audit_verdict_digest_mismatch: recomputed {recomputed!r} != claimed {plain['verdict_digest']!r}"
+        )
+    pub = trust_bundle.resolve_role_pubkey(
+        role="recovery_auditor",
+        agent_id=plain["auditor_id"],
+        key_id=plain["auditor_key_id"],
+        now_iso=now_iso,
+        min_bundle_epoch=min_bundle_epoch,
+        min_revocation_seq=min_revocation_seq,
+    )
+    if not _w7_verify_obj(
+        DOMAIN_W7_AUDIT_VERDICT_V1,
+        {"verdict_digest": plain["verdict_digest"]},
+        plain["signature"],
+        pub,
+        require_production_crypto=require_production_crypto,
+    ):
+        raise PermissionError("w7_audit_verdict_invalid_signature")
+    return plain
+
+
+# ---------------------------------------------------------------------------
+# Cross-Platform Multiprocess Coordination Lock (Live-PID Safe, Dead-PID CAS)
+# ---------------------------------------------------------------------------
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    if _IS_WINDOWS and _kernel32 is not None and path.exists():
+        attrs = int(_kernel32.GetFileAttributesW(str(path)))
+        if attrs != _WIN_INVALID_FILE_ATTRIBUTES and (attrs & _WIN_FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+            return True
+    return False
+
+
+def _is_pid_alive(pid: int) -> bool:
+    """Conservatively check whether `pid` is alive; permission-denied is treated as ALIVE."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if _IS_WINDOWS and _kernel32 is not None:
+        handle = _kernel32.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            err = ctypes.get_last_error()
+            if err == _WIN_ERROR_ACCESS_DENIED:
+                return True
+            return False
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not _kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return True
+            return int(exit_code.value) == _WIN_STILL_ACTIVE
+        finally:
+            _kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError as exc:
+        if exc.errno == errno.ESRCH:
+            return False
+        return True
+
+
+class W7CoordinationLock:
+    """Exclusive cross-process lock with live-PID protection and atomic CAS dead-PID recovery (`W7-06`)."""
+
+    def __init__(
+        self,
+        lock_path: Path,
+        *,
+        timeout_s: float = 10.0,
+        poll_interval_s: float = 0.02,
+        stale_lock_min_age_s: float = 0.0,
+    ) -> None:
+        self._lock_path = Path(lock_path)
+        self._timeout_s = float(timeout_s)
+        self._poll_interval_s = float(poll_interval_s)
+        self._stale_lock_min_age_s = float(stale_lock_min_age_s)
+        self._owner_token = secrets.token_hex(16)
+        self._held = False
+
+    @property
+    def owner_token(self) -> str:
+        return self._owner_token
+
+    def _read_lock_meta(self) -> dict[str, Any] | None:
+        try:
+            if _is_reparse_or_symlink(self._lock_path):
+                raise PermissionError(f"w7_symlink_or_reparse_rejected: {self._lock_path}")
+            raw = self._lock_path.read_text(encoding="utf-8")
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return None
+
+    def _try_atomic_create(self) -> bool:
+        _verify_parent_chain_no_symlinks(self._lock_path.parent)
+        if _is_reparse_or_symlink(self._lock_path):
+            raise PermissionError(f"w7_symlink_or_reparse_rejected: {self._lock_path}")
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+        payload = json.dumps(
+            {
+                "pid": os.getpid(),
+                "owner_token": self._owner_token,
+                "created_epoch": time.time(),
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+        try:
+            fd = os.open(str(self._lock_path), flags, 0o600)
+        except FileExistsError:
+            return False
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True
+
+    def _try_recover_dead_owner(self) -> bool:
+        meta = self._read_lock_meta()
+        if meta is None:
+            return False
+        owner_pid = meta.get("pid")
+        created_epoch = meta.get("created_epoch")
+        if not isinstance(owner_pid, int) or owner_pid <= 0:
+            return False
+        # HARD RULE: A live PID NEVER loses its lock solely due to TTL expiration!
+        if _is_pid_alive(owner_pid):
+            return False
+        if isinstance(created_epoch, (int, float)) and (time.time() - float(created_epoch)) < self._stale_lock_min_age_s:
+            return False
+        # Atomic CAS quarantine rename of dead-PID lock (prevents dual-recovery race!)
+        quarantine_path = self._lock_path.with_name(
+            f"{self._lock_path.name}.stale.{os.getpid()}.{secrets.token_hex(6)}"
+        )
+        try:
+            os.rename(str(self._lock_path), str(quarantine_path))
+        except OSError:
+            return False
+        try:
+            # Verify the moved file still belonged to the same dead PID before unlinking
+            moved_raw = quarantine_path.read_text(encoding="utf-8")
+            moved_meta = json.loads(moved_raw)
+            if isinstance(moved_meta, dict) and moved_meta.get("pid") == owner_pid:
+                quarantine_path.unlink(missing_ok=True)
+                return True
+        except OSError:
+            pass
+        return False
+
+    def acquire(self) -> None:
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self._timeout_s
+        while True:
+            if self._try_atomic_create():
+                self._held = True
+                return
+            self._try_recover_dead_owner()
+            if self._try_atomic_create():
+                self._held = True
+                return
+            if time.monotonic() >= deadline:
+                meta = self._read_lock_meta()
+                raise TimeoutError(f"w7_coordination_lock_timeout: lock held by {meta!r}")
+            time.sleep(self._poll_interval_s)
+
+    def release(self) -> None:
+        if not self._held:
+            return
+        try:
+            meta = self._read_lock_meta()
+            if meta is not None and meta.get("owner_token") == self._owner_token:
+                self._lock_path.unlink(missing_ok=True)
+        finally:
+            self._held = False
+
+    def __enter__(self) -> "W7CoordinationLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.release()
+
+
+# ---------------------------------------------------------------------------
+# Isolated Non-Authoritative W7CoordinationStore (`W7-02`, `W7-06`)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class W7IntegrityReport:
+    """Honest local integrity report for `W7CoordinationStore`."""
+
+    ok: bool
+    project_id: str | None
+    verified_events_count: int
+    verified_lineages_count: int
+    verified_staged_receipts_count: int
+    verified_audit_verdicts_count: int
+    chain_tip_hash: str
+    signature_reverification_performed: bool
+    full_store_rollback_protected: bool
+    external_anti_rollback: bool
+    trust_tier: str
+    durability_scope: str
+    failure_reason: str | None = None
+
+
+def _compute_w7_event_hash(
+    *,
+    project_id: str,
+    seq: int,
+    transition_id: str,
+    coordination_id: str,
+    payload_canonical: str,
+    previous_event_hash: str,
+    recorded_at: str,
+) -> str:
+    return jcs_sha256(
+        {
+            "domain": DOMAIN_W7_COORDINATION_EVENT_V1.decode("ascii"),
+            "project_id": project_id,
+            "seq": seq,
+            "transition_id": transition_id,
+            "coordination_id": coordination_id,
+            "payload_sha256": hashlib.sha256(payload_canonical.encode("utf-8")).hexdigest(),
+            "previous_event_hash": previous_event_hash,
+            "recorded_at": recorded_at,
+        }
+    )
+
+
+class W7CoordinationStore:
+    """Isolated non-authoritative SQLite WAL store for W7 coordination metadata (`W7-02`, `W7-06`)."""
+
+    def __init__(self, db_path: str | Path, *, lock_timeout_s: float = 10.0) -> None:
+        raw_path = Path(db_path)
+        if _is_reparse_or_symlink(raw_path):
+            raise PermissionError(f"w7_symlink_or_reparse_rejected: {raw_path}")
+        parent = raw_path.parent
+        if parent.exists():
+            _verify_parent_chain_no_symlinks(parent)
+            if _is_reparse_or_symlink(parent):
+                raise PermissionError(f"w7_symlink_or_reparse_rejected: {parent}")
+        else:
+            # Verify existing ancestors before mkdir
+            anc = parent
+            while not anc.exists() and anc != anc.parent:
+                anc = anc.parent
+            if anc.exists():
+                _verify_parent_chain_no_symlinks(anc)
+            parent.mkdir(parents=True, exist_ok=True)
+
+        self._db_path = raw_path.resolve()
+        self._lock_path = self._db_path.with_name(f"{self._db_path.name}.w7_coord.lock")
+        self._lock_timeout_s = float(lock_timeout_s)
+
+        # ZERO-BYTE GUARD: Inspect any pre-existing file strictly read-only BEFORE WAL or DDL!
+        if self._db_path.exists():
+            _verify_sqlite_sidecars_no_symlinks(self._db_path)
+            self._preflight_reject_foreign_or_authoritative_db()
+
+        with self.acquire_lock():
+            if _IS_WINDOWS:
+                _win_create_or_verify_regular_file(self._db_path)
+            else:
+                _posix_create_or_verify_regular_file(self._db_path)
+            self._file_identity = _capture_file_identity(self._db_path)
+            self._init_schema()
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    @property
+    def lock_path(self) -> Path:
+        return self._lock_path
+
+    def acquire_lock(self, *, timeout_s: float | None = None) -> W7CoordinationLock:
+        return W7CoordinationLock(
+            self._lock_path,
+            timeout_s=self._lock_timeout_s if timeout_s is None else timeout_s,
+        )
+
+    def _preflight_reject_foreign_or_authoritative_db(self) -> None:
+        """Strictly read-only preflight rejecting authoritative UPKB 0001-0006 & foreign W5/W6 DBs with 0 bytes changed."""
+        if _is_reparse_or_symlink(self._db_path):
+            raise PermissionError(f"w7_symlink_or_reparse_rejected: {self._db_path}")
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"{self._db_path.as_uri()}?mode=ro", uri=True, timeout=5.0)
+            conn.execute("PRAGMA query_only = ON;")
+            try:
+                _reject_upkb_sql_core_connection(conn, runtime_name="W7CoordinationStore")
+            except RuntimeError as exc:
+                raise PermissionError(f"w7_refuses_foreign_or_authoritative_db: {exc}") from exc
+            rows = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+            tables = {str(r[0]) for r in rows}
+            for tbl in sorted(tables):
+                if tbl in _FOREIGN_FORBIDDEN_TABLES or any(tbl.startswith(p) for p in _FOREIGN_FORBIDDEN_TABLE_PREFIXES):
+                    raise PermissionError(
+                        f"w7_refuses_foreign_or_authoritative_db: refusing to open DB containing foreign table {tbl!r}"
+                    )
+            unknown = tables - _W7_OWNED_TABLES
+            if unknown:
+                raise PermissionError(
+                    f"w7_refuses_foreign_or_authoritative_db: refusing to open DB containing unknown tables {sorted(unknown)!r}"
+                )
+        except sqlite3.DatabaseError as exc:
+            raise PermissionError(f"w7_refuses_foreign_or_authoritative_db: unreadable SQLite file ({exc})") from exc
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def _assert_file_identity_intact(self) -> None:
+        if _is_reparse_or_symlink(self._db_path):
+            raise PermissionError(f"w7_symlink_or_reparse_rejected: {self._db_path}")
+        _verify_parent_chain_no_symlinks(self._db_path.parent)
+        _verify_sqlite_sidecars_no_symlinks(self._db_path)
+        current_id = _capture_file_identity(self._db_path)
+        if current_id != self._file_identity:
+            raise PermissionError("w7_toctou_file_identity_changed")
+
+    def _connect(self, *, readonly: bool = False) -> sqlite3.Connection:
+        self._assert_file_identity_intact()
+        if readonly:
+            conn = sqlite3.connect(f"{self._db_path.as_uri()}?mode=ro", uri=True, timeout=10.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only = ON;")
+            return conn
+        conn = sqlite3.connect(str(self._db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 10000;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA synchronous = FULL;")
+        return conn
+
+    def _init_schema(self) -> None:
+        conn = self._connect(readonly=False)
+        try:
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("BEGIN IMMEDIATE;")
+            ddl_statements = (
+                """
+                CREATE TABLE IF NOT EXISTS w7_coordination_meta (
+                    meta_key TEXT PRIMARY KEY,
+                    meta_value TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_coordination_events (
+                    project_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    transition_id TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_event_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, seq)
+                )
+                """,
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_w7_events_no_update
+                BEFORE UPDATE ON w7_coordination_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'w7_coordination_events is append-only: UPDATE forbidden');
+                END
+                """,
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_w7_events_no_delete
+                BEFORE DELETE ON w7_coordination_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'w7_coordination_events is append-only: DELETE forbidden');
+                END
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_lineages (
+                    project_id TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    lifecycle_state TEXT NOT NULL,
+                    lineage_digest TEXT NOT NULL,
+                    envelope_json TEXT NOT NULL,
+                    ledger_status_preserved TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, coordination_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_staged_execution_evidence (
+                    project_id TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    execution_id TEXT NOT NULL,
+                    staged_digest TEXT NOT NULL,
+                    bundle_json TEXT NOT NULL,
+                    staged_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, coordination_id, execution_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_audit_verdicts (
+                    project_id TEXT NOT NULL,
+                    audit_verdict_id TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    verdict TEXT NOT NULL,
+                    verdict_digest TEXT NOT NULL,
+                    verdict_json TEXT NOT NULL,
+                    audited_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, audit_verdict_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_trust_watermarks (
+                    project_id TEXT PRIMARY KEY,
+                    min_bundle_epoch INTEGER NOT NULL,
+                    min_revocation_seq INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
+            )
+            for stmt in ddl_statements:
+                conn.execute(stmt)
+            conn.execute(
+                "INSERT OR IGNORE INTO w7_coordination_meta(meta_key, meta_value) VALUES ('schema_version', 'w7-a-1.0.0')"
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    def _append_event_locked(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        project_id: str,
+        transition_id: str,
+        coordination_id: str,
+        payload: Mapping[str, Any],
+        recorded_at: str,
+    ) -> tuple[int, str]:
+        row = conn.execute(
+            "SELECT seq, event_hash FROM w7_coordination_events WHERE project_id = ? ORDER BY seq DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        if row is None:
+            next_seq = 1
+            prev_hash = GENESIS_W7_EVENT_HASH
+        else:
+            next_seq = int(row["seq"]) + 1
+            prev_hash = str(row["event_hash"])
+        payload_canonical = json.dumps(_unfreeze_for_json(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        ev_hash = _compute_w7_event_hash(
+            project_id=project_id,
+            seq=next_seq,
+            transition_id=transition_id,
+            coordination_id=coordination_id,
+            payload_canonical=payload_canonical,
+            previous_event_hash=prev_hash,
+            recorded_at=recorded_at,
+        )
+        conn.execute(
+            """
+            INSERT INTO w7_coordination_events(
+                project_id, seq, transition_id, coordination_id,
+                payload_json, previous_event_hash, event_hash, recorded_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (project_id, next_seq, transition_id, coordination_id, payload_canonical, prev_hash, ev_hash, recorded_at),
+        )
+        return next_seq, ev_hash
+
+    def advance_trust_watermarks(
+        self,
+        *,
+        project_id: str,
+        bundle_epoch: int,
+        revocation_seq: int,
+        recorded_at: str,
+    ) -> tuple[int, int]:
+        proj = _validate_w7_id(project_id, "project_id")
+        ep = _validate_positive_int(bundle_epoch, "bundle_epoch")
+        rs = _validate_positive_int(revocation_seq, "revocation_seq")
+        _parse_iso_utc(recorded_at, "recorded_at")
+        with self.acquire_lock():
+            conn = self._connect(readonly=False)
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                row = conn.execute(
+                    "SELECT min_bundle_epoch, min_revocation_seq FROM w7_trust_watermarks WHERE project_id = ?",
+                    (proj,),
+                ).fetchone()
+                cur_ep = int(row["min_bundle_epoch"]) if row is not None else 1
+                cur_rs = int(row["min_revocation_seq"]) if row is not None else 1
+                if ep < cur_ep:
+                    raise PermissionError(f"w7_trust_bundle_epoch_rollback: {ep} < {cur_ep}")
+                if rs < cur_rs:
+                    raise PermissionError(f"w7_revocation_seq_rollback: {rs} < {cur_rs}")
+                new_ep = max(cur_ep, ep)
+                new_rs = max(cur_rs, rs)
+                self._append_event_locked(
+                    conn,
+                    project_id=proj,
+                    transition_id="W7_WATERMARK_ADVANCE",
+                    coordination_id="WATERMARK",
+                    payload={"min_bundle_epoch": new_ep, "min_revocation_seq": new_rs},
+                    recorded_at=recorded_at,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO w7_trust_watermarks(project_id, min_bundle_epoch, min_revocation_seq, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(project_id) DO UPDATE SET
+                        min_bundle_epoch = excluded.min_bundle_epoch,
+                        min_revocation_seq = excluded.min_revocation_seq,
+                        updated_at = excluded.updated_at
+                    """,
+                    (proj, new_ep, new_rs, recorded_at),
+                )
+                conn.execute("COMMIT;")
+                return new_ep, new_rs
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.close()
+
+    def get_trust_watermarks(self, *, project_id: str) -> tuple[int, int]:
+        proj = _validate_w7_id(project_id, "project_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT min_bundle_epoch, min_revocation_seq FROM w7_trust_watermarks WHERE project_id = ?",
+                (proj,),
+            ).fetchone()
+            if row is None:
+                return 1, 1
+            return int(row["min_bundle_epoch"]), int(row["min_revocation_seq"])
+        finally:
+            conn.close()
+
+    def record_lineage_transition(
+        self,
+        *,
+        transition_id: str,
+        envelope: Mapping[str, Any],
+        ledger_status_preserved: str | None = None,
+        staged_execution_evidence: Mapping[str, Any] | None = None,
+    ) -> tuple[int, str]:
+        if transition_id in RECOVERY_W7_TRANSITION_IDS:
+            raise PermissionError(
+                f"w7_recovery_transition_requires_w7_b_governor: transition {transition_id!r} "
+                "is deferred to W7-B W7RecoveryGovernor and cannot be recorded in W7-A"
+            )
+        if transition_id not in W7A_ACTIVE_TRANSITION_IDS:
+            raise PermissionError(f"w7_forbidden_lifecycle_transition: {transition_id!r}")
+        validate_w7a_contract("cross_layer_lineage_envelope", envelope)
+        plain = _unfreeze_for_json(envelope)
+        unsigned_body = {k: v for k, v in plain.items() if k not in {"lineage_digest", "signature"}}
+        if jcs_sha256(unsigned_body) != plain["lineage_digest"]:
+            raise PermissionError("w7_lineage_digest_mismatch")
+        proj = plain["project_id"]
+        cid = plain["coordination_id"]
+        ts = plain["updated_at"]
+
+        ev_payload: dict[str, Any] = {
+            "envelope": plain,
+            "ledger_status_preserved": ledger_status_preserved,
+        }
+        staged_bundle_json: str | None = None
+        staged_digest: str | None = None
+        staged_exec_id: str | None = None
+        if staged_execution_evidence is not None:
+            staged_plain = _unfreeze_for_json(staged_execution_evidence)
+            _validate_no_nonfinite_values(staged_plain)
+            staged_exec_id = str(staged_plain.get("execution_id", "")).strip()
+            if not staged_exec_id:
+                raise ValueError("staged_execution_evidence must include non-empty execution_id")
+            staged_digest = jcs_sha256(staged_plain)
+            if plain["layer_bindings"]["staged_execution_evidence_digest"] != staged_digest:
+                raise PermissionError("w7_staged_execution_evidence_digest_mismatch")
+            staged_bundle_json = json.dumps(staged_plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            ev_payload["staged_execution_evidence"] = staged_plain
+
+        with self.acquire_lock():
+            conn = self._connect(readonly=False)
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                seq, ev_hash = self._append_event_locked(
+                    conn,
+                    project_id=proj,
+                    transition_id=transition_id,
+                    coordination_id=cid,
+                    payload=ev_payload,
+                    recorded_at=ts,
+                )
+                env_json = json.dumps(plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                conn.execute(
+                    """
+                    INSERT INTO w7_lineages(
+                        project_id, coordination_id, task_id, lifecycle_state,
+                        lineage_digest, envelope_json, ledger_status_preserved, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(project_id, coordination_id) DO UPDATE SET
+                        task_id = excluded.task_id,
+                        lifecycle_state = excluded.lifecycle_state,
+                        lineage_digest = excluded.lineage_digest,
+                        envelope_json = excluded.envelope_json,
+                        ledger_status_preserved = excluded.ledger_status_preserved,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        proj,
+                        cid,
+                        plain["task_id"],
+                        plain["lifecycle_state"],
+                        plain["lineage_digest"],
+                        env_json,
+                        ledger_status_preserved,
+                        ts,
+                    ),
+                )
+                if staged_bundle_json is not None and staged_digest is not None and staged_exec_id is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO w7_staged_execution_evidence(
+                            project_id, coordination_id, execution_id,
+                            staged_digest, bundle_json, staged_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (proj, cid, staged_exec_id, staged_digest, staged_bundle_json, ts),
+                    )
+                conn.execute("COMMIT;")
+                return seq, ev_hash
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.close()
+
+    def record_audit_verdict(
+        self,
+        *,
+        verdict_doc: Mapping[str, Any],
+        w7_trust_bundle: W7TrustBundle | None = None,
+        now_iso: str | None = None,
+    ) -> tuple[int, str]:
+        validate_w7a_contract("cross_layer_audit_verdict", verdict_doc)
+        plain = _unfreeze_for_json(verdict_doc)
+        unsigned_body = {k: v for k, v in plain.items() if k not in {"verdict_digest", "signature"}}
+        if jcs_sha256(unsigned_body) != plain["verdict_digest"]:
+            raise PermissionError("w7_audit_verdict_digest_mismatch")
+        if w7_trust_bundle is not None:
+            verify_cross_layer_audit_verdict(
+                plain,
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso or plain["audited_at"],
+                expected_project_id=plain["project_id"],
+            )
+        proj = plain["project_id"]
+        cid = plain["coordination_id"]
+        vid = plain["audit_verdict_id"]
+        ts = plain["audited_at"]
+        with self.acquire_lock():
+            conn = self._connect(readonly=False)
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                seq, ev_hash = self._append_event_locked(
+                    conn,
+                    project_id=proj,
+                    transition_id="W7_AUDIT_VERDICT_RECORDED",
+                    coordination_id=cid,
+                    payload={"audit_verdict": plain},
+                    recorded_at=ts,
+                )
+                v_json = json.dumps(plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                conn.execute(
+                    """
+                    INSERT INTO w7_audit_verdicts(
+                        project_id, audit_verdict_id, coordination_id,
+                        verdict, verdict_digest, verdict_json, audited_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (proj, vid, cid, plain["verdict"], plain["verdict_digest"], v_json, ts),
+                )
+                conn.execute("COMMIT;")
+                return seq, ev_hash
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.close()
+
+    def get_lineage(self, *, project_id: str, coordination_id: str) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        cid = _validate_w7_id(coordination_id, "coordination_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT envelope_json, ledger_status_preserved FROM w7_lineages WHERE project_id = ? AND coordination_id = ?",
+                (proj, cid),
+            ).fetchone()
+            if row is None:
+                return None
+            out = parse_strict_json(str(row["envelope_json"]))
+            return out
+        finally:
+            conn.close()
+
+    def get_lineage_record_meta(self, *, project_id: str, coordination_id: str) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        cid = _validate_w7_id(coordination_id, "coordination_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT lifecycle_state, lineage_digest, ledger_status_preserved, updated_at "
+                "FROM w7_lineages WHERE project_id = ? AND coordination_id = ?",
+                (proj, cid),
+            ).fetchone()
+            if row is None:
+                return None
+            return dict(row)
+        finally:
+            conn.close()
+
+    def get_staged_execution_evidence(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        execution_id: str,
+    ) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        cid = _validate_w7_id(coordination_id, "coordination_id")
+        eid = _validate_nonempty_trimmed(execution_id, "execution_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT staged_digest, bundle_json FROM w7_staged_execution_evidence "
+                "WHERE project_id = ? AND coordination_id = ? AND execution_id = ?",
+                (proj, cid, eid),
+            ).fetchone()
+            if row is None:
+                return None
+            bundle = parse_strict_json(str(row["bundle_json"]))
+            if jcs_sha256(bundle) != str(row["staged_digest"]):
+                raise PermissionError("w7_staged_execution_evidence_tampered")
+            return bundle
+        finally:
+            conn.close()
+
+    def list_events(self, *, project_id: str) -> list[dict[str, Any]]:
+        proj = _validate_w7_id(project_id, "project_id")
+        conn = self._connect(readonly=True)
+        try:
+            rows = conn.execute(
+                "SELECT project_id, seq, transition_id, coordination_id, payload_json, previous_event_hash, event_hash, recorded_at "
+                "FROM w7_coordination_events WHERE project_id = ? ORDER BY seq ASC",
+                (proj,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def verify_integrity(
+        self,
+        *,
+        project_id: str | None = None,
+        w7_trust_bundle: W7TrustBundle | None = None,
+        now_iso: str | None = None,
+    ) -> W7IntegrityReport:
+        """Full event hash-chain replay + materialized-table cross-check + optional Ed25519 re-verification (`W7-06`)."""
+        durability_scope = (
+            "windows_movefile_write_through_and_file_fsync_only_not_power_loss_certified"
+            if _IS_WINDOWS
+            else "posix_file_and_dir_fsync_ci_same_host_not_hardware_power_loss_certified"
+        )
+        sig_checked = w7_trust_bundle is not None
+        ref_now = now_iso or _utc_now_iso()
+
+        def _fail(reason: str, ev_c: int = 0, lin_c: int = 0, stg_c: int = 0, aud_c: int = 0, tip: str = GENESIS_W7_EVENT_HASH) -> W7IntegrityReport:
+            return W7IntegrityReport(
+                ok=False,
+                project_id=project_id,
+                verified_events_count=ev_c,
+                verified_lineages_count=lin_c,
+                verified_staged_receipts_count=stg_c,
+                verified_audit_verdicts_count=aud_c,
+                chain_tip_hash=tip,
+                signature_reverification_performed=sig_checked,
+                full_store_rollback_protected=False,
+                external_anti_rollback=False,
+                trust_tier="ci_same_host_supervisor",
+                durability_scope=durability_scope,
+                failure_reason=reason,
+            )
+
+        conn = self._connect(readonly=True)
+        try:
+            if project_id is not None:
+                projects = [_validate_w7_id(project_id, "project_id")]
+            else:
+                p_rows = conn.execute(
+                    "SELECT DISTINCT project_id FROM ("
+                    "SELECT project_id FROM w7_coordination_events "
+                    "UNION SELECT project_id FROM w7_lineages "
+                    "UNION SELECT project_id FROM w7_staged_execution_evidence "
+                    "UNION SELECT project_id FROM w7_audit_verdicts "
+                    "UNION SELECT project_id FROM w7_trust_watermarks"
+                    ") ORDER BY project_id ASC"
+                ).fetchall()
+                projects = [str(r[0]) for r in p_rows]
+
+            total_events = 0
+            total_lineages = 0
+            total_staged = 0
+            total_audits = 0
+            last_tip = GENESIS_W7_EVENT_HASH
+
+            for proj in projects:
+                ev_rows = conn.execute(
+                    "SELECT seq, transition_id, coordination_id, payload_json, previous_event_hash, event_hash, recorded_at "
+                    "FROM w7_coordination_events WHERE project_id = ? ORDER BY seq ASC",
+                    (proj,),
+                ).fetchall()
+
+                expected_seq = 1
+                prev_hash = GENESIS_W7_EVENT_HASH
+                exp_lineages: dict[str, tuple[str, str, str, str | None, str]] = {}
+                exp_staged: dict[tuple[str, str], str] = {}
+                exp_audits: dict[str, tuple[str, str, str, str]] = {}
+                exp_watermark: tuple[int, int] | None = None
+
+                for r in ev_rows:
+                    seq = int(r["seq"])
+                    if seq != expected_seq:
+                        return _fail(f"sequence_gap: project={proj} expected={expected_seq} got={seq}")
+                    if str(r["previous_event_hash"]) != prev_hash:
+                        return _fail(f"previous_hash_mismatch: project={proj} seq={seq}")
+                    recomputed = _compute_w7_event_hash(
+                        project_id=proj,
+                        seq=seq,
+                        transition_id=str(r["transition_id"]),
+                        coordination_id=str(r["coordination_id"]),
+                        payload_canonical=str(r["payload_json"]),
+                        previous_event_hash=prev_hash,
+                        recorded_at=str(r["recorded_at"]),
+                    )
+                    if recomputed != str(r["event_hash"]):
+                        return _fail(f"event_hash_mismatch: project={proj} seq={seq}")
+                    prev_hash = recomputed
+                    expected_seq += 1
+                    total_events += 1
+
+                    try:
+                        payload = parse_strict_json(str(r["payload_json"]))
+                    except Exception as exc:
+                        return _fail(f"malformed_event_payload: {exc}")
+
+                    tid = str(r["transition_id"])
+                    if tid == "W7_WATERMARK_ADVANCE":
+                        exp_watermark = (int(payload["min_bundle_epoch"]), int(payload["min_revocation_seq"]))
+                    elif tid == "W7_AUDIT_VERDICT_RECORDED":
+                        av = payload.get("audit_verdict")
+                        if not isinstance(av, dict):
+                            return _fail(f"missing_audit_verdict_in_event: seq={seq}")
+                        av_unsigned = {k: v for k, v in av.items() if k not in {"verdict_digest", "signature"}}
+                        if jcs_sha256(av_unsigned) != av.get("verdict_digest"):
+                            return _fail(f"audit_verdict_digest_mismatch_in_event: seq={seq}")
+                        if w7_trust_bundle is not None:
+                            try:
+                                verify_cross_layer_audit_verdict(
+                                    av,
+                                    trust_bundle=w7_trust_bundle,
+                                    now_iso=ref_now,
+                                    expected_project_id=proj,
+                                )
+                            except Exception as exc:
+                                return _fail(f"audit_verdict_signature_failed: {exc}")
+                        exp_audits[str(av["audit_verdict_id"])] = (
+                            str(av["coordination_id"]),
+                            str(av["verdict"]),
+                            str(av["verdict_digest"]),
+                            jcs_sha256(av),
+                        )
+                    else:
+                        env = payload.get("envelope")
+                        if not isinstance(env, dict):
+                            return _fail(f"missing_envelope_in_event: seq={seq}")
+                        env_unsigned = {k: v for k, v in env.items() if k not in {"lineage_digest", "signature"}}
+                        if jcs_sha256(env_unsigned) != env.get("lineage_digest"):
+                            return _fail(f"lineage_digest_mismatch_in_event: seq={seq}")
+                        if w7_trust_bundle is not None:
+                            try:
+                                verify_cross_layer_lineage_envelope(
+                                    env,
+                                    trust_bundle=w7_trust_bundle,
+                                    now_iso=ref_now,
+                                    expected_project_id=proj,
+                                )
+                            except Exception as exc:
+                                return _fail(f"lineage_signature_failed: {exc}")
+                        exp_lineages[str(env["coordination_id"])] = (
+                            str(env["task_id"]),
+                            str(env["lifecycle_state"]),
+                            str(env["lineage_digest"]),
+                            payload.get("ledger_status_preserved"),
+                            jcs_sha256(env),
+                        )
+                        if "staged_execution_evidence" in payload:
+                            stg = payload["staged_execution_evidence"]
+                            exp_staged[(str(env["coordination_id"]), str(stg["execution_id"]))] = jcs_sha256(stg)
+
+                last_tip = prev_hash
+
+                # Cross-check materialized w7_lineages
+                lin_rows = conn.execute(
+                    "SELECT coordination_id, task_id, lifecycle_state, lineage_digest, envelope_json, ledger_status_preserved "
+                    "FROM w7_lineages WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_lineages: dict[str, tuple[str, str, str, str | None, str]] = {}
+                for lr in lin_rows:
+                    env_mat = parse_strict_json(str(lr["envelope_json"]))
+                    env_mat_unsigned = {k: v for k, v in env_mat.items() if k not in {"lineage_digest", "signature"}}
+                    if (
+                        env_mat["lifecycle_state"] != str(lr["lifecycle_state"])
+                        or env_mat["lineage_digest"] != str(lr["lineage_digest"])
+                        or jcs_sha256(env_mat_unsigned) != str(lr["lineage_digest"])
+                    ):
+                        return _fail(f"lineage_materialized_column_mismatch: {lr['coordination_id']}")
+                    if w7_trust_bundle is not None:
+                        try:
+                            verify_cross_layer_lineage_envelope(
+                                env_mat,
+                                trust_bundle=w7_trust_bundle,
+                                now_iso=ref_now,
+                                expected_project_id=proj,
+                            )
+                        except Exception as exc:
+                            return _fail(f"materialized_lineage_signature_failed: {exc}")
+                    actual_lineages[str(lr["coordination_id"])] = (
+                        str(lr["task_id"]),
+                        str(lr["lifecycle_state"]),
+                        str(lr["lineage_digest"]),
+                        lr["ledger_status_preserved"],
+                        jcs_sha256(env_mat),
+                    )
+                if actual_lineages != exp_lineages:
+                    return _fail(f"lineages_replay_mismatch: project={proj}")
+                total_lineages += len(actual_lineages)
+
+                # Cross-check materialized w7_staged_execution_evidence
+                stg_rows = conn.execute(
+                    "SELECT coordination_id, execution_id, staged_digest, bundle_json "
+                    "FROM w7_staged_execution_evidence WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_staged: dict[tuple[str, str], str] = {}
+                for sr in stg_rows:
+                    stg_mat = parse_strict_json(str(sr["bundle_json"]))
+                    if jcs_sha256(stg_mat) != str(sr["staged_digest"]):
+                        return _fail(f"staged_evidence_digest_mismatch: {sr['execution_id']}")
+                    actual_staged[(str(sr["coordination_id"]), str(sr["execution_id"]))] = str(sr["staged_digest"])
+                if actual_staged != exp_staged:
+                    return _fail(f"staged_evidence_replay_mismatch: project={proj}")
+                total_staged += len(actual_staged)
+
+                # Cross-check materialized w7_audit_verdicts
+                aud_rows = conn.execute(
+                    "SELECT audit_verdict_id, coordination_id, verdict, verdict_digest, verdict_json "
+                    "FROM w7_audit_verdicts WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_audits: dict[str, tuple[str, str, str, str]] = {}
+                for ar in aud_rows:
+                    av_mat = parse_strict_json(str(ar["verdict_json"]))
+                    av_mat_unsigned = {k: v for k, v in av_mat.items() if k not in {"verdict_digest", "signature"}}
+                    if (
+                        av_mat["verdict"] != str(ar["verdict"])
+                        or av_mat["verdict_digest"] != str(ar["verdict_digest"])
+                        or jcs_sha256(av_mat_unsigned) != str(ar["verdict_digest"])
+                    ):
+                        return _fail(f"audit_verdict_column_mismatch: {ar['audit_verdict_id']}")
+                    if w7_trust_bundle is not None:
+                        try:
+                            verify_cross_layer_audit_verdict(
+                                av_mat,
+                                trust_bundle=w7_trust_bundle,
+                                now_iso=ref_now,
+                                expected_project_id=proj,
+                            )
+                        except Exception as exc:
+                            return _fail(f"materialized_audit_verdict_signature_failed: {exc}")
+                    actual_audits[str(ar["audit_verdict_id"])] = (
+                        str(ar["coordination_id"]),
+                        str(ar["verdict"]),
+                        str(ar["verdict_digest"]),
+                        jcs_sha256(av_mat),
+                    )
+                if actual_audits != exp_audits:
+                    return _fail(f"audit_verdicts_replay_mismatch: project={proj}")
+                total_audits += len(actual_audits)
+
+                # Cross-check materialized w7_trust_watermarks
+                wm_row = conn.execute(
+                    "SELECT min_bundle_epoch, min_revocation_seq FROM w7_trust_watermarks WHERE project_id = ?",
+                    (proj,),
+                ).fetchone()
+                actual_wm = (int(wm_row["min_bundle_epoch"]), int(wm_row["min_revocation_seq"])) if wm_row is not None else None
+                if actual_wm != exp_watermark:
+                    return _fail(f"watermark_replay_mismatch: project={proj}")
+
+            # Verify append-only SQLite triggers remain intact
+            trig_rows = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_w7_events_no_update', 'trg_w7_events_no_delete')"
+            ).fetchall()
+            if {str(r[0]) for r in trig_rows} != {"trg_w7_events_no_update", "trg_w7_events_no_delete"}:
+                return _fail("append_only_triggers_missing")
+
+            return W7IntegrityReport(
+                ok=True,
+                project_id=project_id,
+                verified_events_count=total_events,
+                verified_lineages_count=total_lineages,
+                verified_staged_receipts_count=total_staged,
+                verified_audit_verdicts_count=total_audits,
+                chain_tip_hash=last_tip,
+                signature_reverification_performed=sig_checked,
+                full_store_rollback_protected=False,
+                external_anti_rollback=False,
+                trust_tier="ci_same_host_supervisor",
+                durability_scope=durability_scope,
+            )
+        finally:
+            conn.close()
+
+
+# ---------------------------------------------------------------------------
+# W7LifecycleCoordinator (`W7-04`, `W7-05`, Stage-Boundary Addendum)
+# ---------------------------------------------------------------------------
+
+
+class W7LifecycleCoordinator:
+    """Enforces W7-A nominal + containment FSM (`L01`–`L09`, `L17`, `L18`) and blocks `L10`–`L16` fail-closed."""
+
+    def __init__(
+        self,
+        *,
+        store: W7CoordinationStore,
+        w7_trust_bundle: W7TrustBundle,
+        allowed_projects: frozenset[str],
+        coordinator_id: str,
+        coordinator_private_key_seed_hex: str,
+        clock: Callable[[], str] | None = None,
+        require_production_crypto: bool = False,
+    ) -> None:
+        if not isinstance(allowed_projects, frozenset) or not allowed_projects:
+            raise ValueError("allowed_projects must be a non-empty frozenset")
+        self._store = store
+        self._trust_bundle = w7_trust_bundle
+        self._allowed_projects = allowed_projects
+        self._coordinator_id = validate_canonical_agent_id(coordinator_id, "coordinator_id", forbid_placeholders=True)
+        self._priv_seed = coordinator_private_key_seed_hex
+        self._coord_pub = _ed25519_public_key_from_seed(bytes.fromhex(coordinator_private_key_seed_hex)).hex()
+        self._coord_kid = derive_key_id(self._coord_pub)
+        self._clock = clock or _utc_now_iso
+        self._require_production_crypto = bool(require_production_crypto)
+
+    def _now(self) -> str:
+        ts = self._clock()
+        _parse_iso_utc(ts, "now_iso")
+        return ts
+
+    def _assert_project_allowed(self, project_id: str) -> str:
+        proj = _validate_w7_id(project_id, "project_id")
+        if proj not in self._allowed_projects:
+            raise PermissionError(f"w7_cross_project_violation: project {proj!r} not in allowed_projects")
+        return proj
+
+    def _assert_coordinator_trusted(self, *, project_id: str, now_iso: str) -> None:
+        min_ep, min_rs = self._store.get_trust_watermarks(project_id=project_id)
+        resolved = self._trust_bundle.resolve_role_pubkey(
+            role="lifecycle_coordinator",
+            agent_id=self._coordinator_id,
+            key_id=self._coord_kid,
+            now_iso=now_iso,
+            min_bundle_epoch=min_ep,
+            min_revocation_seq=min_rs,
+        )
+        if resolved.lower() != self._coord_pub.lower():
+            raise PermissionError("w7_coordinator_pubkey_mismatch")
+        self._store.advance_trust_watermarks(
+            project_id=project_id,
+            bundle_epoch=self._trust_bundle.trust_bundle_epoch,
+            revocation_seq=self._trust_bundle.revocation_snapshot_seq,
+            recorded_at=now_iso,
+        )
+
+    def _load_existing_verified(self, *, project_id: str, coordination_id: str, now_iso: str) -> dict[str, Any]:
+        proj = self._assert_project_allowed(project_id)
+        env = self._store.get_lineage(project_id=proj, coordination_id=coordination_id)
+        if env is None:
+            raise ValueError(f"w7_unknown_coordination_id: {coordination_id!r}")
+        min_ep, min_rs = self._store.get_trust_watermarks(project_id=proj)
+        return verify_cross_layer_lineage_envelope(
+            env,
+            trust_bundle=self._trust_bundle,
+            now_iso=now_iso,
+            expected_project_id=proj,
+            min_bundle_epoch=min_ep,
+            min_revocation_seq=min_rs,
+            require_production_crypto=self._require_production_crypto,
+        )
+
+    def _commit_signed_state(
+        self,
+        *,
+        transition_id: str,
+        coordination_id: str,
+        project_id: str,
+        task_id: str,
+        new_state: str,
+        evidence_mode: str,
+        task_ledger_head_hash: str,
+        task_ledger_sequence: int,
+        layer_bindings: Mapping[str, str | None],
+        now_iso: str,
+        ledger_status_preserved: str | None = None,
+        staged_execution_evidence: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        env = sign_cross_layer_lineage_envelope(
+            coordination_id=coordination_id,
+            project_id=project_id,
+            task_id=task_id,
+            lifecycle_state=new_state,
+            evidence_mode=evidence_mode,
+            task_ledger_head_hash=task_ledger_head_hash,
+            task_ledger_sequence=task_ledger_sequence,
+            layer_bindings=layer_bindings,
+            updated_at=now_iso,
+            coordinator_id=self._coordinator_id,
+            coordinator_private_key_seed_hex=self._priv_seed,
+            require_production_crypto=self._require_production_crypto,
+        )
+        self._store.record_lineage_transition(
+            transition_id=transition_id,
+            envelope=env,
+            ledger_status_preserved=ledger_status_preserved,
+            staged_execution_evidence=staged_execution_evidence,
+        )
+        return env
+
+    # --- L01: None -> INTAKE ---
+    def open_lineage(
+        self,
+        *,
+        coordination_id: str,
+        project_id: str,
+        task_id: str,
+        task_ledger_path: str | Path,
+        evidence_mode: str = "v1",
+        claim_if_pending: bool = True,
+        claim_event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """L01 (`None -> INTAKE`): initialize lineage bound to frozen `factory_runner.task_ledger` public API."""
+        proj = self._assert_project_allowed(project_id)
+        cid = _validate_w7_id(coordination_id, "coordination_id")
+        tid = _validate_task_id(task_id, "task_id")
+        if evidence_mode not in VALID_W7_EVIDENCE_MODES:
+            raise ValueError(f"invalid evidence_mode: {evidence_mode!r}")
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=proj, now_iso=now_iso)
+        if self._store.get_lineage(project_id=proj, coordination_id=cid) is not None:
+            raise ValueError(f"w7_duplicate_coordination_id: {cid!r}")
+
+        snap: LedgerSnapshot = task_ledger_read_ledger(task_ledger_path, tid)
+        if snap.status not in {"pending", "claimed"}:
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L01 requires task_ledger status in {{pending, claimed}}, got {snap.status!r}"
+            )
+        if snap.status == "pending" and claim_if_pending:
+            snap = task_ledger_append_event(
+                task_ledger_path,
+                task_id=tid,
+                actor=self._coordinator_id,
+                event_type="task.claimed",
+                payload={"coordination_id": cid, "project_id": proj},
+                expected_head=snap.head_hash,
+                event_id=claim_event_id or f"EV-L01-CLAIM-{cid}",
+                timestamp=now_iso,
+            )
+
+        return self._commit_signed_state(
+            transition_id="L01",
+            coordination_id=cid,
+            project_id=proj,
+            task_id=tid,
+            new_state="INTAKE",
+            evidence_mode=evidence_mode,
+            task_ledger_head_hash=snap.head_hash,
+            task_ledger_sequence=len(snap.events),
+            layer_bindings=empty_w7_layer_bindings(),
+            now_iso=now_iso,
+        )
+
+    # --- L02: INTAKE -> PLANNED ---
+    def record_planned(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        research_task_digest: str,
+        hypothesis_set_digest: str,
+        evidence_bundle_digest: str,
+        task_ledger_path: str | Path | None = None,
+        start_event_id: str | None = None,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "INTAKE":
+            raise PermissionError(f"w7_forbidden_lifecycle_transition: L02 requires INTAKE, got {cur['lifecycle_state']!r}")
+        bindings = dict(cur["layer_bindings"])
+        bindings["research_task_digest"] = _validate_lower_hex(research_task_digest, _SHA256_LOWER_RE, "research_task_digest")
+        bindings["hypothesis_set_digest"] = _validate_lower_hex(hypothesis_set_digest, _SHA256_LOWER_RE, "hypothesis_set_digest")
+        bindings["evidence_bundle_digest"] = _validate_lower_hex(evidence_bundle_digest, _SHA256_LOWER_RE, "evidence_bundle_digest")
+
+        head_hash = cur["task_ledger_head_hash"]
+        seq_len = int(cur["task_ledger_sequence"])
+        if task_ledger_path is not None:
+            snap = task_ledger_read_ledger(task_ledger_path, cur["task_id"])
+            if snap.status == "claimed":
+                snap = task_ledger_append_event(
+                    task_ledger_path,
+                    task_id=cur["task_id"],
+                    actor=self._coordinator_id,
+                    event_type="task.started",
+                    payload={"coordination_id": coordination_id, "research_task_digest": bindings["research_task_digest"]},
+                    expected_head=snap.head_hash,
+                    event_id=start_event_id or f"EV-L02-START-{coordination_id}",
+                    timestamp=now_iso,
+                )
+            head_hash = snap.head_hash
+            seq_len = len(snap.events)
+
+        return self._commit_signed_state(
+            transition_id="L02",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="PLANNED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=head_hash,
+            task_ledger_sequence=seq_len,
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L03: PLANNED -> PREREGISTERED ---
+    def record_preregistered(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        w6_episode_id: str,
+        experiment_spec_digest: str,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "PLANNED":
+            raise PermissionError(f"w7_forbidden_lifecycle_transition: L03 requires PLANNED, got {cur['lifecycle_state']!r}")
+        bindings = dict(cur["layer_bindings"])
+        bindings["w6_episode_id"] = _validate_w7_id(w6_episode_id, "w6_episode_id")
+        bindings["experiment_spec_digest"] = _validate_lower_hex(experiment_spec_digest, _SHA256_LOWER_RE, "experiment_spec_digest")
+        return self._commit_signed_state(
+            transition_id="L03",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="PREREGISTERED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=cur["task_ledger_head_hash"],
+            task_ledger_sequence=int(cur["task_ledger_sequence"]),
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L04a: PREREGISTERED -> EXECUTING ---
+    def record_executing(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        execution_id: str,
+        execution_authorization_id: str,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "PREREGISTERED":
+            raise PermissionError(f"w7_forbidden_lifecycle_transition: L04a requires PREREGISTERED, got {cur['lifecycle_state']!r}")
+        bindings = dict(cur["layer_bindings"])
+        bindings["execution_id"] = _validate_ext_id_opt(execution_id, "execution_id")
+        bindings["execution_authorization_id"] = _validate_ext_id_opt(execution_authorization_id, "execution_authorization_id")
+        if bindings["execution_id"] is None or bindings["execution_authorization_id"] is None:
+            raise ValueError("L04a requires non-empty execution_id and execution_authorization_id")
+        return self._commit_signed_state(
+            transition_id="L04a",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="EXECUTING",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=cur["task_ledger_head_hash"],
+            task_ledger_sequence=int(cur["task_ledger_sequence"]),
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L04b: EXECUTING -> RECEIPT_CAPTURED (Write-Ahead Staged Evidence) ---
+    def capture_execution_receipt(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        execution_receipt: Mapping[str, Any],
+        raw_provenance_receipt: str,
+        telemetry_envelope: Mapping[str, Any],
+        output_artifacts_sha256: Mapping[str, str],
+    ) -> dict[str, Any]:
+        """L04b (`EXECUTING -> RECEIPT_CAPTURED`): atomically stage verified W5-S3 receipt bundle in W7 store."""
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "EXECUTING":
+            raise PermissionError(f"w7_forbidden_lifecycle_transition: L04b requires EXECUTING, got {cur['lifecycle_state']!r}")
+        rec_plain = _unfreeze_for_json(execution_receipt)
+        tel_plain = _unfreeze_for_json(telemetry_envelope)
+        if str(rec_plain.get("execution_id")) != cur["layer_bindings"]["execution_id"]:
+            raise PermissionError("w7_execution_id_mismatch_on_receipt_capture")
+        if str(rec_plain.get("project_id")) != cur["project_id"]:
+            raise PermissionError("w7_cross_project_violation: execution_receipt project_id mismatch")
+        if not isinstance(raw_provenance_receipt, str) or not raw_provenance_receipt.strip():
+            raise ValueError("raw_provenance_receipt must be non-empty")
+
+        staged_bundle = {
+            "execution_id": cur["layer_bindings"]["execution_id"],
+            "execution_authorization_id": cur["layer_bindings"]["execution_authorization_id"],
+            "execution_receipt": rec_plain,
+            "raw_provenance_receipt": raw_provenance_receipt,
+            "telemetry_envelope": tel_plain,
+            "output_artifacts_sha256": {
+                str(k): _validate_lower_hex(v, _SHA256_LOWER_RE, f"output_artifacts_sha256[{k!r}]")
+                for k, v in sorted(output_artifacts_sha256.items())
+            },
+        }
+        bindings = dict(cur["layer_bindings"])
+        bindings["execution_receipt_digest"] = jcs_sha256(rec_plain)
+        bindings["telemetry_envelope_digest"] = jcs_sha256(tel_plain)
+        bindings["staged_execution_evidence_digest"] = jcs_sha256(staged_bundle)
+
+        return self._commit_signed_state(
+            transition_id="L04b",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="RECEIPT_CAPTURED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=cur["task_ledger_head_hash"],
+            task_ledger_sequence=int(cur["task_ledger_sequence"]),
+            layer_bindings=bindings,
+            now_iso=now_iso,
+            staged_execution_evidence=staged_bundle,
+        )
+
+    # --- L05: RECEIPT_CAPTURED -> CRITIC_VERIFIED ---
+    def record_critic_verified(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        critic_report_digest: str,
+        verification_decision_digest: str,
+        verification_attestation_digest: str | None = None,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "RECEIPT_CAPTURED":
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L05 requires RECEIPT_CAPTURED, got {cur['lifecycle_state']!r}"
+            )
+        bindings = dict(cur["layer_bindings"])
+        bindings["critic_report_digest"] = _validate_lower_hex(critic_report_digest, _SHA256_LOWER_RE, "critic_report_digest")
+        bindings["verification_decision_digest"] = _validate_lower_hex(
+            verification_decision_digest, _SHA256_LOWER_RE, "verification_decision_digest"
+        )
+        bindings["verification_attestation_digest"] = _validate_hex64_opt(
+            verification_attestation_digest, "verification_attestation_digest"
+        )
+        return self._commit_signed_state(
+            transition_id="L05",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="CRITIC_VERIFIED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=cur["task_ledger_head_hash"],
+            task_ledger_sequence=int(cur["task_ledger_sequence"]),
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L06: CRITIC_VERIFIED -> EXPERIENCE_LEARNED ---
+    def record_experience_learned(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        w6_episode_digest: str,
+        w6_candidate_lesson_digest: str | None = None,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "CRITIC_VERIFIED":
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L06 requires CRITIC_VERIFIED, got {cur['lifecycle_state']!r}"
+            )
+        bindings = dict(cur["layer_bindings"])
+        bindings["w6_episode_digest"] = _validate_lower_hex(w6_episode_digest, _SHA256_LOWER_RE, "w6_episode_digest")
+        bindings["w6_candidate_lesson_digest"] = _validate_hex64_opt(
+            w6_candidate_lesson_digest, "w6_candidate_lesson_digest"
+        )
+        return self._commit_signed_state(
+            transition_id="L06",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="EXPERIENCE_LEARNED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=cur["task_ledger_head_hash"],
+            task_ledger_sequence=int(cur["task_ledger_sequence"]),
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L07: EXPERIENCE_LEARNED -> PROPOSAL_STAGED ---
+    def record_proposal_staged(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        w5_proposal_id: str,
+        w5_proposal_digest: str,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "EXPERIENCE_LEARNED":
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L07 requires EXPERIENCE_LEARNED, got {cur['lifecycle_state']!r}"
+            )
+        if cur["layer_bindings"]["verification_attestation_digest"] is None:
+            raise PermissionError("w7_proposal_staging_requires_verified_attestation")
+        if cur["layer_bindings"]["w6_candidate_lesson_digest"] is None:
+            raise PermissionError("w7_proposal_staging_requires_approved_candidate_lesson")
+        bindings = dict(cur["layer_bindings"])
+        bindings["w5_proposal_id"] = _validate_ext_id_opt(w5_proposal_id, "w5_proposal_id")
+        if bindings["w5_proposal_id"] is None:
+            raise ValueError("L07 requires non-empty w5_proposal_id")
+        bindings["w5_proposal_digest"] = _validate_lower_hex(w5_proposal_digest, _SHA256_LOWER_RE, "w5_proposal_digest")
+        return self._commit_signed_state(
+            transition_id="L07",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="PROPOSAL_STAGED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=cur["task_ledger_head_hash"],
+            task_ledger_sequence=int(cur["task_ledger_sequence"]),
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L08: PROPOSAL_STAGED -> COMMITTED_DELIVERED ---
+    def record_committed_delivered(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        w5_publication_receipt_digest: str,
+        w5_promotion_receipt_digest: str | None = None,
+        task_evidence_v2_context_digest: str | None = None,
+        task_ledger_path: str | Path | None = None,
+        task_ledger_head_hash: str | None = None,
+        task_ledger_sequence: int | None = None,
+    ) -> dict[str, Any]:
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] != "PROPOSAL_STAGED":
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L08 requires PROPOSAL_STAGED, got {cur['lifecycle_state']!r}"
+            )
+        bindings = dict(cur["layer_bindings"])
+        bindings["w5_publication_receipt_digest"] = _validate_lower_hex(
+            w5_publication_receipt_digest, _SHA256_LOWER_RE, "w5_publication_receipt_digest"
+        )
+        bindings["w5_promotion_receipt_digest"] = _validate_hex64_opt(
+            w5_promotion_receipt_digest, "w5_promotion_receipt_digest"
+        )
+        bindings["task_evidence_v2_context_digest"] = _validate_hex64_opt(
+            task_evidence_v2_context_digest, "task_evidence_v2_context_digest"
+        )
+        head_hash = cur["task_ledger_head_hash"]
+        seq_len = int(cur["task_ledger_sequence"])
+        if task_ledger_path is not None:
+            snap = task_ledger_read_ledger(task_ledger_path, cur["task_id"])
+            head_hash = snap.head_hash
+            seq_len = len(snap.events)
+        elif task_ledger_head_hash is not None and task_ledger_sequence is not None:
+            head_hash = _validate_lower_hex(task_ledger_head_hash, _SHA256_LOWER_RE, "task_ledger_head_hash")
+            seq_len = int(task_ledger_sequence)
+
+        return self._commit_signed_state(
+            transition_id="L08",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="COMMITTED_DELIVERED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=head_hash,
+            task_ledger_sequence=seq_len,
+            layer_bindings=bindings,
+            now_iso=now_iso,
+        )
+
+    # --- L09: <non-terminal> -> OUTCOME_UNKNOWN (Section 8.2 Task Ledger Compatibility) ---
+    def record_outcome_unknown(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        reason: str,
+        task_ledger_path: str | Path | None = None,
+        block_event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """L09: freeze side effects into OUTCOME_UNKNOWN obeying exact Section 8.2 `task_ledger.py` table."""
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] in TERMINAL_W7_LIFECYCLE_STATES:
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L09 forbidden from terminal state {cur['lifecycle_state']!r}"
+            )
+        clean_reason = _validate_nonempty_trimmed(reason, "reason")
+
+        head_hash = cur["task_ledger_head_hash"]
+        seq_len = int(cur["task_ledger_sequence"])
+        target_state = "OUTCOME_UNKNOWN"
+        preserved_status: str | None = None
+
+        if task_ledger_path is not None:
+            try:
+                snap = task_ledger_read_ledger(task_ledger_path, cur["task_id"])
+            except LedgerIntegrityError:
+                target_state = "QUARANTINED"
+                preserved_status = "ledger_integrity_error"
+            except LedgerError:
+                target_state = "OUTCOME_UNKNOWN"
+                preserved_status = "ledger_unavailable"
+            else:
+                head_hash = snap.head_hash
+                seq_len = len(snap.events)
+                if snap.status in {"pending", "claimed", "running"}:
+                    snap = task_ledger_append_event(
+                        task_ledger_path,
+                        task_id=cur["task_id"],
+                        actor=self._coordinator_id,
+                        event_type="task.blocked",
+                        payload={"coordination_id": coordination_id, "reason": clean_reason},
+                        expected_head=snap.head_hash,
+                        event_id=block_event_id or f"EV-L09-BLOCK-{coordination_id}-{seq_len + 1}",
+                        timestamp=now_iso,
+                    )
+                    head_hash = snap.head_hash
+                    seq_len = len(snap.events)
+                elif snap.status == "blocked":
+                    preserved_status = "blocked"
+                elif snap.status == "verified":
+                    # Section 8.2: task.blocked is ILLEGAL from `verified` in frozen task_ledger.py!
+                    # Preserve task_ledger untouched until recovery yields task.completed or task.failed.
+                    preserved_status = "verified"
+                elif snap.status in {"completed", "failed"}:
+                    # Section 8.2: non-terminal W7 lineage contradicts terminal task_ledger -> QUARANTINED!
+                    target_state = "QUARANTINED"
+                    preserved_status = f"w7_task_ledger_terminal_mismatch:{snap.status}"
+                elif snap.status is None:
+                    preserved_status = "empty"
+
+        return self._commit_signed_state(
+            transition_id="L09",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state=target_state,
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=head_hash,
+            task_ledger_sequence=seq_len,
+            layer_bindings=cur["layer_bindings"],
+            now_iso=now_iso,
+            ledger_status_preserved=preserved_status,
+        )
+
+    # --- L17: Clean Nominal Non-Publication Closure (NOT COMPENSATE_ABORT, ZERO RecoveryReceipt) ---
+    def record_clean_non_publication_abort(
+        self,
+        *,
+        project_id: str,
+        coordination_id: str,
+        reason: str,
+        w5_s3_grant_state: str | None = None,
+        task_ledger_path: str | Path | None = None,
+        fail_event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """L17 (`CRITIC_VERIFIED / EXPERIENCE_LEARNED -> ABORTED`): clean scientific non-publication closure.
+
+        NEVER claims side-effect compensation, NEVER emits `RecoveryReceipt`/`ABORTED_CONFIRMED`,
+        and rejects `W5-S3` `RESERVED`/`STARTED`/`BURNED` grant states fail-closed.
+        """
+        now_iso = self._now()
+        self._assert_coordinator_trusted(project_id=project_id, now_iso=now_iso)
+        cur = self._load_existing_verified(project_id=project_id, coordination_id=coordination_id, now_iso=now_iso)
+        if cur["lifecycle_state"] not in {"CRITIC_VERIFIED", "EXPERIENCE_LEARNED"}:
+            raise PermissionError(
+                f"w7_forbidden_lifecycle_transition: L17 requires CRITIC_VERIFIED or EXPERIENCE_LEARNED, got {cur['lifecycle_state']!r}"
+            )
+        if w5_s3_grant_state in {"RESERVED", "STARTED", "BURNED"}:
+            raise PermissionError(
+                f"w7_l17_ineligible_for_w5_s3_grant_state: {w5_s3_grant_state!r} MUST follow L09 -> OUTCOME_UNKNOWN"
+            )
+        lb = cur["layer_bindings"]
+        if lb["w5_proposal_id"] is not None or lb["w5_publication_receipt_digest"] is not None or lb["w5_promotion_receipt_digest"] is not None:
+            raise PermissionError("w7_l17_forbidden_with_downstream_w5_s5_writes")
+        clean_reason = _validate_nonempty_trimmed(reason, "reason")
+
+        head_hash = cur["task_ledger_head_hash"]
+        seq_len = int(cur["task_ledger_sequence"])
+        if task_ledger_path is not None:
+            snap = task_ledger_read_ledger(task_ledger_path, cur["task_id"])
+            if snap.status in {"claimed", "running", "verified"}:
+                snap = task_ledger_append_event(
+                    task_ledger_path,
+                    task_id=cur["task_id"],
+                    actor=self._coordinator_id,
+                    event_type="task.failed",
+                    payload={"coordination_id": coordination_id, "reason": clean_reason, "nominal_non_publication": True},
+                    expected_head=snap.head_hash,
+                    event_id=fail_event_id or f"EV-L17-FAIL-{coordination_id}",
+                    timestamp=now_iso,
+                )
+            head_hash = snap.head_hash
+            seq_len = len(snap.events)
+
+        return self._commit_signed_state(
+            transition_id="L17",
+            coordination_id=coordination_id,
+            project_id=cur["project_id"],
+            task_id=cur["task_id"],
+            new_state="ABORTED",
+            evidence_mode=cur["evidence_mode"],
+            task_ledger_head_hash=head_hash,
+            task_ledger_sequence=seq_len,
+            layer_bindings=cur["layer_bindings"],
+            now_iso=now_iso,
+        )
+
+    # --- L10..L16 & L18: Fail-Closed Recovery Boundary Gate (Stage-Boundary Addendum #8248168019) ---
+    def attempt_transition(
+        self,
+        *,
+        transition_id: str,
+        project_id: str,
+        coordination_id: str,
+    ) -> None:
+        """Fail-closed gate for direct recovery (`L10`–`L16`) or forbidden (`L18`) transition calls in W7-A."""
+        self._assert_project_allowed(project_id)
+        _validate_w7_id(coordination_id, "coordination_id")
+        if transition_id in RECOVERY_W7_TRANSITION_IDS:
+            raise PermissionError(
+                f"w7_recovery_transition_requires_w7_b_governor: transition {transition_id!r} "
+                "is deferred to W7-B W7RecoveryGovernor and cannot execute in W7-A"
+            )
+        if transition_id not in CANONICAL_W7_TRANSITION_IDS:
+            raise ValueError(f"unknown_w7_transition_id: {transition_id!r}")
+        raise PermissionError(
+            f"w7_forbidden_lifecycle_transition: transition {transition_id!r} requires its typed method and preconditions"
+        )
+
+
+__all__ = [
+    "CANONICAL_W7_AUDIT_CHECKS",
+    "CANONICAL_W7_LAYER_BINDING_KEYS",
+    "CANONICAL_W7_TRANSITION_IDS",
+    "DOMAIN_W7_AUDIT_VERDICT_V1",
+    "DOMAIN_W7_COORDINATION_EVENT_V1",
+    "DOMAIN_W7_LINEAGE_ENVELOPE_V1",
+    "DOMAIN_W7_TRUST_BUNDLE_V1",
+    "GENESIS_W7_EVENT_HASH",
+    "RECOVERY_W7_TRANSITION_IDS",
+    "TERMINAL_W7_LIFECYCLE_STATES",
+    "VALID_W7_AUDIT_VERDICTS",
+    "VALID_W7_EVIDENCE_MODES",
+    "VALID_W7_LIFECYCLE_STATES",
+    "VALID_W7_ROLES",
+    "W7A_ACTIVE_TRANSITION_IDS",
+    "W7_COMMON_IDENTITY_SCHEMA_VERSION",
+    "W7CoordinationLock",
+    "W7CoordinationStore",
+    "W7IntegrityReport",
+    "W7LifecycleCoordinator",
+    "W7TrustBundle",
+    "assert_disjoint_w7_roles",
+    "create_signed_w7_trust_bundle",
+    "empty_w7_layer_bindings",
+    "sign_cross_layer_audit_verdict",
+    "sign_cross_layer_lineage_envelope",
+    "validate_w7a_contract",
+    "verify_cross_layer_audit_verdict",
+    "verify_cross_layer_lineage_envelope",
+]

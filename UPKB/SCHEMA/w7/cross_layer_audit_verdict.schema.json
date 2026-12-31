@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "W7 Cross-Layer Audit Verdict v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "audit_verdict_id",
+    "coordination_id",
+    "project_id",
+    "task_id",
+    "lineage_digest",
+    "recovery_receipt_digest",
+    "checks",
+    "verdict",
+    "findings",
+    "audited_at",
+    "auditor_id",
+    "auditor_key_id",
+    "verdict_digest",
+    "signature"
+  ],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "factory.w7.cross-layer-audit-verdict"
+    },
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "audit_verdict_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "coordination_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "lineage_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "recovery_receipt_digest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lineage_chain_intact",
+        "witness_consistency_valid",
+        "authorization_and_role_separation_valid",
+        "no_blind_replay_verified",
+        "authority_boundaries_intact",
+        "frozen_contracts_untouched"
+      ],
+      "properties": {
+        "lineage_chain_intact": { "type": "boolean" },
+        "witness_consistency_valid": { "type": "boolean" },
+        "authorization_and_role_separation_valid": { "type": "boolean" },
+        "no_blind_replay_verified": { "type": "boolean" },
+        "authority_boundaries_intact": { "type": "boolean" },
+        "frozen_contracts_untouched": { "type": "boolean" }
+      }
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["AUDIT_PASS", "AUDIT_FAIL", "AUDIT_QUARANTINE"]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "audited_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "auditor_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "auditor_key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "verdict_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": { "const": "AUDIT_PASS" }
+        }
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "lineage_chain_intact": { "const": true },
+              "witness_consistency_valid": { "const": true },
+              "authorization_and_role_separation_valid": { "const": true },
+              "no_blind_replay_verified": { "const": true },
+              "authority_boundaries_intact": { "const": true },
+              "frozen_contracts_untouched": { "const": true }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
