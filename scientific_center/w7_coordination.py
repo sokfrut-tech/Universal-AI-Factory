@@ -3147,18 +3147,33 @@ class W7LifecycleCoordinator:
         s4_trust_bundle: W5S4TrustBundle,
         s4_pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]],
         expected_project_id: str,
-        expected_decision_digest: str | None,
+        expected_research_task_id: str,
+        expected_execution_id: str,
+        expected_experiment_id: str,
+        expected_decision_digest: str,
         now_iso: str,
         require_production_crypto: bool = False,
     ) -> dict[str, Any]:
-        """Verify signed frozen W5-S4 `VerificationDecisionEnvelope` proves scientific non-publication."""
+        """Verify signed frozen W5-S4 `VerificationDecisionEnvelope` proves scientific non-publication for THIS lineage."""
         env_plain = _unfreeze_for_json(decision_envelope)
         if env_plain.get("contract") != "factory.w5.verification-decision-envelope" or env_plain.get("contract_version") != 1:
             raise PermissionError("w7_l17_invalid_w5_s4_decision_contract")
         if str(env_plain.get("project_id")) != expected_project_id:
             raise PermissionError("w7_cross_project_violation: W5-S4 decision_envelope project_id mismatch")
+        if str(env_plain.get("research_task_id")) != expected_research_task_id:
+            raise PermissionError(
+                f"w7_l17_w5_s4_lineage_binding_mismatch: decision research_task_id {env_plain.get('research_task_id')!r} != {expected_research_task_id!r}"
+            )
+        if str(env_plain.get("execution_id")) != expected_execution_id:
+            raise PermissionError(
+                f"w7_l17_w5_s4_lineage_binding_mismatch: decision execution_id {env_plain.get('execution_id')!r} != {expected_execution_id!r}"
+            )
+        if str(env_plain.get("experiment_id")) != expected_experiment_id:
+            raise PermissionError(
+                f"w7_l17_w5_s4_lineage_binding_mismatch: decision experiment_id {env_plain.get('experiment_id')!r} != {expected_experiment_id!r}"
+            )
         dec_digest = jcs_sha256(env_plain)
-        if expected_decision_digest is not None and dec_digest != expected_decision_digest:
+        if dec_digest != expected_decision_digest:
             raise PermissionError(
                 f"w7_l17_w5_s4_decision_digest_mismatch: {dec_digest!r} != {expected_decision_digest!r}"
             )
@@ -3201,6 +3216,9 @@ class W7LifecycleCoordinator:
         return {
             "proof_source": "w5_s4_decision_envelope",
             "decision_envelope_digest": dec_digest,
+            "execution_id": expected_execution_id,
+            "experiment_id": expected_experiment_id,
+            "research_task_id": expected_research_task_id,
             "verdict": verdict,
             "epistemic_outcome": epistemic,
         }
@@ -3213,15 +3231,18 @@ class W7LifecycleCoordinator:
         layer_bindings: Mapping[str, str | None],
         w5_s5_staging_store: W5S5PublicationStagingStore,
         w5_s5_promotion_store: W5S5PromotionLedgerStore,
-        upkb_db_path: str | Path | None = None,
+        upkb_db_path: str | Path,
+        verified_experiment_id: str | None = None,
     ) -> None:
-        """Read-only verification across real W5-S5 stores (and optional UPKB DB) that ZERO T10/T11/T12 writes occurred."""
+        """Mandatory read-only verification across W5-S5 stores AND authoritative UPKB DB confirming ZERO T10/T11/T12 writes."""
         if (
             layer_bindings.get("w5_proposal_id") is not None
             or layer_bindings.get("w5_publication_receipt_digest") is not None
             or layer_bindings.get("w5_promotion_receipt_digest") is not None
         ):
             raise PermissionError("w7_l17_forbidden_with_downstream_w5_s5_writes")
+        if upkb_db_path is None:
+            raise PermissionError("w7_l17_requires_upkb_db_path: authoritative UPKB DB path is mandatory for L17")
 
         # 1. Inspect W5-S5 T10/T11 PublicationStagingStore strictly read-only
         if w5_s5_staging_store.list_inflight_publications():
@@ -3243,6 +3264,7 @@ class W7LifecycleCoordinator:
                     for x in (
                         coordination_id,
                         layer_bindings.get("execution_id"),
+                        verified_experiment_id,
                         layer_bindings.get("verification_decision_digest"),
                         layer_bindings.get("w6_episode_id"),
                         layer_bindings.get("w6_candidate_lesson_digest"),
@@ -3282,6 +3304,7 @@ class W7LifecycleCoordinator:
                 for x in (
                     coordination_id,
                     layer_bindings.get("execution_id"),
+                    verified_experiment_id,
                     layer_bindings.get("w6_episode_id"),
                     layer_bindings.get("w5_proposal_id"),
                 )
@@ -3292,52 +3315,62 @@ class W7LifecycleCoordinator:
                 if any(n in ev_str for n in needles):
                     raise PermissionError("w7_l17_forbidden_downstream_t12_promotion_event_detected")
 
-        # 3. Optional strictly read-only check on authoritative UPKB SQLite DB (0 bytes modified)
-        if upkb_db_path is not None:
-            upkb_p = Path(upkb_db_path)
+        # 3. Mandatory strictly read-only check on authoritative UPKB SQLite DB (0 bytes modified)
+        upkb_p = Path(upkb_db_path)
+        if not upkb_p.exists() or not upkb_p.is_file():
+            raise PermissionError(f"w7_l17_upkb_db_not_found: {upkb_p}")
+        if _is_reparse_or_symlink(upkb_p):
+            raise PermissionError(f"w7_symlink_or_reparse_rejected: {upkb_p}")
+        _verify_parent_chain_no_symlinks(upkb_p.parent)
+        try:
             conn = sqlite3.connect(f"{upkb_p.as_uri()}?mode=ro", uri=True, timeout=5.0)
-            try:
-                conn.execute("PRAGMA query_only = ON;")
-                needles = [
-                    x
-                    for x in (
-                        coordination_id,
-                        layer_bindings.get("execution_id"),
-                        layer_bindings.get("verification_decision_digest"),
-                        layer_bindings.get("w6_episode_id"),
+        except sqlite3.DatabaseError as exc:
+            raise PermissionError(f"w7_l17_unreadable_upkb_db: {exc}") from exc
+        try:
+            conn.execute("PRAGMA query_only = ON;")
+            tables = {
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('projects', 'world_assertions', 'world_events')"
+                ).fetchall()
+            }
+            if tables != {"projects", "world_assertions", "world_events"}:
+                raise PermissionError(
+                    f"w7_l17_invalid_upkb_db_schema: expected authoritative UPKB tables, found {sorted(tables)!r}"
+                )
+            needles = [
+                x
+                for x in (
+                    coordination_id,
+                    layer_bindings.get("execution_id"),
+                    verified_experiment_id,
+                    layer_bindings.get("verification_decision_digest"),
+                    layer_bindings.get("w6_episode_id"),
+                )
+                if x
+            ]
+            rows = conn.execute(
+                "SELECT assertion_id, source, method, evidence_sha256, object_value "
+                "FROM world_assertions WHERE project_id = ?",
+                (project_id,),
+            ).fetchall()
+            for aid, src, meth, ev_sha, obj_val in rows:
+                row_str = f"{aid} {src} {meth} {ev_sha} {obj_val}"
+                if any(n in row_str for n in needles):
+                    raise PermissionError(
+                        f"w7_l17_forbidden_downstream_upkb_assertion_detected: assertion_id={aid!r}"
                     )
-                    if x
-                ]
-                has_wa = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_assertions'"
-                ).fetchone()
-                if has_wa is not None:
-                    rows = conn.execute(
-                        "SELECT assertion_id, source, method, evidence_sha256, object_value "
-                        "FROM world_assertions WHERE project_id = ?",
-                        (project_id,),
-                    ).fetchall()
-                    for aid, src, meth, ev_sha, obj_val in rows:
-                        row_str = f"{aid} {src} {meth} {ev_sha} {obj_val}"
-                        if any(n in row_str for n in needles):
-                            raise PermissionError(
-                                f"w7_l17_forbidden_downstream_upkb_assertion_detected: assertion_id={aid!r}"
-                            )
-                has_we = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_events'"
-                ).fetchone()
-                if has_we is not None:
-                    ev_rows = conn.execute(
-                        "SELECT event_id, payload_json FROM world_events WHERE project_id = ?",
-                        (project_id,),
-                    ).fetchall()
-                    for eid, pjson in ev_rows:
-                        if any(n in str(pjson or "") for n in needles):
-                            raise PermissionError(
-                                f"w7_l17_forbidden_downstream_upkb_event_detected: event_id={eid!r}"
-                            )
-            finally:
-                conn.close()
+            ev_rows = conn.execute(
+                "SELECT event_id, payload_json FROM world_events WHERE project_id = ?",
+                (project_id,),
+            ).fetchall()
+            for eid, pjson in ev_rows:
+                if any(n in str(pjson or "") for n in needles):
+                    raise PermissionError(
+                        f"w7_l17_forbidden_downstream_upkb_event_detected: event_id={eid!r}"
+                    )
+        finally:
+            conn.close()
 
     def record_clean_non_publication_abort(
         self,
@@ -3345,30 +3378,39 @@ class W7LifecycleCoordinator:
         project_id: str,
         coordination_id: str,
         reason: str,
+        research_task: Mapping[str, Any],
         w5_s3_ledger: ExecutionLedgerStore,
         w5_s5_staging_store: W5S5PublicationStagingStore,
         w5_s5_promotion_store: W5S5PromotionLedgerStore,
+        upkb_db_path: str | Path,
         w5_s4_decision_envelope: Mapping[str, Any] | None = None,
         w5_s4_trust_bundle: W5S4TrustBundle | None = None,
         w5_s4_pinned_trust_root_pubkeys: Mapping[str, Mapping[str, str]] | None = None,
         w6_episode: Mapping[str, Any] | None = None,
         w6_trust_bundle: W6TrustBundle | None = None,
         experiment_id: str | None = None,
-        upkb_db_path: str | Path | None = None,
         task_ledger_path: str | Path | None = None,
         fail_event_id: str | None = None,
     ) -> dict[str, Any]:
         """L17 (`CRITIC_VERIFIED / EXPERIENCE_LEARNED -> ABORTED`): verified clean scientific non-publication closure.
 
         Requires:
-        1. Real frozen `ExecutionLedgerStore` confirming grant state is NOT `RESERVED`/`STARTED`/`BURNED`
-           (and experiment is unlocked when `experiment_id` is provided).
-        2. Cryptographically verified `W5-S4` non-publication `VerificationDecisionEnvelope`
-           (`REJECTED`/`REFUSED`) AND/OR cryptographically verified `W6` `CognitiveEpisode`
-           (`CLOSED_REFUTED`/`CLOSED_ABSTAINED`, or pre-reservation `CLOSED_OPERATIONAL_FAILURE`
-           ONLY when `W5-S3 grant_state is None`).
-        3. Read-only verification across real `W5S5PublicationStagingStore`, `W5S5PromotionLedgerStore`
-           (and optional authoritative UPKB DB) confirming ZERO `T10`/`T11`/`T12` writes.
+        1. `research_task` bound to `layer_bindings['research_task_digest']` AND (for post-L04b lineages)
+           verified staged execution evidence in `w7_staged_execution_evidence` providing authoritative
+           `execution_id` and `experiment_id`.
+        2. Real frozen `ExecutionLedgerStore`: for post-L04b lineages, `get_grant_state(auth_id)` MUST be
+           exact `"CONSUMED"` (`None`, `RESERVED`, `STARTED`, `BURNED` all fail closed!) AND
+           `is_experiment_locked(verified_experiment_id)` MUST be `False`.
+        3. Cryptographically verified `W5-S4` non-publication `VerificationDecisionEnvelope` (`REJECTED`/`REFUSED`)
+           bound to THIS lineage's `(project_id, research_task_id, execution_id, experiment_id, verification_decision_digest)`
+           AND/OR cryptographically verified `W6` `CognitiveEpisode` (`CLOSED_REFUTED`/`CLOSED_ABSTAINED`, or
+           pre-reservation `CLOSED_OPERATIONAL_FAILURE` ONLY when pre-L04a with `W5-S3 grant_state is None`)
+           bound to THIS lineage's `(project_id, episode_id, episode_digest, research_task_digest, hypothesis_set_digest,
+           experiment_spec_digest, execution_receipt_digest, telemetry_envelope_digest, critic_report_digest,
+           verification_decision_digest)`.
+        4. Mandatory strictly read-only verification across real `W5S5PublicationStagingStore`,
+           `W5S5PromotionLedgerStore`, AND authoritative `upkb_db_path` (`0001-0006`) confirming ZERO
+           `T10`/`T11`/`T12` writes.
 
         NEVER claims side-effect compensation and NEVER emits a `RecoveryReceipt`/`ABORTED_CONFIRMED`.
         """
@@ -3382,34 +3424,78 @@ class W7LifecycleCoordinator:
         clean_reason = _validate_nonempty_trimmed(reason, "reason")
         lb = cur["layer_bindings"]
 
-        # 1. Verify actual W5-S3 grant state directly from frozen ExecutionLedgerStore (NEVER trust caller string!)
+        # 0. Verify research_task binding to L02 research_task_digest
+        rt_plain = _unfreeze_for_json(research_task)
+        if str(rt_plain.get("project_id")) != cur["project_id"]:
+            raise PermissionError("w7_cross_project_violation: L17 research_task project_id mismatch")
+        rt_jcs = jcs_sha256(rt_plain)
+        rt_w5 = _load_w5_contract_validator().require_valid_w5_contract(rt_plain)
+        if lb.get("research_task_digest") is None or lb["research_task_digest"] not in {rt_jcs, rt_w5}:
+            raise PermissionError("w7_l17_research_task_digest_mismatch")
+        verified_research_task_id = _validate_nonempty_trimmed(rt_plain.get("task_id"), "research_task.task_id")
+
+        # 1. Verify staged execution evidence & actual W5-S3 grant state + mandatory experiment lock check
+        exec_id = lb.get("execution_id")
         auth_id = lb.get("execution_authorization_id")
         actual_grant_state: str | None = None
-        if auth_id is not None:
-            actual_grant_state = w5_s3_ledger.get_grant_state(auth_id)
-        if actual_grant_state in {"RESERVED", "STARTED", "BURNED"}:
-            raise PermissionError(
-                f"w7_l17_ineligible_for_w5_s3_grant_state: {actual_grant_state!r} MUST follow L09 -> OUTCOME_UNKNOWN"
-            )
-        if experiment_id is not None and w5_s3_ledger.is_experiment_locked(experiment_id):
-            raise PermissionError(
-                f"w7_l17_ineligible_experiment_still_locked: {experiment_id!r} MUST follow L09 -> OUTCOME_UNKNOWN"
-            )
+        verified_experiment_id: str | None = None
 
-        # 2. Verify at least one real cryptographically signed scientific non-publication proof (W5-S4 and/or W6)
+        if exec_id is not None or auth_id is not None or lb.get("execution_receipt_digest") is not None:
+            if exec_id is None or auth_id is None or lb.get("execution_receipt_digest") is None:
+                raise PermissionError("w7_l17_incomplete_execution_bindings")
+            staged = self._store.get_staged_execution_evidence(
+                project_id=cur["project_id"],
+                coordination_id=coordination_id,
+                execution_id=exec_id,
+            )
+            if staged is None:
+                raise PermissionError("w7_l17_staged_execution_evidence_missing")
+            staged_rec = staged.get("execution_receipt")
+            if not isinstance(staged_rec, Mapping) or jcs_sha256(staged_rec) != lb["execution_receipt_digest"]:
+                raise PermissionError("w7_l17_staged_execution_receipt_digest_mismatch")
+            if str(staged_rec.get("execution_id")) != exec_id or str(staged_rec.get("project_id")) != cur["project_id"]:
+                raise PermissionError("w7_l17_staged_execution_receipt_identity_mismatch")
+            verified_experiment_id = _validate_nonempty_trimmed(
+                staged_rec.get("experiment_id"), "staged_receipt.experiment_id"
+            )
+            if experiment_id is not None and experiment_id != verified_experiment_id:
+                raise PermissionError(
+                    f"w7_l17_experiment_id_mismatch: supplied {experiment_id!r} != staged {verified_experiment_id!r}"
+                )
+
+            actual_grant_state = w5_s3_ledger.get_grant_state(auth_id)
+            if actual_grant_state is None:
+                raise PermissionError(
+                    f"w7_l17_unknown_w5_s3_grant_state: authorization_id {auth_id!r} not found in supplied ExecutionLedgerStore"
+                )
+            if actual_grant_state != "CONSUMED":
+                raise PermissionError(
+                    f"w7_l17_ineligible_for_w5_s3_grant_state: {actual_grant_state!r} MUST follow L09 -> OUTCOME_UNKNOWN"
+                )
+            if w5_s3_ledger.is_experiment_locked(verified_experiment_id):
+                raise PermissionError(
+                    f"w7_l17_ineligible_experiment_still_locked: {verified_experiment_id!r} MUST follow L09 -> OUTCOME_UNKNOWN"
+                )
+
+        # 2. Verify at least one real cryptographically signed scientific non-publication proof bound to THIS lineage
         verified_proofs: list[dict[str, Any]] = []
         if w5_s4_decision_envelope is not None:
             if w5_s4_trust_bundle is None or w5_s4_pinned_trust_root_pubkeys is None:
                 raise PermissionError(
                     "w7_l17_requires_s4_trust_bundle: w5_s4_trust_bundle and w5_s4_pinned_trust_root_pubkeys are required"
                 )
+            if exec_id is None or verified_experiment_id is None or lb.get("verification_decision_digest") is None:
+                raise PermissionError("w7_l17_w5_s4_proof_requires_bound_execution_and_decision_digest")
             verified_proofs.append(
                 self._verify_signed_w5_s4_non_publication_decision(
                     decision_envelope=w5_s4_decision_envelope,
                     s4_trust_bundle=w5_s4_trust_bundle,
                     s4_pinned_trust_root_pubkeys=w5_s4_pinned_trust_root_pubkeys,
                     expected_project_id=cur["project_id"],
-                    expected_decision_digest=lb.get("verification_decision_digest"),
+                    expected_research_task_id=verified_research_task_id,
+                    expected_execution_id=exec_id,
+                    expected_experiment_id=verified_experiment_id,
+                    expected_decision_digest=lb["verification_decision_digest"],
                     now_iso=now_iso,
                     require_production_crypto=self._require_production_crypto,
                 )
@@ -3421,16 +3507,32 @@ class W7LifecycleCoordinator:
             verified_ep = verify_cognitive_episode(w6_episode, trust_bundle=w6_trust_bundle, now_iso=now_iso)
             if str(verified_ep.get("project_id")) != cur["project_id"]:
                 raise PermissionError("w7_cross_project_violation: W6 episode project_id mismatch")
-            if lb.get("w6_episode_id") is not None and str(verified_ep.get("episode_id")) != lb["w6_episode_id"]:
+            if lb.get("w6_episode_id") is None or str(verified_ep.get("episode_id")) != lb["w6_episode_id"]:
                 raise PermissionError("w7_l17_w6_episode_id_mismatch")
-            ep_digest = jcs_sha256(verified_ep)
-            if lb.get("w6_episode_digest") is not None and ep_digest != lb["w6_episode_digest"]:
+            ep_digest = str(verified_ep.get("episode_digest", ""))
+            if lb.get("w6_episode_digest") is None or ep_digest != lb["w6_episode_digest"]:
                 raise PermissionError("w7_l17_w6_episode_digest_mismatch")
-            ep_state = str(verified_ep.get("episode_state", ""))
+            # Bind W6 episode upstream digests strictly to THIS lineage (blocks cross-task substitution!)
+            if verified_ep.get("research_task_digest") not in {rt_jcs, rt_w5}:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: research_task_digest mismatch")
+            if lb.get("hypothesis_set_digest") is not None and verified_ep.get("hypothesis_set_digest") != lb["hypothesis_set_digest"]:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: hypothesis_set_digest mismatch")
+            if lb.get("experiment_spec_digest") is not None and verified_ep.get("experiment_spec_digest") != lb["experiment_spec_digest"]:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: experiment_spec_digest mismatch")
+            if lb.get("execution_receipt_digest") is not None and verified_ep.get("execution_receipt_digest") != lb["execution_receipt_digest"]:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: execution_receipt_digest mismatch")
+            if lb.get("telemetry_envelope_digest") is not None and verified_ep.get("execution_telemetry_digest") != lb["telemetry_envelope_digest"]:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: execution_telemetry_digest mismatch")
+            if lb.get("critic_report_digest") is not None and verified_ep.get("critic_report_digest") != lb["critic_report_digest"]:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: critic_report_digest mismatch")
+            if lb.get("verification_decision_digest") is not None and verified_ep.get("verification_decision_digest") != lb["verification_decision_digest"]:
+                raise PermissionError("w7_l17_w6_episode_lineage_binding_mismatch: verification_decision_digest mismatch")
+
+            ep_state = str(verified_ep.get("state", ""))
             if ep_state in {"CLOSED_REFUTED", "CLOSED_ABSTAINED"}:
                 pass
             elif ep_state == "CLOSED_OPERATIONAL_FAILURE":
-                if actual_grant_state is not None:
+                if exec_id is not None or auth_id is not None or actual_grant_state is not None:
                     raise PermissionError(
                         f"w7_l17_operational_failure_requires_unreserved_grant: actual_grant_state={actual_grant_state!r}"
                     )
@@ -3453,7 +3555,7 @@ class W7LifecycleCoordinator:
                 "must supply signed W5-S4 REJECTED/REFUSED decision_envelope and/or signed W6 CLOSED_REFUTED/CLOSED_ABSTAINED episode"
             )
 
-        # 3. Read-only verification of ZERO downstream T10/T11/T12 writes
+        # 3. Mandatory read-only verification of ZERO downstream T10/T11/T12 writes (including authoritative UPKB DB)
         self._assert_zero_downstream_w5_s5_writes_readonly(
             project_id=cur["project_id"],
             coordination_id=coordination_id,
@@ -3461,6 +3563,7 @@ class W7LifecycleCoordinator:
             w5_s5_staging_store=w5_s5_staging_store,
             w5_s5_promotion_store=w5_s5_promotion_store,
             upkb_db_path=upkb_db_path,
+            verified_experiment_id=verified_experiment_id,
         )
 
         head_hash = cur["task_ledger_head_hash"]

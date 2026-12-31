@@ -1174,35 +1174,26 @@ class TestW7AConformance(unittest.TestCase):
                 w5_proposal_digest=_sha("p-illegal"),
             )
 
-        # Negative L17 #1: bare reason without verified W5-S4 or W6 scientific proof MUST fail closed!
-        with self.assertRaises(PermissionError) as ctx_no_proof:
+        # Negative L17 #0: empty/foreign ExecutionLedgerStore (get_grant_state == None) on post-L04b lineage MUST fail closed!
+        s3_ledger_empty = ExecutionLedgerStore(base / "w5_s3_empty.db")
+        with self.assertRaises(PermissionError) as ctx_empty_ledger:
             coord.record_clean_non_publication_abort(
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
-                reason="bare_unverified_reason",
-                w5_s3_ledger=s3_ledger_l17,
+                reason="empty_foreign_ledger_attack",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_empty,
                 w5_s5_staging_store=staging_l17,
                 w5_s5_promotion_store=promo_l17,
-                task_ledger_path=l_l17,
-            )
-        self.assertIn("w7_l17_requires_verified_scientific_non_publication_proof", str(ctx_no_proof.exception))
-
-        # Negative L17 #2: passing a VERIFIED decision envelope MUST fail closed!
-        with self.assertRaises(PermissionError):
-            coord.record_clean_non_publication_abort(
-                project_id="UNIVERSAL_AI_FACTORY",
-                coordination_id="W7C-L17-1",
-                reason="wrong_verified_decision",
-                w5_s3_ledger=s3_ledger_l17,
-                w5_s5_staging_store=staging_l17,
-                w5_s5_promotion_store=promo_l17,
-                w5_s4_decision_envelope=w5_nom["gate_res"].decision_envelope,
+                upkb_db_path=upkb_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
                 task_ledger_path=l_l17,
             )
+        self.assertIn("w7_l17_unknown_w5_s3_grant_state", str(ctx_empty_ledger.exception))
 
-        # Negative L17 #3: real ExecutionLedgerStore in RESERVED, STARTED, and BURNED states MUST fail closed!
+        # Prepare real ExecutionLedgerStore transitions for L17 negative & positive tests
         verified_rej_auth = verify_execution_authorization(
             authorization=w5_rej["auth"],
             manifest=w5_rej["manifest"],
@@ -1224,15 +1215,17 @@ class TestW7AConformance(unittest.TestCase):
             owner_token="tok-l17",
             reserved_at=now_iso,
         )
-        # RESERVED -> rejected
+        # Negative L17 #1: RESERVED -> rejected
         with self.assertRaises(PermissionError) as ctx_res:
             coord.record_clean_non_publication_abort(
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
                 reason="scientific_refutation",
+                research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_l17,
                 w5_s5_staging_store=staging_l17,
                 w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
@@ -1240,7 +1233,7 @@ class TestW7AConformance(unittest.TestCase):
             )
         self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_res.exception))
 
-        # STARTED -> rejected
+        # Negative L17 #2: STARTED -> rejected
         s3_ledger_l17.transition_grant_state(
             authorization_id=verified_rej_auth.authorization_id,
             new_state="STARTED",
@@ -1252,9 +1245,11 @@ class TestW7AConformance(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
                 reason="scientific_refutation",
+                research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_l17,
                 w5_s5_staging_store=staging_l17,
                 w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
@@ -1262,7 +1257,7 @@ class TestW7AConformance(unittest.TestCase):
             )
         self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_st.exception))
 
-        # Separate BURNED ledger -> rejected!
+        # Negative L17 #3: BURNED ledger -> rejected!
         s3_ledger_burned = ExecutionLedgerStore(base / "w5_s3_burned.db")
         s3_ledger_burned.reserve_authorization_and_lock(
             verified_auth=verified_rej_auth,
@@ -1291,9 +1286,11 @@ class TestW7AConformance(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
                 reason="scientific_refutation",
+                research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_burned,
                 w5_s5_staging_store=staging_l17,
                 w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
@@ -1301,7 +1298,48 @@ class TestW7AConformance(unittest.TestCase):
             )
         self.assertIn("w7_l17_ineligible_for_w5_s3_grant_state", str(ctx_burn.exception))
 
-        # Transition real ledger to CONSUMED & release experiment lock
+        # Negative L17 #4: CONSUMED grant with experiment STILL LOCKED — rejected even when experiment_id kwarg omitted!
+        s3_ledger_locked = ExecutionLedgerStore(base / "w5_s3_locked.db")
+        s3_ledger_locked.reserve_authorization_and_lock(
+            verified_auth=verified_rej_auth,
+            experiment_id=w5_rej["spec"]["experiment_id"],
+            project_id="UNIVERSAL_AI_FACTORY",
+            execution_id="EXEC-L17-1",
+            owner_pid=os.getpid(),
+            owner_token="tok-lk",
+            reserved_at=now_iso,
+        )
+        s3_ledger_locked.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="STARTED",
+            owner_token="tok-lk",
+            updated_at=now_iso,
+        )
+        s3_ledger_locked.transition_grant_state(
+            authorization_id=verified_rej_auth.authorization_id,
+            new_state="CONSUMED",
+            owner_token="tok-lk",
+            updated_at=now_iso,
+            release_experiment_id=None,  # Deliberately keep experiment locked!
+        )
+        with self.assertRaises(PermissionError) as ctx_locked:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="locked_experiment_without_kwarg",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_locked,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_ineligible_experiment_still_locked", str(ctx_locked.exception))
+
+        # Transition real ledger to CONSUMED & release experiment lock for remaining negative + positive checks
         s3_ledger_l17.transition_grant_state(
             authorization_id=verified_rej_auth.authorization_id,
             new_state="CONSUMED",
@@ -1310,7 +1348,167 @@ class TestW7AConformance(unittest.TestCase):
             release_experiment_id=w5_rej["spec"]["experiment_id"],
         )
 
-        # Negative L17 #4: non-zero downstream T10 proposal in W5S5PublicationStagingStore MUST fail closed!
+        # Negative L17 #5: bare reason without verified W5-S4 or W6 scientific proof MUST fail closed!
+        with self.assertRaises(PermissionError) as ctx_no_proof:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="bare_unverified_reason",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_requires_verified_scientific_non_publication_proof", str(ctx_no_proof.exception))
+
+        # Negative L17 #6: passing a genuinely signed VERIFIED decision envelope MUST fail closed!
+        with self.assertRaises(PermissionError):
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="wrong_verified_decision",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
+                w5_s4_decision_envelope=w5_nom["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+
+        # Negative L17 #7: Cross-task SAME-PROJECT signed W5-S4 REJECTED substitution attack MUST fail closed!
+        # Even if a separate lineage records the foreign decision digest in L05, L17 MUST catch the
+        # research_task_id / execution_id / experiment_id mismatch against this lineage!
+        w5_foreign_rej = _build_full_w5_s4_bundle_for_prediction(
+            env=env,
+            work_dir=base / "w5_foreign_rej_work",
+            signed_prediction_digest=_sha("pred-foreign-rej"),
+            execution_id="EXEC-FOREIGN-REJ",
+            seed=203,
+            holdout_f1=0.52,
+            neg_ctrl_f1=0.51,
+        )
+        self.assertEqual(w5_foreign_rej["gate_res"].verdict, "REJECTED")
+        l_sub = base / "task_sub.jsonl"
+        _seed_task_ledger(l_sub, "TASK-SUB-1", "pending", now_iso)
+        coord.open_lineage(coordination_id="W7C-SUB-1", project_id="UNIVERSAL_AI_FACTORY", task_id="TASK-SUB-1", task_ledger_path=l_sub)
+        coord.record_planned(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-SUB-1",
+            research_task_digest=jcs_sha256(w5_rej["task"]),
+            hypothesis_set_digest=jcs_sha256(w5_rej["hset"]),
+            evidence_bundle_digest=jcs_sha256(w5_rej["evidence_bundle"]),
+            task_ledger_path=l_sub,
+        )
+        coord.record_preregistered(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-SUB-1",
+            w6_episode_id="W6E-SUB-1",
+            experiment_spec_digest=w5_rej["manifest"]["experiment_spec_digest"],
+        )
+        coord.record_executing(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-SUB-1",
+            execution_id="EXEC-L17-1",
+            execution_authorization=w5_rej["auth"],
+            execution_binding_manifest=w5_rej["manifest"],
+            experiment_spec=w5_rej["spec"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            s3_trust_bundle=env["s3_tb"],
+            platform_policy=platform_policy,
+            expected_audience="factory.w5.sandbox.ci",
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+        )
+        coord.capture_execution_receipt(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-SUB-1",
+            execution_receipt=w5_rej["receipt"],
+            raw_provenance_receipt=w5_rej["raw_provenance_receipt"],
+            telemetry_envelope=w5_rej["telemetry"],
+            s3_trust_bundle=env["s3_tb"],
+            experiment_spec=w5_rej["spec"],
+            execution_authorization=w5_rej["auth"],
+            tool_registry=DEFAULT_TOOL_ALLOWLIST_REGISTRY,
+            expected_executor_id="W5-EXECUTOR-1",
+            expected_attestor_id="W5-ATTESTOR-1",
+            expected_input_digest=w5_rej["expected_input_digest"],
+            output_artifacts=w5_rej["output_artifacts"],
+            input_artifacts=w5_rej["input_artifacts"],
+            expected_provenance_issuer_id="W5-PROV-ISSUER-1",
+        )
+        # Attacker records the FOREIGN same-project REJECTED decision digest in L05!
+        coord.record_critic_verified(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-SUB-1",
+            critic_report_digest=jcs_sha256(w5_foreign_rej["critic_res"].critic_report),
+            verification_decision_digest=w5_foreign_rej["gate_res"].decision_envelope_digest,
+            verification_attestation_digest=None,
+        )
+        with self.assertRaises(PermissionError) as ctx_sub:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-SUB-1",
+                reason="cross_task_same_project_substitution_attack",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
+                w5_s4_decision_envelope=w5_foreign_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_sub,
+            )
+        self.assertIn("w7_l17_w5_s4_lineage_binding_mismatch", str(ctx_sub.exception))
+
+        # Negative L17 #8: missing/None upkb_db_path AND fake non-UPKB SQLite file MUST fail closed!
+        with self.assertRaises(PermissionError) as ctx_no_upkb:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="missing_upkb_path",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=None,  # type: ignore[arg-type]
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_requires_upkb_db_path", str(ctx_no_upkb.exception))
+
+        fake_upkb = base / "fake_not_upkb.db"
+        conn_f = sqlite3.connect(str(fake_upkb))
+        try:
+            conn_f.execute("CREATE TABLE dummy (id INTEGER PRIMARY KEY);")
+            conn_f.commit()
+        finally:
+            conn_f.close()
+        with self.assertRaises(PermissionError) as ctx_fake_upkb:
+            coord.record_clean_non_publication_abort(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-L17-1",
+                reason="fake_upkb_schema",
+                research_task=w5_rej["task"],
+                w5_s3_ledger=s3_ledger_l17,
+                w5_s5_staging_store=staging_l17,
+                w5_s5_promotion_store=promo_l17,
+                upkb_db_path=fake_upkb,
+                w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
+                w5_s4_trust_bundle=env["s4_tb"],
+                w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
+                task_ledger_path=l_l17,
+            )
+        self.assertIn("w7_l17_invalid_upkb_db_schema", str(ctx_fake_upkb.exception))
+
+        # Negative L17 #9: non-zero downstream T10 proposal in W5S5PublicationStagingStore MUST fail closed!
         staging_dirty = W5S5PublicationStagingStore(base / "w5_s5_staging_dirty.db")
         conn_d = sqlite3.connect(str(staging_dirty.db_path))
         try:
@@ -1345,30 +1543,31 @@ class TestW7AConformance(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-L17-1",
                 reason="scientific_refutation_blocked_by_t10",
+                research_task=w5_rej["task"],
                 w5_s3_ledger=s3_ledger_l17,
                 w5_s5_staging_store=staging_dirty,
                 w5_s5_promotion_store=promo_l17,
+                upkb_db_path=upkb_l17,
                 w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
                 w5_s4_trust_bundle=env["s4_tb"],
                 w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
-                experiment_id=w5_rej["spec"]["experiment_id"],
                 task_ledger_path=l_l17,
             )
         self.assertIn("w7_l17_forbidden_downstream_t10_proposal_detected", str(ctx_dirty.exception))
 
-        # Positive L17 PASS with real CONSUMED ledger + signed W5-S4 REJECTED decision + clean W5-S5 & UPKB stores!
+        # Positive L17 PASS with real CONSUMED unlocked ledger + bound W5-S4 REJECTED decision + clean W5-S5 & UPKB stores!
         e_l17 = coord.record_clean_non_publication_abort(
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-L17-1",
             reason="scientific_refutation_clean_close",
+            research_task=w5_rej["task"],
             w5_s3_ledger=s3_ledger_l17,
             w5_s5_staging_store=staging_l17,
             w5_s5_promotion_store=promo_l17,
+            upkb_db_path=upkb_l17,
             w5_s4_decision_envelope=w5_rej["gate_res"].decision_envelope,
             w5_s4_trust_bundle=env["s4_tb"],
             w5_s4_pinned_trust_root_pubkeys=env["s4_pinned_roots"],
-            experiment_id=w5_rej["spec"]["experiment_id"],
-            upkb_db_path=upkb_l17,
             task_ledger_path=l_l17,
         )
         self.assertEqual(e_l17["lifecycle_state"], "ABORTED")
