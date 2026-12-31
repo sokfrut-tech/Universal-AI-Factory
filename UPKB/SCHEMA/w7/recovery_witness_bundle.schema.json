@@ -371,6 +371,19 @@
       "then": {
         "properties": {
           "source_snapshots": {
+            "minItems": 9,
+            "maxItems": 9,
+            "allOf": [
+              { "contains": { "properties": { "source_kind": { "const": "task_ledger" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w5_s3_ledger" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w5_s4_ledger" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w5_s5_staging" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w5_s5_promotion" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w6_experience" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w6_memory" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "upkb_target" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 },
+              { "contains": { "properties": { "source_kind": { "const": "w7_coordination" } }, "required": ["source_kind"] }, "minContains": 1, "maxContains": 1 }
+            ],
             "items": {
               "properties": {
                 "concurrent_write_detected": { "const": false }

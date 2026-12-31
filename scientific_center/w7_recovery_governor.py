@@ -42,6 +42,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 from typing import Any, Callable, Mapping
 
 from factory_runner.task_ledger import (
@@ -359,6 +360,9 @@ def sign_recovery_witness_bundle(
             raise ValueError(f"snapshot_digest mismatch for {sk!r}")
     if consistency_status == "QUIESCENT_CONSISTENT" and any_concurrent:
         raise PermissionError("w7_witness_cannot_claim_quiescent_with_concurrent_write")
+    if consistency_status == "QUIESCENT_CONSISTENT" and seen_kinds != set(VALID_W7_SOURCE_KINDS):
+        missing = sorted(set(VALID_W7_SOURCE_KINDS) - seen_kinds)
+        raise PermissionError(f"w7_witness_incomplete_sources_cannot_be_quiescent: missing={missing}")
 
     w_agent = validate_canonical_agent_id(witness_id, "witness_id")
     pub_hex = _ed25519_public_key_from_seed(bytes.fromhex(witness_private_key_seed_hex)).hex()
@@ -430,6 +434,9 @@ def verify_recovery_witness_bundle(
     kinds = [str(s["source_kind"]) for s in snaps]
     if kinds != sorted(kinds) or len(kinds) != len(set(kinds)):
         raise PermissionError("w7_witness_bundle_unsorted_or_duplicate_sources")
+    if plain["consistency_status"] == "QUIESCENT_CONSISTENT" and set(kinds) != set(VALID_W7_SOURCE_KINDS):
+        missing = sorted(set(VALID_W7_SOURCE_KINDS) - set(kinds))
+        raise PermissionError(f"w7_witness_incomplete_sources_cannot_be_quiescent: missing={missing}")
     for snap in snaps:
         if jcs_sha256(snap["observed_state"]) != snap["snapshot_digest"]:
             raise PermissionError(f"w7_witness_snapshot_digest_mismatch: {snap['source_kind']}")
@@ -1327,7 +1334,9 @@ class W7RecoveryWitness:
                 }
             )
 
-        if corrupt1 or corrupt2:
+        observed_kinds = set(pass1.keys()) & set(pass2.keys())
+        missing_sources = set(VALID_W7_SOURCE_KINDS) - observed_kinds
+        if corrupt1 or corrupt2 or bool(missing_sources):
             status = "SOURCE_UNAVAILABLE_OR_CORRUPT"
         elif any_concurrent:
             status = "NON_ATOMIC_SNAPSHOT"
@@ -1377,6 +1386,11 @@ def _validate_section_8_4_action_legality(
         return
 
     by_kind = _snapshots_by_kind(witness_bundle)
+    missing_sources = set(VALID_W7_SOURCE_KINDS) - set(by_kind.keys())
+    if missing_sources and authorized_action != "QUARANTINE_ESCALATE":
+        raise PermissionError(
+            f"w7_witness_incomplete_sources_blocks_mutating_recovery: missing={sorted(missing_sources)}"
+        )
     s3_snap = by_kind.get("w5_s3_ledger")
     s4_snap = by_kind.get("w5_s4_ledger")
     s5_stg_snap = by_kind.get("w5_s5_staging")
@@ -1579,7 +1593,8 @@ class W7RecoveryAuditor:
         recovery_receipt: Mapping[str, Any],
         w6_experience_store: W6ExperienceStore | None = None,
         w6_trust_bundle: W6TrustBundle | None = None,
-        compensation_verified: bool = True,
+        compensation_evidence: W7CompensationEvidenceBundle | None = None,
+        compensation_now_iso: str | None = None,
     ) -> dict[str, Any]:
         """Independently verify all 6 canonical audit checks and sign `CrossLayerAuditVerdict v1`."""
         now_iso = self._clock()
@@ -1727,9 +1742,28 @@ class W7RecoveryAuditor:
                     no_replay_ok = False
                     findings.append("resumed_state_mismatch_with_authorization_target_stage")
             if rcpt_doc["recovery_outcome"] == "ABORTED_CONFIRMED":
-                if auth_doc["authorized_action"] != "COMPENSATE_ABORT" or not compensation_verified:
+                if auth_doc["authorized_action"] != "COMPENSATE_ABORT":
                     no_replay_ok = False
-                    findings.append("aborted_confirmed_without_verified_conjunctive_compensation")
+                    findings.append("aborted_confirmed_without_compensate_abort_action")
+                elif compensation_evidence is None or pre_wb is None:
+                    no_replay_ok = False
+                    findings.append("aborted_confirmed_missing_compensation_evidence_for_independent_audit")
+                else:
+                    try:
+                        verified_proofs = verify_conjunctive_compensation_proofs(
+                            project_id=proj,
+                            pre_witness_bundle=pre_wb,
+                            evidence=compensation_evidence,
+                            now_iso=compensation_now_iso or now_iso,
+                            require_production_crypto=self._require_production_crypto,
+                        )
+                        rcpt_digests = set(rcpt_doc["downstream_receipt_digests"])
+                        if not set(verified_proofs).issubset(rcpt_digests):
+                            no_replay_ok = False
+                            findings.append("aborted_confirmed_receipt_missing_verified_compensation_proof_digests")
+                    except Exception as exc:
+                        no_replay_ok = False
+                        findings.append(f"aborted_confirmed_compensation_audit_failed:{exc}")
         else:
             no_replay_ok = False
 
@@ -1954,6 +1988,7 @@ class W7CompensationEvidenceBundle:
 
     w5_s3_ledger: ExecutionLedgerStore | None = None
     w5_s3_authorization_id: str | None = None
+    w5_s3_experiment_id: str | None = None
     w5_s5_staging_store: W5S5PublicationStagingStore | None = None
     w5_s5_proposal_id: str | None = None
     t11_published: bool = False
@@ -1961,11 +1996,52 @@ class W7CompensationEvidenceBundle:
     t11_publication_receipt_verifier: PublicationReceiptVerifier | None = None
     upkb_db_path: Path | str | None = None
     w5_s5_trust_bundle: W5S5TrustBundle | None = None
+    w5_s5_upkb_trust_bundle: W5S5TrustBundle | None = None
     pinned_s5_trust_root_pubkeys: Mapping[str, Mapping[str, str]] | None = None
     w5_s5_promotion_store: W5S5PromotionLedgerStore | None = None
     w5_s5_promotion_intent_id: str | None = None
     t12_active_artifact_path: Path | str | None = None
     t12_promotion_revocation: Mapping[str, Any] | None = None
+
+
+def _inspect_upkb_world_assertions_readonly(
+    upkb_db_path: Path,
+    *,
+    project_id: str,
+) -> tuple[list[tuple[str, str, str, str, str, str | None]], set[tuple[str, str]]]:
+    """Strictly read-only SQLite inspection of `world_assertions` and `world_events` (NEVER mutates UPKB)."""
+    resolved = upkb_db_path.resolve()
+    if not resolved.is_file():
+        raise PermissionError(f"w7_l14_upkb_db_missing: {resolved}")
+    uri = f"{resolved.as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.execute("PRAGMA query_only = ON;")
+        assertions = [
+            (
+                str(r[0]),
+                str(r[1]),
+                str(r[2]),
+                str(r[3]),
+                str(r[4]),
+                str(r[5]) if r[5] is not None else None,
+            )
+            for r in conn.execute(
+                "SELECT assertion_id, subject, predicate, status, knowledge_category, superseded_by "
+                "FROM world_assertions WHERE project_id = ? ORDER BY seq ASC",
+                (project_id,),
+            ).fetchall()
+        ]
+        events = {
+            (str(r[0]), str(r[1]))
+            for r in conn.execute(
+                "SELECT event_id, event_hash FROM world_events WHERE project_id = ?",
+                (project_id,),
+            ).fetchall()
+        }
+        return assertions, events
+    finally:
+        conn.close()
 
 
 def verify_conjunctive_compensation_proofs(
@@ -1979,35 +2055,67 @@ def verify_conjunctive_compensation_proofs(
     """Verify ALL applicable Section 4.1.3 compensation obligations conjunctively for `L14` (`ABORTED_CONFIRMED`).
 
     Returns the list of verified 64-hex compensation proof digests; raises `PermissionError` on ANY missing,
-    partial, unverified, or forged proof (never accepting `W5-S3 BURNED`, never accepting `T10 close_proposal`
-    as a substitute for `T11`/`T12`, and never accepting `T12`-only revert when `T11` remains unretracted).
+    partial, unverified, or forged proof (never accepting missing W5-S3 or UPKB evidence, never accepting
+    `W5-S3 BURNED`, never accepting `T10 close_proposal` as a substitute for `T11`/`T12`, and never accepting
+    `T12`-only revert or omitted staging receipts when committed `world_assertions` remain unretracted).
     """
     proof_digests: list[str] = []
     by_kind = _snapshots_by_kind(pre_witness_bundle)
 
-    # 1. Mandatory W5-S3 Eligibility Check (`None` or `"CONSUMED"` ONLY!)
-    observed_s3_state: str | None = None
-    if "w5_s3_ledger" in by_kind:
-        observed_s3_state = by_kind["w5_s3_ledger"]["observed_state"].get("grant_state")
-    if evidence.w5_s3_ledger is not None and evidence.w5_s3_authorization_id is not None:
-        s3_path = _assert_authentic_w5_s3_ledger_instance(evidence.w5_s3_ledger)
-        fresh_s3 = ExecutionLedgerStore(s3_path)
-        live_s3_state = ExecutionLedgerStore.get_grant_state(fresh_s3, evidence.w5_s3_authorization_id)
-        if live_s3_state in {"RESERVED", "STARTED", "BURNED"}:
-            raise PermissionError(
-                f"w7_l14_w5_s3_grant_ineligible_for_compensate_abort: grant_state={live_s3_state!r}"
-            )
-    if observed_s3_state in {"RESERVED", "STARTED", "BURNED"}:
+    # 1. Mandatory W5-S3 Eligibility Check (`None` or `"CONSUMED"` ONLY; fail-closed if evidence missing!)
+    if "w5_s3_ledger" not in by_kind or evidence.w5_s3_ledger is None:
+        raise PermissionError("w7_l14_missing_w5_s3_eligibility_evidence")
+    s3_obs = by_kind["w5_s3_ledger"]["observed_state"]
+    observed_s3_state = s3_obs.get("grant_state")
+    if observed_s3_state not in {None, "CONSUMED"}:
         raise PermissionError(
             f"w7_l14_w5_s3_grant_ineligible_for_compensate_abort: observed_grant_state={observed_s3_state!r}"
         )
+    if s3_obs.get("experiment_locked") is True:
+        raise PermissionError("w7_l14_w5_s3_experiment_still_locked_in_witness")
 
-    # Detect whether T11 actually published from EITHER witness OR caller flag (never let caller hide a published T11!)
+    s3_path = _assert_authentic_w5_s3_ledger_instance(evidence.w5_s3_ledger)
+    fresh_s3 = ExecutionLedgerStore(s3_path)
+    s3_auth_id = evidence.w5_s3_authorization_id or s3_obs.get("authorization_id")
+    s3_exp_id = evidence.w5_s3_experiment_id or s3_obs.get("experiment_id")
+    live_s3_state: str | None = None
+    if s3_auth_id is not None:
+        live_s3_state = ExecutionLedgerStore.get_grant_state(fresh_s3, str(s3_auth_id))
+        if live_s3_state not in {None, "CONSUMED"}:
+            raise PermissionError(
+                f"w7_l14_w5_s3_grant_ineligible_for_compensate_abort: grant_state={live_s3_state!r}"
+            )
+    if s3_exp_id is not None and (live_s3_state == "CONSUMED" or observed_s3_state == "CONSUMED"):
+        if ExecutionLedgerStore.is_experiment_locked(fresh_s3, str(s3_exp_id)):
+            raise PermissionError("w7_l14_w5_s3_experiment_still_locked")
+
+    # 2. Mandatory Authoritative UPKB Read-Only Inspection (NEVER trust caller flag or staging alone!)
+    if "upkb_target" not in by_kind or evidence.upkb_db_path is None:
+        raise PermissionError("w7_l14_missing_authoritative_upkb_evidence")
+    upkb_path = Path(evidence.upkb_db_path)
+    upkb_rep = verify_upkb_world_integrity(
+        upkb_path,
+        project_id=project_id,
+        trust_bundle=evidence.w5_s5_upkb_trust_bundle or evidence.w5_s5_trust_bundle,
+    )
+    if not upkb_rep.ok or str(upkb_rep.ddl_manifest_jcs_sha256) != UPKB_DDL_MANIFEST_V0006_JCS_SHA256:
+        raise PermissionError("w7_l14_upkb_world_integrity_failed")
+    upkb_assertions, upkb_events = _inspect_upkb_world_assertions_readonly(upkb_path, project_id=project_id)
+    active_assertions = [
+        row for row in upkb_assertions if row[3] != "retracted" or row[4] != "retracted"
+    ]
+
+    # Detect whether T11 actually published from ANY of: caller flag, staging witness, pre-witness UPKB count,
+    # live UPKB world_assertions count, or live read-only world_assertions table!
     t11_was_published = bool(evidence.t11_published)
     if "w5_s5_staging" in by_kind and by_kind["w5_s5_staging"]["observed_state"].get("publication_receipt_present"):
         t11_was_published = True
+    if int(by_kind["upkb_target"]["observed_state"].get("world_assertions_count", 0)) > 0:
+        t11_was_published = True
+    if int(upkb_rep.world_assertions_count) > 0 or len(upkb_assertions) > 0 or len(active_assertions) > 0:
+        t11_was_published = True
 
-    # 2. W5-S5 T10 Staging Obligation (if staged & unpublished, verify closed)
+    # 3. W5-S5 T10 Staging Obligation (if staged & unpublished, verify closed)
     if evidence.w5_s5_staging_store is not None and evidence.w5_s5_proposal_id is not None and not t11_was_published:
         prop = evidence.w5_s5_staging_store.get_proposal(evidence.w5_s5_proposal_id)
         if prop is not None:
@@ -2016,7 +2124,7 @@ def verify_conjunctive_compensation_proofs(
                 raise PermissionError("w7_l14_t10_open_proposal_not_closed")
             proof_digests.append(jcs_sha256({"t10_closed_proposal_id": evidence.w5_s5_proposal_id, "status": st}))
 
-    # 3. W5-S5 T11 UPKB Obligation (MANDATORY whenever T11 published!)
+    # 4. W5-S5 T11 UPKB Obligation (MANDATORY whenever T11 published or ANY world_assertions exist!)
     if t11_was_published:
         if evidence.t11_retraction_receipt is None or evidence.t11_publication_receipt_verifier is None:
             raise PermissionError("w7_l14_missing_t11_compensate_retract_proof")
@@ -2028,15 +2136,31 @@ def verify_conjunctive_compensation_proofs(
         op = str(verified_retract.get("operation_kind", ""))
         if op != "COMPENSATE_RETRACT":
             raise PermissionError(f"w7_l14_t11_receipt_not_compensate_retract: {op!r}")
-        if evidence.upkb_db_path is None:
-            raise PermissionError("w7_l14_t11_requires_upkb_world_integrity_check")
-        upkb_rep = verify_upkb_world_integrity(
-            evidence.upkb_db_path,
-            project_id=project_id,
-            trust_bundle=evidence.w5_s5_trust_bundle,
-        )
-        if not upkb_rep.ok or str(upkb_rep.ddl_manifest_jcs_sha256) != UPKB_DDL_MANIFEST_V0006_JCS_SHA256:
-            raise PermissionError("w7_l14_upkb_world_integrity_failed_after_retract")
+
+        # Independently verify against the live read-only UPKB database that the retraction actually committed
+        # and ZERO active unretracted world_assertions remain for this project.
+        retract_aid = str(verified_retract["published_assertion_id"])
+        superseded_aid = verified_retract.get("superseded_assertion_id")
+        by_aid = {row[0]: row for row in upkb_assertions}
+        retract_row = by_aid.get(retract_aid)
+        if retract_row is None or retract_row[3] != "retracted" or retract_row[4] != "retracted":
+            raise PermissionError("w7_l14_t11_retraction_assertion_not_committed_in_upkb")
+        if superseded_aid is not None:
+            prior_row = by_aid.get(str(superseded_aid))
+            if (
+                prior_row is None
+                or prior_row[3] != "retracted"
+                or prior_row[4] != "retracted"
+                or prior_row[5] != retract_aid
+            ):
+                raise PermissionError("w7_l14_t11_superseded_assertion_not_retracted_in_upkb")
+        ev_pair = (str(verified_retract["upkb_world_event_id"]), str(verified_retract["upkb_world_event_hash"]))
+        if ev_pair not in upkb_events:
+            raise PermissionError("w7_l14_t11_retraction_world_event_missing_from_upkb")
+        if active_assertions:
+            raise PermissionError(
+                f"w7_l14_unretracted_active_world_assertions_remain: count={len(active_assertions)}"
+            )
         proof_digests.append(jcs_sha256(verified_retract))
 
     # 4. W5-S5 T12 Promotion Obligation — Exact 3-Case Frozen W5S5PromotionGate Evidence Model
@@ -2168,8 +2292,6 @@ class W7RecoveryGovernor:
     `AUDIT_PASS` gating (`W7-12`).
     """
 
-    _STORE_CAPABILITY = None
-
     def __init__(
         self,
         *,
@@ -2187,8 +2309,6 @@ class W7RecoveryGovernor:
             raise PermissionError("w7_trust_bundle_required")
         if not isinstance(allowed_projects, frozenset) or not allowed_projects:
             raise ValueError("allowed_projects must be a non-empty frozenset")
-        if W7RecoveryGovernor._STORE_CAPABILITY is None:
-            W7RecoveryGovernor._STORE_CAPABILITY = _bind_w7_recovery_governor_capability(W7RecoveryGovernor)
         self._store = store
         self._trust_bundle = w7_trust_bundle
         self._allowed_projects = allowed_projects
@@ -2268,7 +2388,7 @@ class W7RecoveryGovernor:
             updated_at=now_iso,
         )
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L10",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -2329,7 +2449,7 @@ class W7RecoveryGovernor:
             updated_at=now_iso,
         )
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L11",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -2359,7 +2479,7 @@ class W7RecoveryGovernor:
             updated_at=now_iso,
         )
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L15",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -2392,7 +2512,7 @@ class W7RecoveryGovernor:
             updated_at=now_iso,
         )
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L16",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -2500,7 +2620,7 @@ class W7RecoveryGovernor:
             updated_at=now_iso,
         )
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L12",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -2785,7 +2905,6 @@ class W7RecoveryGovernor:
             recovery_receipt=rcpt,
             w6_experience_store=w6_experience_store,
             w6_trust_bundle=w6_trust_bundle,
-            compensation_verified=True,
         )
         if verdict_doc["verdict"] != "AUDIT_PASS":
             q_env = self.quarantine_l16(
@@ -2798,7 +2917,7 @@ class W7RecoveryGovernor:
             raise W7RecoveryQuarantinedError(f"w7_l13_audit_failed:{verdict_doc['findings']}", envelope=q_env)
 
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L13",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -2890,7 +3009,7 @@ class W7RecoveryGovernor:
             layer_binding_updates=layer_binding_updates,
         )
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L13b",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -3055,7 +3174,8 @@ class W7RecoveryGovernor:
             post_witness_bundle=post_wb,
             reentry_authorization=auth,
             recovery_receipt=rcpt,
-            compensation_verified=True,
+            compensation_evidence=compensation_evidence,
+            compensation_now_iso=now_iso,
         )
         if verdict_doc["verdict"] != "AUDIT_PASS":
             q_env = self.quarantine_l16(
@@ -3068,7 +3188,7 @@ class W7RecoveryGovernor:
             raise W7RecoveryQuarantinedError(f"w7_l14_audit_failed:{verdict_doc['findings']}", envelope=q_env)
 
         self._store._governor_record_recovery_transition(
-            capability=W7RecoveryGovernor._STORE_CAPABILITY,
+            capability=_GOVERNOR_CAPABILITY,
             transition_id="L14",
             envelope=next_env,
             w7_trust_bundle=self._trust_bundle,
@@ -3079,6 +3199,12 @@ class W7RecoveryGovernor:
             require_production_crypto=self._require_production_crypto,
         )
         return next_env, rcpt, verdict_doc
+
+
+# Single-shot module-private binding of the internal W7CoordinationStore recovery capability
+# strictly to the authentic loaded `W7RecoveryGovernor` class (never exposed as a class attribute
+# or exported in `__all__`).
+_GOVERNOR_CAPABILITY = _bind_w7_recovery_governor_capability(W7RecoveryGovernor)
 
 
 __all__ = [

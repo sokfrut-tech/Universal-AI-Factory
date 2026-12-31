@@ -1731,6 +1731,7 @@ class W7IntegrityReport:
 
 
 _GOVERNOR_CAPABILITY_SECRET: bytes = secrets.token_bytes(32)
+_GOVERNOR_CAPABILITY_ISSUED: bool = False
 
 
 class _W7RecoveryGovernorCapability:
@@ -1746,13 +1747,21 @@ class _W7RecoveryGovernorCapability:
 
 
 def _bind_w7_recovery_governor_capability(governor_cls: type) -> _W7RecoveryGovernorCapability:
-    """Issue the store recovery capability strictly to `scientific_center.w7_recovery_governor.W7RecoveryGovernor`."""
+    """Single-shot capability binding strictly verifying exact class identity against loaded `W7RecoveryGovernor` (R2-01)."""
+    global _GOVERNOR_CAPABILITY_ISSUED
+    if _GOVERNOR_CAPABILITY_ISSUED:
+        raise PermissionError("w7_recovery_transition_requires_w7_b_governor: capability already bound")
+    gov_mod = sys.modules.get("scientific_center.w7_recovery_governor")
+    real_cls = getattr(gov_mod, "W7RecoveryGovernor", None) if gov_mod is not None else None
     if (
-        not isinstance(governor_cls, type)
+        real_cls is None
+        or type(governor_cls) is not type
+        or governor_cls is not real_cls
         or governor_cls.__module__ != "scientific_center.w7_recovery_governor"
         or governor_cls.__qualname__ != "W7RecoveryGovernor"
     ):
-        raise PermissionError("w7_recovery_transition_requires_w7_b_governor: unauthorized capability caller")
+        raise PermissionError("w7_recovery_transition_requires_w7_b_governor: unauthorized or spoofed capability caller")
+    _GOVERNOR_CAPABILITY_ISSUED = True
     return _W7RecoveryGovernorCapability(_GOVERNOR_CAPABILITY_SECRET)
 
 

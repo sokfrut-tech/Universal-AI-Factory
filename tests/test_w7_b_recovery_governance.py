@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import shutil
@@ -95,6 +96,9 @@ from scientific_center.w5_execution_auth import (  # noqa: E402
 from scientific_center.w5_promotion_gate import (  # noqa: E402
     W5S5PromotionLedgerStore,
     sign_promotion_revocation,
+)
+from scientific_center.w5_knowledge_proposal import (  # noqa: E402
+    W5S5PublicationStagingStore,
 )
 from scientific_center.w7_coordination import (  # noqa: E402
     _bind_w7_recovery_governor_capability,
@@ -194,6 +198,45 @@ def _make_w7b_actors(
 def _mk_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _make_full_9_stores(base: Path) -> dict[str, Any]:
+    """Create real initialized backing stores for all 7 non-w7/non-task layers so witnesses observe all 9 layers."""
+    d = _mk_dir(base / "_full9_defaults")
+    upkb_db = d / "upkb_default.db"
+    _create_migrated_upkb_db(upkb_db)
+    return {
+        "w5_s3_ledger": ExecutionLedgerStore(d / "w5_s3_default.db"),
+        "w5_s4_store": W5S4ReviewLedgerStore(d / "w5_s4_default.db"),
+        "w5_s5_staging_store": W5S5PublicationStagingStore(d / "w5_s5_staging_default.db"),
+        "w5_s5_promotion_store": W5S5PromotionLedgerStore(d / "w5_s5_promo_default.db"),
+        "w6_experience_store": W6ExperienceStore(d / "w6_exp_default.db"),
+        "w6_memory_store": W6MemoryStore(d / "w6_mem_default.db"),
+        "upkb_db_path": upkb_db,
+    }
+
+
+def _make_full_9_targets(
+    defaults: dict[str, Any],
+    *,
+    w7_store: W7CoordinationStore,
+    task_ledger_path: Path,
+    **overrides: Any,
+) -> W7WitnessTargetBundle:
+    """Build a complete 9-layer `W7WitnessTargetBundle` merging explicit per-test overrides over real default stores."""
+    kwargs: dict[str, Any] = {
+        "w7_store": w7_store,
+        "task_ledger_path": task_ledger_path,
+        "w5_s3_ledger": defaults["w5_s3_ledger"],
+        "w5_s4_store": defaults["w5_s4_store"],
+        "w5_s5_staging_store": defaults["w5_s5_staging_store"],
+        "w5_s5_promotion_store": defaults["w5_s5_promotion_store"],
+        "w6_experience_store": defaults["w6_experience_store"],
+        "w6_memory_store": defaults["w6_memory_store"],
+        "upkb_db_path": defaults["upkb_db_path"],
+    }
+    kwargs.update(overrides)
+    return W7WitnessTargetBundle(**kwargs)
 
 
 def _make_w6_mgr(store: W6ExperienceStore, env: dict[str, Any], clock_fn: Any) -> CognitiveEpisodeManager:
@@ -539,6 +582,13 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             task_ledger_path=tl_path,
             w5_s3_ledger=_FakeS3Proxy(),  # type: ignore[arg-type]
             w5_s3_authorization_id="AUTH-FAKE",
+            w5_s4_store=s4_store,
+            w5_s5_staging_store=s5b_setup["staging"],
+            w5_s5_promotion_store=s5c_setup["ledger"],
+            w6_experience_store=w6_exp_store,
+            w6_memory_store=w6_mem_store,
+            upkb_db_path=s5b_setup["upkb_db"],
+            w5_s5_trust_bundle=s5b_setup["s5_tb"],
         )
         wb_corrupt = actors["witness"].capture_witness_bundle(
             witness_bundle_id="WB-07-CORRUPT",
@@ -557,6 +607,76 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
                 rationale="should be blocked",
             )
 
+        # 7. R2-02: Omitting ANY of the 8 non-w7 canonical layers MUST yield SOURCE_UNAVAILABLE_OR_CORRUPT (NEVER QUIESCENT_CONSISTENT!)
+        full_kwargs = {
+            "w7_store": w7_store,
+            "task_ledger_path": tl_path,
+            "w5_s3_ledger": s3_ledger,
+            "w5_s3_authorization_id": "AUTH-07-NONE",
+            "w5_s3_experiment_id": "EXP-07-NONE",
+            "w5_s3_execution_id": "EXEC-07-NONE",
+            "w5_s4_store": s4_store,
+            "w5_s5_staging_store": s5b_setup["staging"],
+            "w5_s5_promotion_store": s5c_setup["ledger"],
+            "w6_experience_store": w6_exp_store,
+            "w6_memory_store": w6_mem_store,
+            "upkb_db_path": s5b_setup["upkb_db"],
+            "w5_s5_trust_bundle": s5b_setup["s5_tb"],
+        }
+        for omitted_field in (
+            "task_ledger_path",
+            "w5_s3_ledger",
+            "w5_s4_store",
+            "w5_s5_staging_store",
+            "w5_s5_promotion_store",
+            "w6_experience_store",
+            "w6_memory_store",
+            "upkb_db_path",
+        ):
+            partial_kw = dict(full_kwargs)
+            partial_kw[omitted_field] = None
+            wb_partial = actors["witness"].capture_witness_bundle(
+                witness_bundle_id=f"WB-07-OMIT-{omitted_field.upper()}",
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-07-1",
+                task_id="TASK-07-1",
+                targets=W7WitnessTargetBundle(**partial_kw),
+            )
+            self.assertEqual(
+                wb_partial["consistency_status"],
+                "SOURCE_UNAVAILABLE_OR_CORRUPT",
+                f"Omitting {omitted_field} MUST NOT return QUIESCENT_CONSISTENT!",
+            )
+            self.assertEqual(len(wb_partial["source_snapshots"]), 8)
+            with self.assertRaisesRegex(PermissionError, "w7_non_quiescent_witness_blocks_mutating_recovery"):
+                actors["authorizer"].issue_reentry_authorization(
+                    authorization_id=f"W7RA-07-OMIT-{omitted_field.upper()}",
+                    witness_bundle=wb_partial,
+                    authorized_action="RECONCILE_FORWARD",
+                    target_stage="PLANNED",
+                    rationale=f"omitted {omitted_field} must fail closed",
+                )
+
+        # Forged <9-source QUIESCENT_CONSISTENT bundle MUST be rejected by schema AND signer!
+        wb_forged_8 = json.loads(json.dumps(wb_clean))
+        wb_forged_8["source_snapshots"] = wb_forged_8["source_snapshots"][:8]
+        with self.assertRaises(ValueError):
+            validate_w7b_contract("recovery_witness_bundle", wb_forged_8)
+        with self.assertRaisesRegex(PermissionError, "w7_witness_incomplete_sources_cannot_be_quiescent"):
+            sign_recovery_witness_bundle(
+                witness_bundle_id="WB-07-FORGED-8",
+                coordination_id="W7C-07-1",
+                project_id="UNIVERSAL_AI_FACTORY",
+                task_id="TASK-07-1",
+                observed_started_at=now_iso,
+                observed_finished_at=now_iso,
+                consistency_status="QUIESCENT_CONSISTENT",
+                source_snapshots=wb_clean["source_snapshots"][:8],
+                witness_id="W7-WITNESS-1",
+                witness_private_key_seed_hex=w7_keys["recovery_witness"]["priv"],
+                trust_bundle=w7_tb,
+            )
+
     # ------------------------------------------------------------------
     # W7-08: Single-Use Auth, TTL, Concurrency, Role Separation & Bypass Defense
     # ------------------------------------------------------------------
@@ -572,6 +692,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         clock_box = [now_iso]
         w7_store = W7CoordinationStore(base / "w7.db")
         tl_path = base / "task_08.jsonl"
+        full9 = _make_full_9_stores(base)
         actors = _make_w7b_actors(store=w7_store, env=env, clock_fn=lambda: clock_box[0])
         _open_and_block_lineage(
             coord=actors["coord"],
@@ -581,7 +702,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             now_iso=now_iso,
         )
 
-        targets = W7WitnessTargetBundle(w7_store=w7_store, task_ledger_path=tl_path)
+        targets = _make_full_9_targets(full9, w7_store=w7_store, task_ledger_path=tl_path)
         wb1 = actors["witness"].capture_witness_bundle(
             witness_bundle_id="WB-08-1",
             project_id="UNIVERSAL_AI_FACTORY",
@@ -681,6 +802,20 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
 
         with self.assertRaisesRegex(PermissionError, "w7_recovery_transition_requires_w7_b_governor"):
             _bind_w7_recovery_governor_capability(_FakeGovernor)
+
+        # R2-01: Spoofed class with exact __module__ and __qualname__ MUST STILL fail closed,
+        # AND single-shot binding rejects even a second call with the real W7RecoveryGovernor,
+        # AND W7RecoveryGovernor must not expose _STORE_CAPABILITY as a class attribute!
+        self.assertFalse(hasattr(W7RecoveryGovernor, "_STORE_CAPABILITY"))
+        _SpoofedGovernor = type(
+            "W7RecoveryGovernor",
+            (),
+            {"__module__": "scientific_center.w7_recovery_governor", "__qualname__": "W7RecoveryGovernor"},
+        )
+        with self.assertRaisesRegex(PermissionError, "w7_recovery_transition_requires_w7_b_governor"):
+            _bind_w7_recovery_governor_capability(_SpoofedGovernor)
+        with self.assertRaisesRegex(PermissionError, "w7_recovery_transition_requires_w7_b_governor"):
+            _bind_w7_recovery_governor_capability(W7RecoveryGovernor)
 
         # 5. Record L10, test expired authorization rejected at L11
         actors["governor"].record_witness_l10(
@@ -786,7 +921,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             task_id="TASK-08-OOB",
             now_iso=now_iso,
         )
-        targets_oob = W7WitnessTargetBundle(w7_store=w7_store, task_ledger_path=tl_oob)
+        targets_oob = _make_full_9_targets(full9, w7_store=w7_store, task_ledger_path=tl_oob)
         wb_oob = actors["witness"].capture_witness_bundle(
             witness_bundle_id="WB-08-OOB",
             project_id="UNIVERSAL_AI_FACTORY",
@@ -873,6 +1008,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         w7_db = base / "w7.db"
         w7_store = W7CoordinationStore(w7_db)
         tl_path = base / "task_09.jsonl"
+        full9 = _make_full_9_stores(base)
         actors = _make_w7b_actors(store=w7_store, env=env, clock_fn=lambda: now_iso)
         _open_and_block_lineage(
             coord=actors["coord"],
@@ -882,7 +1018,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             now_iso=now_iso,
         )
 
-        targets = W7WitnessTargetBundle(w7_store=w7_store, task_ledger_path=tl_path)
+        targets = _make_full_9_targets(full9, w7_store=w7_store, task_ledger_path=tl_path)
         wb1 = actors["witness"].capture_witness_bundle(
             witness_bundle_id="WB-09-1",
             project_id="UNIVERSAL_AI_FACTORY",
@@ -977,7 +1113,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         restored_actors = _make_w7b_actors(store=restored_store, env=env, clock_fn=lambda: now_iso)
         self.assertFalse(restored_store.is_authorization_consumed(project_id="UNIVERSAL_AI_FACTORY", authorization_id="W7RA-09-1"))
 
-        restored_targets = W7WitnessTargetBundle(w7_store=restored_store, task_ledger_path=tl_path)
+        restored_targets = _make_full_9_targets(full9, w7_store=restored_store, task_ledger_path=tl_path)
         wb_replay_pre = restored_actors["witness"].capture_witness_bundle(
             witness_bundle_id="WB-09-REPLAY-PRE",
             project_id="UNIVERSAL_AI_FACTORY",
@@ -1018,6 +1154,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         upkb_db = base / "upkb_10.db"
         _create_migrated_upkb_db(upkb_db)
         w7_store = W7CoordinationStore(base / "w7_10.db")
+        full9 = _make_full_9_stores(base)
         actors = _make_w7b_actors(
             store=w7_store,
             env=env,
@@ -1129,7 +1266,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             reason="crash_after_l04b_before_w6",
             task_ledger_path=tl_a,
         )
-        targets_a = W7WitnessTargetBundle(
+        targets_a = _make_full_9_targets(
+            full9,
             w7_store=w7_store,
             task_ledger_path=tl_a,
             w5_s3_ledger=s3_ledger,
@@ -1264,7 +1402,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id=cid_b,
                 task_id=tid_b,
-                targets=W7WitnessTargetBundle(
+                targets=_make_full_9_targets(
+                    full9,
                     w7_store=w7_store,
                     task_ledger_path=tl_b,
                     w5_s3_ledger=s3_ledger,
@@ -1324,7 +1463,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-10-BURN",
             task_id="TASK-10-BURN",
-            targets=W7WitnessTargetBundle(
+            targets=_make_full_9_targets(
+                full9,
                 w7_store=w7_store,
                 task_ledger_path=tl_burn,
                 w5_s3_ledger=s3_ledger,
@@ -1466,7 +1606,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-10-BURN",
             task_id="TASK-10-BURN",
-            targets=W7WitnessTargetBundle(
+            targets=_make_full_9_targets(
+                full9,
                 w7_store=w7_store,
                 task_ledger_path=tl_burn,
                 w5_s3_ledger=s3_ledger,
@@ -1501,7 +1642,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-10-BURN",
             task_id="TASK-10-BURN",
-            targets=W7WitnessTargetBundle(
+            targets=_make_full_9_targets(
+                full9,
                 w7_store=w7_store,
                 task_ledger_path=tl_burn,
                 w6_experience_store=w6_exp_10,
@@ -1548,7 +1690,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             task_id="TASK-10-D",
             now_iso=now_iso,
         )
-        targets_d = W7WitnessTargetBundle(
+        targets_d = _make_full_9_targets(
+            full9,
             w7_store=w7_store,
             task_ledger_path=tl_d,
             w5_s5_staging_store=s5b["staging"],
@@ -1630,6 +1773,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         w7_tb = env["w7_tb"]
 
         w7_store = W7CoordinationStore(base / "w7_11.db")
+        full9 = _make_full_9_stores(base)
         actors = _make_w7b_actors(store=w7_store, env=env, clock_fn=lambda: w7_now)
 
         # --- Part 1: Real frozen T11 (UPKBSQLBridge) + Real frozen T12 (W5S5PromotionGate) Case 4c ---
@@ -1701,7 +1845,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             task_id="TASK-11-CONJ",
             now_iso=w7_now,
         )
-        targets_11 = W7WitnessTargetBundle(
+        targets_11 = _make_full_9_targets(
+            full9,
             w7_store=w7_store,
             task_ledger_path=tl_11,
             w5_s5_staging_store=s5b["staging"],
@@ -1720,14 +1865,84 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             targets=targets_11,
         )
 
+        # R2-04 (a): Missing w5_s3_ledger or missing upkb_db_path MUST fail closed!
+        with self.assertRaisesRegex(PermissionError, "w7_l14_missing_w5_s3_eligibility_evidence"):
+            verify_conjunctive_compensation_proofs(
+                project_id="UNIVERSAL_AI_FACTORY",
+                pre_witness_bundle=wb_11,
+                evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=None,
+                    upkb_db_path=s5b["upkb_db"],
+                    w5_s5_trust_bundle=s5b["s5_tb"],
+                ),
+                now_iso=S5C_REV_TS,
+            )
+        with self.assertRaisesRegex(PermissionError, "w7_l14_missing_authoritative_upkb_evidence"):
+            verify_conjunctive_compensation_proofs(
+                project_id="UNIVERSAL_AI_FACTORY",
+                pre_witness_bundle=wb_11,
+                evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=full9["w5_s3_ledger"],
+                    upkb_db_path=None,
+                ),
+                now_iso=S5C_REV_TS,
+            )
+
+        # R2-04 (b): Committed UPKB assertion with t11_published=False AND an EMPTY separate staging store
+        # (so staging has publication_receipt_present=False!) MUST STILL detect the committed world_assertions
+        # row via read-only UPKB inspection and FAIL CLOSED (never allowing silent uncompensated abort)!
+        empty_staging_11 = W5S5PublicationStagingStore(base / "empty_staging_r204.db")
+        targets_11_hidden = _make_full_9_targets(
+            full9,
+            w7_store=w7_store,
+            task_ledger_path=tl_11,
+            w5_s5_staging_store=empty_staging_11,
+            w5_s5_promotion_store=s5c["ledger"],
+            w5_s5_promotion_intent_id=promoted.promotion_intent_id,
+            upkb_db_path=s5b["upkb_db"],
+            w5_s5_trust_bundle=s5b["s5_tb"],
+        )
+        wb_11_hidden = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-11-HIDDEN-T11",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-11-CONJ",
+            task_id="TASK-11-CONJ",
+            targets=targets_11_hidden,
+        )
+        hidden_by_kind = {s["source_kind"]: s for s in wb_11_hidden["source_snapshots"]}
+        self.assertFalse(hidden_by_kind["w5_s5_staging"]["observed_state"]["publication_receipt_present"])
+        self.assertEqual(hidden_by_kind["upkb_target"]["observed_state"]["world_assertions_count"], 1)
+        with self.assertRaisesRegex(PermissionError, "w7_l14_missing_t11_compensate_retract_proof"):
+            verify_conjunctive_compensation_proofs(
+                project_id="UNIVERSAL_AI_FACTORY",
+                pre_witness_bundle=wb_11_hidden,
+                evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=full9["w5_s3_ledger"],
+                    t11_published=False,
+                    t11_retraction_receipt=None,
+                    upkb_db_path=s5b["upkb_db"],
+                    w5_s5_upkb_trust_bundle=s5b["s5_tb"],
+                    w5_s5_promotion_store=s5c["ledger"],
+                    w5_s5_promotion_intent_id=promoted.promotion_intent_id,
+                    t12_active_artifact_path=s5c["active_path"],
+                    t12_promotion_revocation=rev_ok,
+                    w5_s5_trust_bundle=s5c["s5_tb"],
+                    pinned_s5_trust_root_pubkeys=s5c["pinned_roots"],
+                ),
+                now_iso=S5C_REV_TS,
+            )
+
         # (i) Partial compensation: T12 Case 4c revoked, BUT T11 still unretracted -> MUST FAIL CLOSED!
         with self.assertRaisesRegex(PermissionError, "w7_l14_missing_t11_compensate_retract_proof"):
             verify_conjunctive_compensation_proofs(
                 project_id="UNIVERSAL_AI_FACTORY",
                 pre_witness_bundle=wb_11,
                 evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=full9["w5_s3_ledger"],
                     t11_published=True,
                     t11_retraction_receipt=None,
+                    upkb_db_path=s5b["upkb_db"],
+                    w5_s5_upkb_trust_bundle=s5b["s5_tb"],
                     w5_s5_promotion_store=s5c["ledger"],
                     w5_s5_promotion_intent_id=promoted.promotion_intent_id,
                     t12_active_artifact_path=s5c["active_path"],
@@ -1769,10 +1984,12 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 pre_witness_bundle=wb_11,
                 evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=full9["w5_s3_ledger"],
                     t11_published=True,
                     t11_retraction_receipt=r_retract.publication_receipt,
                     t11_publication_receipt_verifier=pub_verifier,
                     upkb_db_path=s5b["upkb_db"],
+                    w5_s5_upkb_trust_bundle=s5b["s5_tb"],
                     w5_s5_trust_bundle=s5c["s5_tb"],
                     pinned_s5_trust_root_pubkeys=s5c["pinned_roots"],
                     w5_s5_promotion_store=s5c["ledger"],
@@ -1791,10 +2008,12 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
                 project_id="UNIVERSAL_AI_FACTORY",
                 pre_witness_bundle=wb_11,
                 evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=full9["w5_s3_ledger"],
                     t11_published=True,
                     t11_retraction_receipt=r_retract.publication_receipt,
                     t11_publication_receipt_verifier=pub_verifier,
                     upkb_db_path=s5b["upkb_db"],
+                    w5_s5_upkb_trust_bundle=s5b["s5_tb"],
                     w5_s5_trust_bundle=s5c["s5_tb"],
                     pinned_s5_trust_root_pubkeys=s5c["pinned_roots"],
                     w5_s5_promotion_store=s5c["ledger"],
@@ -1805,24 +2024,40 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
                 now_iso=S5C_REV_TS,
             )
 
-        # (iv) BOTH verified T11 COMPENSATE_RETRACT + verified T12 Case 4c -> L14 emits ABORTED_CONFIRMED!
-        # (Note: align S5 trust bundle check with S5B/S5C fixture timestamp via verify_conjunctive_compensation_proofs)
-        # In s5b vs s5c, each setup has its own s5_tb; verify s5b retract + s5c rev cleanly using their exact bundles:
+        # (iv) BOTH verified T11 COMPENSATE_RETRACT + verified T12 Case 4c -> 2 verified proofs!
+        proofs_t11_and_t12_4c = verify_conjunctive_compensation_proofs(
+            project_id="UNIVERSAL_AI_FACTORY",
+            pre_witness_bundle=wb_11,
+            evidence=W7CompensationEvidenceBundle(
+                w5_s3_ledger=full9["w5_s3_ledger"],
+                t11_published=True,
+                t11_retraction_receipt=r_retract.publication_receipt,
+                t11_publication_receipt_verifier=pub_verifier,
+                upkb_db_path=s5b["upkb_db"],
+                w5_s5_upkb_trust_bundle=s5b["s5_tb"],
+                w5_s5_trust_bundle=s5c["s5_tb"],
+                pinned_s5_trust_root_pubkeys=s5c["pinned_roots"],
+                w5_s5_promotion_store=s5c["ledger"],
+                w5_s5_promotion_intent_id=promoted.promotion_intent_id,
+                t12_active_artifact_path=s5c["active_path"],
+                t12_promotion_revocation=rev_ok,
+            ),
+            now_iso=S5C_REV_TS,
+        )
+        self.assertEqual(len(proofs_t11_and_t12_4c), 2)
+
+        # Also verify T11-only conjunctive proof with full 9-layer witness (no T12 promotion ran)
         proofs_t11_only = verify_conjunctive_compensation_proofs(
             project_id="UNIVERSAL_AI_FACTORY",
-            pre_witness_bundle=W7RecoveryWitness(
-                w7_trust_bundle=w7_tb,
-                allowed_projects=frozenset({"UNIVERSAL_AI_FACTORY"}),
-                witness_id="W7-WITNESS-1",
-                witness_private_key_seed_hex=env["w7_keys"]["recovery_witness"]["priv"],
-                clock=lambda: w7_now,
-            ).capture_witness_bundle(
+            pre_witness_bundle=actors["witness"].capture_witness_bundle(
                 witness_bundle_id="WB-11-T11ONLY",
                 project_id="UNIVERSAL_AI_FACTORY",
                 coordination_id="W7C-11-CONJ",
                 task_id="TASK-11-CONJ",
-                targets=W7WitnessTargetBundle(
+                targets=_make_full_9_targets(
+                    full9,
                     w7_store=w7_store,
+                    task_ledger_path=tl_11,
                     w5_s5_staging_store=s5b["staging"],
                     w5_s5_proposal_id=p1.proposal_id,
                     w5_s5_t11_idempotency_key=r1.t11_idempotency_key,
@@ -1831,6 +2066,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
                 ),
             ),
             evidence=W7CompensationEvidenceBundle(
+                w5_s3_ledger=full9["w5_s3_ledger"],
                 t11_published=True,
                 t11_retraction_receipt=r_retract.publication_receipt,
                 t11_publication_receipt_verifier=pub_verifier,
@@ -1911,6 +2147,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             pre_witness_bundle=wb_11_pre,
             evidence=W7CompensationEvidenceBundle(
+                w5_s3_ledger=full9["w5_s3_ledger"],
                 t11_published=True,
                 t11_retraction_receipt=r_retract.publication_receipt,
                 t11_publication_receipt_verifier=pub_verifier,
@@ -1941,6 +2178,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             pre_witness_bundle=wb_11_pre,
             post_witness_bundle=wb_11_post,
             compensation_evidence=W7CompensationEvidenceBundle(
+                w5_s3_ledger=full9["w5_s3_ledger"],
                 t11_published=True,
                 t11_retraction_receipt=r_retract.publication_receipt,
                 t11_publication_receipt_verifier=pub_verifier,
@@ -1957,6 +2195,85 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         self.assertEqual(rcpt_11["recovery_outcome"], "ABORTED_CONFIRMED")
         self.assertIsNone(rcpt_11["resumed_to_lifecycle_state"])
         self.assertEqual(av_11["verdict"], "AUDIT_PASS")
+
+        # R2-04 (c): End-to-end Governor L14 with committed UPKB assertion, t11_published=False, AND empty staging -> QUARANTINED!
+        s5b_unret = _make_s5b_setup(_mk_dir(base / "s5b_11_unret"))
+        p_unret = _create_proposal_from_fx(s5b_unret["engine"], s5b_unret["fx"], assertion_candidate=_default_candidate(version=1))
+        _s5b_publish(s5b_unret, p_unret, _s5b_sign_auth(s5b_unret, p_unret, authorization_id="PAUTH-11-UNRET", nonce="68" * 16))
+        tl_unret = base / "task_11_unret.jsonl"
+        _open_and_block_lineage(
+            coord=actors["coord"],
+            task_ledger_path=tl_unret,
+            coordination_id="W7C-11-UNRET",
+            task_id="TASK-11-UNRET",
+            now_iso=w7_now,
+        )
+        targets_unret = _make_full_9_targets(
+            full9,
+            w7_store=w7_store,
+            task_ledger_path=tl_unret,
+            w5_s5_staging_store=empty_staging_11,
+            upkb_db_path=s5b_unret["upkb_db"],
+            w5_s5_trust_bundle=s5b_unret["s5_tb"],
+        )
+        wb_unret = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-11-UNRET-1",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-11-UNRET",
+            task_id="TASK-11-UNRET",
+            targets=targets_unret,
+        )
+        actors["governor"].record_witness_l10(project_id="UNIVERSAL_AI_FACTORY", coordination_id="W7C-11-UNRET", witness_bundle=wb_unret)
+        auth_unret = actors["authorizer"].issue_reentry_authorization(
+            authorization_id="W7RA-11-UNRET",
+            witness_bundle=wb_unret,
+            authorized_action="COMPENSATE_ABORT",
+            target_stage="ABORTED",
+            rationale="attempting abort without retracting committed UPKB assertion",
+        )
+        actors["governor"].record_authorization_l11(project_id="UNIVERSAL_AI_FACTORY", coordination_id="W7C-11-UNRET", reentry_authorization=auth_unret)
+        wb_unret_pre = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-11-UNRET-PRE",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-11-UNRET",
+            task_id="TASK-11-UNRET",
+            targets=targets_unret,
+        )
+        actors["governor"].begin_reconciling_l12(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-11-UNRET",
+            reentry_authorization=auth_unret,
+            fresh_pre_exec_witness=wb_unret_pre,
+        )
+        wb_unret_post = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-11-UNRET-POST",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-11-UNRET",
+            task_id="TASK-11-UNRET",
+            targets=targets_unret,
+        )
+        with self.assertRaises(W7RecoveryQuarantinedError) as ctx_unret:
+            actors["governor"].complete_compensate_abort_l14(
+                project_id="UNIVERSAL_AI_FACTORY",
+                coordination_id="W7C-11-UNRET",
+                recovery_receipt_id="W7RR-11-UNRET",
+                audit_verdict_id="W7AV-11-UNRET",
+                reentry_authorization=auth_unret,
+                pre_witness_bundle=wb_unret_pre,
+                post_witness_bundle=wb_unret_post,
+                compensation_evidence=W7CompensationEvidenceBundle(
+                    w5_s3_ledger=full9["w5_s3_ledger"],
+                    t11_published=False,
+                    upkb_db_path=s5b_unret["upkb_db"],
+                    w5_s5_trust_bundle=s5b_unret["s5_tb"],
+                ),
+                auditor=actors["auditor"],
+                task_ledger_path=tl_unret,
+            )
+        self.assertIn("w7_l14_missing_t11_compensate_retract_proof", str(ctx_unret.exception))
+        q_unret = w7_store.get_lineage(project_id="UNIVERSAL_AI_FACTORY", coordination_id="W7C-11-UNRET")
+        assert q_unret is not None
+        self.assertEqual(q_unret["lifecycle_state"], "QUARANTINED")
 
         # --- Part 2: W6 4-slot honesty on in-place recover_episode() (MUST be False; claiming True -> QUARANTINED!) ---
         w6_exp_11 = W6ExperienceStore(base / "w6_exp_11.db")
@@ -2001,7 +2318,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-11-DISHONEST",
             task_id="TASK-11-DISHONEST",
-            targets=W7WitnessTargetBundle(w7_store=w7_store, task_ledger_path=tl_dishonest, w6_experience_store=w6_exp_11, w6_episode_id="W6E-11-NULL-SLOTS"),
+            targets=_make_full_9_targets(full9, w7_store=w7_store, task_ledger_path=tl_dishonest, w6_experience_store=w6_exp_11, w6_episode_id="W6E-11-NULL-SLOTS"),
         )
         actors["governor"].record_witness_l10(project_id="UNIVERSAL_AI_FACTORY", coordination_id="W7C-11-DISHONEST", witness_bundle=wb_d_11)
         auth_d_11 = actors["authorizer"].issue_reentry_authorization(
@@ -2017,7 +2334,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             coordination_id="W7C-11-DISHONEST",
             task_id="TASK-11-DISHONEST",
-            targets=W7WitnessTargetBundle(w7_store=w7_store, task_ledger_path=tl_dishonest, w6_experience_store=w6_exp_11, w6_episode_id="W6E-11-NULL-SLOTS"),
+            targets=_make_full_9_targets(full9, w7_store=w7_store, task_ledger_path=tl_dishonest, w6_experience_store=w6_exp_11, w6_episode_id="W6E-11-NULL-SLOTS"),
         )
         actors["governor"].begin_reconciling_l12(
             project_id="UNIVERSAL_AI_FACTORY",
@@ -2057,6 +2374,7 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
 
         w7_store = W7CoordinationStore(base / "w7_12.db")
         tl_12 = base / "task_12.jsonl"
+        full9 = _make_full_9_stores(base)
         actors = _make_w7b_actors(store=w7_store, env=env, clock_fn=lambda: now_iso)
         _open_and_block_lineage(
             coord=actors["coord"],
@@ -2118,7 +2436,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
         self.assertIn("PINT-4B", rec_4b.rolled_back_ids)
         self.assertEqual(_file_sha256(s5c_4b["active_path"]), s5c_4b["champion_digest"])
 
-        targets_12 = W7WitnessTargetBundle(
+        targets_12 = _make_full_9_targets(
+            full9,
             w7_store=w7_store,
             task_ledger_path=tl_12,
             w5_s5_promotion_store=s5c_4b["ledger"],
@@ -2251,6 +2570,8 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             project_id="UNIVERSAL_AI_FACTORY",
             pre_witness_bundle=wb_12_pre,
             evidence=W7CompensationEvidenceBundle(
+                w5_s3_ledger=full9["w5_s3_ledger"],
+                upkb_db_path=full9["upkb_db_path"],
                 t11_published=False,
                 w5_s5_promotion_store=s5c_4b["ledger"],
                 w5_s5_promotion_intent_id="PINT-4B",
@@ -2259,6 +2580,199 @@ class TestW7BRecoveryGovernance(unittest.TestCase):
             now_iso=now_iso,
         )
         self.assertEqual(len(proofs_4b), 1)
+
+        # 7. R2-03: W7RecoveryAuditor MUST NOT accept caller boolean `compensation_verified`; it MUST independently
+        # verify W7CompensationEvidenceBundle (rejecting None, partial compensation, forged revocations, & digest mismatch)!
+        self.assertNotIn(
+            "compensation_verified",
+            inspect.signature(W7RecoveryAuditor.audit_recovery).parameters,
+        )
+        # Set up a real COMPENSATE_ABORT coordination in RECONCILING with T12 Case 4b + committed UPKB assertion
+        s5b_12 = _make_s5b_setup(_mk_dir(base / "s5b_12_r203"))
+        p_12 = _create_proposal_from_fx(s5b_12["engine"], s5b_12["fx"], assertion_candidate=_default_candidate(version=1))
+        r_12 = _s5b_publish(s5b_12, p_12, _s5b_sign_auth(s5b_12, p_12, authorization_id="PAUTH-12-1", nonce="72" * 16))
+        tl_12_ab = base / "task_12_ab.jsonl"
+        _open_and_block_lineage(
+            coord=actors["coord"],
+            task_ledger_path=tl_12_ab,
+            coordination_id="W7C-12-AB",
+            task_id="TASK-12-AB",
+            now_iso=now_iso,
+        )
+        targets_12_ab = _make_full_9_targets(
+            full9,
+            w7_store=w7_store,
+            task_ledger_path=tl_12_ab,
+            w5_s5_staging_store=s5b_12["staging"],
+            w5_s5_proposal_id=p_12.proposal_id,
+            w5_s5_t11_idempotency_key=r_12.t11_idempotency_key,
+            w5_s5_promotion_store=s5c_4b["ledger"],
+            w5_s5_promotion_intent_id="PINT-4B",
+            upkb_db_path=s5b_12["upkb_db"],
+            w5_s5_trust_bundle=s5b_12["s5_tb"],
+        )
+        wb_12_ab1 = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-12-AB-1",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-12-AB",
+            task_id="TASK-12-AB",
+            targets=targets_12_ab,
+        )
+        actors["governor"].record_witness_l10(project_id="UNIVERSAL_AI_FACTORY", coordination_id="W7C-12-AB", witness_bundle=wb_12_ab1)
+        auth_12_ab = actors["authorizer"].issue_reentry_authorization(
+            authorization_id="W7RA-12-AB",
+            witness_bundle=wb_12_ab1,
+            authorized_action="COMPENSATE_ABORT",
+            target_stage="ABORTED",
+            rationale="independent auditor compensation verification test",
+        )
+        actors["governor"].record_authorization_l11(project_id="UNIVERSAL_AI_FACTORY", coordination_id="W7C-12-AB", reentry_authorization=auth_12_ab)
+        wb_12_ab_pre = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-12-AB-PRE",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-12-AB",
+            task_id="TASK-12-AB",
+            targets=targets_12_ab,
+        )
+        rec_env_ab = actors["governor"].begin_reconciling_l12(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-12-AB",
+            reentry_authorization=auth_12_ab,
+            fresh_pre_exec_witness=wb_12_ab_pre,
+        )
+        wb_12_ab_post = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-12-AB-POST",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-12-AB",
+            task_id="TASK-12-AB",
+            targets=targets_12_ab,
+        )
+        rcpt_12_ab_uncomp = sign_recovery_receipt(
+            recovery_receipt_id="W7RR-12-AB-UNCOMP",
+            coordination_id="W7C-12-AB",
+            project_id="UNIVERSAL_AI_FACTORY",
+            task_id="TASK-12-AB",
+            authorization_id=auth_12_ab["authorization_id"],
+            authorization_digest=auth_12_ab["authorization_digest"],
+            pre_witness_bundle_digest=wb_12_ab_pre["witness_bundle_digest"],
+            post_witness_bundle_digest=wb_12_ab_post["witness_bundle_digest"],
+            executed_action="COMPENSATE_ABORT",
+            recovery_outcome="ABORTED_CONFIRMED",
+            resumed_to_lifecycle_state=None,
+            w6_episode_slots_verified_on_w6_store=False,
+            w6_reentry_episode_id=None,
+            downstream_receipt_digests=proofs_4b,
+            w7_coordination_record_digest=_sha("rec-12-ab"),
+            recorded_at=now_iso,
+            coordinator_id="W7-COORD-1",
+            coordinator_private_key_seed_hex=w7_keys["lifecycle_coordinator"]["priv"],
+            trust_bundle=w7_tb,
+        )
+        # (a) Direct auditor call with compensation_evidence=None -> MUST return AUDIT_FAIL!
+        av_ab_none = actors["auditor"].audit_recovery(
+            audit_verdict_id="W7AV-12-AB-NONE",
+            store=w7_store,
+            target_envelope=rec_env_ab,
+            pre_witness_bundle=wb_12_ab_pre,
+            post_witness_bundle=wb_12_ab_post,
+            reentry_authorization=auth_12_ab,
+            recovery_receipt=rcpt_12_ab_uncomp,
+            compensation_evidence=None,
+        )
+        self.assertEqual(av_ab_none["verdict"], "AUDIT_FAIL")
+        self.assertFalse(av_ab_none["checks"]["no_blind_replay_verified"])
+
+        # (b) Direct auditor call with partial compensation (T12 Case 4b only; T11 still unretracted!) -> AUDIT_FAIL!
+        av_ab_partial = actors["auditor"].audit_recovery(
+            audit_verdict_id="W7AV-12-AB-PARTIAL",
+            store=w7_store,
+            target_envelope=rec_env_ab,
+            pre_witness_bundle=wb_12_ab_pre,
+            post_witness_bundle=wb_12_ab_post,
+            reentry_authorization=auth_12_ab,
+            recovery_receipt=rcpt_12_ab_uncomp,
+            compensation_evidence=W7CompensationEvidenceBundle(
+                w5_s3_ledger=full9["w5_s3_ledger"],
+                t11_published=False,
+                upkb_db_path=s5b_12["upkb_db"],
+                w5_s5_trust_bundle=s5b_12["s5_tb"],
+                w5_s5_promotion_store=s5c_4b["ledger"],
+                w5_s5_promotion_intent_id="PINT-4B",
+                t12_active_artifact_path=s5c_4b["active_path"],
+            ),
+        )
+        self.assertEqual(av_ab_partial["verdict"], "AUDIT_FAIL")
+        self.assertFalse(av_ab_partial["checks"]["no_blind_replay_verified"])
+
+        # (c) Now actually retract T11, verify receipt missing T11 proof digest STILL returns AUDIT_FAIL,
+        # while receipt carrying BOTH verified proof digests returns AUDIT_PASS!
+        c_ret_12 = _default_candidate(version=2, supersedes_assertion_id=r_12.published_assertion_id)
+        c_ret_12["object_value"] = "retracted for R2-03 auditor verification"
+        p_ret_12 = _create_proposal_from_fx(
+            s5b_12["engine"],
+            s5b_12["fx"],
+            assertion_candidate=c_ret_12,
+            target_status="retracted",
+            target_category="retracted",
+            operation_kind="COMPENSATE_RETRACT",
+            expected_active_version=1,
+            expected_active_assertion_id=r_12.published_assertion_id,
+            reason="W7-12 R2-03 retraction",
+        )
+        r_ret_12 = _s5b_publish(s5b_12, p_ret_12, _s5b_sign_auth(s5b_12, p_ret_12, authorization_id="PAUTH-12-RET", nonce="73" * 16))
+        pub_ver_12 = PublicationReceiptVerifier(
+            trust_bundle=s5b_12["s5_tb"],
+            pinned_trust_root_pubkeys=s5b_12["fx"]["pinned_roots"],
+            clock=lambda: S5B_FIXED_TS,
+        )
+        full_comp_12 = W7CompensationEvidenceBundle(
+            w5_s3_ledger=full9["w5_s3_ledger"],
+            t11_published=True,
+            t11_retraction_receipt=r_ret_12.publication_receipt,
+            t11_publication_receipt_verifier=pub_ver_12,
+            upkb_db_path=s5b_12["upkb_db"],
+            w5_s5_trust_bundle=s5b_12["s5_tb"],
+            w5_s5_promotion_store=s5c_4b["ledger"],
+            w5_s5_promotion_intent_id="PINT-4B",
+            t12_active_artifact_path=s5c_4b["active_path"],
+        )
+        # Receipt omits T11 retract proof digest -> auditor MUST fail!
+        av_ab_missing_dig = actors["auditor"].audit_recovery(
+            audit_verdict_id="W7AV-12-AB-MISSDIG",
+            store=w7_store,
+            target_envelope=rec_env_ab,
+            pre_witness_bundle=wb_12_ab_pre,
+            post_witness_bundle=wb_12_ab_post,
+            reentry_authorization=auth_12_ab,
+            recovery_receipt=rcpt_12_ab_uncomp,
+            compensation_evidence=full_comp_12,
+        )
+        self.assertEqual(av_ab_missing_dig["verdict"], "AUDIT_FAIL")
+        self.assertFalse(av_ab_missing_dig["checks"]["no_blind_replay_verified"])
+
+        # Receipt binds BOTH verified digests -> auditor independently verifies & returns AUDIT_PASS!
+        wb_12_ab_post2 = actors["witness"].capture_witness_bundle(
+            witness_bundle_id="WB-12-AB-POST2",
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-12-AB",
+            task_id="TASK-12-AB",
+            targets=targets_12_ab,
+        )
+        env_12_ab_done, rcpt_12_ab_ok, av_12_ab_ok = actors["governor"].complete_compensate_abort_l14(
+            project_id="UNIVERSAL_AI_FACTORY",
+            coordination_id="W7C-12-AB",
+            recovery_receipt_id="W7RR-12-AB-OK",
+            audit_verdict_id="W7AV-12-AB-OK",
+            reentry_authorization=auth_12_ab,
+            pre_witness_bundle=wb_12_ab_pre,
+            post_witness_bundle=wb_12_ab_post2,
+            compensation_evidence=full_comp_12,
+            auditor=actors["auditor"],
+            task_ledger_path=tl_12_ab,
+        )
+        self.assertEqual(env_12_ab_done["lifecycle_state"], "ABORTED")
+        self.assertEqual(av_12_ab_ok["verdict"], "AUDIT_PASS")
+        self.assertEqual(len(rcpt_12_ab_ok["downstream_receipt_digests"]), 2)
 
 
 if __name__ == "__main__":
