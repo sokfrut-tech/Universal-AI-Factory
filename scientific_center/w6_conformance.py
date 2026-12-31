@@ -412,7 +412,16 @@ def execute_w6_full_conformance_matrix(
     - All 3 frozen Handler v2 source pins verified before launching isolated nodes.
     """
     root = Path(repo_root).resolve()
-    plat = (platform or ("windows" if sys.platform == "win32" else sys.platform)).strip()
+    actual_plat = "windows" if sys.platform == "win32" else sys.platform
+    if platform is not None:
+        if not isinstance(platform, str) or not platform.strip():
+            raise ValueError(f"platform_mismatch: invalid platform {platform!r}, expected runtime platform {actual_plat!r}")
+        supplied_plat = platform.strip()
+        if supplied_plat != actual_plat:
+            raise ValueError(
+                f"platform_mismatch: supplied platform {supplied_plat!r} != runtime platform {actual_plat!r}"
+            )
+    plat = actual_plat
     ts = generated_at.strip() if isinstance(generated_at, str) and generated_at.strip() else _utc_now_iso()
     _parse_iso_utc(ts, "generated_at")
 
@@ -431,9 +440,22 @@ def execute_w6_full_conformance_matrix(
     if criterion_specs is not None:
         supplied_map: dict[str, tuple[str, str]] = {}
         for item in criterion_specs:
+            if not isinstance(item, Mapping):
+                raise ValueError("non_canonical_conformance_matrix: each criterion spec must be a mapping")
             cid = str(item.get("criterion_id", "")).strip()
             stg = str(item.get("stage", "")).strip()
             art = str(item.get("evidence_artifact", "")).strip()
+            atk = item.get("attack_scenario")
+            inv = item.get("expected_invariant")
+            if not isinstance(atk, str) or not atk.strip():
+                raise ValueError(f"non_canonical_conformance_matrix: missing/empty attack_scenario for {cid!r}")
+            if not isinstance(inv, str) or not inv.strip():
+                raise ValueError(f"non_canonical_conformance_matrix: missing/empty expected_invariant for {cid!r}")
+            item_plat = item.get("platform")
+            if item_plat is not None and str(item_plat).strip() != plat:
+                raise ValueError(
+                    f"platform_mismatch: criterion {cid!r} platform {item_plat!r} != runtime platform {plat!r}"
+                )
             if cid in supplied_map:
                 raise ValueError(f"non_canonical_conformance_matrix: duplicate criterion_id {cid!r}")
             supplied_map[cid] = (stg, art)

@@ -47,6 +47,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2053,6 +2054,33 @@ class TestW6DCognitiveConformance(unittest.TestCase):
             # Mismatched git_revision rejected
             with self.assertRaisesRegex(ValueError, "git_revision_mismatch"):
                 execute_w6_full_conformance_matrix(repo_root=td, git_revision="0" * 40)
+
+            # P1: Runtime platform anti-spoofing (Linux MUST reject platform='windows', Windows MUST reject platform='linux')
+            wrong_plat = "linux" if sys.platform == "win32" else "windows"
+            with self.assertRaisesRegex(ValueError, "platform_mismatch"):
+                execute_w6_full_conformance_matrix(repo_root=td, platform=wrong_plat)
+            with self.assertRaisesRegex(ValueError, "platform_mismatch"):
+                execute_w6_full_conformance_matrix(repo_root=td, platform="   ")
+            with mock.patch.object(sys, "platform", "linux"):
+                with self.assertRaisesRegex(ValueError, "platform_mismatch"):
+                    execute_w6_full_conformance_matrix(repo_root=td, platform="windows")
+            with mock.patch.object(sys, "platform", "win32"):
+                with self.assertRaisesRegex(ValueError, "platform_mismatch"):
+                    execute_w6_full_conformance_matrix(repo_root=td, platform="linux")
+
+            # Missing attack_scenario / expected_invariant or spoofed per-spec platform rejected fail-closed
+            missing_scenario = [dict(s) for s in specs]
+            missing_scenario[0].pop("attack_scenario")
+            with self.assertRaisesRegex(ValueError, "non_canonical_conformance_matrix.*attack_scenario"):
+                execute_w6_full_conformance_matrix(repo_root=td, criterion_specs=missing_scenario)
+            missing_inv = [dict(s) for s in specs]
+            missing_inv[0]["expected_invariant"] = "   "
+            with self.assertRaisesRegex(ValueError, "non_canonical_conformance_matrix.*expected_invariant"):
+                execute_w6_full_conformance_matrix(repo_root=td, criterion_specs=missing_inv)
+            spoofed_item_plat = [dict(s) for s in specs]
+            spoofed_item_plat[0]["platform"] = wrong_plat
+            with self.assertRaisesRegex(ValueError, "platform_mismatch"):
+                execute_w6_full_conformance_matrix(repo_root=td, criterion_specs=spoofed_item_plat)
 
             # Zero-exemption dirty worktree enforcement (.txt, .py, __pycache__/*.pyc, .gitignore-hidden, tracked edit)
             for rel, payload in (
