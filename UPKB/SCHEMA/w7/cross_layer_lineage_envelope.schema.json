@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "W7 Cross-Layer Lineage Envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "common_identity_schema_version",
+    "coordination_id",
+    "project_id",
+    "task_id",
+    "lifecycle_state",
+    "evidence_mode",
+    "task_ledger_head_hash",
+    "task_ledger_sequence",
+    "layer_bindings",
+    "updated_at",
+    "coordinator_id",
+    "coordinator_key_id",
+    "lineage_digest",
+    "signature"
+  ],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "factory.w7.cross-layer-lineage-envelope"
+    },
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "common_identity_schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "coordination_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "lifecycle_state": {
+      "type": "string",
+      "enum": [
+        "INTAKE",
+        "PLANNED",
+        "PREREGISTERED",
+        "EXECUTING",
+        "RECEIPT_CAPTURED",
+        "CRITIC_VERIFIED",
+        "EXPERIENCE_LEARNED",
+        "PROPOSAL_STAGED",
+        "OUTCOME_UNKNOWN",
+        "RECOVERY_PENDING",
+        "RECOVERY_AUTHORIZED",
+        "RECONCILING",
+        "RECOVERED",
+        "COMMITTED_DELIVERED",
+        "ABORTED",
+        "QUARANTINED"
+      ]
+    },
+    "evidence_mode": {
+      "type": "string",
+      "enum": ["v1", "v2"]
+    },
+    "task_ledger_head_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "task_ledger_sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "layer_bindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "research_task_digest",
+        "hypothesis_set_digest",
+        "evidence_bundle_digest",
+        "experiment_spec_digest",
+        "execution_id",
+        "execution_authorization_id",
+        "execution_receipt_digest",
+        "telemetry_envelope_digest",
+        "staged_execution_evidence_digest",
+        "critic_report_digest",
+        "verification_decision_digest",
+        "verification_attestation_digest",
+        "w6_episode_id",
+        "w6_episode_digest",
+        "w6_candidate_lesson_digest",
+        "w5_proposal_id",
+        "w5_proposal_digest",
+        "w5_publication_receipt_digest",
+        "w5_promotion_receipt_digest",
+        "task_evidence_v2_context_digest"
+      ],
+      "properties": {
+        "research_task_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "hypothesis_set_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "evidence_bundle_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "experiment_spec_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "execution_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+        "execution_authorization_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+        "execution_receipt_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "telemetry_envelope_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "staged_execution_evidence_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "critic_report_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "verification_decision_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "verification_attestation_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "w6_episode_id": { "type": ["string", "null"], "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+        "w6_episode_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "w6_candidate_lesson_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "w5_proposal_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$" },
+        "w5_proposal_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "w5_publication_receipt_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "w5_promotion_receipt_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "task_evidence_v2_context_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "coordinator_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "coordinator_key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "lineage_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  }
+}

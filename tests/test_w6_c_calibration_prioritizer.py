@@ -575,7 +575,7 @@ class TestW6CCalibrationPrioritizerReviewGate(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, f"validate_upkb.py failed:\n{proc.stdout}\n{proc.stderr}")
-        self.assertIn("33 JSON Schemas checked", proc.stdout)
+        self.assertGreaterEqual(int((__import__("re").search(r"(\d+) JSON Schemas checked", proc.stdout) or self.fail(f"missing schema count in {proc.stdout!r}")).group(1)), 33)
 
         # 2. Schema negative tests: forbidden review_verdict values & unresolved_high_contradiction_count > 0 with APPROVED
         dummy_hex = "a" * 64

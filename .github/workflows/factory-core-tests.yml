@@ -121,7 +121,8 @@ jobs:
             "test_w6_a_episode_graph.py",
             "test_w6_b_memory_contradictions.py",
             "test_w6_c_calibration_prioritizer.py",
-            "test_w6_d_cognitive_conformance.py"
+            "test_w6_d_cognitive_conformance.py",
+            "test_w7_a_coordination_lineage.py"
           )
           foreach ($suite in $suites) {
             Write-Host "=== Running Windows test suite: $suite ==="
