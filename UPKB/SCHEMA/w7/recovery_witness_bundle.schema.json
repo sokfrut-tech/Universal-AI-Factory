@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "W7 Recovery Witness Bundle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "contract_version",
+    "witness_bundle_id",
+    "coordination_id",
+    "project_id",
+    "task_id",
+    "observed_started_at",
+    "observed_finished_at",
+    "consistency_status",
+    "source_snapshots",
+    "witness_id",
+    "witness_key_id",
+    "witness_bundle_digest",
+    "signature"
+  ],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "factory.w7.recovery-witness-bundle"
+    },
+    "contract_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "witness_bundle_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "coordination_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "observed_started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "observed_finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "consistency_status": {
+      "type": "string",
+      "enum": [
+        "QUIESCENT_CONSISTENT",
+        "NON_ATOMIC_SNAPSHOT",
+        "SOURCE_UNAVAILABLE_OR_CORRUPT"
+      ]
+    },
+    "source_snapshots": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 9,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_kind",
+          "source_identity",
+          "observed_at",
+          "schema_or_git_version",
+          "snapshot_scope",
+          "pre_read_tip",
+          "post_read_tip",
+          "observed_state",
+          "snapshot_digest",
+          "read_only_method",
+          "concurrent_write_detected"
+        ],
+        "properties": {
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "task_ledger",
+              "w5_s3_ledger",
+              "w5_s4_ledger",
+              "w5_s5_staging",
+              "w5_s5_promotion",
+              "w6_experience",
+              "w6_memory",
+              "upkb_target",
+              "w7_coordination"
+            ]
+          },
+          "source_identity": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "schema_or_git_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "snapshot_scope": {
+            "type": "string",
+            "enum": [
+              "full_chain_tip",
+              "scoped_entity_public_api"
+            ]
+          },
+          "pre_read_tip": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "post_read_tip": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "observed_state": {
+            "type": "object"
+          },
+          "snapshot_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "read_only_method": {
+            "type": "string",
+            "enum": [
+              "task_ledger_read_ledger",
+              "w5_s3_public_api",
+              "w5_s4_public_api",
+              "w5_s5_public_api",
+              "w6_public_api",
+              "upkb_verify_world_integrity_ro",
+              "w7_store_ro"
+            ]
+          },
+          "concurrent_write_detected": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "source_kind": { "const": "task_ledger" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "full_chain_tip" },
+                "read_only_method": { "const": "task_ledger_read_ledger" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["task_id", "status", "sequence", "head_hash", "exists"],
+                  "properties": {
+                    "task_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "status": { "type": ["string", "null"], "enum": ["pending", "claimed", "running", "blocked", "verified", "completed", "failed", null] },
+                    "sequence": { "type": "integer", "minimum": 0 },
+                    "head_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                    "exists": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w5_s3_ledger" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "scoped_entity_public_api" },
+                "read_only_method": { "const": "w5_s3_public_api" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["authorization_id", "experiment_id", "grant_state", "experiment_locked", "staged_receipt_present_in_w7"],
+                  "properties": {
+                    "authorization_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+                    "experiment_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+                    "grant_state": { "type": ["string", "null"], "enum": ["RESERVED", "STARTED", "CONSUMED", "BURNED", null] },
+                    "experiment_locked": { "type": ["boolean", "null"] },
+                    "staged_receipt_present_in_w7": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w5_s4_ledger" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "scoped_entity_public_api" },
+                "read_only_method": { "const": "w5_s4_public_api" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["execution_id", "execution_state", "critic_reviews_count", "verification_decisions_count", "latest_verdict", "trust_watermark_epoch", "trust_watermark_revocation_seq"],
+                  "properties": {
+                    "execution_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+                    "execution_state": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "critic_reviews_count": { "type": "integer", "minimum": 0 },
+                    "verification_decisions_count": { "type": "integer", "minimum": 0 },
+                    "latest_verdict": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "trust_watermark_epoch": { "type": "integer", "minimum": 0 },
+                    "trust_watermark_revocation_seq": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w5_s5_staging" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "scoped_entity_public_api" },
+                "read_only_method": { "const": "w5_s5_public_api" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["proposal_id", "proposal_status", "reservation_status", "publication_receipt_present", "publication_receipt_digest", "inflight_publications_count"],
+                  "properties": {
+                    "proposal_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+                    "proposal_status": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "reservation_status": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "publication_receipt_present": { "type": "boolean" },
+                    "publication_receipt_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+                    "inflight_publications_count": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w5_s5_promotion" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "full_chain_tip" },
+                "read_only_method": { "const": "w5_s5_public_api" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["promotion_intent_id", "intent_state", "final_outcome", "inflight_intents_count", "events_count", "hash_chain_valid"],
+                  "properties": {
+                    "promotion_intent_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+                    "intent_state": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "final_outcome": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "inflight_intents_count": { "type": "integer", "minimum": 0 },
+                    "events_count": { "type": "integer", "minimum": 0 },
+                    "hash_chain_valid": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w6_experience" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "full_chain_tip" },
+                "read_only_method": { "const": "w6_public_api" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["episode_id", "episode_state", "episode_digest", "integrity_ok", "events_count"],
+                  "properties": {
+                    "episode_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+                    "episode_state": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+                    "episode_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+                    "integrity_ok": { "type": "boolean" },
+                    "events_count": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w6_memory" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "full_chain_tip" },
+                "read_only_method": { "const": "w6_public_api" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["integrity_ok", "events_count", "pending_graph_sync_count"],
+                  "properties": {
+                    "integrity_ok": { "type": "boolean" },
+                    "events_count": { "type": "integer", "minimum": 0 },
+                    "pending_graph_sync_count": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "upkb_target" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "full_chain_tip" },
+                "read_only_method": { "const": "upkb_verify_world_integrity_ro" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["integrity_ok", "ddl_manifest_jcs_sha256", "world_events_count", "world_assertions_count", "head_event_hash"],
+                  "properties": {
+                    "integrity_ok": { "type": "boolean" },
+                    "ddl_manifest_jcs_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                    "world_events_count": { "type": "integer", "minimum": 0 },
+                    "world_assertions_count": { "type": "integer", "minimum": 0 },
+                    "head_event_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": { "properties": { "source_kind": { "const": "w7_coordination" } }, "required": ["source_kind"] },
+            "then": {
+              "properties": {
+                "snapshot_scope": { "const": "full_chain_tip" },
+                "read_only_method": { "const": "w7_store_ro" },
+                "observed_state": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["coordination_id", "lifecycle_state", "lineage_digest", "staged_receipt_present", "integrity_ok", "verified_events_count"],
+                  "properties": {
+                    "coordination_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$" },
+                    "lifecycle_state": { "type": "string", "minLength": 1, "maxLength": 64 },
+                    "lineage_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                    "staged_receipt_present": { "type": "boolean" },
+                    "integrity_ok": { "type": "boolean" },
+                    "verified_events_count": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "witness_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]{1,119}$"
+    },
+    "witness_key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "witness_bundle_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "consistency_status": { "const": "QUIESCENT_CONSISTENT" }
+        },
+        "required": ["consistency_status"]
+      },
+      "then": {
+        "properties": {
+          "source_snapshots": {
+            "items": {
+              "properties": {
+                "concurrent_write_detected": { "const": false }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

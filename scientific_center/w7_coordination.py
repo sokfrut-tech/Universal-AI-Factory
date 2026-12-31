@@ -158,6 +158,9 @@ GENESIS_W7_EVENT_HASH = "0" * 64
 DOMAIN_W7_TRUST_BUNDLE_V1 = b"FACTORY_W7_TRUST_BUNDLE_V1:"
 DOMAIN_W7_LINEAGE_ENVELOPE_V1 = b"FACTORY_W7_LINEAGE_ENVELOPE_V1:"
 DOMAIN_W7_AUDIT_VERDICT_V1 = b"FACTORY_W7_AUDIT_VERDICT_V1:"
+DOMAIN_W7_RECOVERY_WITNESS_V1 = b"FACTORY_W7_RECOVERY_WITNESS_V1:"
+DOMAIN_W7_REENTRY_AUTH_V1 = b"FACTORY_W7_REENTRY_AUTH_V1:"
+DOMAIN_W7_RECOVERY_RECEIPT_V1 = b"FACTORY_W7_RECOVERY_RECEIPT_V1:"
 DOMAIN_W7_COORDINATION_EVENT_V1 = b"FACTORY_W7_COORDINATION_EVENT_V1:"
 DOMAIN_W7_LEDGER_BINDING_V1 = b"FACTORY_W7_LEDGER_BINDING_V1:"
 
@@ -281,6 +284,10 @@ _W7_OWNED_TABLES: frozenset[str] = frozenset(
         "w7_staged_execution_evidence",
         "w7_audit_verdicts",
         "w7_trust_watermarks",
+        "w7_witness_bundles",
+        "w7_recovery_authorizations",
+        "w7_consumed_authorizations",
+        "w7_recovery_receipts",
     }
 )
 _FOREIGN_FORBIDDEN_TABLE_PREFIXES: tuple[str, ...] = (
@@ -1718,6 +1725,149 @@ class W7IntegrityReport:
     trust_tier: str
     durability_scope: str
     failure_reason: str | None = None
+    verified_witness_bundles_count: int = 0
+    verified_consumed_authorizations_count: int = 0
+    verified_recovery_receipts_count: int = 0
+
+
+_GOVERNOR_CAPABILITY_SECRET: bytes = secrets.token_bytes(32)
+
+
+class _W7RecoveryGovernorCapability:
+    """Unexported runtime capability token restricting W7-B recovery persistence strictly to `W7RecoveryGovernor`."""
+
+    __slots__ = ("_secret",)
+
+    def __init__(self, secret: bytes) -> None:
+        object.__setattr__(self, "_secret", secret)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("_W7RecoveryGovernorCapability is immutable")
+
+
+def _bind_w7_recovery_governor_capability(governor_cls: type) -> _W7RecoveryGovernorCapability:
+    """Issue the store recovery capability strictly to `scientific_center.w7_recovery_governor.W7RecoveryGovernor`."""
+    if (
+        not isinstance(governor_cls, type)
+        or governor_cls.__module__ != "scientific_center.w7_recovery_governor"
+        or governor_cls.__qualname__ != "W7RecoveryGovernor"
+    ):
+        raise PermissionError("w7_recovery_transition_requires_w7_b_governor: unauthorized capability caller")
+    return _W7RecoveryGovernorCapability(_GOVERNOR_CAPABILITY_SECRET)
+
+
+def _assert_governor_capability(capability: Any) -> None:
+    if (
+        not isinstance(capability, _W7RecoveryGovernorCapability)
+        or not secrets.compare_digest(capability._secret, _GOVERNOR_CAPABILITY_SECRET)
+    ):
+        raise PermissionError("w7_recovery_transition_requires_w7_b_governor: invalid or missing governor capability")
+
+
+def _verify_w7b_witness_bundle_crypto(
+    bundle: Mapping[str, Any],
+    *,
+    trust_bundle: W7TrustBundle | None,
+    now_iso: str,
+    expected_project_id: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    plain = _unfreeze_for_json(bundle)
+    if not isinstance(plain, dict) or plain.get("contract") != "factory.w7.recovery-witness-bundle" or plain.get("contract_version") != 1:
+        raise PermissionError("w7_witness_bundle_invalid_contract")
+    if plain.get("project_id") != expected_project_id:
+        raise PermissionError("w7_witness_bundle_cross_project_mismatch")
+    unsigned = {k: v for k, v in plain.items() if k not in {"witness_bundle_digest", "signature"}}
+    if jcs_sha256(unsigned) != plain.get("witness_bundle_digest"):
+        raise PermissionError("w7_witness_bundle_digest_mismatch")
+    if trust_bundle is not None:
+        pub = trust_bundle.resolve_role_pubkey(
+            role="recovery_witness",
+            agent_id=str(plain["witness_id"]),
+            key_id=str(plain["witness_key_id"]),
+            now_iso=now_iso,
+        )
+        if not _w7_verify_obj(
+            DOMAIN_W7_RECOVERY_WITNESS_V1,
+            {"witness_bundle_digest": plain["witness_bundle_digest"]},
+            str(plain["signature"]),
+            pub,
+            require_production_crypto=require_production_crypto,
+        ):
+            raise PermissionError("w7_witness_bundle_invalid_signature")
+    return plain
+
+
+def _verify_w7b_reentry_auth_crypto(
+    auth: Mapping[str, Any],
+    *,
+    trust_bundle: W7TrustBundle | None,
+    now_iso: str,
+    expected_project_id: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    plain = _unfreeze_for_json(auth)
+    if not isinstance(plain, dict) or plain.get("contract") != "factory.w7.recovery-reentry-authorization" or plain.get("contract_version") != 1:
+        raise PermissionError("w7_reentry_auth_invalid_contract")
+    if plain.get("project_id") != expected_project_id:
+        raise PermissionError("w7_reentry_auth_cross_project_mismatch")
+    unsigned = {k: v for k, v in plain.items() if k not in {"authorization_digest", "signature"}}
+    if jcs_sha256(unsigned) != plain.get("authorization_digest"):
+        raise PermissionError("w7_reentry_auth_digest_mismatch")
+    if trust_bundle is not None:
+        pub = trust_bundle.resolve_role_pubkey(
+            role="recovery_authorizer",
+            agent_id=str(plain["authorizer_id"]),
+            key_id=str(plain["authorizer_key_id"]),
+            now_iso=now_iso,
+        )
+        if not _w7_verify_obj(
+            DOMAIN_W7_REENTRY_AUTH_V1,
+            {"authorization_digest": plain["authorization_digest"]},
+            str(plain["signature"]),
+            pub,
+            require_production_crypto=require_production_crypto,
+        ):
+            raise PermissionError("w7_reentry_auth_invalid_signature")
+    return plain
+
+
+def _verify_w7b_recovery_receipt_crypto(
+    receipt: Mapping[str, Any],
+    *,
+    trust_bundle: W7TrustBundle | None,
+    now_iso: str,
+    expected_project_id: str,
+    require_production_crypto: bool = False,
+) -> dict[str, Any]:
+    plain = _unfreeze_for_json(receipt)
+    if not isinstance(plain, dict) or plain.get("contract") != "factory.w7.recovery-receipt" or plain.get("contract_version") != 1:
+        raise PermissionError("w7_recovery_receipt_invalid_contract")
+    if plain.get("project_id") != expected_project_id:
+        raise PermissionError("w7_recovery_receipt_cross_project_mismatch")
+    if plain.get("full_store_rollback_protected") is not False or plain.get("external_anti_rollback") is not False:
+        raise PermissionError("w7_recovery_receipt_dishonest_rollback_flags")
+    if plain.get("trust_tier") != "ci_same_host_supervisor":
+        raise PermissionError("w7_recovery_receipt_invalid_trust_tier")
+    unsigned = {k: v for k, v in plain.items() if k not in {"receipt_digest", "signature"}}
+    if jcs_sha256(unsigned) != plain.get("receipt_digest"):
+        raise PermissionError("w7_recovery_receipt_digest_mismatch")
+    if trust_bundle is not None:
+        pub = trust_bundle.resolve_role_pubkey(
+            role="lifecycle_coordinator",
+            agent_id=str(plain["coordinator_id"]),
+            key_id=str(plain["coordinator_key_id"]),
+            now_iso=now_iso,
+        )
+        if not _w7_verify_obj(
+            DOMAIN_W7_RECOVERY_RECEIPT_V1,
+            {"receipt_digest": plain["receipt_digest"]},
+            str(plain["signature"]),
+            pub,
+            require_production_crypto=require_production_crypto,
+        ):
+            raise PermissionError("w7_recovery_receipt_invalid_signature")
+    return plain
 
 
 def _compute_w7_event_hash(
@@ -1934,11 +2084,81 @@ class W7CoordinationStore:
                     updated_at TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_witness_bundles (
+                    project_id TEXT NOT NULL,
+                    witness_bundle_id TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    consistency_status TEXT NOT NULL,
+                    witness_bundle_digest TEXT NOT NULL,
+                    bundle_json TEXT NOT NULL,
+                    observed_finished_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, witness_bundle_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_recovery_authorizations (
+                    project_id TEXT NOT NULL,
+                    authorization_id TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    authorized_action TEXT NOT NULL,
+                    target_stage TEXT NOT NULL,
+                    authorization_digest TEXT NOT NULL,
+                    authorization_json TEXT NOT NULL,
+                    issued_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, authorization_id),
+                    UNIQUE (project_id, nonce)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_consumed_authorizations (
+                    project_id TEXT NOT NULL,
+                    authorization_id TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    authorization_digest TEXT NOT NULL,
+                    consumed_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, authorization_id),
+                    UNIQUE (project_id, nonce)
+                )
+                """,
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_w7_consumed_auth_no_update
+                BEFORE UPDATE ON w7_consumed_authorizations
+                BEGIN
+                    SELECT RAISE(ABORT, 'w7_consumed_authorizations is append-only: UPDATE forbidden');
+                END
+                """,
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_w7_consumed_auth_no_delete
+                BEFORE DELETE ON w7_consumed_authorizations
+                BEGIN
+                    SELECT RAISE(ABORT, 'w7_consumed_authorizations is append-only: DELETE forbidden');
+                END
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS w7_recovery_receipts (
+                    project_id TEXT NOT NULL,
+                    recovery_receipt_id TEXT NOT NULL,
+                    coordination_id TEXT NOT NULL,
+                    authorization_id TEXT NOT NULL,
+                    recovery_outcome TEXT NOT NULL,
+                    receipt_digest TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, recovery_receipt_id)
+                )
+                """,
             )
             for stmt in ddl_statements:
                 conn.execute(stmt)
             conn.execute(
                 "INSERT OR IGNORE INTO w7_coordination_meta(meta_key, meta_value) VALUES ('schema_version', 'w7-a-1.0.0')"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO w7_coordination_meta(meta_key, meta_value) VALUES ('w7_b_tables_version', 'w7-b-1.0.0')"
             )
             conn.execute("COMMIT;")
         except Exception:
@@ -2340,6 +2560,489 @@ class W7CoordinationStore:
         finally:
             conn.close()
 
+    def get_witness_bundle(self, *, project_id: str, witness_bundle_id: str) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        wid = _validate_w7_id(witness_bundle_id, "witness_bundle_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT bundle_json FROM w7_witness_bundles WHERE project_id = ? AND witness_bundle_id = ?",
+                (proj, wid),
+            ).fetchone()
+            return parse_strict_json(str(row["bundle_json"])) if row is not None else None
+        finally:
+            conn.close()
+
+    def get_recovery_authorization(self, *, project_id: str, authorization_id: str) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        aid = _validate_w7_id(authorization_id, "authorization_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT authorization_json FROM w7_recovery_authorizations WHERE project_id = ? AND authorization_id = ?",
+                (proj, aid),
+            ).fetchone()
+            return parse_strict_json(str(row["authorization_json"])) if row is not None else None
+        finally:
+            conn.close()
+
+    def is_authorization_consumed(
+        self,
+        *,
+        project_id: str,
+        authorization_id: str,
+        nonce: str | None = None,
+    ) -> bool:
+        proj = _validate_w7_id(project_id, "project_id")
+        aid = _validate_w7_id(authorization_id, "authorization_id")
+        conn = self._connect(readonly=True)
+        try:
+            if nonce is not None:
+                row = conn.execute(
+                    "SELECT 1 FROM w7_consumed_authorizations WHERE project_id = ? AND (authorization_id = ? OR nonce = ?) LIMIT 1",
+                    (proj, aid, str(nonce)),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT 1 FROM w7_consumed_authorizations WHERE project_id = ? AND authorization_id = ? LIMIT 1",
+                    (proj, aid),
+                ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def get_recovery_receipt(self, *, project_id: str, recovery_receipt_id: str) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        rid = _validate_w7_id(recovery_receipt_id, "recovery_receipt_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT receipt_json FROM w7_recovery_receipts WHERE project_id = ? AND recovery_receipt_id = ?",
+                (proj, rid),
+            ).fetchone()
+            return parse_strict_json(str(row["receipt_json"])) if row is not None else None
+        finally:
+            conn.close()
+
+    def list_recovery_receipts(self, *, project_id: str, coordination_id: str | None = None) -> list[dict[str, Any]]:
+        proj = _validate_w7_id(project_id, "project_id")
+        conn = self._connect(readonly=True)
+        try:
+            if coordination_id is not None:
+                cid = _validate_w7_id(coordination_id, "coordination_id")
+                rows = conn.execute(
+                    "SELECT receipt_json FROM w7_recovery_receipts WHERE project_id = ? AND coordination_id = ? ORDER BY recorded_at ASC, recovery_receipt_id ASC",
+                    (proj, cid),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT receipt_json FROM w7_recovery_receipts WHERE project_id = ? ORDER BY recorded_at ASC, recovery_receipt_id ASC",
+                    (proj,),
+                ).fetchall()
+            return [parse_strict_json(str(r["receipt_json"])) for r in rows]
+        finally:
+            conn.close()
+
+    def get_audit_verdict(self, *, project_id: str, audit_verdict_id: str) -> dict[str, Any] | None:
+        proj = _validate_w7_id(project_id, "project_id")
+        vid = _validate_w7_id(audit_verdict_id, "audit_verdict_id")
+        conn = self._connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT verdict_json FROM w7_audit_verdicts WHERE project_id = ? AND audit_verdict_id = ?",
+                (proj, vid),
+            ).fetchone()
+            return parse_strict_json(str(row["verdict_json"])) if row is not None else None
+        finally:
+            conn.close()
+
+    def _governor_record_recovery_transition(
+        self,
+        *,
+        capability: _W7RecoveryGovernorCapability,
+        transition_id: str,
+        envelope: Mapping[str, Any],
+        w7_trust_bundle: W7TrustBundle,
+        now_iso: str,
+        witness_bundle: Mapping[str, Any] | None = None,
+        reentry_authorization: Mapping[str, Any] | None = None,
+        consume_authorization: bool = False,
+        recovery_receipt: Mapping[str, Any] | None = None,
+        audit_verdict: Mapping[str, Any] | None = None,
+        ledger_status_preserved: str | None = None,
+        extra_metadata: Mapping[str, Any] | None = None,
+        require_production_crypto: bool = False,
+    ) -> tuple[int, str]:
+        """Governor-only atomic persistence for W7-B recovery transitions (`L10`–`L16`, `L13b`)."""
+        _assert_governor_capability(capability)
+        if not isinstance(w7_trust_bundle, W7TrustBundle):
+            raise PermissionError("w7_trust_bundle_required_for_recovery_transition")
+        if transition_id not in RECOVERY_W7_TRANSITION_IDS:
+            raise ValueError(f"w7_invalid_recovery_transition: {transition_id!r}")
+        _parse_iso_utc(now_iso, "now_iso")
+
+        env = verify_cross_layer_lineage_envelope(
+            envelope,
+            trust_bundle=w7_trust_bundle,
+            now_iso=now_iso,
+            require_production_crypto=require_production_crypto,
+        )
+        proj = str(env["project_id"])
+        cid = str(env["coordination_id"])
+        target_state = str(env["lifecycle_state"])
+        ts = str(env["updated_at"])
+
+        allowed_prev_and_target: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {
+            "L10": (frozenset({"OUTCOME_UNKNOWN", "RECOVERY_PENDING"}), frozenset({"RECOVERY_PENDING"})),
+            "L11": (frozenset({"RECOVERY_PENDING"}), frozenset({"RECOVERY_AUTHORIZED"})),
+            "L12": (frozenset({"RECOVERY_AUTHORIZED"}), frozenset({"RECONCILING"})),
+            "L13": (frozenset({"RECONCILING"}), frozenset({"RECOVERED"})),
+            "L13b": (
+                frozenset({"RECOVERED"}),
+                frozenset(
+                    {
+                        "INTAKE",
+                        "PLANNED",
+                        "PREREGISTERED",
+                        "RECEIPT_CAPTURED",
+                        "CRITIC_VERIFIED",
+                        "EXPERIENCE_LEARNED",
+                        "PROPOSAL_STAGED",
+                        "COMMITTED_DELIVERED",
+                    }
+                ),
+            ),
+            "L14": (frozenset({"RECONCILING"}), frozenset({"ABORTED"})),
+            "L15": (frozenset({"RECOVERY_PENDING"}), frozenset({"QUARANTINED"})),
+            "L16": (frozenset({"RECOVERY_AUTHORIZED", "RECONCILING", "RECOVERED"}), frozenset({"QUARANTINED"})),
+        }
+        allowed_prev, allowed_targets = allowed_prev_and_target[transition_id]
+        if allowed_targets is not None and target_state not in allowed_targets:
+            raise PermissionError(
+                f"w7_recovery_invalid_target_state: transition={transition_id} target={target_state!r}"
+            )
+
+        wb_plain: dict[str, Any] | None = None
+        if witness_bundle is not None:
+            wb_plain = _verify_w7b_witness_bundle_crypto(
+                witness_bundle,
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso,
+                expected_project_id=proj,
+                require_production_crypto=require_production_crypto,
+            )
+            if wb_plain["coordination_id"] != cid or wb_plain["task_id"] != env["task_id"]:
+                raise PermissionError("w7_witness_bundle_lineage_mismatch")
+
+        auth_plain: dict[str, Any] | None = None
+        if reentry_authorization is not None:
+            auth_plain = _verify_w7b_reentry_auth_crypto(
+                reentry_authorization,
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso,
+                expected_project_id=proj,
+                require_production_crypto=require_production_crypto,
+            )
+            if auth_plain["coordination_id"] != cid or auth_plain["task_id"] != env["task_id"]:
+                raise PermissionError("w7_reentry_auth_lineage_mismatch")
+
+        rcpt_plain: dict[str, Any] | None = None
+        if recovery_receipt is not None:
+            rcpt_plain = _verify_w7b_recovery_receipt_crypto(
+                recovery_receipt,
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso,
+                expected_project_id=proj,
+                require_production_crypto=require_production_crypto,
+            )
+            if rcpt_plain["coordination_id"] != cid or rcpt_plain["task_id"] != env["task_id"]:
+                raise PermissionError("w7_recovery_receipt_lineage_mismatch")
+
+        av_plain: dict[str, Any] | None = None
+        if audit_verdict is not None:
+            av_plain = verify_cross_layer_audit_verdict(
+                audit_verdict,
+                trust_bundle=w7_trust_bundle,
+                now_iso=now_iso,
+                expected_project_id=proj,
+                require_production_crypto=require_production_crypto,
+            )
+            if av_plain["coordination_id"] != cid or av_plain["task_id"] != env["task_id"]:
+                raise PermissionError("w7_audit_verdict_lineage_mismatch")
+
+        # Transition-specific cryptographic artifact completeness guards inside store boundary
+        if transition_id == "L10" and wb_plain is None:
+            raise PermissionError("w7_l10_requires_verified_witness_bundle")
+        if transition_id == "L11" and auth_plain is None:
+            raise PermissionError("w7_l11_requires_verified_reentry_authorization")
+        if transition_id == "L12":
+            if auth_plain is None or wb_plain is None or not consume_authorization:
+                raise PermissionError("w7_l12_requires_authorization_consumption_and_pre_exec_witness")
+            if wb_plain["consistency_status"] != "QUIESCENT_CONSISTENT":
+                raise PermissionError("w7_l12_pre_exec_witness_not_quiescent")
+        if transition_id in {"L13", "L14"}:
+            if rcpt_plain is None or wb_plain is None or av_plain is None:
+                raise PermissionError(f"w7_{transition_id.lower()}_requires_receipt_post_witness_and_audit_pass")
+            if wb_plain["consistency_status"] != "QUIESCENT_CONSISTENT":
+                raise PermissionError(f"w7_{transition_id.lower()}_post_witness_not_quiescent")
+            if av_plain["verdict"] != "AUDIT_PASS":
+                raise PermissionError(f"w7_{transition_id.lower()}_requires_audit_pass")
+            if av_plain["recovery_receipt_digest"] != rcpt_plain["receipt_digest"]:
+                raise PermissionError(f"w7_{transition_id.lower()}_audit_verdict_receipt_digest_mismatch")
+            if av_plain["lineage_digest"] != env["lineage_digest"]:
+                raise PermissionError(f"w7_{transition_id.lower()}_audit_verdict_lineage_digest_mismatch")
+            if rcpt_plain["post_witness_bundle_digest"] != wb_plain["witness_bundle_digest"]:
+                raise PermissionError(f"w7_{transition_id.lower()}_receipt_post_witness_digest_mismatch")
+            if transition_id == "L13" and rcpt_plain["recovery_outcome"] != "RECOVERED_TO_LIFECYCLE":
+                raise PermissionError("w7_l13_requires_recovered_to_lifecycle_receipt")
+            if transition_id == "L14" and rcpt_plain["recovery_outcome"] != "ABORTED_CONFIRMED":
+                raise PermissionError("w7_l14_requires_aborted_confirmed_receipt")
+        if transition_id == "L13b":
+            if rcpt_plain is None or av_plain is None:
+                raise PermissionError("w7_l13b_requires_verified_recovery_receipt_and_audit_pass")
+            if rcpt_plain["recovery_outcome"] != "RECOVERED_TO_LIFECYCLE":
+                raise PermissionError("w7_l13b_requires_recovered_to_lifecycle_outcome")
+            if rcpt_plain["resumed_to_lifecycle_state"] != target_state:
+                raise PermissionError("w7_l13b_target_state_mismatch_with_receipt")
+            if av_plain["verdict"] != "AUDIT_PASS" or av_plain["recovery_receipt_digest"] != rcpt_plain["receipt_digest"]:
+                raise PermissionError("w7_l13b_requires_matching_audit_pass")
+
+        event_payload: dict[str, Any] = {"envelope": env}
+        if ledger_status_preserved is not None:
+            event_payload["ledger_status_preserved"] = ledger_status_preserved
+        if wb_plain is not None:
+            event_payload["witness_bundle"] = wb_plain
+        if auth_plain is not None:
+            event_payload["reentry_authorization"] = auth_plain
+        if consume_authorization and auth_plain is not None:
+            event_payload["consumed_authorization"] = {
+                "authorization_id": auth_plain["authorization_id"],
+                "nonce": auth_plain["nonce"],
+                "coordination_id": cid,
+                "authorization_digest": auth_plain["authorization_digest"],
+                "consumed_at": ts,
+            }
+        if rcpt_plain is not None:
+            event_payload["recovery_receipt"] = rcpt_plain
+        if av_plain is not None:
+            event_payload["audit_verdict"] = av_plain
+        if extra_metadata is not None:
+            event_payload["metadata"] = _unfreeze_for_json(extra_metadata)
+
+        with self.acquire_lock():
+            conn = self._connect(readonly=False)
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                cur_row = conn.execute(
+                    "SELECT lifecycle_state, task_id FROM w7_lineages WHERE project_id = ? AND coordination_id = ?",
+                    (proj, cid),
+                ).fetchone()
+                if cur_row is None:
+                    raise PermissionError(f"w7_recovery_unknown_lineage: {proj}/{cid}")
+                cur_state = str(cur_row["lifecycle_state"])
+                if str(cur_row["task_id"]) != str(env["task_id"]):
+                    raise PermissionError("w7_recovery_task_id_immutable")
+                if cur_state not in allowed_prev:
+                    raise PermissionError(
+                        f"w7_recovery_illegal_state_transition: {transition_id} from {cur_state!r} to {target_state!r}"
+                    )
+
+                if transition_id == "L11" and auth_plain is not None:
+                    w_row = conn.execute(
+                        "SELECT consistency_status, witness_bundle_digest FROM w7_witness_bundles "
+                        "WHERE project_id = ? AND witness_bundle_id = ? AND coordination_id = ?",
+                        (proj, auth_plain["expected_witness_bundle_id"], cid),
+                    ).fetchone()
+                    if w_row is None:
+                        raise PermissionError("w7_l11_referenced_witness_not_found")
+                    if str(w_row["consistency_status"]) != "QUIESCENT_CONSISTENT":
+                        raise PermissionError("w7_l11_referenced_witness_not_quiescent")
+                    if str(w_row["witness_bundle_digest"]) != auth_plain["expected_witness_bundle_digest"]:
+                        raise PermissionError("w7_l11_referenced_witness_digest_mismatch")
+
+                if transition_id == "L12" and auth_plain is not None:
+                    # Verify authorization was legitimately recorded in L11 before consumption!
+                    ra_row = conn.execute(
+                        "SELECT authorization_digest, nonce FROM w7_recovery_authorizations "
+                        "WHERE project_id = ? AND authorization_id = ? AND coordination_id = ?",
+                        (proj, auth_plain["authorization_id"], cid),
+                    ).fetchone()
+                    if (
+                        ra_row is None
+                        or str(ra_row["authorization_digest"]) != auth_plain["authorization_digest"]
+                        or str(ra_row["nonce"]) != auth_plain["nonce"]
+                    ):
+                        raise PermissionError("w7_l12_authorization_not_recorded_in_l11")
+                    # Enforce single-use (authorization_id, nonce) atomically inside BEGIN IMMEDIATE!
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO w7_consumed_authorizations(
+                                project_id, authorization_id, nonce, coordination_id,
+                                authorization_digest, consumed_at
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                proj,
+                                auth_plain["authorization_id"],
+                                auth_plain["nonce"],
+                                cid,
+                                auth_plain["authorization_digest"],
+                                ts,
+                            ),
+                        )
+                    except sqlite3.IntegrityError as exc:
+                        raise PermissionError(
+                            f"w7_reentry_authorization_replay: authorization_id={auth_plain['authorization_id']!r} or nonce already consumed"
+                        ) from exc
+
+                if transition_id == "L13b" and rcpt_plain is not None and av_plain is not None:
+                    c_row = conn.execute(
+                        "SELECT authorization_digest FROM w7_consumed_authorizations "
+                        "WHERE project_id = ? AND authorization_id = ? AND coordination_id = ?",
+                        (proj, rcpt_plain["authorization_id"], cid),
+                    ).fetchone()
+                    if c_row is None or str(c_row["authorization_digest"]) != rcpt_plain["authorization_digest"]:
+                        raise PermissionError("w7_l13b_authorization_not_consumed_or_mismatch")
+                    a_row = conn.execute(
+                        "SELECT target_stage FROM w7_recovery_authorizations "
+                        "WHERE project_id = ? AND authorization_id = ?",
+                        (proj, rcpt_plain["authorization_id"]),
+                    ).fetchone()
+                    if a_row is None or str(a_row["target_stage"]) != target_state:
+                        raise PermissionError("w7_l13b_target_stage_mismatch_with_authorization")
+                    r_row = conn.execute(
+                        "SELECT receipt_digest FROM w7_recovery_receipts "
+                        "WHERE project_id = ? AND recovery_receipt_id = ? AND coordination_id = ?",
+                        (proj, rcpt_plain["recovery_receipt_id"], cid),
+                    ).fetchone()
+                    if r_row is None or str(r_row["receipt_digest"]) != rcpt_plain["receipt_digest"]:
+                        raise PermissionError("w7_l13b_recovery_receipt_not_recorded")
+                    v_row = conn.execute(
+                        "SELECT verdict, verdict_digest FROM w7_audit_verdicts "
+                        "WHERE project_id = ? AND audit_verdict_id = ? AND coordination_id = ?",
+                        (proj, av_plain["audit_verdict_id"], cid),
+                    ).fetchone()
+                    if (
+                        v_row is None
+                        or str(v_row["verdict"]) != "AUDIT_PASS"
+                        or str(v_row["verdict_digest"]) != av_plain["verdict_digest"]
+                    ):
+                        raise PermissionError("w7_l13b_audit_pass_not_recorded")
+
+                seq, ev_hash = self._append_event_locked(
+                    conn,
+                    project_id=proj,
+                    transition_id=transition_id,
+                    coordination_id=cid,
+                    payload=event_payload,
+                    recorded_at=ts,
+                )
+                env_json = json.dumps(env, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                conn.execute(
+                    """
+                    UPDATE w7_lineages
+                    SET lifecycle_state = ?, lineage_digest = ?, envelope_json = ?,
+                        ledger_status_preserved = ?, updated_at = ?
+                    WHERE project_id = ? AND coordination_id = ?
+                    """,
+                    (target_state, env["lineage_digest"], env_json, ledger_status_preserved, ts, proj, cid),
+                )
+                if wb_plain is not None:
+                    wb_json = json.dumps(wb_plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO w7_witness_bundles(
+                            project_id, witness_bundle_id, coordination_id, consistency_status,
+                            witness_bundle_digest, bundle_json, observed_finished_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            proj,
+                            wb_plain["witness_bundle_id"],
+                            cid,
+                            wb_plain["consistency_status"],
+                            wb_plain["witness_bundle_digest"],
+                            wb_json,
+                            wb_plain["observed_finished_at"],
+                        ),
+                    )
+                if auth_plain is not None and transition_id == "L11":
+                    auth_json = json.dumps(auth_plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO w7_recovery_authorizations(
+                                project_id, authorization_id, nonce, coordination_id,
+                                authorized_action, target_stage, authorization_digest,
+                                authorization_json, issued_at, expires_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                proj,
+                                auth_plain["authorization_id"],
+                                auth_plain["nonce"],
+                                cid,
+                                auth_plain["authorized_action"],
+                                auth_plain["target_stage"],
+                                auth_plain["authorization_digest"],
+                                auth_json,
+                                auth_plain["issued_at"],
+                                auth_plain["expires_at"],
+                            ),
+                        )
+                    except sqlite3.IntegrityError as exc:
+                        raise PermissionError(
+                            f"w7_reentry_authorization_replay: duplicate authorization_id or nonce in L11"
+                        ) from exc
+                if rcpt_plain is not None and transition_id in {"L13", "L14", "L15", "L16"}:
+                    rcpt_json = json.dumps(rcpt_plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    conn.execute(
+                        """
+                        INSERT INTO w7_recovery_receipts(
+                            project_id, recovery_receipt_id, coordination_id, authorization_id,
+                            recovery_outcome, receipt_digest, receipt_json, recorded_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            proj,
+                            rcpt_plain["recovery_receipt_id"],
+                            cid,
+                            rcpt_plain["authorization_id"],
+                            rcpt_plain["recovery_outcome"],
+                            rcpt_plain["receipt_digest"],
+                            rcpt_json,
+                            rcpt_plain["recorded_at"],
+                        ),
+                    )
+                if av_plain is not None and transition_id in {"L13", "L14", "L15", "L16"}:
+                    v_json = json.dumps(av_plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    conn.execute(
+                        """
+                        INSERT INTO w7_audit_verdicts(
+                            project_id, audit_verdict_id, coordination_id,
+                            verdict, verdict_digest, verdict_json, audited_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            proj,
+                            av_plain["audit_verdict_id"],
+                            cid,
+                            av_plain["verdict"],
+                            av_plain["verdict_digest"],
+                            v_json,
+                            av_plain["audited_at"],
+                        ),
+                    )
+                conn.execute("COMMIT;")
+                return seq, ev_hash
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.close()
+
     def verify_integrity(
         self,
         *,
@@ -2384,7 +3087,11 @@ class W7CoordinationStore:
                     "UNION SELECT project_id FROM w7_lineages "
                     "UNION SELECT project_id FROM w7_staged_execution_evidence "
                     "UNION SELECT project_id FROM w7_audit_verdicts "
-                    "UNION SELECT project_id FROM w7_trust_watermarks"
+                    "UNION SELECT project_id FROM w7_trust_watermarks "
+                    "UNION SELECT project_id FROM w7_witness_bundles "
+                    "UNION SELECT project_id FROM w7_recovery_authorizations "
+                    "UNION SELECT project_id FROM w7_consumed_authorizations "
+                    "UNION SELECT project_id FROM w7_recovery_receipts"
                     ") ORDER BY project_id ASC"
                 ).fetchall()
                 projects = [str(r[0]) for r in p_rows]
@@ -2393,6 +3100,9 @@ class W7CoordinationStore:
             total_lineages = 0
             total_staged = 0
             total_audits = 0
+            total_witnesses = 0
+            total_consumed_auths = 0
+            total_recovery_receipts = 0
             last_tip = GENESIS_W7_EVENT_HASH
 
             for proj in projects:
@@ -2407,6 +3117,10 @@ class W7CoordinationStore:
                 exp_lineages: dict[str, tuple[str, str, str, str | None, str]] = {}
                 exp_staged: dict[tuple[str, str], str] = {}
                 exp_audits: dict[str, tuple[str, str, str, str]] = {}
+                exp_witnesses: dict[str, tuple[str, str, str, str]] = {}
+                exp_auths: dict[str, tuple[str, str, str, str, str, str]] = {}
+                exp_consumed: dict[str, tuple[str, str, str]] = {}
+                exp_recovery_receipts: dict[str, tuple[str, str, str, str, str]] = {}
                 exp_watermark: tuple[int, int] | None = None
 
                 for r in ev_rows:
@@ -2508,6 +3222,92 @@ class W7CoordinationStore:
                                     )
                             except Exception as exc:
                                 return _fail(f"w5_s3_ledger_binding_verification_failed: {exc}")
+                        if "witness_bundle" in payload:
+                            try:
+                                wb = _verify_w7b_witness_bundle_crypto(
+                                    payload["witness_bundle"],
+                                    trust_bundle=w7_trust_bundle,
+                                    now_iso=ref_now,
+                                    expected_project_id=proj,
+                                )
+                            except Exception as exc:
+                                return _fail(f"witness_bundle_verification_failed: {exc}")
+                            exp_witnesses.setdefault(
+                                str(wb["witness_bundle_id"]),
+                                (
+                                    str(wb["coordination_id"]),
+                                    str(wb["consistency_status"]),
+                                    str(wb["witness_bundle_digest"]),
+                                    jcs_sha256(wb),
+                                ),
+                            )
+                        if "reentry_authorization" in payload and tid == "L11":
+                            try:
+                                ra = _verify_w7b_reentry_auth_crypto(
+                                    payload["reentry_authorization"],
+                                    trust_bundle=w7_trust_bundle,
+                                    now_iso=ref_now,
+                                    expected_project_id=proj,
+                                )
+                            except Exception as exc:
+                                return _fail(f"reentry_authorization_verification_failed: {exc}")
+                            exp_auths[str(ra["authorization_id"])] = (
+                                str(ra["nonce"]),
+                                str(ra["coordination_id"]),
+                                str(ra["authorized_action"]),
+                                str(ra["target_stage"]),
+                                str(ra["authorization_digest"]),
+                                jcs_sha256(ra),
+                            )
+                        if "consumed_authorization" in payload:
+                            ca = payload["consumed_authorization"]
+                            if not isinstance(ca, dict):
+                                return _fail(f"malformed_consumed_authorization: seq={seq}")
+                            exp_consumed[str(ca["authorization_id"])] = (
+                                str(ca["nonce"]),
+                                str(ca["coordination_id"]),
+                                str(ca["authorization_digest"]),
+                            )
+                        if "recovery_receipt" in payload and tid in {"L13", "L14", "L15", "L16"}:
+                            try:
+                                rr = _verify_w7b_recovery_receipt_crypto(
+                                    payload["recovery_receipt"],
+                                    trust_bundle=w7_trust_bundle,
+                                    now_iso=ref_now,
+                                    expected_project_id=proj,
+                                )
+                            except Exception as exc:
+                                return _fail(f"recovery_receipt_verification_failed: {exc}")
+                            exp_recovery_receipts[str(rr["recovery_receipt_id"])] = (
+                                str(rr["coordination_id"]),
+                                str(rr["authorization_id"]),
+                                str(rr["recovery_outcome"]),
+                                str(rr["receipt_digest"]),
+                                jcs_sha256(rr),
+                            )
+                        if "audit_verdict" in payload and tid in {"L13", "L14", "L15", "L16"}:
+                            av2 = payload["audit_verdict"]
+                            if not isinstance(av2, dict):
+                                return _fail(f"missing_recovery_audit_verdict: seq={seq}")
+                            av2_unsigned = {k: v for k, v in av2.items() if k not in {"verdict_digest", "signature"}}
+                            if jcs_sha256(av2_unsigned) != av2.get("verdict_digest"):
+                                return _fail(f"recovery_audit_verdict_digest_mismatch: seq={seq}")
+                            if w7_trust_bundle is not None:
+                                try:
+                                    verify_cross_layer_audit_verdict(
+                                        av2,
+                                        trust_bundle=w7_trust_bundle,
+                                        now_iso=ref_now,
+                                        expected_project_id=proj,
+                                    )
+                                except Exception as exc:
+                                    return _fail(f"recovery_audit_verdict_signature_failed: {exc}")
+                            exp_audits[str(av2["audit_verdict_id"])] = (
+                                str(av2["coordination_id"]),
+                                str(av2["verdict"]),
+                                str(av2["verdict_digest"]),
+                                jcs_sha256(av2),
+                            )
 
                 last_tip = prev_hash
 
@@ -2609,11 +3409,121 @@ class W7CoordinationStore:
                 if actual_wm != exp_watermark:
                     return _fail(f"watermark_replay_mismatch: project={proj}")
 
+                # Cross-check materialized w7_witness_bundles
+                wb_rows = conn.execute(
+                    "SELECT witness_bundle_id, coordination_id, consistency_status, witness_bundle_digest, bundle_json "
+                    "FROM w7_witness_bundles WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_witnesses: dict[str, tuple[str, str, str, str]] = {}
+                for wr in wb_rows:
+                    wb_mat = parse_strict_json(str(wr["bundle_json"]))
+                    try:
+                        _verify_w7b_witness_bundle_crypto(
+                            wb_mat,
+                            trust_bundle=w7_trust_bundle,
+                            now_iso=ref_now,
+                            expected_project_id=proj,
+                        )
+                    except Exception as exc:
+                        return _fail(f"materialized_witness_bundle_failed: {exc}")
+                    actual_witnesses[str(wr["witness_bundle_id"])] = (
+                        str(wr["coordination_id"]),
+                        str(wr["consistency_status"]),
+                        str(wr["witness_bundle_digest"]),
+                        jcs_sha256(wb_mat),
+                    )
+                if actual_witnesses != exp_witnesses:
+                    return _fail(f"witness_bundles_replay_mismatch: project={proj}")
+                total_witnesses += len(actual_witnesses)
+
+                # Cross-check materialized w7_recovery_authorizations
+                ra_rows = conn.execute(
+                    "SELECT authorization_id, nonce, coordination_id, authorized_action, target_stage, authorization_digest, authorization_json "
+                    "FROM w7_recovery_authorizations WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_auths: dict[str, tuple[str, str, str, str, str, str]] = {}
+                for rar in ra_rows:
+                    ra_mat = parse_strict_json(str(rar["authorization_json"]))
+                    try:
+                        _verify_w7b_reentry_auth_crypto(
+                            ra_mat,
+                            trust_bundle=w7_trust_bundle,
+                            now_iso=ref_now,
+                            expected_project_id=proj,
+                        )
+                    except Exception as exc:
+                        return _fail(f"materialized_reentry_auth_failed: {exc}")
+                    actual_auths[str(rar["authorization_id"])] = (
+                        str(rar["nonce"]),
+                        str(rar["coordination_id"]),
+                        str(rar["authorized_action"]),
+                        str(rar["target_stage"]),
+                        str(rar["authorization_digest"]),
+                        jcs_sha256(ra_mat),
+                    )
+                if actual_auths != exp_auths:
+                    return _fail(f"recovery_authorizations_replay_mismatch: project={proj}")
+
+                # Cross-check materialized w7_consumed_authorizations
+                ca_rows = conn.execute(
+                    "SELECT authorization_id, nonce, coordination_id, authorization_digest "
+                    "FROM w7_consumed_authorizations WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_consumed: dict[str, tuple[str, str, str]] = {
+                    str(cr["authorization_id"]): (
+                        str(cr["nonce"]),
+                        str(cr["coordination_id"]),
+                        str(cr["authorization_digest"]),
+                    )
+                    for cr in ca_rows
+                }
+                if actual_consumed != exp_consumed:
+                    return _fail(f"consumed_authorizations_replay_mismatch: project={proj}")
+                total_consumed_auths += len(actual_consumed)
+
+                # Cross-check materialized w7_recovery_receipts
+                rr_rows = conn.execute(
+                    "SELECT recovery_receipt_id, coordination_id, authorization_id, recovery_outcome, receipt_digest, receipt_json "
+                    "FROM w7_recovery_receipts WHERE project_id = ?",
+                    (proj,),
+                ).fetchall()
+                actual_rr: dict[str, tuple[str, str, str, str, str]] = {}
+                for rrr in rr_rows:
+                    rr_mat = parse_strict_json(str(rrr["receipt_json"]))
+                    try:
+                        _verify_w7b_recovery_receipt_crypto(
+                            rr_mat,
+                            trust_bundle=w7_trust_bundle,
+                            now_iso=ref_now,
+                            expected_project_id=proj,
+                        )
+                    except Exception as exc:
+                        return _fail(f"materialized_recovery_receipt_failed: {exc}")
+                    actual_rr[str(rrr["recovery_receipt_id"])] = (
+                        str(rrr["coordination_id"]),
+                        str(rrr["authorization_id"]),
+                        str(rrr["recovery_outcome"]),
+                        str(rrr["receipt_digest"]),
+                        jcs_sha256(rr_mat),
+                    )
+                if actual_rr != exp_recovery_receipts:
+                    return _fail(f"recovery_receipts_replay_mismatch: project={proj}")
+                total_recovery_receipts += len(actual_rr)
+
             # Verify append-only SQLite triggers remain intact
             trig_rows = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_w7_events_no_update', 'trg_w7_events_no_delete')"
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN "
+                "('trg_w7_events_no_update', 'trg_w7_events_no_delete', 'trg_w7_consumed_auth_no_update', 'trg_w7_consumed_auth_no_delete')"
             ).fetchall()
-            if {str(r[0]) for r in trig_rows} != {"trg_w7_events_no_update", "trg_w7_events_no_delete"}:
+            if {str(r[0]) for r in trig_rows} != {
+                "trg_w7_events_no_update",
+                "trg_w7_events_no_delete",
+                "trg_w7_consumed_auth_no_update",
+                "trg_w7_consumed_auth_no_delete",
+            }:
                 return _fail("append_only_triggers_missing")
 
             return W7IntegrityReport(
@@ -2629,6 +3539,9 @@ class W7CoordinationStore:
                 external_anti_rollback=False,
                 trust_tier="ci_same_host_supervisor",
                 durability_scope=durability_scope,
+                verified_witness_bundles_count=total_witnesses,
+                verified_consumed_authorizations_count=total_consumed_auths,
+                verified_recovery_receipts_count=total_recovery_receipts,
             )
         finally:
             conn.close()
